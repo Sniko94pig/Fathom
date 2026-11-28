@@ -19,6 +19,8 @@
 #include "core/gd_features.h"
 #include "core/bl3_features.h"
 #include "core/gtav_features.h"
+#include "maps/places.h"
+#include "maps/sheets.h"
 #include "ui/ui.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -28,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -267,6 +270,76 @@ std::function<void(core::Model&, ui::Menu&, int)> Toasts(const char* a, const ch
     return [a, b](core::Model&, ui::Menu& u, int f) {
         if (f == 60) u.Notify(a, ICON_CHECK);
         if (f == 75) u.Notify(b, ICON_CHECK);
+    };
+}
+
+void FillShotSheets(core::Model& m, int here) {
+    static std::vector<core::MapSheet> sheets;
+    if (sheets.empty()) {
+        for (const bl3map::SheetInfo& s : bl3map::kSheets) {
+            core::MapSheet ms;
+            ms.name = s.name;
+            ms.note = s.note;
+            ms.dlc = s.dlc;
+            int w = 0, h = 0, n = 0;
+            std::string path = std::string("games/Borderlands 3/src/maps/") + s.file;
+            unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
+            if (px) {
+                ImTextureData* t = IM_NEW(ImTextureData)();
+                t->Format = ImTextureFormat_RGBA32;
+                t->Width = w;
+                t->Height = h;
+                t->BytesPerPixel = 4;
+                t->Pixels = (unsigned char*)IM_ALLOC((size_t)w * h * 4);
+                std::memcpy(t->Pixels, px, (size_t)w * h * 4);
+                stbi_image_free(px);
+                ms.texture = (uint64_t)(intptr_t)t;
+                ms.w = w;
+                ms.h = h;
+            } else {
+                ms.failed = true;
+            }
+            sheets.push_back(ms);
+        }
+    }
+    static const char* icons[] = {ICON_MAP_PIN, ICON_SKULL, ICON_USERS, ICON_BOX, ICON_SPARKLES};
+    m.mapSheets = sheets;
+    m.sheetKinds.clear();
+    for (int k = 0; k < bl3map::KindCount; ++k) {
+        core::SheetKind sk;
+        sk.name = bl3map::kKinds[k].name;
+        sk.icon = icons[k];
+        sk.r = bl3map::kKinds[k].r;
+        sk.g = bl3map::kKinds[k].g;
+        sk.b = bl3map::kKinds[k].b;
+        m.sheetKinds.push_back(sk);
+    }
+    m.sheetSpots.clear();
+    for (const bl3map::Spot& s : bl3map::kSpots)
+        for (int i = 0; i < (int)std::size(bl3map::kSheets); ++i) {
+            if (std::strcmp(bl3map::kSheets[i].file, s.sheet) != 0) continue;
+            core::SheetSpot sp;
+            sp.sheet = i;
+            sp.kind = s.kind;
+            sp.name = s.name;
+            sp.note = s.note;
+            sp.u = s.u;
+            sp.v = s.v;
+            m.sheetSpots.push_back(sp);
+            break;
+        }
+    m.mapSheetHere = here >= 0 ? 0 : -1;
+    m.mapSpotHere = here;
+}
+
+std::function<void(core::Model&, ui::Menu&, int)> Clicks(std::vector<ImVec2> at) {
+    return [at](core::Model&, ui::Menu&, int f) {
+        for (size_t i = 0; i < at.size(); ++i) {
+            int k = 4 + (int)i * 12;
+            if (f == k) ImGui::GetIO().AddMousePosEvent(at[i].x, at[i].y);
+            if (f == k + 1) ImGui::GetIO().AddMouseButtonEvent(0, true);
+            if (f == k + 2) ImGui::GetIO().AddMouseButtonEvent(0, false);
+        }
     };
 }
 
@@ -1000,6 +1073,33 @@ int main(int argc, char** argv) {
              u.page = "map";
              u.Ask(m.mapWords.scanTitle, m.mapWords.scanBody, "Start scan", [] {});
          }, ImVec2(0, 0), nullptr},
+        {"64-bl3-all-maps", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             bl3::BuildFeatures(m);
+             Live(m, {}, {});
+             m.mapScan = [](bool) {};
+             FillShotSheets(m, -1);
+             u.tab = core::Tab::Spawner;
+             u.page = "map";
+         }, ImVec2(0, 0), Clicks({ImVec2(940, 153)})},
+        {"65-bl3-all-maps-here", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             bl3::BuildFeatures(m);
+             Live(m, {}, {});
+             m.mapScan = [](bool) {};
+             FillShotSheets(m, 0);
+             u.tab = core::Tab::Spawner;
+             u.page = "map";
+         }, ImVec2(0, 0), Clicks({ImVec2(940, 153)})},
+        {"66-bl3-all-maps-pick", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             bl3::BuildFeatures(m);
+             Live(m, {}, {});
+             m.mapScan = [](bool) {};
+             FillShotSheets(m, -1);
+             u.tab = core::Tab::Spawner;
+             u.page = "map";
+         }, ImVec2(0, 0), Clicks({ImVec2(940, 153), ImVec2(890, 226)})},
         {"52-bl3-giver", [](core::Model& m, ui::Menu& u) {
              m = core::Model();
              bl3::BuildFeatures(m);
