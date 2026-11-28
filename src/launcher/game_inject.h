@@ -31,7 +31,6 @@ bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);
 inject::GameState State(const Spec& s);
 std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why = nullptr);
-void StartGame(const Spec& s);
 std::string BackupSaves(const Spec& s, const inject::Paths& p);
 
 }

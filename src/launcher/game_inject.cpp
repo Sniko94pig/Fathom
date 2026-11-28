@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <cstring>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -75,6 +76,28 @@ std::wstring ExeFolder() {
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     return fs::path(path).parent_path().wstring();
+}
+
+std::wstring OtherFolder(const Spec& s) {
+    for (const launcher::GameDef& g : launcher::Games()) {
+        if (std::strcmp(g.name, s.name) != 0) continue;
+        std::wstring dir = launcher::InstallFolder(g);
+        if (dir.empty()) return {};
+        std::error_code ec;
+        fs::path root(dir);
+        if (fs::exists(root / s.exe, ec)) return root.wstring();
+        fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code dc;
+            if (it->is_directory(dc)) {
+                if (it.depth() >= 4) it.disable_recursion_pending();
+                continue;
+            }
+            if (_wcsicmp(it->path().filename().c_str(), s.exe) == 0) return it->path().parent_path().wstring();
+        }
+        return {};
+    }
+    return {};
 }
 
 bool SameFile(const fs::path& a, const fs::path& b) {
@@ -190,6 +213,7 @@ inject::Paths Locate(const Spec& s) {
     inject::Paths p;
     p.win64 = SteamFolder(s);
     if (p.win64.empty() && s.install) p.win64 = s.install();
+    if (p.win64.empty()) p.win64 = OtherFolder(s);
     if (p.win64.empty() && !(s.battleye && BattlEyeOn())) {
         DWORD pid = FindGame(s);
         if (pid) {
@@ -288,11 +312,6 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     if (mem) VirtualFreeEx(proc, mem, 0, MEM_RELEASE);
     CloseHandle(proc);
     return result;
-}
-
-void StartGame(const Spec& s) {
-    std::wstring url = L"steam://rungameid/" + std::to_wstring(s.appId);
-    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 std::string BackupSaves(const Spec& s, const inject::Paths& p) {

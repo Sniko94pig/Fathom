@@ -927,28 +927,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
             else
             {
-                if (sn1Open)
-                    gameinject::StartGame(gameinject::kSubnautica);
-                else if (sotfOpen)
-                    gameinject::StartGame(gameinject::kSonsOfTheForest);
-                else if (ukOpen)
-                    gameinject::StartGame(gameinject::kUltrakill);
-                else if (gdOpen)
-                    gameinject::StartGame(gameinject::kGeometryDash);
-                else if (bl3Open)
-                    gameinject::StartGame(gameinject::kBorderlands3);
-                else if (gtavOpen)
-                    launcher::StartGame(games[home.game]);
+                const launcher::GameDef& sg = games[home.game >= 0 && home.game < (int)games.size() ? home.game : launcher::FindGame("subnautica2")];
+                if (launcher::StartGame(sg))
+                    menu.Notify(std::string("Starting ") + sg.name + "\xe2\x80\xa6", ICON_PLAY);
                 else
-                    inject::StartGame();
-                menu.Notify(sn1Open ? "Starting Subnautica\xe2\x80\xa6"
-                            : sotfOpen ? "Starting Sons of the Forest\xe2\x80\xa6"
-                            : ukOpen ? "Starting ULTRAKILL\xe2\x80\xa6"
-                            : gdOpen ? "Starting Geometry Dash\xe2\x80\xa6"
-                            : bl3Open ? "Starting Borderlands 3\xe2\x80\xa6"
-                            : gtavOpen ? "Starting Grand Theft Auto V\xe2\x80\xa6"
-                                     : "Starting Subnautica 2\xe2\x80\xa6",
-                            ICON_PLAY);
+                    menu.Notify(std::string("Start ") + sg.name + " from its launcher", ICON_INFO);
             }
         }
         if (home.mcBusy && mcWorkerDone)

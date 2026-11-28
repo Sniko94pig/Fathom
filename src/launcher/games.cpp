@@ -5,6 +5,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <regex>
 
 namespace fs = std::filesystem;
@@ -90,6 +91,20 @@ std::vector<std::wstring> SteamLibraries() {
 
 namespace {
 
+const wchar_t* const kPackages = L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+
+const char* const kEditions[] = {"enhanced",          "enhancededition", "gameoftheyear",   "gameoftheyearedition", "gameoftheyearenhanced",
+                                 "goty",              "gotyedition",     "gotyenhanced",    "definitiveedition",    "completeedition",
+                                 "deluxeedition",     "ultimateedition", "remastered",      "directorscut",         "standardedition"};
+
+struct Found {
+    std::string key;
+    const char* with = nullptr;
+    std::wstring folder;
+    std::wstring launch;
+    std::wstring manifest;
+};
+
 std::string Squash(const std::wstring& s) {
     std::string out;
     for (wchar_t c : s)
@@ -97,28 +112,335 @@ std::string Squash(const std::wstring& s) {
     return out;
 }
 
+std::wstring Wide(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+std::wstring Lower(std::wstring s) {
+    for (wchar_t& c : s) c = (wchar_t)std::towlower(c);
+    return s;
+}
+
+std::string ReadText(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return {};
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+std::wstring RegText(HKEY root, const std::wstring& sub, const wchar_t* name) {
+    wchar_t buf[2048] = {};
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(root, sub.c_str(), name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, buf, &size) != ERROR_SUCCESS) return {};
+    std::wstring out = buf;
+    if (out.find(L'%') != std::wstring::npos) {
+        wchar_t full[2048] = {};
+        DWORD n = ExpandEnvironmentStringsW(out.c_str(), full, 2048);
+        if (n && n <= 2048) out = full;
+    }
+    return out;
+}
+
+std::vector<std::wstring> RegKeys(HKEY root, const std::wstring& sub) {
+    std::vector<std::wstring> out;
+    HKEY key;
+    if (RegOpenKeyExW(root, sub.c_str(), 0, KEY_READ, &key) != ERROR_SUCCESS) return out;
+    wchar_t name[512];
+    for (DWORD i = 0;; ++i) {
+        DWORD n = 512;
+        LONG r = RegEnumKeyExW(key, i, name, &n, nullptr, nullptr, nullptr, nullptr);
+        if (r == ERROR_NO_MORE_ITEMS) break;
+        if (r == ERROR_SUCCESS) out.emplace_back(name, n);
+    }
+    RegCloseKey(key);
+    return out;
+}
+
+std::wstring CleanPath(std::wstring s, bool icon) {
+    size_t q = s.find(L'"');
+    if (q != std::wstring::npos) {
+        size_t e = s.find(L'"', q + 1);
+        s = s.substr(q + 1, e == std::wstring::npos ? std::wstring::npos : e - q - 1);
+    } else if (icon) {
+        size_t comma = s.rfind(L',');
+        size_t slash = s.find_last_of(L"\\/");
+        if (comma != std::wstring::npos && (slash == std::wstring::npos || comma > slash)) s.erase(comma);
+    }
+    while (!s.empty() && s.back() == L' ') s.pop_back();
+    return s;
+}
+
+std::string JsonText(const std::string& s, const char* name) {
+    std::string key = std::string("\"") + name + "\"";
+    size_t p = s.find(key);
+    if (p == std::string::npos) return {};
+    p = s.find(':', p + key.size());
+    if (p == std::string::npos) return {};
+    p = s.find_first_not_of(" \t\r\n", p + 1);
+    if (p == std::string::npos) return {};
+    if (s[p] != '"') {
+        size_t e = s.find_first_of(",}\r\n", p);
+        std::string raw = s.substr(p, e == std::string::npos ? std::string::npos : e - p);
+        while (!raw.empty() && raw.back() == ' ') raw.pop_back();
+        return raw;
+    }
+    std::string out;
+    for (++p; p < s.size() && s[p] != '"'; ++p) {
+        if (s[p] != '\\' || p + 1 >= s.size()) {
+            out.push_back(s[p]);
+            continue;
+        }
+        char c = s[++p];
+        if (c == 'n') out.push_back('\n');
+        else if (c == 't') out.push_back('\t');
+        else if (c == 'u' && p + 4 < s.size()) {
+            unsigned cp = (unsigned)std::strtoul(s.substr(p + 1, 4).c_str(), nullptr, 16);
+            p += 4;
+            if (cp < 0x80) {
+                out.push_back((char)cp);
+            } else if (cp < 0x800) {
+                out.push_back((char)(0xC0 | (cp >> 6)));
+                out.push_back((char)(0x80 | (cp & 0x3F)));
+            } else {
+                out.push_back((char)(0xE0 | (cp >> 12)));
+                out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back((char)(0x80 | (cp & 0x3F)));
+            }
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+bool IsDir(const std::wstring& p) {
+    std::error_code ec;
+    return !p.empty() && fs::is_directory(p, ec);
+}
+
 std::vector<fs::path> XboxRoots() {
     std::vector<fs::path> out;
+    auto add = [&](const fs::path& p) {
+        std::error_code ec;
+        if (!fs::is_directory(p, ec)) return;
+        for (const fs::path& o : out)
+            if (fs::equivalent(o, p, ec)) return;
+        out.push_back(p);
+    };
     DWORD mask = GetLogicalDrives();
     for (int d = 0; d < 26; ++d) {
         if (!(mask & (1u << d))) continue;
         wchar_t root[] = {wchar_t(L'A' + d), L':', L'\\', 0};
         if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
-        std::error_code ec;
-        fs::path dir = fs::path(root) / L"XboxGames";
-        if (fs::is_directory(dir, ec)) out.push_back(dir);
+        std::string g = ReadText(fs::path(root) / L".GamingRoot");
+        if (g.size() >= 8 && g.compare(0, 4, "RGBX") == 0) {
+            size_t pos = 8;
+            while (pos + 1 < g.size()) {
+                std::wstring rel;
+                while (pos + 1 < g.size()) {
+                    wchar_t c = (wchar_t)((unsigned char)g[pos] | ((unsigned char)g[pos + 1] << 8));
+                    pos += 2;
+                    if (!c) break;
+                    rel.push_back(c);
+                }
+                if (!rel.empty()) add(fs::path(root) / rel);
+            }
+        }
+        add(fs::path(root) / L"XboxGames");
     }
     return out;
 }
 
-std::vector<std::string> XboxFolders() {
-    std::vector<std::string> out;
-    for (const fs::path& dir : XboxRoots()) {
-        std::error_code ec;
-        for (const auto& e : fs::directory_iterator(dir, ec))
-            if (e.is_directory(ec)) out.push_back(Squash(e.path().filename().wstring()));
+const std::vector<std::wstring>& PackageIds() {
+    static const std::vector<std::wstring> ids = RegKeys(HKEY_CURRENT_USER, kPackages);
+    return ids;
+}
+
+std::wstring AppsFolderLink(const fs::path& folder) {
+    std::string x = ReadText(folder / L"appxmanifest.xml");
+    if (x.empty()) return {};
+    static const std::regex idRe("<Identity\\b[^>]*?\\sName=\"([^\"]+)\"");
+    static const std::regex appRe("<Application\\b[^>]*?\\sId=\"([^\"]+)\"");
+    std::smatch m;
+    if (!std::regex_search(x, m, idRe)) return {};
+    std::wstring name = Wide(m[1].str());
+    if (!std::regex_search(x, m, appRe)) return {};
+    std::wstring app = Wide(m[1].str());
+    std::wstring low = Lower(name) + L"_";
+    for (const std::wstring& id : PackageIds()) {
+        if (Lower(id).rfind(low, 0) != 0) continue;
+        size_t u = id.rfind(L'_');
+        if (u == std::wstring::npos || u + 1 >= id.size()) continue;
+        return L"shell:AppsFolder\\" + name + id.substr(u) + L"!" + app;
     }
-    return out;
+    return {};
+}
+
+void AddEpic(std::vector<Found>& out) {
+    fs::path dir;
+    std::wstring data = RegText(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher", L"AppDataPath");
+    if (!data.empty()) dir = fs::path(CleanPath(data, false)) / L"Manifests";
+    if (!IsDir(dir.wstring())) {
+        wchar_t pd[MAX_PATH];
+        DWORD n = GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH);
+        if (!n || n >= MAX_PATH) return;
+        dir = fs::path(pd) / L"Epic" / L"EpicGamesLauncher" / L"Data" / L"Manifests";
+    }
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (Lower(it->path().extension().wstring()) != L".item") continue;
+        std::string j = ReadText(it->path());
+        if (j.empty() || JsonText(j, "bIsIncompleteInstall") == "true") continue;
+        std::string app = JsonText(j, "AppName"), main = JsonText(j, "MainGameAppName");
+        if (!main.empty() && main != app) continue;
+        Found f;
+        f.key = Squash(Wide(JsonText(j, "DisplayName")));
+        f.with = "Installed with Epic Games";
+        f.folder = Wide(JsonText(j, "InstallLocation"));
+        std::string ns = JsonText(j, "CatalogNamespace"), item = JsonText(j, "CatalogItemId");
+        if (!ns.empty() && !item.empty() && !app.empty())
+            f.launch = Wide("com.epicgames.launcher://apps/" + ns + "%3A" + item + "%3A" + app + "?action=launch&silent=true");
+        if (!f.key.empty() && IsDir(f.folder)) out.push_back(std::move(f));
+    }
+}
+
+void AddXbox(std::vector<Found>& out) {
+    for (const fs::path& root : XboxRoots()) {
+        std::error_code ec;
+        for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code dc;
+            if (!it->is_directory(dc)) continue;
+            fs::path content = it->path() / L"Content";
+            if (!fs::is_directory(content, dc)) content = it->path();
+            Found f;
+            f.key = Squash(it->path().filename().wstring());
+            f.with = "Installed with the Xbox app";
+            f.folder = content.wstring();
+            f.manifest = f.folder;
+            if (!f.key.empty()) out.push_back(std::move(f));
+        }
+    }
+    for (const std::wstring& id : PackageIds()) {
+        std::wstring sub = std::wstring(kPackages) + L"\\" + id;
+        std::wstring name = RegText(HKEY_CURRENT_USER, sub, L"DisplayName");
+        if (name.empty() || name[0] == L'@') continue;
+        Found f;
+        f.key = Squash(name);
+        f.with = "Installed with the Xbox app";
+        f.folder = RegText(HKEY_CURRENT_USER, sub, L"PackageRootFolder");
+        f.manifest = f.folder;
+        if (!f.key.empty() && !f.folder.empty()) out.push_back(std::move(f));
+    }
+}
+
+void AddGog(std::vector<Found>& out) {
+    const std::wstring base = L"SOFTWARE\\WOW6432Node\\GOG.com\\Games";
+    for (const std::wstring& id : RegKeys(HKEY_LOCAL_MACHINE, base)) {
+        std::wstring sub = base + L"\\" + id;
+        Found f;
+        f.key = Squash(RegText(HKEY_LOCAL_MACHINE, sub, L"gameName"));
+        f.with = "Installed with GOG";
+        f.folder = CleanPath(RegText(HKEY_LOCAL_MACHINE, sub, L"path"), false);
+        std::wstring exe = CleanPath(RegText(HKEY_LOCAL_MACHINE, sub, L"exe"), false);
+        std::error_code ec;
+        if (!exe.empty() && fs::is_regular_file(exe, ec)) f.launch = exe;
+        if (!f.key.empty() && IsDir(f.folder)) out.push_back(std::move(f));
+    }
+}
+
+void AddUninstall(std::vector<Found>& out) {
+    struct Root {
+        HKEY key;
+        const wchar_t* path;
+    };
+    const Root roots[] = {{HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
+                          {HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
+                          {HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"}};
+    for (const Root& r : roots)
+        for (const std::wstring& id : RegKeys(r.key, r.path)) {
+            std::wstring sub = std::wstring(r.path) + L"\\" + id;
+            std::wstring name = RegText(r.key, sub, L"DisplayName");
+            if (name.empty()) continue;
+            std::wstring un = Lower(RegText(r.key, sub, L"UninstallString")), pub = Lower(RegText(r.key, sub, L"Publisher")), lowId = Lower(id);
+            auto has = [&](const wchar_t* t) { return un.find(t) != std::wstring::npos; };
+            Found f;
+            if (lowId.rfind(L"uplay install ", 0) == 0) {
+                f.with = "Installed with Ubisoft Connect";
+                f.launch = L"uplay://launch/" + id.substr(14) + L"/0";
+            } else if (has(L"eainstaller") || has(L"ea desktop") || has(L"\\origin\\")) {
+                f.with = "Installed with the EA app";
+            } else if (has(L"battle.net")) {
+                f.with = "Installed with Battle.net";
+            } else if (has(L"amazon games") || lowId.rfind(L"amazongames/", 0) == 0) {
+                f.with = "Installed with Amazon Games";
+            } else if (pub == L"gog.com" || has(L"gog galaxy") || has(L"gog games")) {
+                f.with = "Installed with GOG";
+            } else if (has(L"rockstar games")) {
+                f.with = "Installed with the Rockstar Games Launcher";
+            } else {
+                continue;
+            }
+            f.key = Squash(name);
+            f.folder = CleanPath(RegText(r.key, sub, L"InstallLocation"), false);
+            if (f.key.empty() || !IsDir(f.folder)) continue;
+            if (f.launch.empty()) {
+                std::wstring icon = CleanPath(RegText(r.key, sub, L"DisplayIcon"), true), li = Lower(icon);
+                std::error_code ec;
+                if (li.size() > 4 && li.compare(li.size() - 4, 4, L".exe") == 0 && li.find(L"unins") == std::wstring::npos &&
+                    li.find(L"cleanup") == std::wstring::npos && fs::is_regular_file(icon, ec))
+                    f.launch = icon;
+            }
+            out.push_back(std::move(f));
+        }
+}
+
+const std::vector<Found>& Installs() {
+    static const std::vector<Found> list = [] {
+        std::vector<Found> out;
+        try {
+            AddEpic(out);
+        } catch (...) {
+        }
+        try {
+            AddXbox(out);
+        } catch (...) {
+        }
+        try {
+            AddGog(out);
+        } catch (...) {
+        }
+        try {
+            AddUninstall(out);
+        } catch (...) {
+        }
+        return out;
+    }();
+    return list;
+}
+
+bool NameMatches(const std::string& key, const std::string& base) {
+    if (key == base) return true;
+    if (base.empty() || key.size() <= base.size() || key.compare(0, base.size(), base) != 0) return false;
+    std::string rest = key.substr(base.size());
+    for (const char* e : kEditions)
+        if (rest == e) return true;
+    return false;
+}
+
+const Found* FindInstall(const GameDef& g) {
+    if (std::strcmp(g.id, "minecraft") == 0) return nullptr;
+    std::string base = Squash(Wide(g.name));
+    const wchar_t* need = std::strcmp(g.id, "gtav") == 0 ? L"GTA5_Enhanced.exe" : nullptr;
+    for (const Found& f : Installs()) {
+        if (!NameMatches(f.key, base)) continue;
+        std::error_code ec;
+        if (need && !fs::exists(fs::path(f.folder) / need, ec)) continue;
+        return &f;
+    }
+    return nullptr;
 }
 
 const char* kMinecraftApp = "shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft";
@@ -137,6 +459,27 @@ std::wstring RockstarFolder(const char* id) {
     return dir.wstring();
 }
 
+std::wstring InstallFolder(const GameDef& g) {
+    std::wstring rockstar = RockstarFolder(g.id);
+    if (!rockstar.empty()) return rockstar;
+    const Found* f = FindInstall(g);
+    return f ? f->folder : std::wstring();
+}
+
+std::wstring LaunchTarget(const GameDef& g) {
+    std::wstring rockstar = RockstarFolder(g.id);
+    if (!rockstar.empty()) {
+        std::error_code ec;
+        fs::path play = fs::path(rockstar) / L"PlayGTAV.exe";
+        if (fs::exists(play, ec)) return play.wstring();
+    }
+    const Found* f = FindInstall(g);
+    if (!f) return {};
+    if (!f->launch.empty()) return f->launch;
+    if (!f->manifest.empty()) return AppsFolderLink(f->manifest);
+    return {};
+}
+
 std::wstring LocalArt(int appId) {
     if (appId != -1) return {};
     std::error_code ec;
@@ -147,21 +490,21 @@ std::wstring LocalArt(int appId) {
     return {};
 }
 
-void StartGame(const GameDef& g) {
-    std::wstring rockstar = RockstarFolder(g.id);
-    if (!rockstar.empty() && !(g.appId > 0 && SteamInstalled(g.appId))) {
-        std::error_code ec;
-        fs::path play = fs::path(rockstar) / L"PlayGTAV.exe";
-        if (fs::exists(play, ec)) {
-            ShellExecuteW(nullptr, L"open", play.c_str(), nullptr, rockstar.c_str(), SW_SHOWNORMAL);
-            return;
-        }
+bool StartGame(const GameDef& g) {
+    if (!(g.appId > 0 && SteamInstalled(g.appId)) && (FindInstall(g) || !RockstarFolder(g.id).empty())) {
+        std::wstring target = LaunchTarget(g);
+        if (target.empty()) return false;
+        bool file = target.find(L"://") == std::wstring::npos && target.rfind(L"shell:", 0) != 0;
+        std::wstring dir = file ? fs::path(target).parent_path().wstring() : std::wstring();
+        return (INT_PTR)ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, dir.empty() ? nullptr : dir.c_str(), SW_SHOWNORMAL) > 32;
     }
     std::wstring url;
     if (g.appId > 0) url = L"steam://rungameid/" + std::to_wstring(g.appId);
     else if (std::strcmp(g.id, "minecraft") == 0) url = std::wstring(kMinecraftApp, kMinecraftApp + std::strlen(kMinecraftApp));
     else if (g.site) url = std::wstring(g.site, g.site + std::strlen(g.site));
-    if (!url.empty()) ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (url.empty()) return false;
+    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return true;
 }
 
 const char* InstalledWith(const GameDef& g) {
@@ -174,10 +517,7 @@ const char* InstalledWith(const GameDef& g) {
         if (n && n < MAX_PATH && fs::is_directory(fs::path(buf) / L".minecraft" / L"versions", ec)) return "Installed on this PC";
         return nullptr;
     }
-    static const std::vector<std::string> xbox = XboxFolders();
-    std::string name = Squash(std::wstring(g.name, g.name + std::strlen(g.name)));
-    for (const std::string& f : xbox)
-        if (f == name) return "Installed with the Xbox app";
+    if (const Found* f = FindInstall(g)) return f->with;
     return nullptr;
 }
 
