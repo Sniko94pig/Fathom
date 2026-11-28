@@ -242,10 +242,11 @@ void DrawLoot(core::Model& m, const Projector& proj, ImDrawList* dl, float base)
 void DrawCircle(core::Model& m, const Projector& proj, ImDrawList* dl, float base) {
     if (!proj.ok) return;
     ImVec2 c((float)proj.halfW, (float)proj.halfH);
-    auto ring = [&](const char* on, const char* area, ImU32 col) {
+    auto ring = [&](const char* on, const char* area, const char* show, ImU32 col) {
         core::Feature* f = m.find(on);
         core::Feature* a = m.find(area);
-        if (!f || !f->on || !f->available || !a) return;
+        core::Feature* s = show ? m.find(show) : nullptr;
+        if (!f || !f->on || !f->available || !a || (s && !s->on)) return;
         float deg = std::clamp(a->value, 1.0f, 179.0f);
         if (deg >= 80.0f) return;
         float r = (float)(proj.focal * std::tan(deg * kPi / 180.0));
@@ -253,8 +254,8 @@ void DrawCircle(core::Model& m, const Projector& proj, ImDrawList* dl, float bas
         dl->AddCircle(c, r, IM_COL32(0, 0, 0, 110), 96, 2.6f * base);
         dl->AddCircle(c, r, col, 96, 1.3f * base);
     };
-    ring("silent_aim", "silent_area", IM_COL32(255, 255, 255, 120));
-    ring("aim_assist", "aim_area", IM_COL32(120, 200, 255, 110));
+    ring("silent_aim", "silent_area", "silent_circle", IM_COL32(255, 255, 255, 120));
+    ring("aim_assist", "aim_area", nullptr, IM_COL32(120, 200, 255, 110));
 }
 
 }

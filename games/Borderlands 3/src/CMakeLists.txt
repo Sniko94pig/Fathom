@@ -24,6 +24,7 @@ add_library(fathom_bl3 SHARED
   ${BL3_SRC}/game/explore.cpp
   ${BL3_SRC}/game/vehicle.cpp
   ${BL3_SRC}/core/bl3_features.cpp
+  ${BL3_SRC}/maps/maps.rc
   ${minhook_SOURCE_DIR}/src/buffer.c
   ${minhook_SOURCE_DIR}/src/hook.c
   ${minhook_SOURCE_DIR}/src/trampoline.c

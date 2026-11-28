@@ -22,15 +22,14 @@ struct Raised {
     float original = 0.0f;
 };
 
-enum class Step { Idle, Backup, Ready };
+enum class Step { Idle, Backup, Reveal };
 
 Step step = Step::Idle;
 std::future<std::string> backup;
 std::vector<Raised> raised;
 ue::FWeak zone;
 ue::FWeak boosted;
-bool zoneSeen = false;
-bool told = false;
+bool cancelled = false;
 double holdUntil = 0, refreshAt = 0;
 
 bool Same(const ue::FWeak& a, const ue::FWeak& b) { return a.index == b.index && a.serial == b.serial; }
@@ -85,12 +84,11 @@ void Release() {
     LOG("explore map: reveal range back to normal");
 }
 
-void Reset() {
+void Finish(const char* note) {
     Release();
     zone = {};
-    zoneSeen = false;
-    told = false;
     step = Step::Idle;
+    if (note) Note(note);
 }
 
 void Reveal(void* comp, void* globals, void* z) {
@@ -98,13 +96,12 @@ void Reveal(void* comp, void* globals, void* z) {
     for (const char* f : kZoneFields) Raise(z, f);
     Refresh(comp);
     boosted = ue::MakeWeak(comp);
+    zone = ue::MakeWeak(z);
     holdUntil = st.time + kHold;
     refreshAt = st.time + kRefreshGap;
+    step = Step::Reveal;
     LOG("explore map: revealing %s", ue::Name(z).c_str());
-    if (!told) {
-        told = true;
-        Note("Exploring the whole map, it turns blue in a few seconds");
-    }
+    Note("Exploring the whole map of this area, it turns blue in a few seconds");
 }
 
 }
@@ -116,6 +113,15 @@ void ExploreInit() {
     for (const char* f : kGlobalFields) ok = ok && Has("ZoneMapGlobalsData", f);
     for (const char* f : kZoneFields) ok = ok && Has("ZoneMapData", f);
     Ready("explore_map", ok);
+    WithModel([](core::Model& m) {
+        core::Feature* f = m.find("explore_map");
+        if (!f || !f->apply) return;
+        auto inner = f->apply;
+        f->apply = [inner](core::Feature& x) {
+            inner(x);
+            x.result = "Explore whole map: starting";
+        };
+    });
 }
 
 bool ExploreBusy() {
@@ -123,63 +129,73 @@ bool ExploreBusy() {
 }
 
 void ExploreTick() {
-    if (!On("explore_map")) {
-        if (step == Step::Backup) {
-            if (backup.valid() && backup.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-            if (backup.valid()) backup.get();
-        }
-        if (step != Step::Idle || !raised.empty()) Reset();
-        return;
-    }
+    bool press = Pressed("explore_map");
     if (step == Step::Idle) {
+        if (!press) return;
+        if (!st.alone) {
+            Note("Explore whole map only works when you play alone");
+            return;
+        }
+        cancelled = false;
         backup = std::async(std::launch::async, [] { return BackupNow(); });
         step = Step::Backup;
         Note("Backing up your saves first...");
         return;
     }
+    if (press) Note(step == Step::Backup ? "Still backing up your saves" : "Already exploring this area");
     if (step == Step::Backup) {
         if (backup.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         std::string path = backup.get();
+        step = Step::Idle;
+        if (cancelled) {
+            cancelled = false;
+            return;
+        }
         if (path.empty()) {
-            step = Step::Idle;
-            TurnOff("explore_map", "Save backup failed, the map was not changed");
+            Note("Save backup failed, the map was not changed");
             return;
         }
         LOG("explore map: saves backed up to %s", path.c_str());
-        step = Step::Ready;
-        zoneSeen = false;
+        if (!st.alone) {
+            Note("Explore whole map only works when you play alone");
+            return;
+        }
+        void* comp = FogComponent();
+        void* globals = MapGlobals();
+        void* z = comp ? FogZone(comp) : nullptr;
+        if (!comp || !globals || !z) {
+            Note("The map of this area is not ready yet, try again in a moment");
+            return;
+        }
+        Reveal(comp, globals, z);
+        return;
     }
-    if (!raised.empty() && st.time >= holdUntil) {
-        Release();
+    if (!st.alone) {
+        Finish("Explore whole map stopped: another player is in your game");
         return;
     }
     void* comp = FogComponent();
-    void* globals = MapGlobals();
-    if (!comp || !globals) return;
-    void* z = FogZone(comp);
-    ue::FWeak zw = ue::MakeWeak(z);
-    if (!zoneSeen || !Same(zw, zone)) {
-        Release();
-        zone = zw;
-        zoneSeen = true;
-        if (z) Reveal(comp, globals, z);
+    void* z = comp ? FogZone(comp) : nullptr;
+    if (!comp || !z || !Same(ue::MakeWeak(z), zone)) {
+        LOG("explore map: you left the area, stopped");
+        Finish("Explore whole map stopped: you left the area");
         return;
     }
-    if (!raised.empty() && st.time >= refreshAt) {
+    if (st.time >= holdUntil) {
+        Finish("This area's map is now explored");
+        return;
+    }
+    if (st.time >= refreshAt) {
         refreshAt = st.time + kRefreshGap;
         Refresh(comp);
     }
 }
 
 void ExploreOff() {
-    if (!raised.empty() || zoneSeen) {
-        Release();
-        zoneSeen = false;
-    }
-    if (step == Step::Ready && !On("explore_map")) {
-        step = Step::Idle;
-        told = false;
-    }
+    Release();
+    zone = {};
+    if (step == Step::Backup) cancelled = true;
+    else step = Step::Idle;
 }
 
 }

@@ -79,7 +79,7 @@ Feature& Input(Model& m, Tab tab, const char* group, const char* id, const char*
     f.kind = Kind::Input;
     f.inputs = {""};
     f.inputHints = {placeholder};
-    f.actionLabel = "Set";
+    f.actionLabel = "Add";
     return f;
 }
 
@@ -109,15 +109,17 @@ void BuildFeatures(Model& m) {
            "Alone only: your own explosions and splash don't hurt you");
     Toggle(m, Player, "Stealth", "invisibility", "Invisibility", "Alone only: enemies can't see or target you");
     Slider(m, Player, "Level & XP", "mega_xp", "Mega XP", "Every bit of XP you earn is multiplied", 1.0f, 100.0f, 1.0f, 1.0f, true, "%.0fx");
-    Slider(m, Player, "Level & XP", "give_level", "Level to give", "Pick a level, then press Give. It only goes up", 2.0f, 72.0f, 72.0f, 1.0f,
-           false, "%.0f");
-    Action(m, Player, "Level & XP", "give_level_apply", "Give level", "Raises your level to the slider value, saves are backed up first",
-           "Give", true);
-    Input(m, Player, "Currency", "money", "Money", "Type the amount and press Set, your saves are backed up first", "Amount");
-    Input(m, Player, "Currency", "eridium", "Eridium", "Type the amount and press Set, your saves are backed up first", "Amount");
-    Input(m, Player, "Currency", "golden_keys", "Golden keys", "Type the amount and press Set, also works when you have none. Your saves are backed up first", "Amount");
+    Slider(m, Player, "Level & XP", "add_levels", "Levels to add", "Pick how many levels, then press Add. Stops at level 72", 1.0f, 71.0f, 1.0f,
+           1.0f, false, "%.0f");
+    Action(m, Player, "Level & XP", "add_levels_apply", "Add levels", "Adds the slider's levels on top of your level, saves are backed up first",
+           "Add", true);
+    Input(m, Player, "Currency", "money", "Money", "Type how much to add and press Add, your saves are backed up first", "Amount");
+    Input(m, Player, "Currency", "eridium", "Eridium", "Type how much to add and press Add, your saves are backed up first", "Amount");
+    Input(m, Player, "Currency", "golden_keys", "Golden keys",
+          "Type how many to add and press Add, also works when you have none. Your saves are backed up first", "Amount");
     Input(m, Player, "Currency", "diamond_keys", "Diamond keys",
-          "For the Diamond Armory (Designer's Cut DLC). Type the amount and press Set, your saves are backed up first. Gearbox can see your Diamond key count",
+          "For the Diamond Armory (Designer's Cut DLC). Type how many to add and press Add, your saves are backed up first. Gearbox can see "
+          "your Diamond key count",
           "Amount");
 
     Toggle(m, Weapons, "Ammo", "unlimited_ammo", "Unlimited ammo", "Your guns never run out of ammo and never need a reload");
@@ -137,8 +139,11 @@ void BuildFeatures(Model& m) {
            "Alone only: bullets fly to the enemy head nearest your crosshair, your camera stays put");
     Option(m, Aim, "Silent aim", "silent_walls", "Shoot through walls", false);
     Option(m, Aim, "Silent aim", "silent_headshot", "Every shot is a headshot", true);
-    Slider(m, Aim, "Silent aim", "silent_area", "Silent aim area", "How far from the crosshair silent aim picks an enemy, in degrees. The white circle on screen shows it when it fits on the screen", 5.0f,
-           180.0f, 30.0f, 5.0f, false, "%.0f");
+    Option(m, Aim, "Silent aim", "silent_circle", "Show circle", true);
+    Slider(m, Aim, "Silent aim", "silent_area", "Silent aim area",
+           "How far from the crosshair silent aim picks an enemy, in degrees. The white circle on screen shows it when Show circle is on and "
+           "it fits on the screen",
+           5.0f, 180.0f, 30.0f, 5.0f, false, "%.0f");
     Toggle(m, Aim, "Aim assist", "aim_assist", "Aim assist",
            "Alone only: pulls your aim to enemies while you aim or shoot");
     Slider(m, Aim, "Aim assist", "aim_strength", "Aim strength", "How hard aim assist pulls, 10 locks on", 1.0f, 10.0f, 5.0f, 1.0f, false,
@@ -163,6 +168,8 @@ void BuildFeatures(Model& m) {
     Slider(m, Aim, "Enemies", "kill_range", "Kill range", "How far Kill all nearby enemies reaches", 5.0f, 300.0f, 50.0f, 5.0f, false,
            "%.0f m");
 
+    Input(m, Skills, "Skill points", "skill_points", "Skill points",
+          "Type how many skill points to add and press Add, your saves are backed up first", "Amount");
     Toggle(m, Skills, "Cooldown", "instant_cooldown", "Instant cooldown", "Your action skill is ready again right after you use it");
     Action(m, Skills, "Cooldown", "reset_cooldown", "Reset cooldown", "Your action skill is ready right now", "Reset");
     Toggle(m, Skills, "Duration", "infinite_duration", "Infinite duration", "Action skills that last a while never run out");
@@ -180,13 +187,15 @@ void BuildFeatures(Model& m) {
     Page(m, LootMap, "Giver", "giver", "Giver", "Give yourself the best guns, shields, grenades, class mods, artifacts and ammo", "add_items");
     Action(m, LootMap, "Giver", "refill_ammo", "Refill all ammo", "Fills every ammo type and your grenades", "Refill");
     Page(m, LootMap, "Map", "map", "Map",
-         "Map of where you are with every place, red chest and challenge, click to teleport. Also lists every map in the game, DLC maps marked",
+         "Map of where you are with every place, red chest and challenge, click to teleport. All maps shows every planet and DLC map "
+         "with its areas, bosses, people, chests and collectibles",
          "map");
     Action(m, LootMap, "Map", "teleport_mission", "Teleport to mission",
            "Takes you to the waypoint of the mission you are tracking. If it is on another map, takes you to the way out towards it", "Go");
-    Toggle(m, LootMap, "Map", "explore_map", "Explore whole map",
-           "Alone only: the map of every area you are in turns all blue, as if you explored all of it. Your saves are backed up first, "
-           "and explored maps stay explored after you turn this off");
+    Action(m, LootMap, "Map", "explore_map", "Explore whole map",
+           "Alone only: the map of the area you are in turns all blue, as if you explored all of it. Your saves are backed up first, and "
+           "it stays explored",
+           "Explore");
     Toggle(m, LootMap, "Drops", "legendary_drops", "Legendary drops", "Alone only: every gun and gear that drops is Legendary");
     Toggle(m, LootMap, "Drops", "drop_filter", "Rarity drop filter", "Alone only: only the rarities you tick below drop");
     Option(m, LootMap, "Drops", "drop_common", "Drop white (common)", false);

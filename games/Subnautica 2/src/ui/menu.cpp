@@ -158,6 +158,7 @@ void Menu::Frame() {
     T().scale = scale;
     ApplyStyle();
     m.mapVisible = false;
+    m.mapSheetShown = -1;
     m.legitVisible = false;
     if (embedded) {
         open = true;

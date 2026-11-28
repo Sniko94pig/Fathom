@@ -5,18 +5,23 @@
 #include "ingame/esp.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
+#include "maps/places.h"
+#include "maps/sheets.h"
 #include "ui/icons.h"
 #include "ui/menu.h"
 #include "ui/ui.h"
 #include "imgui.h"
 #include "MinHook.h"
+#include "stb_image.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <atomic>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 
@@ -76,6 +81,59 @@ std::string BackupSaves() {
         LOG("save backup failed");
         return {};
     }
+}
+
+bool SheetPixels(int i, std::vector<uint8_t>& px, int& w, int& h) {
+    if (i < 0 || i >= (int)std::size(bl3map::kSheets)) return false;
+    HRSRC r = FindResourceW(self, MAKEINTRESOURCEW(bl3map::kSheets[i].resource), MAKEINTRESOURCEW(10));
+    HGLOBAL g = r ? LoadResource(self, r) : nullptr;
+    DWORD size = r ? SizeofResource(self, r) : 0;
+    const unsigned char* data = g ? (const unsigned char*)LockResource(g) : nullptr;
+    if (!data || size == 0) return false;
+    int n = 0;
+    unsigned char* rgba = stbi_load_from_memory(data, (int)size, &w, &h, &n, 4);
+    if (!rgba) return false;
+    bool ok = w > 0 && h > 0;
+    if (ok) px.assign(rgba, rgba + (size_t)w * (size_t)h * 4);
+    stbi_image_free(rgba);
+    return ok;
+}
+
+void FillSheets(core::Model& m) {
+    static const char* icons[] = {ICON_MAP_PIN, ICON_SKULL, ICON_USERS, ICON_BOX, ICON_SPARKLES};
+    m.mapSheets.clear();
+    for (const bl3map::SheetInfo& s : bl3map::kSheets) {
+        core::MapSheet ms;
+        ms.name = s.name;
+        ms.note = s.note;
+        ms.dlc = s.dlc;
+        m.mapSheets.push_back(ms);
+    }
+    m.sheetKinds.clear();
+    for (int k = 0; k < bl3map::KindCount; ++k) {
+        const bl3map::KindInfo& ki = bl3map::kKinds[k];
+        core::SheetKind sk;
+        sk.name = ki.name;
+        sk.icon = k < (int)std::size(icons) ? icons[k] : nullptr;
+        sk.r = ki.r;
+        sk.g = ki.g;
+        sk.b = ki.b;
+        m.sheetKinds.push_back(sk);
+    }
+    m.sheetSpots.clear();
+    for (const bl3map::Spot& s : bl3map::kSpots)
+        for (int i = 0; i < (int)std::size(bl3map::kSheets); ++i) {
+            if (std::strcmp(bl3map::kSheets[i].file, s.sheet) != 0) continue;
+            core::SheetSpot sp;
+            sp.sheet = i;
+            sp.kind = s.kind;
+            sp.name = s.name;
+            sp.note = s.note;
+            sp.u = s.u;
+            sp.v = s.v;
+            m.sheetSpots.push_back(sp);
+            break;
+        }
 }
 
 void Frame() {
@@ -171,6 +229,7 @@ DWORD WINAPI MainThread(void*) {
     {
         std::lock_guard<std::mutex> g(modelLock);
         bl3::BuildFeatures(model);
+        FillSheets(model);
         model.settingsPath = ue::Utf8(dir + L"\\settings.json");
         model.backupSaves = [] { return BackupSaves(); };
         model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
@@ -220,6 +279,20 @@ DWORD WINAPI MainThread(void*) {
     cb.mapReady = [](uint64_t tex) {
         std::lock_guard<std::mutex> g(modelLock);
         model.mapTexture = tex;
+    };
+    cb.sheetWanted = [] {
+        std::lock_guard<std::mutex> g(modelLock);
+        return model.mapSheetShown;
+    };
+    cb.sheetPixels = [](int i, std::vector<uint8_t>& px, int& w, int& h) { return SheetPixels(i, px, w, h); };
+    cb.sheetReady = [](int i, uint64_t tex, int w, int h, bool bad) {
+        std::lock_guard<std::mutex> g(modelLock);
+        if (i < 0 || i >= (int)model.mapSheets.size()) return;
+        core::MapSheet& s = model.mapSheets[i];
+        s.texture = tex;
+        s.w = w;
+        s.h = h;
+        s.failed = bad;
     };
     cb.folder = dir;
     if (!overlay::Start(cb)) {

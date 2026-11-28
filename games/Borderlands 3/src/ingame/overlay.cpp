@@ -128,6 +128,27 @@ std::mutex mapLock;
 std::vector<uint8_t> mapPending;
 int mapW = 0, mapH = 0;
 
+struct SheetTex {
+    int index = -1;
+    Tex tex;
+    uint64_t used = 0;
+};
+
+struct SheetPixels {
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    bool ok = false;
+};
+
+const size_t kSheetKeep = 3;
+std::vector<SheetTex> sheetTex;
+std::future<SheetPixels> sheetJob;
+int sheetJobIndex = -1;
+std::vector<int> sheetFailed;
+uint64_t sheetClock = 0;
+int sheetUploadFails = 0;
+ULONGLONG sheetRetryAt = 0;
+
 enum class EvType { Key, Char, Button, Wheel };
 struct Ev {
     EvType type;
@@ -611,6 +632,67 @@ void PumpMap() {
     mapTex = t;
 }
 
+void PumpSheets() {
+    if (!cbs.sheetWanted || !cbs.sheetReady || !cbs.sheetPixels) return;
+    int want = cbs.sheetWanted();
+    for (SheetTex& s : sheetTex)
+        if (s.index == want) s.used = ++sheetClock;
+    if (sheetJob.valid()) {
+        if (sheetJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        SheetPixels px = sheetJob.get();
+        int idx = sheetJobIndex;
+        sheetJobIndex = -1;
+        if (!px.ok || px.w <= 0 || px.h <= 0 || px.rgba.size() < (size_t)px.w * (size_t)px.h * 4) {
+            sheetFailed.push_back(idx);
+            cbs.sheetReady(idx, 0, 0, 0, true);
+            LOG("map picture %d could not be read", idx + 1);
+            return;
+        }
+        Tex t;
+        if (!MakeTex(px.rgba.data(), px.w, px.h, t)) {
+            if (++sheetUploadFails >= 3) {
+                sheetFailed.push_back(idx);
+                cbs.sheetReady(idx, 0, 0, 0, true);
+                LOG("map picture %d could not be shown", idx + 1);
+            } else {
+                sheetRetryAt = GetTickCount64() + 2000;
+            }
+            return;
+        }
+        sheetUploadFails = 0;
+        while (sheetTex.size() >= kSheetKeep) {
+            auto old = std::min_element(sheetTex.begin(), sheetTex.end(), [](const SheetTex& a, const SheetTex& b) { return a.used < b.used; });
+            cbs.sheetReady(old->index, 0, 0, 0, false);
+            DropTex(old->tex);
+            sheetTex.erase(old);
+        }
+        sheetTex.push_back({idx, t, ++sheetClock});
+        cbs.sheetReady(idx, t.id, px.w, px.h, false);
+        LOG("map picture %d loaded: %dx%d", idx + 1, px.w, px.h);
+        return;
+    }
+    if (want < 0 || GetTickCount64() < sheetRetryAt) return;
+    for (SheetTex& s : sheetTex)
+        if (s.index == want) return;
+    if (std::find(sheetFailed.begin(), sheetFailed.end(), want) != sheetFailed.end()) return;
+    auto fn = cbs.sheetPixels;
+    sheetJobIndex = want;
+    sheetJob = std::async(std::launch::async, [fn, want] {
+        SheetPixels px;
+        try {
+            px.ok = fn(want, px.rgba, px.w, px.h);
+        } catch (...) {
+            px = SheetPixels{};
+        }
+        return px;
+    });
+}
+
+void FreeSheets() {
+    for (SheetTex& s : sheetTex) FreeTex(s.tex);
+    sheetTex.clear();
+}
+
 void DrawMenu() {
     try {
         if (cbs.frame) cbs.frame();
@@ -686,6 +768,7 @@ void Render11(IDXGISwapChain* sc) {
     LoadStatic();
     PumpAtlas();
     PumpMap();
+    PumpSheets();
     FeedInput();
     ImGui_ImplDX11_NewFrame();
     ImGui::NewFrame();
@@ -886,6 +969,7 @@ void Draw12(IDXGISwapChain* raw, IDXGISwapChain3* sc) {
     LoadStatic();
     PumpAtlas();
     PumpMap();
+    PumpSheets();
     FeedInput();
     ImGui_ImplDX12_NewFrame();
     ImGui::NewFrame();
@@ -1070,6 +1154,7 @@ void Shutdown11() {
     FreeTex(mapPicTex);
     FreeTex(atlasTex);
     FreeTex(mapTex);
+    FreeSheets();
     if (context11) context11->Release();
     context11 = nullptr;
     if (device11) device11->Release();
@@ -1085,6 +1170,7 @@ void Shutdown12() {
     FreeTex(mapPicTex);
     FreeTex(atlasTex);
     FreeTex(mapTex);
+    FreeSheets();
     for (Retired& r : retired) r.res->Release();
     retired.clear();
     for (FrameCtx& f : frames)
@@ -1156,6 +1242,7 @@ bool Stop() {
     for (int i = 0; i < 200 && (inflight.load() > 0 || execInflight.load() > 0); ++i) Sleep(10);
     Sleep(100);
     if (atlasJob.valid()) atlasJob.wait();
+    if (sheetJob.valid()) sheetJob.wait();
     if (api == Api::Dx11) Shutdown11();
     if (api == Api::Dx12) Shutdown12();
     running = false;

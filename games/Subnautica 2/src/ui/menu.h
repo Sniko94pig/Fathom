@@ -107,6 +107,7 @@ private:
     void LoadoutView(ImVec2 b, float W, float H);
     void GuardedSpawn(std::function<void()> fn);
     void MapView(ImVec2 b, float W, float H);
+    void SheetView(ImVec2 b, float W, float H);
     void HubPage();
     void LegitPage();
     void SettingsPage();
@@ -145,6 +146,16 @@ private:
     bool mapInit = false;
     bool mapDragged = false;
     bool calibPick = false;
+    int mapMode = 0;
+    int sheetSel = 0;
+    int sheetPick = -1;
+    int sheetHereSheet = -2, sheetHereSpot = -2;
+    bool sheetPicking = false;
+    bool sheetDragged = false;
+    float sheetCu = 0.5f, sheetCv = 0.5f, sheetRel = 1.0f;
+    float sheetFly = 0.0f, sheetFlyU = 0.5f, sheetFlyV = 0.5f, sheetFlyRel = 1.0f;
+    std::string sheetSearch;
+    bool sheetHidden[8] = {};
     bool showHidden = false;
     std::string browserKey;
     bool sessionBackup = false;

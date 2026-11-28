@@ -104,6 +104,26 @@ struct Location {
     float x = 0, y = 0, z = 0;
 };
 
+struct MapSheet {
+    std::string name, note;
+    bool dlc = false;
+    bool failed = false;
+    uint64_t texture = 0;
+    int w = 0, h = 0;
+};
+
+struct SheetKind {
+    std::string name;
+    const char* icon = nullptr;
+    unsigned char r = 255, g = 255, b = 255;
+};
+
+struct SheetSpot {
+    int sheet = 0, kind = 0;
+    std::string name, note;
+    float u = 0, v = 0;
+};
+
 struct BaseInfo {
     std::string name, author, file, date;
     int pieces = 0;
@@ -185,6 +205,11 @@ struct Model {
     std::function<void(float, float, float, bool)> teleport;
     std::function<void()> undoTeleport;
     bool canUndoTeleport = false;
+    std::vector<MapSheet> mapSheets;
+    std::vector<SheetKind> sheetKinds;
+    std::vector<SheetSpot> sheetSpots;
+    int mapSheetShown = -1;
+    int mapSheetHere = -1, mapSpotHere = -1;
 
     std::vector<BaseInfo> localBases, sharedBases;
     std::string hubRepo = "https://raw.githubusercontent.com/your-name/fathom-bases/main/index.json";

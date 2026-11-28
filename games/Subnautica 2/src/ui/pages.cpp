@@ -467,6 +467,18 @@ void Menu::LoadoutView(ImVec2 b, float W, float H) {
 
 void Menu::MapView(ImVec2 b, float W, float H) {
     m.mapVisible = true;
+    if (!m.mapSheets.empty()) {
+        std::string all = "All maps (" + std::to_string(m.mapSheets.size()) + ")";
+        const char* seg[] = {"Live map", all.c_str()};
+        float sw = std::min(S(300), W * 0.5f);
+        Segmented("mapmode", seg, 2, &mapMode, ImVec2(b.x + W - sw, b.y - S(52)), sw);
+        if (mapMode == 1) {
+            SheetView(b, W, H);
+            return;
+        }
+    } else {
+        mapMode = 0;
+    }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
     float rw = S(248), gap = S(16), lw = W - rw - gap;
@@ -766,6 +778,388 @@ void Menu::MapView(ImVec2 b, float W, float H) {
                 Notify("Map scan started", ICON_MAP);
             });
     }
+}
+
+void Menu::SheetView(ImVec2 b, float W, float H) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGuiIO& io = ImGui::GetIO();
+    int sc = (int)m.mapSheets.size();
+    int kc = std::min((int)m.sheetKinds.size(), 8);
+    int total = (int)m.sheetSpots.size();
+    if (m.mapSheetHere != sheetHereSheet || m.mapSpotHere != sheetHereSpot) {
+        sheetHereSheet = m.mapSheetHere;
+        sheetHereSpot = m.mapSpotHere;
+        if (sheetHereSheet >= 0 && sheetHereSheet < sc) {
+            sheetSel = sheetHereSheet;
+            sheetPicking = false;
+            sheetRel = 1.0f;
+            sheetCu = sheetCv = 0.5f;
+            sheetFly = 0.0f;
+            sheetPick = -1;
+            if (sheetHereSpot >= 0 && sheetHereSpot < total && m.sheetSpots[sheetHereSpot].sheet == sheetSel) {
+                const core::SheetSpot& hs = m.sheetSpots[sheetHereSpot];
+                sheetFly = 1.0f;
+                sheetFlyU = hs.u;
+                sheetFlyV = hs.v;
+                sheetFlyRel = 2.5f;
+            }
+        }
+    }
+    sheetSel = std::clamp(sheetSel, 0, std::max(0, sc - 1));
+    m.mapSheetShown = sheetSel;
+    const core::MapSheet& sh = m.mapSheets[sheetSel];
+    if (sheetPick >= total || (sheetPick >= 0 && m.sheetSpots[sheetPick].sheet != sheetSel)) sheetPick = -1;
+    int here = sheetHereSheet == sheetSel && sheetHereSpot >= 0 && sheetHereSpot < total && m.sheetSpots[sheetHereSpot].sheet == sheetSel
+                   ? sheetHereSpot
+                   : -1;
+
+    std::string qs = Lower(sheetSearch);
+    auto visible = [&](const core::SheetSpot& s) {
+        if (s.kind < 0 || s.kind >= kc || sheetHidden[s.kind]) return false;
+        if (qs.empty()) return true;
+        return Lower(s.name).find(qs) != std::string::npos || Lower(s.note).find(qs) != std::string::npos ||
+               Lower(m.sheetKinds[s.kind].name).find(qs) != std::string::npos;
+    };
+    auto kindCol = [&](int k, float alpha) {
+        const core::SheetKind& sk = m.sheetKinds[k];
+        return IM_COL32(sk.r, sk.g, sk.b, (int)(alpha * 255.0f));
+    };
+    auto kindIcon = [&](int k) { return m.sheetKinds[k].icon ? m.sheetKinds[k].icon : ICON_MAP_PIN; };
+    std::vector<int> onSheet;
+    for (int i = 0; i < total; ++i)
+        if (m.sheetSpots[i].sheet == sheetSel && m.sheetSpots[i].kind >= 0 && m.sheetSpots[i].kind < kc) onSheet.push_back(i);
+
+    float rw = S(248), gap = S(16), lw = W - rw - gap;
+    ImVec2 a = b, q(b.x + lw, b.y + H), c((a.x + q.x) * 0.5f, (a.y + q.y) * 0.5f);
+    dl->AddRectFilled(a, q, Black(0.30f));
+    ImGui::SetCursorScreenPos(a);
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("sheetpic", ImVec2(lw, H));
+    bool hov = ImGui::IsItemHovered();
+    bool act = ImGui::IsItemActive();
+    bool released = ImGui::IsItemDeactivated();
+    if (ImGui::IsItemActivated()) sheetDragged = false;
+    bool hasTex = sh.texture && sh.w > 0 && sh.h > 0;
+    if (hasTex) {
+        float fit = std::min(lw / (float)sh.w, H / (float)sh.h);
+        float zoom = fit * sheetRel;
+        if (act && ImGui::IsMouseDragging(0, S(4))) {
+            sheetDragged = true;
+            sheetCu -= io.MouseDelta.x / (zoom * sh.w);
+            sheetCv -= io.MouseDelta.y / (zoom * sh.h);
+            sheetFly = 0.0f;
+        }
+        if (hov && io.MouseWheel != 0.0f) {
+            float mu = sheetCu + (io.MousePos.x - c.x) / (zoom * sh.w), mv = sheetCv + (io.MousePos.y - c.y) / (zoom * sh.h);
+            sheetRel = std::clamp(sheetRel * std::pow(1.2f, io.MouseWheel), 0.8f, 12.0f);
+            zoom = fit * sheetRel;
+            sheetCu = mu - (io.MousePos.x - c.x) / (zoom * sh.w);
+            sheetCv = mv - (io.MousePos.y - c.y) / (zoom * sh.h);
+            sheetFly = 0.0f;
+        }
+        if (hov && ImGui::IsMouseDoubleClicked(0)) {
+            sheetFly = 1.0f;
+            sheetFlyU = sheetFlyV = 0.5f;
+            sheetFlyRel = 1.0f;
+        }
+        if (sheetFly > 0.0f) {
+            float t = 1.0f - std::exp(-Dt() * 9.0f);
+            sheetCu += (sheetFlyU - sheetCu) * t;
+            sheetCv += (sheetFlyV - sheetCv) * t;
+            sheetRel += (sheetFlyRel - sheetRel) * t;
+            if (std::fabs(sheetFlyU - sheetCu) < 1e-4f && std::fabs(sheetFlyV - sheetCv) < 1e-4f && std::fabs(sheetFlyRel - sheetRel) < 0.002f)
+                sheetFly = 0.0f;
+            zoom = fit * sheetRel;
+        }
+        sheetCu = std::clamp(sheetCu, 0.0f, 1.0f);
+        sheetCv = std::clamp(sheetCv, 0.0f, 1.0f);
+        auto toScreen = [&](float u, float v) { return ImVec2(c.x + (u - sheetCu) * sh.w * zoom, c.y + (v - sheetCv) * sh.h * zoom); };
+        auto inView = [&](ImVec2 p) { return p.x > a.x - S(60) && p.x < q.x + S(60) && p.y > a.y - S(20) && p.y < q.y + S(20); };
+        dl->PushClipRect(a, q, true);
+        dl->AddImage((ImTextureID)sh.texture, toScreen(0, 0), toScreen(1, 1));
+        bool big = sheetRel >= 1.8f, names = sheetRel >= 3.2f;
+        float rad = big ? S(9) : S(5);
+        int hot = -1;
+        float best = 1e9f;
+        for (int i : onSheet) {
+            const core::SheetSpot& s = m.sheetSpots[i];
+            if (!visible(s)) continue;
+            ImVec2 p = toScreen(s.u, s.v);
+            float d = std::hypot(io.MousePos.x - p.x, io.MousePos.y - p.y);
+            if (hov && d < rad + S(4) && d < best) {
+                best = d;
+                hot = i;
+            }
+        }
+        std::vector<ImVec4> used;
+        auto room = [&](ImVec2 p0, ImVec2 p1) {
+            for (const ImVec4& r : used)
+                if (p0.x < r.z && p1.x > r.x && p0.y < r.w && p1.y > r.y) return false;
+            used.push_back(ImVec4(p0.x, p0.y, p1.x, p1.y));
+            return true;
+        };
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i : onSheet) {
+                const core::SheetSpot& s = m.sheetSpots[i];
+                bool front = i == sheetPick || i == hot || i == here;
+                if (front != (pass == 1) || (!visible(s) && i != sheetPick && i != here)) continue;
+                ImVec2 p = toScreen(s.u, s.v);
+                if (!inView(p)) continue;
+                float r = front ? std::max(rad, S(9)) * (i == hot ? 1.12f : 1.0f) : rad;
+                if (i == sheetPick || i == here) {
+                    float t = (float)std::fmod(ImGui::GetTime(), 1.4) / 1.4f;
+                    dl->AddCircle(p, r + S(4) + t * S(14), Accent(0.8f * (1.0f - t)), 32, S(2));
+                    dl->AddCircle(p, r + S(3), White(0.95f), 32, S(2));
+                }
+                dl->AddCircleFilled(ImVec2(p.x, p.y + S(1.5f)), r + S(1.5f), Black(0.55f), 24);
+                dl->AddCircleFilled(p, r, kindCol(s.kind, 1.0f), 24);
+                dl->AddCircle(p, r, Black(0.45f), 24, S(1.2f));
+                if (r >= S(8)) Icon(dl, p, r * 1.1f, Black(0.82f), kindIcon(s.kind));
+                if (i == here) {
+                    const char* yt = "You are in this area";
+                    ImVec2 ts = Measure(T().semibold, 11, yt);
+                    ImVec2 pa(std::floor(p.x - ts.x * 0.5f - S(7)), std::floor(p.y - r - S(14) - ts.y - S(6)));
+                    ImVec2 pz(pa.x + ts.x + S(14), pa.y + ts.y + S(6));
+                    dl->AddRectFilled(pa, pz, Accent());
+                    Text(dl, T().semibold, 11, ImVec2(pa.x + S(7), pa.y + S(3)), White(), yt);
+                }
+                if (names || front) {
+                    ImVec2 ts = Measure(T().medium, 12, s.name.c_str());
+                    ImVec2 tp(std::floor(p.x + r + S(6)), std::floor(p.y - ts.y * 0.5f));
+                    if (front || room(ImVec2(tp.x - S(2), tp.y), ImVec2(tp.x + ts.x + S(6), tp.y + ts.y))) {
+                        if (front) dl->AddRectFilled(ImVec2(tp.x - S(5), tp.y - S(3)), ImVec2(tp.x + ts.x + S(5), tp.y + ts.y + S(3)), Black(0.72f));
+                        Text(dl, T().medium, 12, ImVec2(tp.x + 1, tp.y + 1), Black(0.85f), s.name.c_str());
+                        Text(dl, T().medium, 12, tp, White(0.96f), s.name.c_str());
+                    }
+                }
+            }
+        if (sheetPick >= 0) {
+            const core::SheetSpot& s = m.sheetSpots[sheetPick];
+            float cw = std::min(S(300), lw - S(80)), pad = S(14), inner = cw - pad * 2;
+            float nh = 0.0f;
+            if (!s.note.empty()) {
+                ImGui::PushFont(T().regular, S(12));
+                nh = ImGui::CalcTextSize(s.note.c_str(), nullptr, false, inner).y;
+                ImGui::PopFont();
+            }
+            ImVec2 ka(a.x + S(12), a.y + S(12)), kb(ka.x + cw, ka.y + pad + S(16) + S(24) + (nh > 0.0f ? nh + S(6) : 0.0f) + pad);
+            dl->AddRectFilled(ka, kb, Bg(0.94f));
+            dl->AddRect(ka, kb, White(0.10f));
+            dl->AddRectFilled(ka, ImVec2(ka.x + S(3), kb.y), kindCol(s.kind, 1.0f));
+            Upper(dl, T().semibold, 10, ImVec2(ka.x + pad, ka.y + pad), kindCol(s.kind, 1.0f), m.sheetKinds[s.kind].name.c_str());
+            TextFit(dl, T().semibold, 15, ImVec2(ka.x + pad, ka.y + pad + S(16)), inner, White(0.97f), s.name.c_str());
+            if (nh > 0.0f) Text(dl, T().regular, 12, ImVec2(ka.x + pad, ka.y + pad + S(40)), White(0.7f), s.note.c_str(), inner);
+        }
+        TextRight(dl, T().regular, 11, ImVec2(q.x - S(14), q.y - S(24)), White(0.45f), "Drag to move  \xc2\xb7  scroll to zoom  \xc2\xb7  double-click to fit");
+        dl->PopClipRect();
+        if (released && !sheetDragged && hov) sheetPick = hot;
+        if (hot >= 0) {
+            const core::SheetSpot& s = m.sheetSpots[hot];
+            std::string tip = s.note.empty() ? s.name : s.name + "\n" + s.note;
+            Tip(tip.c_str());
+        }
+        float bsz = S(34);
+        ImVec2 bp(q.x - bsz - S(10), a.y + S(10));
+        if (IconButton("sheetzin", ICON_ZOOM_IN, bp, bsz)) {
+            sheetFly = 1.0f;
+            sheetFlyU = sheetCu;
+            sheetFlyV = sheetCv;
+            sheetFlyRel = std::clamp(sheetRel * 1.6f, 0.8f, 12.0f);
+        }
+        if (IconButton("sheetzout", ICON_ZOOM_OUT, ImVec2(bp.x, bp.y + bsz + S(6)), bsz)) {
+            sheetFly = 1.0f;
+            sheetFlyU = sheetCu;
+            sheetFlyV = sheetCv;
+            sheetFlyRel = std::clamp(sheetRel / 1.6f, 0.8f, 12.0f);
+        }
+        if (IconButton("sheetfit", ICON_MAXIMIZE, ImVec2(bp.x, bp.y + (bsz + S(6)) * 2), bsz)) {
+            sheetFly = 1.0f;
+            sheetFlyU = sheetFlyV = 0.5f;
+            sheetFlyRel = 1.0f;
+        }
+    } else {
+        Empty(dl, a, ImVec2(lw, H), ICON_MAP, sh.failed ? "This map picture could not be loaded" : "Loading the map picture...");
+    }
+    dl->AddRect(a, q, White(0.06f));
+
+    ImVec2 rp(b.x + lw + gap, b.y);
+    Panel(dl, rp, ImVec2(rw, H));
+    float x = rp.x + S(12), y = rp.y + S(12), iw = rw - S(24), bottom = rp.y + H - S(10);
+    auto sub = [&](ImDrawList* to, float tx, float ly, float tw, const core::MapSheet& s) {
+        if (s.dlc) {
+            ImVec2 ds = MeasureUpper(T().semibold, 9.5f, "DLC");
+            ImVec2 ca(tx, ly), cb(tx + ds.x + S(14), ly + S(16));
+            Para(to, ca, cb, Accent());
+            Upper(to, T().semibold, 9.5f, ImVec2(ca.x + S(7), ca.y + (S(16) - ds.y) * 0.5f), White(0.95f), "DLC");
+            if (!s.note.empty()) TextFit(to, T().regular, 11, ImVec2(cb.x + S(8), ly + S(1)), tx + tw - cb.x - S(8), White(0.45f), s.note.c_str());
+        } else {
+            TextFit(to, T().regular, 11, ImVec2(tx, ly + S(1)), tw, White(0.45f), s.note.empty() ? "Main game" : s.note.c_str());
+        }
+    };
+    {
+        ImVec2 ra(x, y), rb(x + iw, y + S(52));
+        ImGui::SetCursorScreenPos(ra);
+        if (ImGui::InvisibleButton("sheetpicker", ImVec2(iw, S(52)))) sheetPicking = !sheetPicking;
+        bool ph = ImGui::IsItemHovered();
+        dl->AddRectFilled(ra, rb, sheetPicking ? Accent(0.16f) : White(ph ? 0.08f : 0.05f));
+        dl->AddRect(ra, rb, sheetPicking ? Accent(0.7f) : White(ph ? 0.14f : 0.08f));
+        ImVec2 ic(ra.x + S(20), (ra.y + rb.y) * 0.5f);
+        dl->AddCircleFilled(ic, S(10), sh.dlc ? Accent() : White(0.85f), 20);
+        Icon(dl, ic, S(11.5f), sh.dlc ? White() : Black(0.8f), sh.dlc ? ICON_PACKAGE : ICON_GLOBE);
+        float tx = ra.x + S(38), tw = rb.x - S(30) - tx;
+        TextFit(dl, T().medium, 13, ImVec2(tx, ra.y + S(8)), tw, White(0.95f), sh.name.c_str());
+        sub(dl, tx, ra.y + S(29), tw, sh);
+        Icon(dl, ImVec2(rb.x - S(15), ic.y), S(14), White(ph || sheetPicking ? 0.9f : 0.6f), sheetPicking ? ICON_CHEVRON_UP : ICON_CHEVRON_DOWN);
+        if (ph && !sheetPicking) Tip("Pick another map");
+        y += S(64);
+    }
+    if (sheetPicking) {
+        Label(dl, ImVec2(x, y), "PICK A MAP");
+        y += S(20);
+        float lh = bottom - y;
+        if (lh <= S(40)) return;
+        ImGui::SetCursorScreenPos(ImVec2(x - S(6), y));
+        ImGui::BeginChild("sheetlist", ImVec2(iw + S(12), lh), 0, ImGuiWindowFlags_NoBackground);
+        ImDrawList* cl = ImGui::GetWindowDrawList();
+        float rwid = ImGui::GetContentRegionAvail().x, rh = S(46);
+        ImVec2 lo = ImGui::GetCursorScreenPos();
+        for (int s = 0; s < sc; ++s) {
+            const core::MapSheet& ms = m.mapSheets[s];
+            ImVec2 p(lo.x, lo.y + rh * s);
+            if (!ImGui::IsRectVisible(p, ImVec2(p.x + rwid, p.y + rh))) continue;
+            ImGui::SetCursorScreenPos(p);
+            ImGui::PushID(s);
+            bool hit = ImGui::InvisibleButton("sh", ImVec2(rwid, rh));
+            bool hv = ImGui::IsItemHovered();
+            ImGui::PopID();
+            bool sel = s == sheetSel;
+            ImVec2 pb(p.x + rwid, p.y + rh);
+            if (sel) {
+                cl->AddRectFilled(p, pb, Accent(0.16f));
+                cl->AddRectFilled(p, ImVec2(p.x + S(3), pb.y), Accent());
+            } else if (hv) {
+                cl->AddRectFilled(p, pb, White(0.04f));
+            }
+            ImVec2 ic(p.x + S(20), p.y + rh * 0.5f);
+            cl->AddCircleFilled(ic, S(9), ms.dlc ? Accent() : White(0.85f), 18);
+            Icon(cl, ic, S(10.5f), ms.dlc ? White() : Black(0.8f), ms.dlc ? ICON_PACKAGE : ICON_GLOBE);
+            int n = 0;
+            for (const core::SheetSpot& sp : m.sheetSpots) n += sp.sheet == s ? 1 : 0;
+            std::string cnt = n > 0 ? std::to_string(n) : std::string();
+            float cntW = cnt.empty() ? 0.0f : Measure(T().regular, 11.5f, cnt.c_str()).x + S(8);
+            float tx = p.x + S(38), tw = rwid - S(46) - cntW;
+            TextFit(cl, T().medium, 12.5f, ImVec2(tx, p.y + S(6)), tw, White(0.92f), ms.name.c_str());
+            sub(cl, tx, p.y + S(25), tw, ms);
+            if (!cnt.empty()) TextRight(cl, T().regular, 11.5f, ImVec2(pb.x - S(8), p.y + S(7)), White(0.4f), cnt.c_str());
+            if (hit) {
+                if (!sel) {
+                    sheetSel = s;
+                    sheetRel = 1.0f;
+                    sheetCu = sheetCv = 0.5f;
+                    sheetFly = 0.0f;
+                    sheetPick = -1;
+                }
+                sheetPicking = false;
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(lo.x, lo.y + rh * sc));
+        ImGui::Dummy(ImVec2(1, 1));
+        ImGui::EndChild();
+        return;
+    }
+    float sideH = bottom - y;
+    if (sideH <= S(40)) return;
+    ImGui::SetCursorScreenPos(ImVec2(x - S(6), y));
+    ImGui::BeginChild("sheetside", ImVec2(iw + S(12), sideH), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* cl = ImGui::GetWindowDrawList();
+    ImVec2 co = ImGui::GetCursorScreenPos();
+    float rwid = ImGui::GetContentRegionAvail().x;
+    float cx = co.x + S(6), cw = rwid - S(12), cy = co.y;
+    Input("sheetsearch", &sheetSearch, "Search places", ImVec2(cx, cy), cw, ICON_SEARCH);
+    cy += S(46);
+    if (kc > 0) {
+        Label(cl, ImVec2(cx, cy), "SHOW");
+        cy += S(18);
+        for (int k = 0; k < kc; ++k) {
+            ImVec2 ra(co.x, cy), rb(co.x + rwid, cy + S(26));
+            ImGui::SetCursorScreenPos(ra);
+            ImGui::PushID(700 + k);
+            if (ImGui::InvisibleButton("kind", ImVec2(rb.x - ra.x, rb.y - ra.y))) sheetHidden[k] = !sheetHidden[k];
+            bool kh = ImGui::IsItemHovered();
+            ImGui::PopID();
+            bool on = !sheetHidden[k];
+            if (kh) cl->AddRectFilled(ra, rb, White(0.04f));
+            ImVec2 kp(ra.x + S(16), (ra.y + rb.y) * 0.5f);
+            cl->AddCircleFilled(kp, S(9), kindCol(k, on ? 1.0f : 0.3f), 20);
+            Icon(cl, kp, S(10.5f), Black(0.8f), kindIcon(k));
+            ImVec2 bx(rb.x - S(22), kp.y - S(7)), by(rb.x - S(8), kp.y + S(7));
+            int n = 0;
+            for (int i : onSheet) n += m.sheetSpots[i].kind == k ? 1 : 0;
+            std::string cnt = std::to_string(n);
+            float cntW = Measure(T().regular, 11.5f, cnt.c_str()).x;
+            TextFit(cl, T().medium, 12.5f, ImVec2(ra.x + S(32), ra.y + S(5)), bx.x - S(16) - cntW - (ra.x + S(32)), White(on ? 0.92f : 0.4f),
+                    m.sheetKinds[k].name.c_str());
+            TextRight(cl, T().regular, 11.5f, ImVec2(bx.x - S(8), ra.y + S(6)), White(0.4f), cnt.c_str());
+            if (on) {
+                cl->AddRectFilled(bx, by, Accent());
+                Icon(cl, ImVec2((bx.x + by.x) * 0.5f, (bx.y + by.y) * 0.5f), S(10), White(), ICON_CHECK);
+            } else {
+                cl->AddRect(bx, by, White(0.25f), 0.0f, S(1.5f));
+            }
+            cy += S(26);
+        }
+        cy += S(8);
+    }
+    cl->AddLine(ImVec2(cx, cy), ImVec2(cx + cw, cy), White(0.06f));
+    cy += S(10);
+    std::vector<int> list;
+    for (int i : onSheet)
+        if (visible(m.sheetSpots[i])) list.push_back(i);
+    std::string head = "PLACES (" + std::to_string(list.size()) + ")";
+    Label(cl, ImVec2(cx, cy), head.c_str());
+    cy += S(20);
+    if (list.empty()) {
+        Text(cl, T().regular, 12, ImVec2(cx + S(4), cy + S(6)), White(0.45f), "Nothing found");
+        cy += S(30);
+    }
+    float rh = S(42);
+    for (int i : list) {
+        const core::SheetSpot& s = m.sheetSpots[i];
+        ImVec2 p(co.x, cy), pb(co.x + rwid, cy + rh);
+        cy += rh;
+        if (!ImGui::IsRectVisible(p, pb)) continue;
+        ImGui::SetCursorScreenPos(p);
+        ImGui::PushID(i);
+        bool hit = ImGui::InvisibleButton("sp", ImVec2(rwid, rh));
+        bool hv = ImGui::IsItemHovered();
+        ImGui::PopID();
+        if (i == sheetPick) {
+            cl->AddRectFilled(p, pb, Accent(0.16f));
+            cl->AddRectFilled(p, ImVec2(p.x + S(3), pb.y), Accent());
+        } else if (hv) {
+            cl->AddRectFilled(p, pb, White(0.04f));
+        }
+        ImVec2 ic(p.x + S(18), p.y + rh * 0.5f);
+        cl->AddCircleFilled(ic, S(9), kindCol(s.kind, 1.0f), 18);
+        Icon(cl, ic, S(10.5f), Black(0.8f), kindIcon(s.kind));
+        float tw = rwid - S(42);
+        TextFit(cl, T().medium, 12.5f, ImVec2(p.x + S(34), p.y + S(5)), tw, White(0.92f), s.name.c_str());
+        TextFit(cl, T().regular, 11, ImVec2(p.x + S(34), p.y + S(23)), tw, White(0.45f), s.note.empty() ? m.sheetKinds[s.kind].name.c_str() : s.note.c_str());
+        if (hv && !s.note.empty()) {
+            std::string tip = s.name + "\n" + s.note;
+            Tip(tip.c_str());
+        }
+        if (hit) {
+            sheetPick = i;
+            sheetFly = 1.0f;
+            sheetFlyU = s.u;
+            sheetFlyV = s.v;
+            sheetFlyRel = std::clamp(std::max(sheetRel, 4.0f), 0.8f, 12.0f);
+        }
+    }
+    ImGui::SetCursorScreenPos(ImVec2(co.x, cy));
+    ImGui::Dummy(ImVec2(1, 1));
+    ImGui::EndChild();
 }
 
 void Menu::HubPage() {

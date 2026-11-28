@@ -12,6 +12,7 @@ namespace bl3 {
 namespace {
 
 const wchar_t* kReason = L"FathomMenu";
+const int kMaxLevel = 72;
 
 void* CoreLib() { return Lib("GbxGameSystemCoreBlueprintLibrary"); }
 
@@ -202,8 +203,10 @@ void StepLevelJob() {
 bool ParseAmount(const std::vector<std::string>& in, long long& out) {
     if (in.empty()) return false;
     std::string s;
-    for (char c : in[0])
+    for (char c : in[0]) {
+        if (c == '-' || c == '.') return false;
         if (c >= '0' && c <= '9') s.push_back(c);
+    }
     if (s.empty() || s.size() > 12) return false;
     out = std::atoll(s.c_str());
     return true;
@@ -221,18 +224,19 @@ bool AddToCategory(void* inv, void* cat, int amount) {
     return c.Run();
 }
 
-void Report(const char* label, long long want, int after) {
-    if (after == want) Note(std::string(label) + " set to " + std::to_string(want));
-    else Note(std::string(label) + " is now " + std::to_string(after));
+void Added(const char* label, int before, int after, bool capped, long long cap) {
+    std::string s = std::string(label) + ": added " + std::to_string(after - before) + ", you now have " + std::to_string(after);
+    if (capped) s += ". The menu stops at " + std::to_string(cap);
+    Note(s);
 }
 
-bool AboveCap(const char* label, int before, long long asked, long long cap) {
-    if (asked <= cap || before < cap) return false;
-    Note(std::string(label) + " is already " + std::to_string(before) + ", the menu sets at most " + std::to_string(cap));
+bool Full(const char* label, long long before, long long cap) {
+    if (before < cap) return false;
+    Note(std::string(label) + ": you already have " + std::to_string(before) + ", the menu stops at " + std::to_string(cap));
     return true;
 }
 
-void ApplyBackpackCurrency(void* cat, const char* label, long long want, long long asked, long long cap) {
+void ApplyBackpackCurrency(void* cat, const char* label, long long add, long long cap) {
     void* inv = Inventory();
     if (!inv) {
         Note(std::string(label) + ": not found in the game");
@@ -243,15 +247,15 @@ void ApplyBackpackCurrency(void* cat, const char* label, long long want, long lo
         Note(std::string(label) + ": could not read the amount");
         return;
     }
-    if (AboveCap(label, before, asked, cap)) return;
-    long long change = want - before;
-    if (change != 0 && !AddToCategory(inv, cat, (int)change)) {
+    if (Full(label, before, cap)) return;
+    int change = (int)std::min(add, cap - before);
+    if (!AddToCategory(inv, cat, change)) {
         Note(std::string(label) + ": the game refused the change");
         return;
     }
     int after = CategoryQuantity(inv, cat);
-    LOG("%s: %d -> %d (asked %lld)", label, before, after, want);
-    Report(label, want, after);
+    LOG("%s: %d -> %d (added %d of %lld)", label, before, after, change, add);
+    Added(label, before, after, change < add, cap);
 }
 
 struct PremiumStore {
@@ -323,25 +327,16 @@ uint8_t* PremiumEntry(void* cat) {
     return nullptr;
 }
 
-void ApplyKeys(void* cat, const char* label, long long want, long long asked, long long cap) {
+void ApplyKeys(void* cat, const char* label, long long add, long long cap) {
     if (!st.pc || premium.state != 2) {
         Note(std::string(label) + ": could not find where the game keeps them");
         return;
     }
     uint8_t* e = PremiumEntry(cat);
     int before = e ? ue::At<int32_t>(e, 8) : 0;
-    if (AboveCap(label, before, asked, cap)) return;
-    if (before == want) {
-        Note(std::string(label) + " already at " + std::to_string(want));
-        return;
-    }
-    bool ok;
-    if (want > before) {
-        ok = CallPremiumAdd(premium.add, st.pc, (int32_t)(want - before), cat);
-    } else {
-        ue::Put<int32_t>(e, 8, (int32_t)want - 1);
-        ok = CallPremiumAdd(premium.add, st.pc, 1, cat);
-    }
+    if (Full(label, before, cap)) return;
+    int change = (int)std::min(add, cap - before);
+    bool ok = CallPremiumAdd(premium.add, st.pc, (int32_t)change, cat);
     e = PremiumEntry(cat);
     int after = e ? ue::At<int32_t>(e, 8) : 0;
     if (!ok && e) {
@@ -349,19 +344,78 @@ void ApplyKeys(void* cat, const char* label, long long want, long long asked, lo
         after = before;
     }
     int shown = CategoryQuantity(Inventory(), cat);
-    LOG("%s: %d -> %d (asked %lld, call %s, the game shows %d)", label, before, after, want, ok ? "ok" : "crashed", shown);
+    LOG("%s: %d -> %d (added %d of %lld, call %s, the game shows %d)", label, before, after, change, add, ok ? "ok" : "crashed", shown);
     if (!ok) {
         Note(std::string(label) + ": the game refused the change");
         return;
     }
-    Report(label, want, after);
+    Added(label, before, after, change < add, cap);
 }
+
+struct SkillCheck {
+    bool active = false;
+    int before = 0;
+    bool capped = false;
+    double at = 0;
+} skillCheck;
+
+void* AbilityTree() {
+    void* mgr = st.pawn ? ue::Ptr(st.pawn, "PlayerAbilityManagerComponent") : nullptr;
+    void* tree = ue::Alive(mgr) ? ue::Ptr(mgr, "PlayerAbilityTree") : nullptr;
+    return ue::Alive(tree) ? tree : nullptr;
+}
+
+void ApplySkillPoints(const char* label, long long add, long long cap) {
+    void* tree = AbilityTree();
+    ue::Prop pp = tree ? ue::FindProp(ue::ClassOf(tree), "AbilityPoints") : ue::Prop{};
+    if (!tree || !pp) {
+        Note(std::string(label) + ": your skill tree is not loaded yet");
+        return;
+    }
+    int before = ue::Read<int32_t>(tree, pp);
+    if (before < 0) {
+        Note(std::string(label) + ": could not read your skill points");
+        return;
+    }
+    if (Full(label, before, cap)) return;
+    int change = (int)std::min(add, cap - before);
+    ue::Call c(tree, "GiveAbilityPoints");
+    c.Set<int32_t>("Points", change);
+    bool ran = c.Run();
+    int after = ue::Read<int32_t>(tree, pp);
+    LOG("%s: %d -> %d (added %d of %lld, call %s)", label, before, after, change, add, ran ? "ok" : "failed");
+    if (!ran) {
+        Note(std::string(label) + ": the game refused the change");
+        return;
+    }
+    if (after <= before) {
+        skillCheck = {true, before, change < add, st.time + 1.0};
+        return;
+    }
+    Added(label, before, after, change < add, cap);
+}
+
+void CheckSkillPoints() {
+    if (!skillCheck.active || st.time < skillCheck.at) return;
+    skillCheck.active = false;
+    void* tree = AbilityTree();
+    ue::Prop pp = tree ? ue::FindProp(ue::ClassOf(tree), "AbilityPoints") : ue::Prop{};
+    int after = pp ? ue::Read<int32_t>(tree, pp) : -1;
+    LOG("Skill points: %d a second later", after);
+    if (after <= skillCheck.before) {
+        Note("Skill points: the game refused the change");
+        return;
+    }
+    Added("Skill points", skillCheck.before, after, skillCheck.capped, 999ll);
+}
+
+enum class Job { Backpack, Keys, Skill };
 
 struct CurrencyJob {
     const char* catProp;
     const char* label;
-    bool keys;
-    long long want, asked, cap;
+    Job kind;
+    long long add, cap;
     std::shared_future<std::string> backup;
 };
 std::vector<CurrencyJob> currencyJobs;
@@ -381,39 +435,42 @@ std::shared_future<std::string> SharedBackup() {
 }
 
 void ApplyCurrency(const CurrencyJob& j) {
+    if (j.kind == Job::Skill) {
+        ApplySkillPoints(j.label, j.add, j.cap);
+        return;
+    }
     void* gg = GameplayGlobals();
     void* cat = gg ? ue::Ptr(gg, j.catProp) : nullptr;
     if (!cat) {
         Note(std::string(j.label) + ": not found in the game");
         return;
     }
-    if (j.keys) ApplyKeys(cat, j.label, j.want, j.asked, j.cap);
-    else ApplyBackpackCurrency(cat, j.label, j.want, j.asked, j.cap);
+    if (j.kind == Job::Keys) ApplyKeys(cat, j.label, j.add, j.cap);
+    else ApplyBackpackCurrency(cat, j.label, j.add, j.cap);
 }
 
-void SubmitCurrency(const char* id, const char* catProp, const char* label, bool keys, long long cap) {
+void SubmitCurrency(const char* id, const char* catProp, const char* label, Job kind, long long cap) {
     std::vector<std::string> in;
     if (!Submitted(id, in)) return;
     long long asked = 0;
-    if (!ParseAmount(in, asked)) {
-        Note(std::string("Type a number for ") + label);
+    if (!ParseAmount(in, asked) || asked <= 0) {
+        Note(std::string(label) + ": type a whole number above 0, then press Add");
         return;
     }
-    long long want = std::clamp(asked, 0ll, cap);
+    long long add = std::min(asked, cap);
     for (CurrencyJob& j : currencyJobs)
         if (j.label == label) {
-            j.want = want;
-            j.asked = asked;
+            j.add = std::min(j.add + add, cap);
             return;
         }
-    currencyJobs.push_back({catProp, label, keys, want, asked, cap, SharedBackup()});
+    currencyJobs.push_back({catProp, label, kind, add, cap, SharedBackup()});
     if (currencyJobs.back().backup.wait_for(std::chrono::seconds(0)) != std::future_status::ready) Note("Backing up your saves first...");
 }
 
 void PumpCurrency() {
     PollPremium();
     for (auto it = currencyJobs.begin(); it != currencyJobs.end();) {
-        bool waiting = it->backup.wait_for(std::chrono::seconds(0)) != std::future_status::ready || (it->keys && premium.state == 1);
+        bool waiting = it->backup.wait_for(std::chrono::seconds(0)) != std::future_status::ready || (it->kind == Job::Keys && premium.state == 1);
         if (waiting) {
             ++it;
             continue;
@@ -454,8 +511,10 @@ void PlayerInit() {
     Ready("mega_xp", Has("PlayerBalanceStateComponent", "AllExperienceScale"));
     bool level = HasFunc("PlayerBalanceStateComponent", "AddExperience") && HasFunc("BalanceStateComponent", "GetExperienceLevel") &&
                  Has("ExperienceGlobals", "PlayerExperienceFormula") && Has("OakGlobalsData", "ExperienceGlobals");
-    Ready("give_level", level);
-    Ready("give_level_apply", level);
+    Ready("add_levels", level);
+    Ready("add_levels_apply", level);
+    Ready("skill_points", Has("OakCharacter_Player", "PlayerAbilityManagerComponent") && Has("OakPlayerAbilityManagerComponent", "PlayerAbilityTree") &&
+                              Has("OakPlayerAbilityTree", "AbilityPoints") && HasFunc("OakPlayerAbilityTree", "GiveAbilityPoints"));
     bool cur = HasFunc("InventoryListComponent", "AddOrUpdateCategoryOnly") && HasFunc("InventoryListComponent", "GetCategoryItemQuantity");
     Ready("money", cur && Has("GameplayGlobals", "CreditsInventoryType"));
     Ready("eridium", cur && Has("GameplayGlobals", "EridiumInventoryType"));
@@ -486,27 +545,36 @@ void PlayerTick() {
     void* b = Balance();
     if (m > 1.001f && b) ScaleAttr(xpScale, b, "AllExperienceScale", m);
     else if (!xpScale.empty()) RestoreAttrs(xpScale);
-    if (Pressed("give_level_apply")) {
-        int target = std::clamp((int)std::lround(Value("give_level")), 2, 72);
+    if (Pressed("add_levels_apply")) {
+        int add = std::clamp((int)std::lround(Value("add_levels")), 1, kMaxLevel - 1);
         int lvl = CurrentLevel();
+        bool more = levelJob.active;
+        int from = more ? std::max(lvl, levelJob.target) : lvl;
         if (lvl < 0) {
             Note("Could not read your level");
-        } else if (lvl >= target) {
-            Note("You are already level " + std::to_string(lvl) + ", Give level only goes up");
+        } else if (from >= kMaxLevel) {
+            Note(more ? "Already going up to level " + std::to_string(kMaxLevel) + ", the highest level"
+                      : "You are already level " + std::to_string(lvl) + ", the highest level");
         } else {
+            int target = std::min(from + add, kMaxLevel);
             levelJob = {};
             levelJob.active = true;
             levelJob.target = target;
             levelJob.next = st.time;
-            Note("Raising your level to " + std::to_string(target));
+            if (more) Note("Going up to level " + std::to_string(target) + " now");
+            else
+                Note("Adding " + std::to_string(target - lvl) + (target - lvl == 1 ? " level" : " levels") + ", from level " + std::to_string(lvl) +
+                     " to " + std::to_string(target));
         }
     }
     StepLevelJob();
-    SubmitCurrency("money", "CreditsInventoryType", "Money", false, 1000000000ll);
-    SubmitCurrency("eridium", "EridiumInventoryType", "Eridium", false, 1000000000ll);
-    SubmitCurrency("golden_keys", "GoldenKeyInventoryType", "Golden keys", true, 999ll);
-    SubmitCurrency("diamond_keys", "DiamondKeyInventoryType", "Diamond keys", true, 999ll);
+    SubmitCurrency("money", "CreditsInventoryType", "Money", Job::Backpack, 1000000000ll);
+    SubmitCurrency("eridium", "EridiumInventoryType", "Eridium", Job::Backpack, 1000000000ll);
+    SubmitCurrency("golden_keys", "GoldenKeyInventoryType", "Golden keys", Job::Keys, 999ll);
+    SubmitCurrency("diamond_keys", "DiamondKeyInventoryType", "Diamond keys", Job::Keys, 999ll);
+    SubmitCurrency("skill_points", "", "Skill points", Job::Skill, 999ll);
     PumpCurrency();
+    CheckSkillPoints();
 }
 
 void PlayerOff() {
@@ -516,6 +584,7 @@ void PlayerOff() {
     ToggleHidden(false);
     if (!xpScale.empty()) RestoreAttrs(xpScale);
     levelJob.active = false;
+    skillCheck.active = false;
 }
 
 }

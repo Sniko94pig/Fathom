@@ -16,6 +16,9 @@ struct Callbacks {
     std::function<void(uint64_t)> logoReady;
     std::function<void(uint64_t, int, int)> mapImageReady;
     std::function<void(void*)> window;
+    std::function<int()> sheetWanted;
+    std::function<bool(int, std::vector<uint8_t>&, int&, int&)> sheetPixels;
+    std::function<void(int, uint64_t, int, int, bool)> sheetReady;
     std::wstring folder;
 };
 

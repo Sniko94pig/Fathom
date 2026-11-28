@@ -1,5 +1,6 @@
 #include "game/internal.h"
 #include "ingame/log.h"
+#include "maps/places.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -51,6 +52,8 @@ std::vector<MissionSpot> missionSpots;
 std::string missionWhy;
 double missionAt = -100;
 std::map<std::pair<void*, void*>, std::string> missionLabels;
+bool hereDone = false;
+double hereNext = 0;
 
 const char* kPaidDlc[] = {"dandelion", "hibiscus", "geranium", "alisma", "ixora", "ixora2"};
 
@@ -219,6 +222,69 @@ bool FloorNear(float x, float y, float refZ, ue::FVector& ground) {
         return true;
     }
     return false;
+}
+
+struct Floor {
+    float z = 0;
+    bool open = false;
+};
+
+std::vector<Floor> ScanColumn(float x, float y, float top, float bottom) {
+    std::vector<Floor> out;
+    float start = top, step = 200.0f;
+    for (int i = 0; i < 48 && start > bottom && out.size() < 12; ++i) {
+        TraceHitInfo h;
+        if (!TraceHit({x, y, start}, {x, y, bottom}, h)) break;
+        if (h.inside) {
+            start -= step;
+            step = std::min(step * 2.0f, 5000.0f);
+            continue;
+        }
+        step = 200.0f;
+        TraceHitInfo up;
+        bool open = !TraceHit({x, y, h.at.z + 20.0f}, {x, y, h.at.z + 220.0f}, up);
+        out.push_back({h.at.z, open});
+        start = std::min(start, h.at.z) - 30.0f;
+    }
+    return out;
+}
+
+bool PickFloor(float x, float y, float hint, float ref, ue::FVector& ground, int* count = nullptr) {
+    std::vector<Floor> floors = ScanColumn(x, y, std::max(hint, ref) + 100000.0f, std::min(hint, ref) - 200000.0f);
+    if (count) *count = (int)floors.size();
+    bool anyOpen = std::any_of(floors.begin(), floors.end(), [](const Floor& f) { return f.open; });
+    const Floor* best = nullptr;
+    for (const Floor& f : floors) {
+        if (anyOpen && !f.open) continue;
+        if (!best || std::fabs(f.z - hint) < std::fabs(best->z - hint)) best = &f;
+    }
+    if (!best) return false;
+    ground = {x, y, best->z};
+    return true;
+}
+
+float HintZ(const ue::FVector& at, float fallback) {
+    float mx, my;
+    ToMap(at, mx, my);
+    float best = 40.0f, z = fallback;
+    for (const core::Marker& k : fixedMarkers) {
+        float d = std::hypot(k.x - mx, k.y - my);
+        if (d < best) {
+            best = d;
+            z = k.z * 100.0f;
+        }
+    }
+    return z;
+}
+
+std::string PlaceKey(const std::string& name) {
+    std::string low;
+    for (char c : name) low.push_back((char)std::tolower((unsigned char)c));
+    if (low.rfind("the ", 0) == 0) low = low.substr(4);
+    std::string key;
+    for (char c : low)
+        if (std::isalnum((unsigned char)c)) key.push_back(c);
+    return key;
 }
 
 std::string PlainText(const std::string& s) {
@@ -522,6 +588,8 @@ struct Landing {
     float x = 0, y = 0;
     bool fromTop = false;
     float top = 0;
+    float hint = 0;
+    double nextScan = 0;
 } landing;
 
 void SetMode(uint8_t mode) {
@@ -539,18 +607,23 @@ void StepLanding() {
         landing.active = false;
         return;
     }
-    ue::FVector cur = Location(st.pawn), ground;
-    bool found = landing.fromTop ? FloorNear(landing.x, landing.y, landing.top, ground)
-                                 : TraceDown({landing.x, landing.y, cur.z + 50000.0f}, 200000.0f, ground);
-    if (found) {
-        Teleport(st.pawn, {landing.x, landing.y, ground.z + 120.0f}, Rotation(st.pawn));
-        SetMode(3);
-        landing.active = false;
-        return;
+    if (st.time >= landing.nextScan) {
+        landing.nextScan = st.time + 0.25;
+        ue::FVector cur = Location(st.pawn), ground;
+        bool found = landing.fromTop ? FloorNear(landing.x, landing.y, landing.top, ground)
+                                     : PickFloor(landing.x, landing.y, landing.hint, cur.z, ground);
+        if (found) {
+            Teleport(st.pawn, {landing.x, landing.y, ground.z + 120.0f}, Rotation(st.pawn));
+            SetMode(3);
+            landing.active = false;
+            LOG("teleport: the ground loaded, landed at %.0f", ground.z + 120.0f);
+            return;
+        }
     }
     if (st.time > landing.until) {
         SetMode(3);
         landing.active = false;
+        LOG("teleport: the ground did not load in time");
         Note("The ground there did not load, you may fall");
         return;
     }
@@ -565,7 +638,7 @@ bool FaceFor(const ue::FVector& from, const ue::FVector* lookAt, ue::FRotator& o
     return true;
 }
 
-bool MoveMe(const std::vector<ue::FVector>& targets, const ue::FVector* lookAt, bool grounded, bool fromTop, float top) {
+bool MoveMe(const std::vector<ue::FVector>& targets, const ue::FVector* lookAt, bool grounded, bool fromTop, float top, float hint) {
     if (targets.empty()) return false;
     if (st.vehicle) {
         if (VehicleHasOtherPlayers(st.vehicle)) {
@@ -573,6 +646,7 @@ bool MoveMe(const std::vector<ue::FVector>& targets, const ue::FVector* lookAt, 
             return false;
         }
         if (!grounded) {
+            LOG("teleport: refused in a car, the ground there is not loaded");
             Note("That spot is not loaded yet, get closer or get out of the car first");
             return false;
         }
@@ -586,6 +660,7 @@ bool MoveMe(const std::vector<ue::FVector>& targets, const ue::FVector* lookAt, 
             landing.active = false;
             return true;
         }
+        LOG("teleport: the game would not move the car");
         Note("Could not move your car there");
         return false;
     }
@@ -602,13 +677,14 @@ bool MoveMe(const std::vector<ue::FVector>& targets, const ue::FVector* lookAt, 
         bool wasLanding = landing.active;
         landing.active = false;
         if (!grounded) {
-            landing = {true, ue::MakeWeak(st.pawn), st.time + 8.0, t.x, t.y, fromTop, top};
+            landing = {true, ue::MakeWeak(st.pawn), st.time + 8.0, t.x, t.y, fromTop, top, hint, st.time + 0.25};
             SetMode(5);
         } else if (wasLanding) {
             SetMode(3);
         }
         return true;
     }
+    LOG("teleport: the game would not move you to %.0f %.0f %.0f", targets[0].x, targets[0].y, targets[0].z);
     Note("Could not teleport there");
     return false;
 }
@@ -657,7 +733,7 @@ void MissionTeleport(const ue::FVector& near, bool announce) {
     if (!grounded) targets.push_back({icon.x, icon.y, icon.z + 200.0f});
     LOG("mission teleport: %s at %.0f %.0f %.0f, %s, %zu spots to try, %zu waypoints", spot.label.c_str(), icon.x, icon.y, icon.z,
         grounded ? "on the ground" : "ground not loaded", targets.size(), spots.size());
-    if (MoveMe(targets, &icon, grounded, true, icon.z) && announce) Note("Teleported to " + spot.label);
+    if (MoveMe(targets, &icon, grounded, true, icon.z, icon.z) && announce) Note("Teleported to " + spot.label);
 }
 
 void DoTeleport(const Request& rq) {
@@ -702,20 +778,44 @@ void DoTeleport(const Request& rq) {
         else Note("The game did not allow that trip right now");
         return;
     }
-    ue::FVector target = FromMap(rq.x, rq.y, rq.z);
-    bool grounded = true;
-    if (!rq.useZ) {
-        ue::FVector ground;
-        void* me = st.vehicle ? st.vehicle : st.pawn;
-        ue::FVector cur = Location(me);
-        if (TraceDown({target.x, target.y, cur.z + 100000.0f}, 300000.0f, ground)) {
-            target.z = ground.z + 120.0f;
-        } else {
-            target.z = cur.z + 300.0f;
-            grounded = false;
+    void* me = st.vehicle ? st.vehicle : st.pawn;
+    if (!me) return;
+    ue::FVector target = FromMap(rq.x, rq.y, rq.z), cur = Location(me), ground;
+    float hint = rq.useZ ? target.z : HintZ(target, cur.z);
+    int floors = -1;
+    bool grounded = rq.useZ && FloorNear(target.x, target.y, target.z, ground);
+    if (!grounded) grounded = PickFloor(target.x, target.y, hint, cur.z, ground, &floors);
+    target.z = grounded ? ground.z + 120.0f : hint + 300.0f;
+    std::string how = floors < 0 ? std::string("floor found near the place") : std::to_string(floors) + " floors found";
+    LOG("teleport: %s %.0f %.0f, %s, %s %.0f, height hint %.0f, you were at %.0f", rq.useZ ? "place at" : "map point at", target.x,
+        target.y, how.c_str(), grounded ? "landing at" : "ground not loaded, waiting at", target.z, hint, cur.z);
+    MoveMe({target}, nullptr, grounded, false, 0.0f, hint);
+}
+
+void FindHere() {
+    if (hereDone || st.time < hereNext) return;
+    hereNext = st.time + 5.0;
+    void* zone = CurrentZoneMap();
+    std::string name = zone ? TextAt(zone, "DisplayName") : std::string();
+    if (name.empty()) return;
+    hereDone = true;
+    std::string key = PlaceKey(name);
+    int spot = -1;
+    WithModel([&](core::Model& m) {
+        int loose = -1;
+        for (int i = 0; i < (int)m.sheetSpots.size() && spot < 0; ++i) {
+            const core::SheetSpot& s = m.sheetSpots[i];
+            if (s.kind != bl3map::Area) continue;
+            std::string k = PlaceKey(s.name);
+            size_t n = std::min(k.size(), key.size());
+            if (k == key) spot = i;
+            else if (loose < 0 && n >= 6 && k.compare(0, n, key, 0, n) == 0) loose = i;
         }
-    }
-    MoveMe({target}, nullptr, grounded, false, 0.0f);
+        if (spot < 0) spot = loose;
+        m.mapSheetHere = spot >= 0 ? m.sheetSpots[spot].sheet : -1;
+        m.mapSpotHere = spot;
+    });
+    LOG("map pictures: you are in %s, %s", name.c_str(), spot >= 0 ? "marked on the map pictures" : "not on the map pictures");
 }
 
 }
@@ -764,14 +864,19 @@ void ResetWorldState() {
     challengeNames.clear();
     haveUndo = false;
     fixedMarkers.clear();
+    if (landing.active && st.pawn && ue::WeakGet(landing.pawn) == st.pawn) SetMode(3);
     landing.active = false;
     missionSpots.clear();
     missionLabels.clear();
     missionAt = -100;
+    hereDone = false;
+    hereNext = 0;
     WithModel([](core::Model& m) {
         m.places.clear();
         m.markers.clear();
         m.canUndoTeleport = false;
+        m.mapSheetHere = -1;
+        m.mapSpotHere = -1;
     });
 }
 
@@ -783,6 +888,7 @@ void WorldTick() {
         lastWorld = w;
     }
     StepLanding();
+    FindHere();
     bool show = st.mapVisible || st.menuOpen;
     if (show && (placesAt < 0 || st.time - placesAt > 60.0)) {
         placesAt = st.time;
