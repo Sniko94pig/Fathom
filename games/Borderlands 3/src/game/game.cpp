@@ -257,6 +257,7 @@ void OffAll() {
     GiverOff();
     WorldOff();
     MapshotOff();
+    ZonemapOff();
     ExploreOff();
     VehicleOff();
 }
@@ -274,6 +275,7 @@ void Tick() {
     ScanStep();
     if (stopping) {
         OffAll();
+        ZonemapStop();
         if (stopWait == 0) stopWait = now + 15.0;
         if ((ExploreBusy() || PlayerBusy()) && now < stopWait) return;
         stopped = true;
@@ -295,6 +297,7 @@ void Tick() {
     GiverTick();
     WorldTick();
     MapshotTick();
+    ZonemapTick();
     ExploreTick();
     VehicleTick();
     pressedNow.clear();
@@ -831,6 +834,7 @@ bool Hook() {
     GiverInit(*model);
     WorldInit(*model);
     MapshotInit(*model);
+    ZonemapInit();
     ExploreInit();
     VehicleInit();
     {

@@ -128,6 +128,15 @@ std::mutex mapLock;
 std::vector<uint8_t> mapPending;
 int mapW = 0, mapH = 0;
 
+struct MipChain {
+    std::vector<std::vector<uint8_t>> px;
+    std::vector<int> w, h;
+};
+
+std::future<MipChain> mapJob;
+uint64_t mapGen = 0, mapJobGen = 0;
+ID3D11SamplerState* mipSampler11 = nullptr;
+
 struct SheetTex {
     int index = -1;
     Tex tex;
@@ -542,6 +551,179 @@ bool MakeTex(const uint8_t* rgba, int w, int h, Tex& t) {
     return true;
 }
 
+MipChain BuildMips(std::vector<uint8_t>&& top, int w, int h) {
+    MipChain c;
+    c.px.push_back(std::move(top));
+    c.w.push_back(w);
+    c.h.push_back(h);
+    while ((w > 1 || h > 1) && c.px.size() < 14) {
+        int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+        const std::vector<uint8_t>& s = c.px.back();
+        std::vector<uint8_t> d((size_t)nw * (size_t)nh * 4);
+        for (int y = 0; y < nh; ++y)
+            for (int x = 0; x < nw; ++x) {
+                int x0 = std::min(x * 2, w - 1), x1 = std::min(x * 2 + 1, w - 1);
+                int y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
+                const uint8_t* p[4] = {&s[((size_t)y0 * w + x0) * 4], &s[((size_t)y0 * w + x1) * 4], &s[((size_t)y1 * w + x0) * 4],
+                                       &s[((size_t)y1 * w + x1) * 4]};
+                int a = p[0][3] + p[1][3] + p[2][3] + p[3][3];
+                uint8_t* o = &d[((size_t)y * nw + x) * 4];
+                for (int k = 0; k < 3; ++k) {
+                    int sum = p[0][k] * p[0][3] + p[1][k] * p[1][3] + p[2][k] * p[2][3] + p[3][k] * p[3][3];
+                    o[k] = a ? (uint8_t)((sum + a / 2) / a) : 0;
+                }
+                o[3] = (uint8_t)((a + 2) / 4);
+            }
+        c.px.push_back(std::move(d));
+        c.w.push_back(nw);
+        c.h.push_back(nh);
+        w = nw;
+        h = nh;
+    }
+    return c;
+}
+
+ID3D11ShaderResourceView* MakeTexture11Mips(const MipChain& c) {
+    UINT n = (UINT)c.px.size();
+    if (!device11 || n == 0) return nullptr;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = (UINT)c.w[0];
+    d.Height = (UINT)c.h[0];
+    d.MipLevels = n;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    std::vector<D3D11_SUBRESOURCE_DATA> s(n);
+    for (UINT i = 0; i < n; ++i) s[i] = {c.px[i].data(), (UINT)c.w[i] * 4, 0};
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(device11->CreateTexture2D(&d, s.data(), &tex)) || !tex) return nullptr;
+    ID3D11ShaderResourceView* view = nullptr;
+    device11->CreateShaderResourceView(tex, nullptr, &view);
+    tex->Release();
+    return view;
+}
+
+ID3D12Resource* MakeTexture12Mips(const MipChain& c, D3D12_CPU_DESCRIPTOR_HANDLE cpu) {
+    ID3D12CommandQueue* q = uploadQueue.load();
+    UINT n = (UINT)c.px.size();
+    if (!q || !device12 || n == 0 || n > 16) return nullptr;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = (UINT64)c.w[0];
+    desc.Height = (UINT)c.h[0];
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = (UINT16)n;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    ID3D12Resource* tex = nullptr;
+    if (FAILED(device12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                 IID_PPV_ARGS(&tex))) ||
+        !tex)
+        return nullptr;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT foot[16] = {};
+    UINT rows[16] = {};
+    UINT64 rowBytes[16] = {};
+    UINT64 total = 0;
+    device12->GetCopyableFootprints(&desc, 0, n, 0, foot, rows, rowBytes, &total);
+    D3D12_HEAP_PROPERTIES up{};
+    up.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = total;
+    bd.Height = 1;
+    bd.DepthOrArraySize = 1;
+    bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* stage = nullptr;
+    ID3D12CommandAllocator* alloc = nullptr;
+    ID3D12GraphicsCommandList* cl = nullptr;
+    ID3D12Fence* done = nullptr;
+    HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    void* mapped = nullptr;
+    bool ok = false;
+    if (ev && total > 0 &&
+        SUCCEEDED(device12->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                    IID_PPV_ARGS(&stage))) &&
+        SUCCEEDED(stage->Map(0, nullptr, &mapped)) &&
+        SUCCEEDED(device12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))) &&
+        SUCCEEDED(device12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, IID_PPV_ARGS(&cl))) &&
+        SUCCEEDED(device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&done)))) {
+        for (UINT i = 0; i < n; ++i) {
+            size_t line = (size_t)c.w[i] * 4;
+            for (UINT y = 0; y < rows[i] && y < (UINT)c.h[i]; ++y)
+                std::memcpy((uint8_t*)mapped + foot[i].Offset + (size_t)y * foot[i].Footprint.RowPitch, c.px[i].data() + (size_t)y * line, line);
+        }
+        stage->Unmap(0, nullptr);
+        for (UINT i = 0; i < n; ++i) {
+            D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+            src.pResource = stage;
+            src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            src.PlacedFootprint = foot[i];
+            dst.pResource = tex;
+            dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            dst.SubresourceIndex = i;
+            cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        }
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = tex;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        cl->ResourceBarrier(1, &b);
+        cl->Close();
+        ID3D12CommandList* lists[] = {cl};
+        q->ExecuteCommandLists(1, lists);
+        q->Signal(done, 1);
+        done->SetEventOnCompletion(1, ev);
+        ok = WaitForSingleObject(ev, 5000) == WAIT_OBJECT_0;
+    }
+    if (ev) CloseHandle(ev);
+    if (done) done->Release();
+    if (cl) cl->Release();
+    if (alloc) alloc->Release();
+    if (stage) stage->Release();
+    if (!ok) {
+        tex->Release();
+        return nullptr;
+    }
+    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+    sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = n;
+    sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    device12->CreateShaderResourceView(tex, &sd, cpu);
+    return tex;
+}
+
+bool MakeTexMips(const MipChain& c, Tex& t) {
+    if (c.px.empty() || c.w.size() != c.px.size() || c.h.size() != c.px.size() || c.w[0] <= 0 || c.h[0] <= 0) return false;
+    if (api == Api::Dx11) {
+        t.view = MakeTexture11Mips(c);
+        t.id = (uint64_t)t.view;
+        return t.view != nullptr;
+    }
+    if (srv.free.empty()) return false;
+    int slot = srv.free.back();
+    srv.free.pop_back();
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu{srv.cpu.ptr + (SIZE_T)slot * srv.inc};
+    ID3D12Resource* r = MakeTexture12Mips(c, cpu);
+    if (!r) {
+        srv.free.push_back(slot);
+        return false;
+    }
+    t.res = r;
+    t.slot = slot;
+    t.id = (uint64_t)(srv.gpu.ptr + (UINT64)slot * srv.inc);
+    return true;
+}
+
 void DropTex(Tex& t) {
     if (t.view) t.view->Release();
     if (t.res) retired.push_back({t.res, t.slot, fenceValue});
@@ -615,6 +797,30 @@ void PumpAtlas() {
 }
 
 void PumpMap() {
+    if (mapJob.valid()) {
+        if (mapJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        MipChain c = mapJob.get();
+        {
+            std::lock_guard<std::mutex> g(mapLock);
+            if (c.px.empty() || mapJobGen != mapGen) return;
+        }
+        Tex t;
+        if (!MakeTexMips(c, t) && !MakeTex(c.px[0].data(), c.w[0], c.h[0], t)) {
+            LOG("the map picture could not be shown");
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> g(mapLock);
+            if (mapJobGen != mapGen) {
+                DropTex(t);
+                return;
+            }
+            if (cbs.mapReady) cbs.mapReady(t.id);
+        }
+        DropTex(mapTex);
+        mapTex = t;
+        return;
+    }
     std::vector<uint8_t> img;
     int w = 0, h = 0;
     {
@@ -623,13 +829,16 @@ void PumpMap() {
         img.swap(mapPending);
         w = mapW;
         h = mapH;
+        mapJobGen = mapGen;
     }
     if (w <= 0 || h <= 0 || img.size() < (size_t)w * (size_t)h * 4) return;
-    Tex t;
-    if (!MakeTex(img.data(), w, h, t)) return;
-    if (cbs.mapReady) cbs.mapReady(t.id);
-    DropTex(mapTex);
-    mapTex = t;
+    mapJob = std::async(std::launch::async, [img = std::move(img), w, h]() mutable {
+        try {
+            return BuildMips(std::move(img), w, h);
+        } catch (...) {
+            return MipChain{};
+        }
+    });
 }
 
 void PumpSheets() {
@@ -740,6 +949,10 @@ bool CreateTarget11(IDXGISwapChain* sc) {
     return SUCCEEDED(hr) && rtv11;
 }
 
+void UseMipSampler(const ImDrawList*, const ImDrawCmd*) {
+    if (context11 && mipSampler11) context11->PSSetSamplers(0, 1, &mipSampler11);
+}
+
 bool Init11(IDXGISwapChain* sc) {
     DXGI_SWAP_CHAIN_DESC desc{};
     sc->GetDesc(&desc);
@@ -750,6 +963,12 @@ bool Init11(IDXGISwapChain* sc) {
         failed = true;
         return false;
     }
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(device11->CreateSamplerState(&sd, &mipSampler11))) mipSampler11 = nullptr;
     ready = true;
     AttachWindow();
     LOG("overlay ready on DirectX 11: %ux%u, format %d, window %p", desc.BufferDesc.Width, desc.BufferDesc.Height,
@@ -773,6 +992,7 @@ void Render11(IDXGISwapChain* sc) {
     ImGui_ImplDX11_NewFrame();
     ImGui::NewFrame();
     DrawMenu();
+    if (mipSampler11) ImGui::GetBackgroundDrawList()->AddCallback(UseMipSampler, nullptr);
     ImGui::Render();
     ImDrawData* dd = ImGui::GetDrawData();
     if (!dd || dd->TotalVtxCount <= 0) return;
@@ -1155,6 +1375,8 @@ void Shutdown11() {
     FreeTex(atlasTex);
     FreeTex(mapTex);
     FreeSheets();
+    if (mipSampler11) mipSampler11->Release();
+    mipSampler11 = nullptr;
     if (context11) context11->Release();
     context11 = nullptr;
     if (device11) device11->Release();
@@ -1243,6 +1465,7 @@ bool Stop() {
     Sleep(100);
     if (atlasJob.valid()) atlasJob.wait();
     if (sheetJob.valid()) sheetJob.wait();
+    if (mapJob.valid()) mapJob.wait();
     if (api == Api::Dx11) Shutdown11();
     if (api == Api::Dx12) Shutdown12();
     running = false;
@@ -1257,6 +1480,13 @@ void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
     mapPending = std::move(rgba);
     mapW = width;
     mapH = height;
+    ++mapGen;
+}
+
+void ClearMapImage() {
+    std::lock_guard<std::mutex> g(mapLock);
+    mapPending.clear();
+    ++mapGen;
 }
 
 void LoadAtlas(const std::wstring& folder) {

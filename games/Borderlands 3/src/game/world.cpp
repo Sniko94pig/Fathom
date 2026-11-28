@@ -832,6 +832,10 @@ bool DlcAllowed(const std::string& path) {
 
 bool DlcKnown() { return dlcDone; }
 
+void* ZoneMapHere() { return CurrentZoneMap(); }
+
+std::string ZoneMapTitle(void* zone) { return zone ? TextAt(zone, "DisplayName") : std::string(); }
+
 bool DlcOwnedPath(const std::string& path) {
     std::string f = DlcFolder(path);
     return !f.empty() && dlcOwned.count(f) > 0;

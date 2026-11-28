@@ -187,8 +187,8 @@ void BuildFeatures(Model& m) {
     Page(m, LootMap, "Giver", "giver", "Giver", "Give yourself the best guns, shields, grenades, class mods, artifacts and ammo", "add_items");
     Action(m, LootMap, "Giver", "refill_ammo", "Refill all ammo", "Fills every ammo type and your grenades", "Refill");
     Page(m, LootMap, "Map", "map", "Map",
-         "Map of where you are with every place, red chest and challenge, click to teleport. All maps shows every planet and DLC map "
-         "with its areas, bosses, people, chests and collectibles",
+         "Live map shows the map of the area you are in, drawn from the game, with every place, red chest and challenge, click to "
+         "teleport. All maps shows your planet and DLC map pictures with their areas, bosses, people, chests and collectibles",
          "map");
     Action(m, LootMap, "Map", "teleport_mission", "Teleport to mission",
            "Takes you to the waypoint of the mission you are tracking. If it is on another map, takes you to the way out towards it", "Go");
@@ -216,7 +216,7 @@ void BuildFeatures(Model& m) {
            "Bring");
 
     m.mapWords.chips = {"Vehicles", "Fast travel", "Missions", "Places"};
-    m.mapWords.empty = "Press Scan this area for a picture of the map";
+    m.mapWords.empty = "The map of the area you are in shows here when you play alone. Your map pictures are under All maps at the top right";
     m.mapWords.photos = "Press Scan this area for a picture of the map";
     m.mapWords.photosMore = "";
     m.mapWords.scanButton = "Scan this area";

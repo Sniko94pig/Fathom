@@ -286,6 +286,7 @@ void Show(bool on, float progress, const std::string& text) {
 
 void Forget() {
     photo = Photo{};
+    overlay::ClearMapImage();
     WithModel([](core::Model& m) {
         m.mapMinX = m.mapMinY = m.mapMaxX = m.mapMaxY = 0;
         m.mapPhotos = 0;
@@ -428,6 +429,7 @@ void Publish(Picture& pic) {
     float minX = run.leftY / 100.0f, maxX = (run.leftY + span) / 100.0f;
     float minY = -run.topX / 100.0f, maxY = (span - run.topX) / 100.0f;
     int drawn = pic.drawn;
+    overlay::ClearMapImage();
     WithModel([&](core::Model& m) {
         m.mapMinX = minX;
         m.mapMinY = minY;
@@ -582,6 +584,41 @@ void TickRun() {
 }
 
 }
+
+bool ReadHdrPlane(const std::wstring& file, std::vector<float>& out, int& w, int& h, bool brightest) {
+    std::vector<uint8_t> f;
+    try {
+        std::ifstream in(std::filesystem::path(file), std::ios::binary);
+        f.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    } catch (...) {
+        return false;
+    }
+    size_t pos = 0;
+    std::string line;
+    if (!NextLine(f, pos, line) || line.rfind("#?", 0) != 0) return false;
+    do {
+        if (!NextLine(f, pos, line)) return false;
+        if (line.rfind("FORMAT=", 0) == 0 && line != "FORMAT=32-bit_rle_rgbe") return false;
+    } while (!line.empty());
+    bool flipY = false, flipX = false;
+    if (!NextLine(f, pos, line) || !SizeLine(line, w, h, flipY, flipX)) return false;
+    std::vector<uint8_t> row((size_t)w * 4);
+    out.assign((size_t)w * h, 0.0f);
+    for (int y = 0; y < h; ++y) {
+        if (!Scanline(f, pos, w, row.data())) return false;
+        float* o = out.data() + (size_t)(flipY ? h - 1 - y : y) * w;
+        for (int x = 0; x < w; ++x) {
+            const uint8_t* s = row.data() + (size_t)x * 4;
+            uint8_t m = brightest ? std::max(s[0], std::max(s[1], s[2])) : s[0];
+            o[flipX ? w - 1 - x : x] = s[3] && m ? (float)std::ldexp(m / 255.0, s[3] - 128) : 0.0f;
+        }
+    }
+    return true;
+}
+
+bool MapPhotoShown() { return photo.shown; }
+
+bool MapshotBusy() { return run.active; }
 
 void MapshotInit(core::Model& m) {
     (void)m;
