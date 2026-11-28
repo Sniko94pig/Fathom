@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -128,6 +129,29 @@ fs::path Bl3Saves(const inject::Paths&) {
     return out;
 }
 
+const char* const kBattlEyeText = "BattlEye is on. Turn it off for Story Mode first: close GTA V, open the Rockstar Games Launcher, click Settings, untick BattlEye, then start GTA V again.";
+const char* const kScriptHookText = "Script Hook V is needed. Download it from https://www.dev-c.com/gtav/scripthookv/ (Download button), open the zip and copy ScriptHookV.dll from its bin folder into the folder that opens.";
+
+std::wstring GtavInstall() { return launcher::RockstarFolder("gtav"); }
+
+fs::path GtavMenu() {
+    PWSTR local = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && local)
+        out = fs::path(local) / L"Fathom" / L"Grand Theft Auto V";
+    CoTaskMemFree(local);
+    return out;
+}
+
+fs::path GtavSaves(const inject::Paths&) {
+    PWSTR docs = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs)
+        out = fs::path(docs) / L"Rockstar Games" / L"GTAV Enhanced" / L"Profiles";
+    CoTaskMemFree(docs);
+    return out;
+}
+
 bool GdKeep(const std::wstring& name) {
     std::wstring low = name;
     for (wchar_t& c : low) c = (wchar_t)towlower(c);
@@ -145,11 +169,28 @@ const Spec kGeometryDash{L"GeometryDash.exe", L"Geometry Dash", L"fathom_gd.dll"
                          GdKeep};
 const Spec kBorderlands3{L"Borderlands3.exe", L"Borderlands 3\\OakGame\\Binaries\\Win64", L"fathom_bl3.dll", L"fathom_bl3.run.dll", "Borderlands 3", 397540,
                          L"Borderlands3", Bl3Saves};
+const Spec kGtav{L"GTA5_Enhanced.exe", L"Grand Theft Auto V Enhanced", L"fathom_gtav.dll", L"fathom_gtav.run.dll", "Grand Theft Auto V", 3240220, L"GTAV",
+                 GtavSaves, nullptr, GtavInstall, GtavMenu, true};
+
+bool BattlEyeOn() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return true;
+    bool on = false;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !on; ok = Process32NextW(snap, &pe)) {
+        std::wstring name = pe.szExeFile;
+        for (wchar_t& c : name) c = (wchar_t)std::towlower(c);
+        on = name.rfind(L"beservice", 0) == 0 || name == L"gta5_enhanced_be.exe" || name == L"gta5_be.exe";
+    }
+    CloseHandle(snap);
+    return on;
+}
 
 inject::Paths Locate(const Spec& s) {
     inject::Paths p;
     p.win64 = SteamFolder(s);
-    if (p.win64.empty()) {
+    if (p.win64.empty() && s.install) p.win64 = s.install();
+    if (p.win64.empty() && !(s.battleye && BattlEyeOn())) {
         DWORD pid = FindGame(s);
         if (pid) {
             std::wstring exe = ProcessPath(pid);
@@ -157,8 +198,8 @@ inject::Paths Locate(const Spec& s) {
         }
     }
     p.bundled = (fs::path(ExeFolder()) / s.dll).wstring();
-    if (p.win64.empty()) return p;
-    fs::path folder = fs::path(p.win64) / L"fathom";
+    fs::path folder = s.menuFolder ? s.menuFolder() : p.win64.empty() ? fs::path() : fs::path(p.win64) / L"fathom";
+    if (folder.empty()) return p;
     p.folder = folder.wstring();
     p.dll = (folder / s.dll).wstring();
     p.run = (folder / s.run).wstring();
@@ -171,11 +212,17 @@ inject::Paths Locate(const Spec& s) {
 inject::GameState State(const Spec& s) {
     DWORD pid = FindGame(s);
     if (!pid) return inject::GameState::NotRunning;
+    if (s.battleye && BattlEyeOn()) return inject::GameState::Running;
     return RemoteModule(pid, s.run) ? inject::GameState::Injected : inject::GameState::Running;
 }
 
-std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey) {
+std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why) {
     ok = false;
+    if (why) *why = 0;
+    if (s.battleye && BattlEyeOn()) {
+        if (why) *why = 3;
+        return kBattlEyeText;
+    }
     if (!p.found) return std::string(s.name) + " was not found";
     DWORD pid = FindGame(s);
     if (!pid) return "Start the game first";
@@ -224,6 +271,14 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
                 result = "The game refused to load the menu";
             } else if (!RunRemote(proc, (void*)(base + rva), nullptr, code, 5000) || code == 0) {
                 result = "The menu did not start";
+            } else if (code == 3) {
+                if (why) *why = 3;
+                result = kBattlEyeText;
+            } else if (code == 5) {
+                if (why) *why = 5;
+                result = kScriptHookText;
+            } else if (code == 6) {
+                result = "This GTA V version is newer than this Fathom. Wait for a Fathom update.";
             } else {
                 ok = true;
                 result = code == 2 ? "The menu was already running" : "Injected. Press " + openKey + " in the game";

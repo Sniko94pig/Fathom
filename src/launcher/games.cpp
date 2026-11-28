@@ -26,7 +26,7 @@ const std::vector<GameDef>& Games() {
         {"fallout4", "Fallout 4", 377160, "FO4", false},
         {"falloutnv", "Fallout: New Vegas", 22380, "FNV", false},
         {"geometrydash", "Geometry Dash", 322170, "GD", true},
-        {"gtav", "Grand Theft Auto V", 3240220, "GTA", false, true},
+        {"gtav", "Grand Theft Auto V", 3240220, "GTA", true},
         {"helloneighbor", "Hello Neighbor", 521890, "HN", false},
         {"icarus", "Icarus", 1149460, "ICA", false},
         {"minecraft", "Minecraft: Java Edition", -1, "MC", true, false, "https://www.minecraft.net/"},
@@ -123,6 +123,8 @@ std::vector<std::string> XboxFolders() {
 
 const char* kMinecraftApp = "shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft";
 
+}
+
 std::wstring RockstarFolder(const char* id) {
     if (std::strcmp(id, "gtav") != 0) return {};
     wchar_t buf[MAX_PATH] = {};
@@ -133,8 +135,6 @@ std::wstring RockstarFolder(const char* id) {
     fs::path dir(buf);
     if (!fs::exists(dir / L"GTA5_Enhanced.exe", ec)) return {};
     return dir.wstring();
-}
-
 }
 
 std::wstring LocalArt(int appId) {

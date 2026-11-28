@@ -11,6 +11,7 @@ Every game has its own folder in [games](games).
 | Game | Status |
 |---|---|
 | [Subnautica 2](<games/Subnautica 2>), [Subnautica](<games/Subnautica>), [Sons of the Forest](<games/Sons of the Forest>), [Minecraft: Java Edition](<games/Minecraft Java>), [ULTRAKILL](<games/ULTRAKILL>), [Geometry Dash](<games/Geometry Dash>), [Borderlands 3](<games/Borderlands 3>) | Ready |
+| [Grand Theft Auto V](<games/Grand Theft Auto V>) | Ready, Story Mode only |
 | [Borderlands](<games/Borderlands>), [Borderlands 2](<games/Borderlands 2>), [Borderlands 4](<games/Borderlands 4>) | Coming soon |
 | [Cyberpunk 2077](<games/Cyberpunk 2077>) | Coming soon |
 | [Fallout 4](<games/Fallout 4>), [Fallout: New Vegas](<games/Fallout New Vegas>) | Coming soon |
@@ -24,13 +25,14 @@ Every game has its own folder in [games](games).
 | [Dying Light](<games/Dying Light>) | Coming soon |
 | [Escape the Backrooms](<games/Escape the Backrooms>), [Hello Neighbor](<games/Hello Neighbor>), [Poppy Playtime](<games/Poppy Playtime>) | Coming soon |
 | [Schedule I](<games/Schedule I>) | Coming soon |
-| [Grand Theft Auto V](<games/Grand Theft Auto V>) | Being built, Story Mode only |
 
 The Subnautica 2 menu has survival cheats, no-clip and fly, a free camera, creature and item ESP, an item spawner, a photo map of the seabed with teleport, base tools, and a Legit Run mode that unlocks things the normal way, step by step.
 
 The Geometry Dash menu has game speed, noclip, unlimited jumps, hitboxes, complete level, a macro recorder and player, an icon unlocker that only changes what you see, and a troll page with RGB colors. Runs with cheats on never count: they don't save progress or give stars, orbs or diamonds. It works on Geometry Dash 2.2091; on other versions every module waits for a Fathom update.
 
 The Borderlands 3 menu has god mode, unlimited shield and ammo, money, eridium and golden keys, gun handling and damage, silent aim, aim assist, enemy and loot ESP, skill cooldowns, speed, fly, noclip and a free camera, a giver for guns and gear, a map with teleport, drop filters, and vehicle cheats. Borderlands 3 has online co-op, so cheats only work when you play alone or are the host, and some only work when you play alone. They never touch other players or anything sent to SHiFT.
+
+The Grand Theft Auto V menu is for Story Mode only. It needs BattlEye turned off (Rockstar Games Launcher, Settings, untick BattlEye) and Script Hook V, which you download yourself from its own site and put in the folder Fathom opens. It has god mode, unlimited health, stamina and money, wanted stars, invisible to police, give money, fly and noclip, an item giver, unlimited ammo, no reload, fire rate, no recoil, no spread, silent aim, a car spawner, vehicle god mode and repair, steal nearest car, a map with teleport, game speed, stop time, a free camera, FOV and a troll page. If BattlEye is on, the menu doesn't start, and if the game goes online, every cheat switches off and the menu unloads.
 
 Minecraft: Java Edition needs Fabric. Press **Start game** on its page and Fathom makes a **Fathom** install in the Minecraft Launcher, with the newest Fabric API and the Fathom mod, `fathom_mc.jar`, which has all the cheats and Baritone inside. In the game, **Right Shift** opens the Fathom menu while you play. The menu needs OpenGL, so leave Graphics API on Default or Prefer OpenGL.
 

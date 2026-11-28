@@ -15,6 +15,9 @@ struct Spec {
     const wchar_t* backupName;
     std::filesystem::path (*saves)(const inject::Paths& p);
     bool (*keep)(const std::wstring& name) = nullptr;
+    std::wstring (*install)() = nullptr;
+    std::filesystem::path (*menuFolder)() = nullptr;
+    bool battleye = false;
 };
 
 extern const Spec kSubnautica;
@@ -22,10 +25,12 @@ extern const Spec kSonsOfTheForest;
 extern const Spec kUltrakill;
 extern const Spec kGeometryDash;
 extern const Spec kBorderlands3;
+extern const Spec kGtav;
 
+bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);
 inject::GameState State(const Spec& s);
-std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey);
+std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why = nullptr);
 void StartGame(const Spec& s);
 std::string BackupSaves(const Spec& s, const inject::Paths& p);
 

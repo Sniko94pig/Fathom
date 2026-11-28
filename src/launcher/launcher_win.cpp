@@ -323,10 +323,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     auto bl3KnownTime = FileTime(bl3SettingsPath);
     core::Model gtavModel;
     gtav::BuildFeatures(gtavModel);
-    gtavModel.settingsPath = Narrow((std::filesystem::path(ExeDir()) / L"gtav-settings.json").wstring());
+    home.gtavPaths = gameinject::Locate(gameinject::kGtav);
+    std::wstring gtavSettingsPath = home.gtavPaths.found ? home.gtavPaths.settings : (std::filesystem::path(ExeDir()) / L"gtav-settings.json").wstring();
+    if (home.gtavPaths.found) { std::error_code ec; std::filesystem::create_directories(home.gtavPaths.folder, ec); }
+    gtavModel.settingsPath = Narrow(gtavSettingsPath);
+    for (core::Feature& f : gtavModel.features)
+    {
+        f.available = false;
+        f.missing = "Turn this on inside the game. Cheats always start off.";
+    }
+    gtavModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths); };
     gtavModel.openUrl = model.openUrl;
     core::LoadSettings(gtavModel);
     std::string gtavLastText = core::SettingsText(gtavModel);
+    auto gtavKnownTime = FileTime(gtavSettingsPath);
 
     ui::Loader loader;
     loader.version = FATHOM_VERSION;
@@ -429,7 +439,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         ULONGLONG since = 0;
         bool tried = false;
     };
-    Watch watch[6];
+    Watch watch[7];
     auto openPath = [](const std::wstring& path) {
         std::error_code ec;
         std::filesystem::create_directories(path, ec);
@@ -444,7 +454,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                                       gameinject::BackupSaves(gameinject::kSonsOfTheForest, home.sotfPaths),
                                       gameinject::BackupSaves(gameinject::kUltrakill, home.ukPaths),
                                       gameinject::BackupSaves(gameinject::kGeometryDash, home.gdPaths),
-                                      gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths) })
+                                      gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths),
+                                      gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths) })
             if (!p.empty())
                 last = p;
         return last;
@@ -568,6 +579,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     std::atomic<bool> workerDone{ false };
     std::string workerResult;
     bool workerOk = false;
+    int workerWhy = 0;
     ULONGLONG lastPoll = 0, lastSync = 0;
     launcher::mclink::State mcState;
     bool mcLinked = false, mcWindow = false;
@@ -619,10 +631,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             home.ukState = gameinject::State(gameinject::kUltrakill);
             home.gdState = gameinject::State(gameinject::kGeometryDash);
             home.bl3State = gameinject::State(gameinject::kBorderlands3);
-            for (int gi = 0; gi < 6; ++gi)
+            home.gtavBattlEye = gameinject::BattlEyeOn();
+            home.gtavState = gameinject::State(gameinject::kGtav);
+            for (int gi = 0; gi < 7; ++gi)
             {
-                inject::GameState st = gi == 1 ? home.sn1State : gi == 2 ? home.sotfState : gi == 3 ? home.ukState : gi == 4 ? home.gdState : gi == 5 ? home.bl3State : home.state;
-                bool found = gi == 1 ? home.sn1Paths.found : gi == 2 ? home.sotfPaths.found : gi == 3 ? home.ukPaths.found : gi == 4 ? home.gdPaths.found : gi == 5 ? home.bl3Paths.found : home.paths.found;
+                inject::GameState st = gi == 1 ? home.sn1State : gi == 2 ? home.sotfState : gi == 3 ? home.ukState : gi == 4 ? home.gdState : gi == 5 ? home.bl3State : gi == 6 ? home.gtavState : home.state;
+                bool found = gi == 1 ? home.sn1Paths.found : gi == 2 ? home.sotfPaths.found : gi == 3 ? home.ukPaths.found : gi == 4 ? home.gdPaths.found : gi == 5 ? home.bl3Paths.found : gi == 6 ? home.gtavPaths.found : home.paths.found;
                 Watch& wt = watch[gi];
                 if (wt.last == inject::GameState::Injected && st == inject::GameState::Running)
                     menu.Notify("The menu was unloaded from the game", ICON_INFO);
@@ -783,8 +797,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
             else if (gtavOpen)
             {
-                menu.status = "Being built";
-                menu.statusGood = false;
+                menu.status = home.gtavBattlEye ? "BattlEye is on" : home.gtavState == inject::GameState::Injected ? "Menu active in game" : home.gtavState == inject::GameState::Running ? "Game running" : "Game not running";
+                menu.statusGood = !home.gtavBattlEye && home.gtavState != inject::GameState::NotRunning;
             }
             else
             {
@@ -923,6 +937,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                     gameinject::StartGame(gameinject::kGeometryDash);
                 else if (bl3Open)
                     gameinject::StartGame(gameinject::kBorderlands3);
+                else if (gtavOpen)
+                    launcher::StartGame(games[home.game]);
                 else
                     inject::StartGame();
                 menu.Notify(sn1Open ? "Starting Subnautica\xe2\x80\xa6"
@@ -930,6 +946,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                             : ukOpen ? "Starting ULTRAKILL\xe2\x80\xa6"
                             : gdOpen ? "Starting Geometry Dash\xe2\x80\xa6"
                             : bl3Open ? "Starting Borderlands 3\xe2\x80\xa6"
+                            : gtavOpen ? "Starting Grand Theft Auto V\xe2\x80\xa6"
                                      : "Starting Subnautica 2\xe2\x80\xa6",
                             ICON_PLAY);
             }
@@ -986,6 +1003,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 bl3LastText = core::SettingsText(bl3Model);
                 bl3KnownTime = FileTime(bl3SettingsPath);
             }
+            else if (target == 6)
+            {
+                core::SaveSettings(gtavModel);
+                gtavLastText = core::SettingsText(gtavModel);
+                gtavKnownTime = FileTime(gtavSettingsPath);
+            }
             else
             {
                 core::SaveSettings(model);
@@ -993,8 +1016,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 knownTime = FileTime(settingsPath);
             }
             workerDone = false;
-            inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : home.paths;
-            std::string key = core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : sn1Model.keyOpen);
+            workerWhy = 0;
+            inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : target == 6 ? home.gtavPaths : home.paths;
+            std::string key = core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : sn1Model.keyOpen);
             bool backupFirst = loader.s.backupOnInject;
             worker = std::thread([&, paths, target, key, backupFirst] {
                 if (backupFirst)
@@ -1009,6 +1033,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                         gameinject::BackupSaves(gameinject::kGeometryDash, paths);
                     else if (target == 5)
                         gameinject::BackupSaves(gameinject::kBorderlands3, paths);
+                    else if (target == 6)
+                        gameinject::BackupSaves(gameinject::kGtav, paths);
                     else
                         inject::BackupSaves();
                 }
@@ -1017,6 +1043,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                              : target == 3 ? gameinject::Inject(gameinject::kUltrakill, paths, workerOk, key)
                              : target == 4 ? gameinject::Inject(gameinject::kGeometryDash, paths, workerOk, key)
                              : target == 5 ? gameinject::Inject(gameinject::kBorderlands3, paths, workerOk, key)
+                             : target == 6 ? gameinject::Inject(gameinject::kGtav, paths, workerOk, key, &workerWhy)
                                            : inject::Inject(paths, workerOk);
                 workerDone = true;
             });
@@ -1025,7 +1052,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             worker.join();
             home.busy = false;
-            menu.Notify(workerResult, workerOk ? ICON_CHECK : ICON_TRIANGLE_ALERT);
+            if (workerWhy == 3)
+                menu.Ask("BattlEye is on", workerResult, "OK", [] {});
+            else if (workerWhy == 5)
+            {
+                openPath(home.gtavPaths.folder);
+                menu.Ask("Script Hook V is needed", workerResult, "Open download page",
+                         [] { ShellExecuteW(nullptr, L"open", L"https://www.dev-c.com/gtav/scripthookv/", nullptr, nullptr, SW_SHOWNORMAL); });
+            }
+            else
+                menu.Notify(workerResult, workerOk ? ICON_CHECK : ICON_TRIANGLE_ALERT);
             loader.backupsTime = -100.0;
             lastPoll = 0;
             if (workerOk && loader.s.closeAfterInject)
@@ -1057,6 +1093,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             sync(ukModel, ukMenu, ukSettingsPath, ukLastText, ukKnownTime);
             sync(gdModel, gdMenu, gdSettingsPath, gdLastText, gdKnownTime);
             sync(bl3Model, bl3Menu, bl3SettingsPath, bl3LastText, bl3KnownTime);
+            sync(gtavModel, gtavMenu, gtavSettingsPath, gtavLastText, gtavKnownTime);
         }
         if (closeAt && now >= closeAt)
             done = true;
