@@ -1061,6 +1061,7 @@ int main(int argc, char** argv) {
              bl3::BuildFeatures(m);
              Live(m, {}, {});
              m.mapScan = [](bool) {};
+             m.mapDrawn = true;
              u.tab = core::Tab::Spawner;
              u.page = "map";
          }, ImVec2(0, 0), nullptr},
@@ -1069,6 +1070,7 @@ int main(int argc, char** argv) {
              bl3::BuildFeatures(m);
              Live(m, {}, {});
              m.mapScan = [](bool) {};
+             m.mapDrawn = true;
              u.tab = core::Tab::Spawner;
              u.page = "map";
              u.Ask(m.mapWords.scanTitle, m.mapWords.scanBody, "Start scan", [] {});
