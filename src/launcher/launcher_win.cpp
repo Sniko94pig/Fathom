@@ -580,6 +580,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     std::string workerResult;
     bool workerOk = false;
     int workerWhy = 0;
+    bool workerFind = false;
     ULONGLONG lastPoll = 0, lastSync = 0;
     launcher::mclink::State mcState;
     bool mcLinked = false, mcWindow = false;
@@ -951,6 +952,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 menu.Notify("Pick Fathom in the Minecraft Launcher and press Play", ICON_PLAY);
             }
         }
+        if (home.findHook && !home.busy)
+        {
+            home.findHook = false;
+            home.busy = true;
+            workerFind = true;
+            workerDone = false;
+            workerWhy = 0;
+            inject::Paths paths = home.gtavPaths;
+            worker = std::thread([&, paths] {
+                bool found = false;
+                workerResult = gameinject::InstallScriptHook(paths, workerOk, &found);
+                workerWhy = found ? 0 : 5;
+                workerDone = true;
+            });
+        }
         if (home.injectNow && !home.busy)
         {
             home.injectNow = false;
@@ -1035,20 +1051,34 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             worker.join();
             home.busy = false;
-            if (workerWhy == 3)
+            bool workerWasFind = workerFind;
+            workerFind = false;
+            if (workerWasFind)
+            {
+                if (workerOk)
+                    menu.Notify(workerResult, ICON_CHECK);
+                else if (workerWhy == 5)
+                    menu.Ask("Script Hook V is needed", workerResult + ". Press Open download page and download Script Hook V from dev-c.com, then press Find in Downloads again.",
+                             "Open download page", [] { ShellExecuteW(nullptr, L"open", L"https://www.dev-c.com/gtav/scripthookv/", nullptr, nullptr, SW_SHOWNORMAL); });
+                else
+                    menu.Notify(workerResult, ICON_TRIANGLE_ALERT);
+            }
+            else if (workerWhy == 3)
                 menu.Ask("BattlEye is on", workerResult, "OK", [] {});
             else if (workerWhy == 5)
             {
-                openPath(home.gtavPaths.folder);
                 menu.Ask("Script Hook V is needed", workerResult, "Open download page",
                          [] { ShellExecuteW(nullptr, L"open", L"https://www.dev-c.com/gtav/scripthookv/", nullptr, nullptr, SW_SHOWNORMAL); });
             }
             else
                 menu.Notify(workerResult, workerOk ? ICON_CHECK : ICON_TRIANGLE_ALERT);
-            loader.backupsTime = -100.0;
-            lastPoll = 0;
-            if (workerOk && loader.s.closeAfterInject)
-                closeAt = now + 2000;
+            if (!workerWasFind)
+            {
+                loader.backupsTime = -100.0;
+                lastPoll = 0;
+                if (workerOk && loader.s.closeAfterInject)
+                    closeAt = now + 2000;
+            }
         }
         if (now - lastSync >= 500)
         {

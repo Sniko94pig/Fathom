@@ -31,6 +31,8 @@ bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);
 inject::GameState State(const Spec& s);
 std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why = nullptr);
+bool HasScriptHook(const inject::Paths& p);
+std::string InstallScriptHook(const inject::Paths& p, bool& ok, bool* found = nullptr);
 std::string BackupSaves(const Spec& s, const inject::Paths& p);
 
 }

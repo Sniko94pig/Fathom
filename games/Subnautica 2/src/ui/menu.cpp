@@ -2,6 +2,7 @@
 #include <chrono>
 #include "ui/icons.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -41,6 +42,13 @@ const char* TabIcon(const core::Model& m, Tab t) {
 }
 
 bool Plain(const core::Model& m, Tab t) { return std::find(m.plainTabs.begin(), m.plainTabs.end(), t) != m.plainTabs.end(); }
+
+bool PageOn(const core::Model& m, Tab t, const std::string& page) {
+    if (page.empty()) return false;
+    for (const Feature& f : m.features)
+        if (f.page == page) return f.tab == t;
+    return false;
+}
 
 void Approach(float& v, float target, float speed) {
     v += (target - v) * (1.0f - std::exp(-speed * Dt()));
@@ -380,15 +388,15 @@ void Menu::Content(ImVec2 p, ImVec2 size) {
             }
             break;
         case Tab::BaseHub:
-            if (Plain(m, tab)) FeaturePage(tab);
+            if (Plain(m, tab)) PageOn(m, tab, page) ? SubPage() : FeaturePage(tab);
             else HubPage();
             break;
         case Tab::Legit:
-            if (Plain(m, tab)) FeaturePage(tab);
+            if (Plain(m, tab)) PageOn(m, tab, page) ? SubPage() : FeaturePage(tab);
             else LegitPage();
             break;
         case Tab::Settings: loader ? LoaderPage() : SettingsPage(); break;
-        default: FeaturePage(tab); break;
+        default: PageOn(m, tab, page) ? SubPage() : FeaturePage(tab); break;
         }
     }
     ImGui::PopStyleVar();
@@ -752,7 +760,9 @@ void Menu::Confirm() {
     dl->AddRectFilled(c, ImVec2(c.x + w, c.y + S(3)), Accent());
     Upper(dl, T().semibold, 16, ImVec2(c.x + S(24), c.y + S(24)), White(0.97f), confirmTitle.c_str());
     Text(dl, T().regular, 13, ImVec2(c.x + S(24), c.y + S(56)), White(0.68f), confirmBody.c_str(), wrap);
-    float bw = S(112), by = c.y + h - S(24) - S(36);
+    std::string yesCaps = confirmYes;
+    for (char& ch : yesCaps) ch = (char)std::toupper((unsigned char)ch);
+    float bw = std::clamp(Measure(T().semibold, 13, yesCaps.c_str()).x + S(36), S(112), w - S(48) - S(100)), by = c.y + h - S(24) - S(36);
     bool yes = Button("yes", confirmYes.c_str(), ImVec2(c.x + w - S(24) - bw, by), ImVec2(bw, S(36)), Btn::Primary);
     bool no = Button("no", "Cancel", ImVec2(c.x + w - S(24) - bw - S(8) - S(92), by), ImVec2(S(92), S(36)), Btn::Ghost);
     if (confirmOpen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) no = true;

@@ -39,6 +39,7 @@ struct Home {
     inject::Paths gtavPaths;
     inject::GameState gtavState = inject::GameState::NotRunning;
     bool gtavBattlEye = false;
+    bool findHook = false;
     bool busy = false;
     bool injectNow = false;
     int injectGame = 0;

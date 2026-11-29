@@ -4,6 +4,9 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include "stb_image.h"
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <cwctype>
 #include <filesystem>
@@ -153,7 +156,171 @@ fs::path Bl3Saves(const inject::Paths&) {
 }
 
 const char* const kBattlEyeText = "BattlEye is on. Turn it off for Story Mode first: close GTA V, open the Rockstar Games Launcher, click Settings, untick BattlEye, then start GTA V again.";
-const char* const kScriptHookText = "Script Hook V is needed. Download it from https://www.dev-c.com/gtav/scripthookv/ (Download button), open the zip and copy ScriptHookV.dll from its bin folder into the folder that opens.";
+const char* const kScriptHookText = "Press Open download page and download Script Hook V from dev-c.com, then press Inject again. Fathom takes ScriptHookV.dll from your Downloads folder by itself.";
+
+fs::path DownloadsFolder() {
+    PWSTR d = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &d)) && d) out = d;
+    CoTaskMemFree(d);
+    return out;
+}
+
+bool ReadFileBytes(const fs::path& p, std::vector<uint8_t>& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), {});
+    return !out.empty();
+}
+
+uint32_t Le32(const std::vector<uint8_t>& b, size_t o) { return (uint32_t)b[o] | ((uint32_t)b[o + 1] << 8) | ((uint32_t)b[o + 2] << 16) | ((uint32_t)b[o + 3] << 24); }
+
+uint16_t Le16(const std::vector<uint8_t>& b, size_t o) { return (uint16_t)(b[o] | (b[o + 1] << 8)); }
+
+bool LooksLikeDll(const std::vector<uint8_t>& b) { return b.size() > 100000 && b.size() < 60000000 && b[0] == 'M' && b[1] == 'Z'; }
+
+bool DllFromZip(const std::vector<uint8_t>& zip, std::vector<uint8_t>& out) {
+    if (zip.size() < 22) return false;
+    size_t eocd = 0;
+    bool found = false;
+    size_t lowest = zip.size() > 65557 ? zip.size() - 65557 : 0;
+    for (size_t i = zip.size() - 22;; --i) {
+        if (Le32(zip, i) == 0x06054b50) {
+            eocd = i;
+            found = true;
+            break;
+        }
+        if (i == lowest) break;
+    }
+    if (!found) return false;
+    size_t count = Le16(zip, eocd + 10), dir = Le32(zip, eocd + 16);
+    size_t pick = 0;
+    bool have = false;
+    bool inBin = false;
+    for (size_t i = 0, p = dir; i < count; ++i) {
+        if (p + 46 > zip.size() || Le32(zip, p) != 0x02014b50) return false;
+        size_t nlen = Le16(zip, p + 28), xlen = Le16(zip, p + 30), clen = Le16(zip, p + 32);
+        if (p + 46 + nlen > zip.size()) return false;
+        std::string name((const char*)zip.data() + p + 46, nlen);
+        for (char& c : name) c = (char)std::tolower((unsigned char)c);
+        bool dll = name.size() >= 15 && name.compare(name.size() - 15, 15, "scripthookv.dll") == 0;
+        bool bin = name.find("bin/") != std::string::npos;
+        if (dll && (!have || (bin && !inBin))) {
+            pick = p;
+            have = true;
+            inBin = bin;
+        }
+        p += 46 + nlen + xlen + clen;
+    }
+    if (!have) return false;
+    uint16_t method = Le16(zip, pick + 10);
+    size_t csize = Le32(zip, pick + 20), usize = Le32(zip, pick + 24), local = Le32(zip, pick + 42);
+    if (local + 30 > zip.size() || Le32(zip, local) != 0x04034b50) return false;
+    size_t data = local + 30 + Le16(zip, local + 26) + Le16(zip, local + 28);
+    if (data + csize > zip.size() || usize == 0 || usize > 60000000) return false;
+    if (method == 0) {
+        if (csize != usize) return false;
+        out.assign(zip.begin() + data, zip.begin() + data + csize);
+        return true;
+    }
+    if (method != 8) return false;
+    out.resize(usize);
+    int got = stbi_zlib_decode_noheader_buffer((char*)out.data(), (int)usize, (const char*)zip.data() + data, (int)csize);
+    return got == (int)usize;
+}
+
+struct HookFile {
+    fs::path path;
+    fs::file_time_type time;
+};
+
+bool HookName(const std::wstring& low) {
+    if (low == L"scripthookv.dll") return true;
+    if (low.size() < 15 || low.rfind(L"scripthookv", 0) != 0 || low.compare(low.size() - 4, 4, L".zip") != 0) return false;
+    return !iswalpha(low[11]) && low.find(L"sdk") == std::wstring::npos;
+}
+
+void FindHooks(const fs::path& dir, int depth, size_t& budget, std::vector<HookFile>& out) {
+    std::error_code ec;
+    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+    std::vector<fs::path> subs;
+    for (; !ec && it != end && budget > 0; it.increment(ec)) {
+        --budget;
+        std::error_code fe;
+        if (it->is_directory(fe)) {
+            if (depth < 3) subs.push_back(it->path());
+            continue;
+        }
+        std::wstring name = it->path().filename().wstring();
+        for (wchar_t& c : name) c = (wchar_t)towlower(c);
+        if (!HookName(name) || !it->is_regular_file(fe)) continue;
+        fs::file_time_type t = it->last_write_time(fe);
+        if (!fe) out.push_back({it->path(), t});
+    }
+    for (const fs::path& sub : subs) FindHooks(sub, depth + 1, budget, out);
+}
+
+std::string InstallFrom(const fs::path& downloads, const inject::Paths& p, bool& ok, bool* found) {
+    ok = false;
+    if (found) *found = false;
+    if (p.folder.empty()) return "The menu folder was not found";
+    std::error_code ec;
+    if (downloads.empty() || !fs::is_directory(downloads, ec)) return "Your Downloads folder was not found";
+    std::vector<HookFile> files;
+    size_t budget = 20000;
+    FindHooks(downloads, 0, budget, files);
+    if (files.empty()) return "No Script Hook V download was found in your Downloads folder";
+    if (found) *found = true;
+    std::stable_sort(files.begin(), files.end(), [](const HookFile& a, const HookFile& b) { return a.time > b.time; });
+    std::string why;
+    std::vector<uint8_t> dll;
+    fs::path from;
+    for (const HookFile& h : files) {
+        std::vector<uint8_t> raw;
+        std::string reason;
+        dll.clear();
+        std::wstring ext = h.path.extension().wstring();
+        for (wchar_t& c : ext) c = (wchar_t)towlower(c);
+        if (!ReadFileBytes(h.path, raw)) {
+            reason = "The Script Hook V download could not be read";
+        } else if (ext == L".zip") {
+            if (!DllFromZip(raw, dll)) reason = "ScriptHookV.dll was not found in " + Narrow(h.path.filename().wstring());
+        } else {
+            dll.swap(raw);
+        }
+        if (reason.empty() && !LooksLikeDll(dll)) reason = "The Script Hook V download is damaged, download it again";
+        if (reason.empty()) {
+            from = h.path;
+            break;
+        }
+        if (why.empty()) why = reason;
+    }
+    if (from.empty()) return why;
+    fs::create_directories(p.folder, ec);
+    fs::path target = fs::path(p.folder) / L"ScriptHookV.dll";
+    fs::path temp = fs::path(p.folder) / L"ScriptHookV.dll.part";
+    bool written = false;
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        if (f) {
+            f.write((const char*)dll.data(), (std::streamsize)dll.size());
+            f.close();
+            written = !f.fail();
+        }
+    }
+    if (written) written = fs::file_size(temp, ec) == dll.size() && !ec;
+    if (written) {
+        fs::rename(temp, target, ec);
+        written = !ec;
+    }
+    if (!written) {
+        std::error_code rc;
+        fs::remove(temp, rc);
+        return "ScriptHookV.dll could not be saved in the menu folder";
+    }
+    ok = true;
+    return "Script Hook V added from " + Narrow(from.filename().wstring());
+}
 
 std::wstring GtavInstall() { return launcher::RockstarFolder("gtav"); }
 
@@ -240,6 +407,23 @@ inject::GameState State(const Spec& s) {
     return RemoteModule(pid, s.run) ? inject::GameState::Injected : inject::GameState::Running;
 }
 
+bool HasScriptHook(const inject::Paths& p) {
+    std::error_code ec;
+    return (!p.folder.empty() && fs::exists(fs::path(p.folder) / L"ScriptHookV.dll", ec)) ||
+           (!p.win64.empty() && fs::exists(fs::path(p.win64) / L"ScriptHookV.dll", ec));
+}
+
+std::string InstallScriptHook(const inject::Paths& p, bool& ok, bool* found) {
+    return InstallFrom(DownloadsFolder(), p, ok, found);
+}
+
+bool HookReady(const inject::Paths& p, DWORD pid) {
+    if (HasScriptHook(p) || RemoteModule(pid, L"ScriptHookV.dll")) return true;
+    std::wstring exe = ProcessPath(pid);
+    std::error_code ec;
+    return !exe.empty() && fs::exists(fs::path(exe).parent_path() / L"ScriptHookV.dll", ec);
+}
+
 std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why) {
     ok = false;
     if (why) *why = 0;
@@ -251,6 +435,15 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     DWORD pid = FindGame(s);
     if (!pid) return "Start the game first";
     if (RemoteModule(pid, s.run)) return "The menu is already running in the game";
+    bool added = false;
+    if (s.battleye && !HookReady(p, pid)) {
+        bool found = false;
+        std::string said = InstallScriptHook(p, added, &found);
+        if (!added) {
+            if (why) *why = 5;
+            return found ? said + ". " + kScriptHookText : std::string(kScriptHookText);
+        }
+    }
 
     std::error_code ec;
     fs::create_directories(p.folder, ec);
@@ -306,6 +499,7 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
             } else {
                 ok = true;
                 result = code == 2 ? "The menu was already running" : "Injected. Press " + openKey + " in the game";
+                if (added) result = "Script Hook V added from Downloads. " + result;
             }
         }
     }

@@ -1210,9 +1210,16 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     if (gtav) {
         bool shv = (!paths.folder.empty() && std::filesystem::exists(std::filesystem::path(paths.folder) / L"ScriptHookV.dll", ec)) ||
                    (!paths.win64.empty() && std::filesystem::exists(std::filesystem::path(paths.win64) / L"ScriptHookV.dll", ec));
-        Row(dl, ImVec2(c2.x + S(16), y + S(130)), colW - S(32), "Script Hook V", shv ? "ScriptHookV.dll" : "Missing", shv);
-        if (!shv && ImGui::IsMouseHoveringRect(ImVec2(c2.x, y + S(124)), ImVec2(c2.x + colW, y + S(150))))
-            Tip("Download Script Hook V from dev-c.com, then copy ScriptHookV.dll from its bin folder into the folder that Open folder opens");
+        Row(dl, ImVec2(c2.x + S(16), y + S(130)), colW - S(32), "Script Hook V", shv ? "ScriptHookV.dll" : "", shv);
+        if (!shv) {
+            float room = colW - S(32) - S(150);
+            const char* label = Measure(T().medium, 13, "Find in Downloads").x + S(46) <= room ? "Find in Downloads" : "Find";
+            float fw = std::min(room, Measure(T().medium, 13, label).x + S(46));
+            ImVec2 fp(c2.x + S(16) + S(120), y + S(125));
+            if (fw > S(40) && Button("findhook", label, fp, ImVec2(fw, S(24)), Btn::Tint, ICON_SEARCH, !busy && paths.found)) findHook = true;
+            if (ImGui::IsMouseHoveringRect(ImVec2(c2.x, y + S(124)), ImVec2(c2.x + colW, y + S(150))))
+                Tip("Download Script Hook V from dev-c.com, then press Find in Downloads. Fathom copies ScriptHookV.dll into the menu folder by itself");
+        }
     }
     float bw = std::floor((colW - S(40)) * 0.5f);
     if (Button("folder", "Open folder", ImVec2(c2.x + S(16), y + ch - S(52)), ImVec2(bw, S(34)), Btn::Ghost, ICON_FOLDER_OPEN, paths.found))
