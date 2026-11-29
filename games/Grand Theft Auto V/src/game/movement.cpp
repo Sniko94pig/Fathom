@@ -2,6 +2,7 @@
 #include "ingame/log.h"
 #include <windows.h>
 #include <algorithm>
+#include <cmath>
 
 namespace gtav {
 
@@ -9,6 +10,10 @@ namespace {
 
 const int kOnFoot[] = {21, 22, 30, 31, 32, 33, 34, 35, 36, 44, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154};
 const int kInCar[] = {59, 60, 61, 62, 63, 64, 71, 72, 73, 76, 87, 88, 89, 90, 107, 108, 109, 110, 111, 112, 113};
+const int kProbeWorld = 1 | 2 | 16;
+const float kSkin = 0.4f;
+const float kFeet = 1.0f;
+const float kProbeHeights[] = {-0.75f, 0.0f, 0.65f};
 
 struct Input {
     float fwd = 0, side = 0, up = 0;
@@ -16,24 +21,17 @@ struct Input {
     bool any() const { return fwd != 0 || side != 0 || up != 0; }
 };
 
-const char* const kFlyDict = "skydive@base";
-const char* const kFlyClip = "free_idle";
-
 struct Flight {
     bool active = false;
     int entity = 0;
     bool vehicle = false;
     bool flying = false;
     bool ragdoll = true;
-    ULONGLONG liftAt = 0;
-    ULONGLONG poseAsk = 0;
-    ULONGLONG poseStart = 0;
-    bool posePlayed = false;
-    bool poseOff = false;
+    bool frozen = false;
+    V3 vel;
+    double fallFix = 0;
 } fly;
 
-bool g_poseMissing = false;
-bool g_poseAsked = false;
 bool g_flyWasOn = false;
 
 struct Clip {
@@ -42,6 +40,35 @@ struct Clip {
     bool vehicle = false;
     bool collisionWasOff = false;
 } clip;
+
+struct Walk {
+    bool active = false;
+    int ped = 0;
+} walk;
+
+struct Jump {
+    bool wasJumping = false;
+    bool pending = false;
+    double pendingAt = 0;
+    bool boosted = false;
+    int ped = 0;
+    bool ragdoll = true;
+    bool damage = true;
+    double started = 0;
+    double landed = 0;
+    float fromZ = 0;
+    float topZ = 0;
+    float factor = 1;
+    int reported = 0;
+} jump;
+
+struct Hit {
+    bool hit = false;
+    V3 pos;
+    V3 normal;
+};
+
+float Dot(const V3& a, const V3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 Input ReadInput() {
     Input in;
@@ -81,6 +108,56 @@ int Target(bool& vehicle) {
     return st.ped;
 }
 
+Hit Probe(const V3& a, const V3& b, int ignore) {
+    Hit h;
+    int handle = n::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, kProbeWorld, ignore, 7);
+    int hit = 0, entity = 0;
+    shv::NVec3 end{}, normal{};
+    if (n::GET_SHAPE_TEST_RESULT(handle, &hit, &end, &normal, &entity) == 2 && hit) {
+        h.hit = true;
+        h.pos = {end.x, end.y, end.z};
+        h.normal = Norm(V3{normal.x, normal.y, normal.z});
+    }
+    return h;
+}
+
+V3 Allowed(int e, const V3& from, const V3& step, V3* wall) {
+    float len = Len(step);
+    if (len < 1e-4f) return step;
+    V3 d = Mul(step, 1.0f / len);
+    float reach = len + kSkin, best = reach;
+    bool blocked = false;
+    for (float h : kProbeHeights) {
+        V3 a{from.x, from.y, from.z + h};
+        Hit hit = Probe(a, Add(a, Mul(d, reach)), e);
+        if (!hit.hit) continue;
+        float dist = Dist(a, hit.pos);
+        if (dist < best) {
+            best = dist;
+            blocked = true;
+            if (wall) *wall = hit.normal;
+        }
+    }
+    if (!blocked) return step;
+    return Mul(d, std::clamp(best - kSkin, 0.0f, len));
+}
+
+V3 Sweep(int e, const V3& from, const V3& step) {
+    V3 wall{};
+    V3 first = Allowed(e, from, step, &wall);
+    V3 rest = Sub(step, first);
+    if (Len(rest) < 1e-3f || Len(wall) < 0.5f) return first;
+    V3 slide = Sub(rest, Mul(wall, Dot(rest, wall)));
+    return Add(first, Allowed(e, Add(from, first), slide, nullptr));
+}
+
+bool GroundBelow(int e, const V3& p, float& groundZ) {
+    Hit h = Probe(p, V3{p.x, p.y, p.z - kFeet - 1.5f}, e);
+    if (!h.hit) return false;
+    groundZ = h.pos.z;
+    return true;
+}
+
 void SettleOnGround(int e) {
     if (!e || !n::DOES_ENTITY_EXIST(e)) return;
     V3 p = n::GET_ENTITY_COORDS(e, false);
@@ -99,58 +176,73 @@ void SettleOnGround(int e) {
     n::SET_ENTITY_VELOCITY(e, 0, 0, 0);
 }
 
-void PoseReset() {
-    fly.poseAsk = 0;
-    fly.poseStart = 0;
-    fly.posePlayed = false;
-    fly.poseOff = false;
-}
-
-void FlyPose(int e) {
-    if (g_poseMissing || fly.poseOff) return;
-    if (!g_poseAsked) {
-        g_poseAsked = true;
-        if (!n::DOES_ANIM_DICT_EXIST(kFlyDict)) {
-            g_poseMissing = true;
-            LOG("fly pose not found, flying without it");
-            return;
-        }
-    }
-    ULONGLONG now = GetTickCount64();
-    if (!fly.poseStart) fly.poseStart = now;
-    bool loaded = n::HAS_ANIM_DICT_LOADED(kFlyDict) != 0;
-    if (loaded && n::IS_ENTITY_PLAYING_ANIM(e, kFlyDict, kFlyClip, 3)) {
-        fly.posePlayed = true;
-        return;
-    }
-    if (!fly.posePlayed && now - fly.poseStart > 4000) {
-        fly.poseOff = true;
-        static bool told = false;
-        if (!told) {
-            told = true;
-            LOG("fly pose did not play, flying without it");
-        }
-        return;
-    }
-    if (!loaded) {
-        n::REQUEST_ANIM_DICT(kFlyDict);
-        return;
-    }
-    if (now - fly.poseAsk >= 500) {
-        fly.poseAsk = now;
-        n::TASK_PLAY_ANIM(e, kFlyDict, kFlyClip, 4.0f, -4.0f, -1, 1, 0.0f, 0, 0, 0);
-    }
-}
-
 bool OnFoot(int e) { return !n::IS_ENTITY_DEAD(e, 0) && !n::IS_PED_IN_ANY_VEHICLE(e, 1); }
 
-void FlyStand(int e) {
-    n::SET_PED_GRAVITY(e, 1);
-    n::SET_PED_CAN_RAGDOLL(e, fly.ragdoll ? 1 : 0);
+void HoverStart(int e, bool airborne) {
+    fly.flying = true;
+    fly.vel = {0, 0, 0};
+    n::SET_PED_CAN_RAGDOLL(e, 0);
     if (OnFoot(e)) n::CLEAR_PED_TASKS_IMMEDIATELY(e);
-    else if (n::IS_ENTITY_PLAYING_ANIM(e, kFlyDict, kFlyClip, 3)) n::STOP_ANIM_TASK(e, kFlyDict, kFlyClip, -4.0f);
+    n::FREEZE_ENTITY_POSITION(e, 1);
+    fly.frozen = true;
+    if (!airborne) {
+        V3 p = n::GET_ENTITY_COORDS(e, false);
+        V3 lift = Allowed(e, p, V3{0, 0, 1.2f}, nullptr);
+        n::SET_ENTITY_COORDS_NO_OFFSET(e, p.x, p.y, p.z + lift.z, 0, 0, 0);
+    }
+}
+
+void HoverEnd(int e) {
+    if (fly.frozen) n::FREEZE_ENTITY_POSITION(e, 0);
+    fly.frozen = false;
+    n::SET_PED_CAN_RAGDOLL(e, fly.ragdoll ? 1 : 0);
+    n::SET_ENTITY_VELOCITY(e, 0, 0, 0);
     fly.flying = false;
-    PoseReset();
+    fly.vel = {0, 0, 0};
+}
+
+void FallGuard(int e) {
+    if (!OnFoot(e)) return;
+    if (!n::IS_PED_FALLING(e) && !n::IS_PED_IN_PARACHUTE_FREE_FALL(e)) return;
+    if (st.time - fly.fallFix < 0.3) return;
+    fly.fallFix = st.time;
+    n::CLEAR_PED_TASKS_IMMEDIATELY(e);
+    static bool told = false;
+    if (!told) {
+        told = true;
+        LOG("fly: the game started a fall while hovering, put back to standing");
+    }
+}
+
+void HoverTick(int e, const Input& in, const V3& dir, float yaw, float speed) {
+    BlockControls(false);
+    n::SET_PED_CAN_RAGDOLL(e, 0);
+    n::FREEZE_ENTITY_POSITION(e, 1);
+    fly.frozen = true;
+    FallGuard(e);
+    float dt = std::min(st.dt, 0.05f);
+    V3 want = Mul(dir, speed);
+    float k = 1.0f - std::exp(-dt * 8.0f);
+    fly.vel = Add(fly.vel, Mul(Sub(want, fly.vel), k));
+    if (!in.any() && Len(fly.vel) < 0.25f) fly.vel = {0, 0, 0};
+    V3 p = n::GET_ENTITY_COORDS(e, false);
+    float groundZ = 0;
+    bool ground = GroundBelow(e, p, groundZ);
+    if (in.up < 0 && ground && p.z - kFeet - groundZ < 0.45f) {
+        n::SET_ENTITY_COORDS_NO_OFFSET(e, p.x, p.y, groundZ + kFeet, 0, 0, 0);
+        HoverEnd(e);
+        n::SET_ENTITY_HEADING(e, yaw);
+        return;
+    }
+    V3 step = Mul(fly.vel, dt);
+    if (Len(step) > 1e-4f) {
+        V3 move = Sweep(e, p, step);
+        V3 q = Add(p, move);
+        if (ground && move.z < 0.0f) q.z = std::max(q.z, groundZ + kFeet + 0.05f);
+        n::SET_ENTITY_COORDS_NO_OFFSET(e, q.x, q.y, q.z, 0, 0, 0);
+        if (Len(move) < Len(step) * 0.2f) fly.vel = Mul(fly.vel, 0.5f);
+    }
+    n::SET_ENTITY_HEADING(e, yaw);
 }
 
 void FlyRelease(bool settle) {
@@ -160,15 +252,12 @@ void FlyRelease(bool settle) {
         bool wasFlying = fly.flying;
         if (fly.vehicle) {
             n::SET_VEHICLE_GRAVITY(e, 1);
-        } else if (wasFlying) {
-            FlyStand(e);
         } else {
-            n::SET_PED_GRAVITY(e, 1);
+            if (fly.frozen && !(clip.active && clip.entity == e)) n::FREEZE_ENTITY_POSITION(e, 0);
             n::SET_PED_CAN_RAGDOLL(e, fly.ragdoll ? 1 : 0);
         }
         if (settle && wasFlying && (fly.vehicle || OnFoot(e))) SettleOnGround(e);
     }
-    if (g_poseAsked && n::HAS_ANIM_DICT_LOADED(kFlyDict)) n::REMOVE_ANIM_DICT(kFlyDict);
     fly = Flight{};
 }
 
@@ -177,6 +266,10 @@ void FlyTick() {
     g_flyWasOn = On("fly");
     bool vehicle = false;
     int e = On("fly") && !On("noclip") ? Target(vehicle) : 0;
+    if (e && (st.cutscene || st.switching || !n::IS_PLAYER_CONTROL_ON(st.player))) {
+        FlyRelease(false);
+        return;
+    }
     if (!e) {
         FlyRelease(!On("noclip"));
         return;
@@ -187,7 +280,9 @@ void FlyTick() {
         fly.active = true;
         fly.entity = e;
         fly.vehicle = vehicle;
-        fly.ragdoll = vehicle ? true : n::CAN_PED_RAGDOLL(e) != 0;
+        if (vehicle) fly.ragdoll = true;
+        else if (jump.boosted && jump.ped == e) fly.ragdoll = jump.ragdoll;
+        else fly.ragdoll = n::CAN_PED_RAGDOLL(e) != 0;
         fresh = justOn && !vehicle && !clip.active;
         LOG("fly on for %s %d", vehicle ? "vehicle" : "ped", e);
     }
@@ -213,30 +308,11 @@ void FlyTick() {
         return;
     }
     if (!fly.flying) {
-        if (!(fresh || in.up > 0 || airborne)) return;
-        fly.flying = true;
-        PoseReset();
-        fly.liftAt = GetTickCount64();
-        n::SET_PED_CAN_RAGDOLL(e, 0);
-        n::SET_PED_GRAVITY(e, 0);
-        if (!airborne) {
-            V3 p = n::GET_ENTITY_COORDS(e, false);
-            n::SET_ENTITY_COORDS_NO_OFFSET(e, p.x, p.y, p.z + 1.5f, 0, 0, 0);
-        }
-        n::SET_ENTITY_VELOCITY(e, 0, 0, 0);
+        if (!(fresh || in.up > 0)) return;
+        HoverStart(e, airborne || n::IS_PED_FALLING(e));
         return;
     }
-    if (!airborne && in.up <= 0 && (in.up < 0 || !in.any()) && GetTickCount64() - fly.liftAt > 500) {
-        FlyStand(e);
-        return;
-    }
-    BlockControls(false);
-    n::SET_PED_CAN_RAGDOLL(e, 0);
-    n::SET_PED_GRAVITY(e, 0);
-    FlyPose(e);
-    V3 v = Mul(dir, speed);
-    n::SET_ENTITY_VELOCITY(e, v.x, v.y, v.z);
-    n::SET_ENTITY_HEADING(e, yaw);
+    HoverTick(e, in, dir, yaw, speed);
 }
 
 void ClipRelease(bool settle) {
@@ -282,23 +358,102 @@ void ClipTick() {
     n::SET_ENTITY_HEADING(e, yaw);
 }
 
+void WalkRelease() {
+    if (!walk.active) return;
+    if (walk.ped && n::DOES_ENTITY_EXIST(walk.ped)) n::SET_PED_MOVE_RATE_OVERRIDE(walk.ped, 1.0f);
+    walk = Walk{};
+}
+
+void WalkTick() {
+    float v = std::clamp(Value("walk_speed"), 1.0f, 10.0f);
+    bool want = v > 1.001f && st.ped && st.alive && !st.vehicle && !fly.flying && !clip.active;
+    if (!want || (walk.active && walk.ped != st.ped)) WalkRelease();
+    if (!want) return;
+    walk.active = true;
+    walk.ped = st.ped;
+    n::SET_PED_MOVE_RATE_OVERRIDE(st.ped, v);
+}
+
+void JumpRestore() {
+    if (jump.boosted && jump.ped && n::DOES_ENTITY_EXIST(jump.ped)) {
+        n::SET_PED_CAN_RAGDOLL(jump.ped, jump.ragdoll ? 1 : 0);
+        n::SET_ENTITY_CAN_BE_DAMAGED(jump.ped, jump.damage ? 1 : 0);
+    }
+    if (jump.boosted && jump.reported < 3) {
+        ++jump.reported;
+        LOG("jump height %.1fx: rose %.1f m", jump.factor, jump.topZ - jump.fromZ);
+    }
+    jump.boosted = false;
+    jump.ped = 0;
+    jump.landed = 0;
+}
+
+void JumpTick() {
+    if (jump.boosted) {
+        int p = jump.ped;
+        bool air = p && n::DOES_ENTITY_EXIST(p) && (n::IS_ENTITY_IN_AIR(p) || n::IS_PED_FALLING(p) || n::IS_PED_JUMPING(p));
+        if (p == st.ped) jump.topZ = std::max(jump.topZ, st.pos.z);
+        if (air) jump.landed = 0;
+        else if (jump.landed == 0) jump.landed = st.time;
+        if (p != st.ped || fly.flying || clip.active || (!air && st.time - jump.landed > 0.6) || st.time - jump.started > 20.0) JumpRestore();
+    }
+    float f = std::clamp(Value("jump_height"), 1.0f, 10.0f);
+    bool usable = f > 1.001f && st.ped && st.alive && !st.vehicle && !fly.flying && !clip.active;
+    if (!usable) {
+        jump.wasJumping = false;
+        jump.pending = false;
+        return;
+    }
+    bool jumping = n::IS_PED_JUMPING(st.ped) != 0;
+    if (jumping && !jump.wasJumping) {
+        jump.pending = true;
+        jump.pendingAt = st.time;
+    }
+    jump.wasJumping = jumping;
+    if (!jump.pending) return;
+    V3 v = n::GET_ENTITY_VELOCITY(st.ped);
+    if (v.z <= 1.0f) {
+        if (st.time - jump.pendingAt > 0.6) jump.pending = false;
+        return;
+    }
+    jump.pending = false;
+    if (!jump.boosted) {
+        jump.boosted = true;
+        jump.ped = st.ped;
+        jump.ragdoll = n::CAN_PED_RAGDOLL(st.ped) != 0;
+        jump.damage = n::GET_ENTITY_CAN_BE_DAMAGED(st.ped) != 0;
+        jump.fromZ = st.pos.z;
+        jump.topZ = st.pos.z;
+        jump.factor = f;
+    }
+    jump.started = st.time;
+    jump.landed = 0;
+    n::SET_PED_CAN_RAGDOLL(st.ped, 0);
+    n::SET_ENTITY_CAN_BE_DAMAGED(st.ped, 0);
+    n::SET_ENTITY_VELOCITY(st.ped, v.x, v.y, v.z * std::sqrt(f));
+}
+
 }
 
 void MovementInit() {
     Ready("fly", true);
     Ready("noclip", true);
+    Ready("walk_speed", true);
+    Ready("jump_height", true);
 }
 
 void MovementTick() {
     ClipTick();
     FlyTick();
+    WalkTick();
+    JumpTick();
 }
 
 void MovementOff() {
+    JumpRestore();
+    WalkRelease();
     ClipRelease(true);
     FlyRelease(true);
 }
-
-bool MovementBusy() { return fly.active || clip.active; }
 
 }

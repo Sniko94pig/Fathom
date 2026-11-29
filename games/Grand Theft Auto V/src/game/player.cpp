@@ -50,7 +50,7 @@ void WriteProofs(int ped, const Proofs& p) {
 
 void GodRelease() {
     if (!god.active) return;
-    if (god.player >= 0 && !MapshotBusy()) n::SET_PLAYER_INVINCIBLE(god.player, god.wasInvincible ? 1 : 0);
+    if (god.player >= 0) n::SET_PLAYER_INVINCIBLE(god.player, god.wasInvincible ? 1 : 0);
     if (god.ped && n::DOES_ENTITY_EXIST(god.ped)) {
         if (god.haveProofs) WriteProofs(god.ped, god.proofs);
         else WriteProofs(god.ped, Proofs{});
@@ -69,8 +69,7 @@ void GodTick() {
         god.active = true;
         god.ped = st.ped;
         god.player = st.player;
-        bool base = false;
-        god.wasInvincible = MapshotBaseInvincible(base) ? base : n::GET_PLAYER_INVINCIBLE(st.player) != 0;
+        god.wasInvincible = n::GET_PLAYER_INVINCIBLE(st.player) != 0;
         god.haveProofs = ReadProofs(st.ped, god.proofs);
         LOG("god mode on for ped %d (was invincible %d)", st.ped, god.wasInvincible ? 1 : 0);
     }
@@ -176,12 +175,27 @@ bool WriteCash(int character, int cash) {
     return n::STAT_SET_INT(Joaat(kCashStat[character]), std::max(0, cash), 1) != 0;
 }
 
-void GiveMoney() {
+void GiveMoney(const std::string& text) {
     if (st.character < 0) {
         Note("Give money works when you play as Michael, Franklin or Trevor");
         return;
     }
-    int amount = std::clamp((int)std::lround(Value("money_amount")), 0, 10000000);
+    std::string digits;
+    for (char c : text)
+        if (c >= '0' && c <= '9') digits += c;
+    if (digits.empty()) {
+        Note("Type how much money to add first");
+        return;
+    }
+    size_t lead = digits.find_first_not_of('0');
+    if (lead == std::string::npos) {
+        Note("Type an amount above $0");
+        return;
+    }
+    digits.erase(0, lead);
+    long long typed = digits.size() > 10 ? INT_MAX : std::stoll(digits);
+    int amount = (int)std::min<long long>(typed, INT_MAX);
+    BackupOnce();
     int cash = 0;
     if (!ReadCash(st.character, cash)) {
         Note("Could not read your money");
@@ -193,8 +207,11 @@ void GiveMoney() {
         return;
     }
     if (money.active && money.character == st.character) money.floor = (int)next;
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "Added $%d, you now have $%lld", amount, next);
+    char buf[128];
+    if (next - cash < amount)
+        std::snprintf(buf, sizeof(buf), "Added $%lld, you now have $%lld, the most the game allows", next - cash, next);
+    else
+        std::snprintf(buf, sizeof(buf), "Added $%d, you now have $%lld", amount, next);
     Note(buf);
     LOG("money: character %d %d -> %lld", st.character, cash, next);
 }
@@ -225,12 +242,6 @@ void MoneyTick() {
 
 }
 
-bool GodBaseInvincible(bool& value) {
-    if (!god.active) return false;
-    value = god.wasInvincible;
-    return true;
-}
-
 void PlayerInit() {
     Ready("god_mode", true);
     Ready("unlimited_health", true);
@@ -250,7 +261,8 @@ void PlayerTick() {
     MoneyTick();
     if (Pressed("heal")) Heal();
     if (Pressed("give_stars")) GiveStars();
-    if (Pressed("give_money")) GiveMoney();
+    std::string typed;
+    if (Submitted("give_money", typed)) GiveMoney(typed);
 }
 
 void PlayerOff() {

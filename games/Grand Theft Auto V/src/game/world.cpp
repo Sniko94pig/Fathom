@@ -78,10 +78,6 @@ void StartTeleport(float x, float y, float z, bool useZ) {
         Note("Teleport works when your character is alive");
         return;
     }
-    if (MapshotBusy()) {
-        Note("Wait until the map scan is done");
-        return;
-    }
     bool vehicle = false;
     int e = TpEntity(vehicle);
     undoPos = n::GET_ENTITY_COORDS(e, false);
@@ -209,14 +205,9 @@ void WorldInit(core::Model& m) {
         mm.places = std::move(places);
         mm.mapDrawn = true;
         mm.mapWords.chips = {"Vehicles", "Houses", "Waypoint", "Places"};
-        mm.mapWords.empty = "Click anywhere to teleport. Scan whole map takes a picture of the map";
-        mm.mapWords.photos = "Map pictures are taken with Scan whole map";
+        mm.mapWords.empty = "Click anywhere to teleport";
+        mm.mapWords.photos = "";
         mm.mapWords.photosMore = "";
-        mm.mapWords.scanButton = "Scan whole map";
-        mm.mapWords.scanTitle = "Scan the whole map?";
-        mm.mapWords.scanBody = "A camera flies high over Los Santos and Blaine County and takes a picture of every part. The weather and time are "
-                               "set to a clear noon while it runs and put back afterwards, and your character waits where it is. It takes about "
-                               "5 to 10 minutes, and you can stop it at any time.";
         mm.teleport = [](float x, float y, float z, bool useZ) { Post([x, y, z, useZ] { StartTeleport(x, -y, z, useZ); }); };
         mm.undoTeleport = [] {
             Post([] {

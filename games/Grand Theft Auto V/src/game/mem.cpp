@@ -67,37 +67,4 @@ bool InGame(uintptr_t p) {
 
 bool HeapLike(uintptr_t p) { return p >= 0x10000 && p < 0x00007FFFFFFFFFFFull && (p & 7) == 0; }
 
-std::vector<uintptr_t> FindFloat(float value, bool dataOnly) {
-    Init();
-    std::vector<uintptr_t> out;
-    auto nt = (const IMAGE_NT_HEADERS64*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
-    auto sec = IMAGE_FIRST_SECTION(nt);
-    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
-        if (!(sec->Characteristics & IMAGE_SCN_MEM_WRITE)) continue;
-        if (dataOnly && (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        uintptr_t a = base + sec->VirtualAddress, end = a + sec->Misc.VirtualSize;
-        while (a < end) {
-            MEMORY_BASIC_INFORMATION mbi{};
-            if (!VirtualQuery((const void*)a, &mbi, sizeof(mbi))) break;
-            uintptr_t rs = (uintptr_t)mbi.BaseAddress, re = rs + mbi.RegionSize;
-            if (re > end) re = end;
-            bool ok = mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
-                      (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE));
-            if (ok) {
-                std::vector<uint8_t> chunk(re - a);
-                if (Copy(chunk.data(), (const void*)a, chunk.size())) {
-                    for (size_t o = 0; o + 4 <= chunk.size(); o += 4) {
-                        float f;
-                        std::memcpy(&f, chunk.data() + o, 4);
-                        if (f == value) out.push_back(a + o);
-                        if (out.size() > 4096) return out;
-                    }
-                }
-            }
-            a = re;
-        }
-    }
-    return out;
-}
-
 }

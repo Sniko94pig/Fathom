@@ -105,6 +105,23 @@ void BuildList(core::Model&) {
     });
 }
 
+void KeepInStoryMode(int veh) {
+    static int told = 0;
+    if (!n::DECOR_IS_REGISTERED_AS_TYPE("MPBitset", 3)) {
+        if (!(told & 1)) LOG("spawned cars: the game's vehicle tag is not registered, Online cars may still disappear");
+        told |= 1;
+        return;
+    }
+    int bits = n::DECOR_EXIST_ON(veh, "MPBitset") ? n::DECOR_GET_INT(veh, "MPBitset") : 0;
+    if (bits & (1 << 30)) return;
+    bool ok = n::DECOR_SET_INT(veh, "MPBitset", bits | (1 << 30)) != 0;
+    int bit = ok ? 2 : 4;
+    if (told & bit) return;
+    told |= bit;
+    if (ok) LOG("spawned cars are tagged so Story Mode keeps them");
+    else LOG("spawned cars: the vehicle tag could not be set");
+}
+
 void Spawn(SpawnJob& j) {
     bool heli = n::IS_THIS_MODEL_A_HELI(j.model) != 0, plane = n::IS_THIS_MODEL_A_PLANE(j.model) != 0;
     V3 pos = st.pos;
@@ -124,6 +141,7 @@ void Spawn(SpawnJob& j) {
         }
         int veh = n::CREATE_VEHICLE(j.model, at.x, at.y, at.z, heading, 0, 0, 0);
         if (!veh) continue;
+        KeepInStoryMode(veh);
         if (!(air && i == 0)) n::SET_VEHICLE_ON_GROUND_PROPERLY(veh, 5.0f);
         n::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(veh, 1);
         n::SET_VEHICLE_ENGINE_ON(veh, 1, 1, 0);

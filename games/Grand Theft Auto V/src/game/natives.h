@@ -34,10 +34,6 @@ inline void CLEAR_FOCUS() {
     shv::Invoke<void>(0x31B73D1EA9F01DA2ull);
 }
 
-inline void CLEAR_OVERRIDE_WEATHER() {
-    shv::Invoke<void>(0x338D2E3477711050ull);
-}
-
 inline void CLEAR_PED_BLOOD_DAMAGE(int ped) {
     shv::Invoke<void>(0x8FE22675A5A45817ull, ped);
 }
@@ -58,16 +54,28 @@ inline void CLEAR_RELATIONSHIP_BETWEEN_GROUPS(int relationship, uint32_t group1,
     shv::Invoke<void>(0x5E29243FB56FC6D4ull, relationship, group1, group2);
 }
 
-inline void CLEAR_WEATHER_TYPE_PERSIST() {
-    shv::Invoke<void>(0xCCC39339BEF76CF5ull);
-}
-
 inline int CREATE_CAM_WITH_PARAMS(const char* camName, float posX, float posY, float posZ, float rotX, float rotY, float rotZ, float fov, int p8, int p9) {
     return shv::Invoke<int>(0xB51194800B257161ull, camName, posX, posY, posZ, rotX, rotY, rotZ, fov, p8, p9);
 }
 
 inline int CREATE_VEHICLE(uint32_t modelHash, float x, float y, float z, float heading, int isNetwork, int bScriptHostVeh, int p7) {
     return shv::Invoke<int>(0xAF35D0D2583051B0ull, modelHash, x, y, z, heading, isNetwork, bScriptHostVeh, p7);
+}
+
+inline int DECOR_EXIST_ON(int entity, const char* propertyName) {
+    return shv::Invoke<int>(0x05661B80A8C9165Full, entity, propertyName);
+}
+
+inline int DECOR_GET_INT(int entity, const char* propertyName) {
+    return shv::Invoke<int>(0xA06C969B02A97298ull, entity, propertyName);
+}
+
+inline int DECOR_IS_REGISTERED_AS_TYPE(const char* propertyName, int type) {
+    return shv::Invoke<int>(0x4F14F9F870D6FBC8ull, propertyName, type);
+}
+
+inline int DECOR_SET_INT(int entity, const char* propertyName, int value) {
+    return shv::Invoke<int>(0x0CE3AA5E1CA19E10ull, entity, propertyName, value);
 }
 
 inline void DESTROY_CAM(int cam, int bScriptHostCam) {
@@ -80,10 +88,6 @@ inline void DISABLE_ALL_CONTROL_ACTIONS(int control) {
 
 inline void DISABLE_CONTROL_ACTION(int control, int action, int disableRelatedActions) {
     shv::Invoke<void>(0xFE99B66D079CF6BCull, control, action, disableRelatedActions);
-}
-
-inline int DOES_ANIM_DICT_EXIST(const char* animDict) {
-    return shv::Invoke<int>(0x2DA49C3B79856961ull, animDict);
 }
 
 inline int DOES_CAM_EXIST(int cam) {
@@ -110,6 +114,10 @@ inline int GET_AMMO_IN_PED_WEAPON(int ped, uint32_t weaponhash) {
     return shv::Invoke<int>(0x015A522136D7F951ull, ped, weaponhash);
 }
 
+inline float GET_APPROX_FLOOR_FOR_POINT(float x, float y) {
+    return shv::Invoke<float>(0x336511A34F2E5185ull, x, y);
+}
+
 inline float GET_APPROX_HEIGHT_FOR_POINT(float x, float y) {
     return shv::Invoke<float>(0x29C24BFBED8AB8FBull, x, y);
 }
@@ -117,22 +125,6 @@ inline float GET_APPROX_HEIGHT_FOR_POINT(float x, float y) {
 inline V3 GET_BLIP_INFO_ID_COORD(int blip) {
     shv::NVec3 r = shv::Invoke<shv::NVec3>(0xFA7C7F0AADF25D09ull, blip);
     return {r.x, r.y, r.z};
-}
-
-inline int GET_CLOCK_HOURS() {
-    return shv::Invoke<int>(0x25223CA6B4D20B7Full);
-}
-
-inline int GET_CLOCK_MINUTES() {
-    return shv::Invoke<int>(0x13D2B8ADD79640F2ull);
-}
-
-inline int GET_CLOCK_SECONDS() {
-    return shv::Invoke<int>(0x494E97C2EF27C470ull);
-}
-
-inline void GET_CURR_WEATHER_STATE(uint32_t* weatherType1, uint32_t* weatherType2, float* percentWeather2) {
-    shv::Invoke<void>(0xF3BBE884A14BB413ull, weatherType1, weatherType2, percentWeather2);
 }
 
 inline float GET_DISABLED_CONTROL_NORMAL(int control, int action) {
@@ -232,6 +224,14 @@ inline int GET_GROUND_Z_FOR_3D_COORD(float x, float y, float z, float* groundZ, 
     return shv::Invoke<int>(0xC906A7DAB05C8D2Bull, x, y, z, groundZ, ignoreWater, p5);
 }
 
+inline float GET_HEADING_FROM_VECTOR_2D(float dx, float dy) {
+    return shv::Invoke<float>(0x2FFB6B224F4B2926ull, dx, dy);
+}
+
+inline int GET_INTERIOR_FROM_ENTITY(int entity) {
+    return shv::Invoke<int>(0x2107BA504071A6BBull, entity);
+}
+
 inline int GET_IS_LOADING_SCREEN_ACTIVE() {
     return shv::Invoke<int>(0x10D0A8F259E93EC9ull);
 }
@@ -286,12 +286,20 @@ inline int GET_PED_TYPE(int ped) {
     return shv::Invoke<int>(0xFF059E1E4C01E63Cull, ped);
 }
 
+inline int GET_PLAYER_GROUP(int player) {
+    return shv::Invoke<int>(0x0D127585F77030AFull, player);
+}
+
 inline int GET_PLAYER_INVINCIBLE(int player) {
     return shv::Invoke<int>(0xB721981B2B939E07ull, player);
 }
 
 inline int GET_PLAYER_MAX_ARMOUR(int player) {
     return shv::Invoke<int>(0x92659B4CE1863CB3ull, player);
+}
+
+inline int GET_RELATIONSHIP_BETWEEN_PEDS(int ped1, int ped2) {
+    return shv::Invoke<int>(0xEBA5AD3A0EAF7121ull, ped1, ped2);
 }
 
 inline int GET_RENDERING_CAM() {
@@ -304,6 +312,10 @@ inline int GET_SCREEN_COORD_FROM_WORLD_COORD(float worldX, float worldY, float w
 
 inline uint32_t GET_SELECTED_PED_WEAPON(int ped) {
     return shv::Invoke<uint32_t>(0x0A6DB4965674D243ull, ped);
+}
+
+inline int GET_SHAPE_TEST_RESULT(int shapeTestHandle, int* hit, shv::NVec3* endCoords, shv::NVec3* surfaceNormal, int* entityHit) {
+    return shv::Invoke<int>(0x3D87450E15D98694ull, shapeTestHandle, hit, endCoords, surfaceNormal, entityHit);
 }
 
 inline int GET_VEHICLE_CLASS_FROM_NAME(uint32_t modelHash) {
@@ -358,12 +370,12 @@ inline void GIVE_WEAPON_TO_PED(int ped, uint32_t weaponHash, int ammoCount, int 
     shv::Invoke<void>(0xBF0FD6E56C964FCBull, ped, weaponHash, ammoCount, isHidden, bForceInHand);
 }
 
-inline int HAS_ANIM_DICT_LOADED(const char* animDict) {
-    return shv::Invoke<int>(0xD031A9162D01088Cull, animDict);
-}
-
 inline int HAS_COLLISION_LOADED_AROUND_ENTITY(int entity) {
     return shv::Invoke<int>(0xE9676F61BC0B3321ull, entity);
+}
+
+inline int HAS_ENTITY_CLEAR_LOS_TO_ENTITY(int entity1, int entity2, int traceType) {
+    return shv::Invoke<int>(0xFCDFF7B72D23A1ACull, entity1, entity2, traceType);
 }
 
 inline int HAS_MODEL_LOADED(uint32_t model) {
@@ -372,10 +384,6 @@ inline int HAS_MODEL_LOADED(uint32_t model) {
 
 inline int HAS_PED_GOT_WEAPON(int ped, uint32_t weaponHash, int p2) {
     return shv::Invoke<int>(0x8DECB02F88F428BCull, ped, weaponHash, p2);
-}
-
-inline void HIDE_HUD_AND_RADAR_THIS_FRAME() {
-    shv::Invoke<void>(0x719FF505F097FD20ull);
 }
 
 inline int IS_CUTSCENE_PLAYING() {
@@ -392,10 +400,6 @@ inline int IS_ENTITY_DEAD(int entity, int p1) {
 
 inline int IS_ENTITY_IN_AIR(int entity) {
     return shv::Invoke<int>(0x886E37EC497200B6ull, entity);
-}
-
-inline int IS_ENTITY_PLAYING_ANIM(int entity, const char* animDict, const char* animName, int taskFlag) {
-    return shv::Invoke<int>(0x1F0B79228E461EC9ull, entity, animDict, animName, taskFlag);
 }
 
 inline int IS_ENTITY_TOUCHING_ENTITY(int entity, int targetEntity) {
@@ -430,6 +434,18 @@ inline int IS_PED_DEAD_OR_DYING(int ped, int checkMeleeDeathFlags) {
     return shv::Invoke<int>(0x3317DEDB88C95038ull, ped, checkMeleeDeathFlags);
 }
 
+inline int IS_PED_FACING_PED(int ped, int otherPed, float angle) {
+    return shv::Invoke<int>(0xD71649DB0A545AA3ull, ped, otherPed, angle);
+}
+
+inline int IS_PED_FALLING(int ped) {
+    return shv::Invoke<int>(0xFB92A102F1C4DFA3ull, ped);
+}
+
+inline int IS_PED_GROUP_MEMBER(int ped, int groupId) {
+    return shv::Invoke<int>(0x9BB01E3834671191ull, ped, groupId);
+}
+
 inline int IS_PED_HUMAN(int ped) {
     return shv::Invoke<int>(0xB980061DA992779Dull, ped);
 }
@@ -442,6 +458,14 @@ inline int IS_PED_IN_COMBAT(int ped, int target) {
     return shv::Invoke<int>(0x4859F1FC66A6278Eull, ped, target);
 }
 
+inline int IS_PED_IN_PARACHUTE_FREE_FALL(int ped) {
+    return shv::Invoke<int>(0x7DCE8BDA0F1C1200ull, ped);
+}
+
+inline int IS_PED_JUMPING(int ped) {
+    return shv::Invoke<int>(0xCEDABC5900A0BF97ull, ped);
+}
+
 inline int IS_PED_RAGDOLL(int ped) {
     return shv::Invoke<int>(0x47E4E977581C5B55ull, ped);
 }
@@ -452,6 +476,10 @@ inline int IS_PED_RELOADING(int ped) {
 
 inline int IS_PED_SHOOTING(int ped) {
     return shv::Invoke<int>(0x34616828CD07F1A1ull, ped);
+}
+
+inline int IS_PLAYER_CONTROL_ON(int player) {
+    return shv::Invoke<int>(0x49C32D60007AFA47ull, player);
 }
 
 inline int IS_PLAYER_DEAD(int player) {
@@ -518,10 +546,6 @@ inline int PLAYER_PED_ID() {
     return shv::Invoke<int>(0xD80958FC74E988A6ull);
 }
 
-inline void REMOVE_ANIM_DICT(const char* animDict) {
-    shv::Invoke<void>(0xF66A602F829E2A06ull, animDict);
-}
-
 inline void REMOVE_RELATIONSHIP_GROUP(uint32_t groupHash) {
     shv::Invoke<void>(0xB6BA2444AB393DA2ull, groupHash);
 }
@@ -532,10 +556,6 @@ inline void REMOVE_WEAPON_FROM_PED(int ped, uint32_t weaponHash) {
 
 inline void RENDER_SCRIPT_CAMS(int render, int ease, int easeTime, int p3, int p4, int p5) {
     shv::Invoke<void>(0x07E5B515DB0636FCull, render, ease, easeTime, p3, p4, p5);
-}
-
-inline void REQUEST_ANIM_DICT(const char* animDict) {
-    shv::Invoke<void>(0xD3BD40951412FEF6ull, animDict);
 }
 
 inline void REQUEST_COLLISION_AT_COORD(float x, float y, float z) {
@@ -566,10 +586,6 @@ inline void SET_CAM_COORD(int cam, float posX, float posY, float posZ) {
     shv::Invoke<void>(0x4D41783FB745E42Eull, cam, posX, posY, posZ);
 }
 
-inline void SET_CAM_FAR_CLIP(int cam, float farClip) {
-    shv::Invoke<void>(0xAE306F2A904BF86Eull, cam, farClip);
-}
-
 inline void SET_CAM_FOV(int cam, float fieldOfView) {
     shv::Invoke<void>(0xB13C14F66A00D047ull, cam, fieldOfView);
 }
@@ -578,16 +594,8 @@ inline void SET_CAM_ROT(int cam, float rotX, float rotY, float rotZ, int rotatio
     shv::Invoke<void>(0x85973643155D0B07ull, cam, rotX, rotY, rotZ, rotationOrder);
 }
 
-inline void SET_CLOCK_TIME(int hour, int minute, int second) {
-    shv::Invoke<void>(0x47C3B5848C3E45D8ull, hour, minute, second);
-}
-
 inline void SET_CURRENT_PED_WEAPON(int ped, uint32_t weaponHash, int bForceInHand) {
     shv::Invoke<void>(0xADF692B254977C0Cull, ped, weaponHash, bForceInHand);
-}
-
-inline void SET_CURR_WEATHER_STATE(uint32_t weatherType1, uint32_t weatherType2, float percentWeather2) {
-    shv::Invoke<void>(0x578C752848ECFA0Cull, weatherType1, weatherType2, percentWeather2);
 }
 
 inline void SET_DISABLE_HIGH_FALL_DEATH(int ped, int toggle) {
@@ -690,16 +698,16 @@ inline void SET_PED_FLEE_ATTRIBUTES(int ped, int attributeFlags, int enable) {
     shv::Invoke<void>(0x70A2D1137C8ED7C9ull, ped, attributeFlags, enable);
 }
 
-inline void SET_PED_GRAVITY(int ped, int toggle) {
-    shv::Invoke<void>(0x9FF447B6B6AD960Aull, ped, toggle);
-}
-
 inline void SET_PED_INTO_VEHICLE(int ped, int vehicle, int seatIndex) {
     shv::Invoke<void>(0xF75B0D629E1C063Dull, ped, vehicle, seatIndex);
 }
 
 inline void SET_PED_KEEP_TASK(int ped, int toggle) {
     shv::Invoke<void>(0x971D38760FBC02EFull, ped, toggle);
+}
+
+inline void SET_PED_MOVE_RATE_OVERRIDE(int ped, float value) {
+    shv::Invoke<void>(0x085BF80FA50A39D1ull, ped, value);
 }
 
 inline void SET_PED_RELATIONSHIP_GROUP_HASH(int ped, uint32_t hash) {
@@ -826,12 +834,12 @@ inline void SET_VEHICLE_WHEELS_CAN_BREAK(int vehicle, int enabled) {
     shv::Invoke<void>(0x29B18B4FD460CA8Full, vehicle, enabled);
 }
 
-inline void SET_WEATHER_TYPE_NOW_PERSIST(const char* weatherType) {
-    shv::Invoke<void>(0xED712CA327900C8Aull, weatherType);
-}
-
 inline void SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(float x1, float y1, float z1, float x2, float y2, float z2, int damage, int p7, uint32_t weaponHash, int ownerPed, int isAudible, int isInvisible, float speed, int entity, int p14) {
     shv::Invoke<void>(0xE3A7742E0B7A2F8Bull, x1, y1, z1, x2, y2, z2, damage, p7, weaponHash, ownerPed, isAudible, isInvisible, speed, entity, p14);
+}
+
+inline int START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(float x1, float y1, float z1, float x2, float y2, float z2, int flags, int entity, int p8) {
+    return shv::Invoke<int>(0x377906D8A31E5586ull, x1, y1, z1, x2, y2, z2, flags, entity, p8);
 }
 
 inline int STAT_GET_INT(uint32_t statHash, int* outValue, int p2) {
@@ -840,10 +848,6 @@ inline int STAT_GET_INT(uint32_t statHash, int* outValue, int p2) {
 
 inline int STAT_SET_INT(uint32_t statName, int value, int save) {
     return shv::Invoke<int>(0xB3271D7AB655B441ull, statName, value, save);
-}
-
-inline void STOP_ANIM_TASK(int entity, const char* animDictionary, const char* animationName, float blendDelta) {
-    shv::Invoke<void>(0x97FF36A1D40EA00Aull, entity, animDictionary, animationName, blendDelta);
 }
 
 inline void STOP_ENTITY_FIRE(int entity) {
@@ -858,20 +862,12 @@ inline void TASK_COMBAT_HATED_TARGETS_AROUND_PED(int ped, float radius, int comb
     shv::Invoke<void>(0x7BF835BB9E2698C8ull, ped, radius, combatFlags);
 }
 
-inline void TASK_PLAY_ANIM(int ped, const char* animDictionary, const char* animationName, float blendInSpeed, float blendOutSpeed, int duration, int flag, float playbackRate, int lockX, int lockY, int lockZ) {
-    shv::Invoke<void>(0xEA47FE3719165B94ull, ped, animDictionary, animationName, blendInSpeed, blendOutSpeed, duration, flag, playbackRate, lockX, lockY, lockZ);
-}
-
 inline void TASK_STAND_STILL(int ped, int time) {
     shv::Invoke<void>(0x919BE13EED931959ull, ped, time);
 }
 
 inline void TASK_WANDER_STANDARD(int ped, float heading, int flags) {
     shv::Invoke<void>(0xBB9CE077274F6A1Bull, ped, heading, flags);
-}
-
-inline void THEFEED_HIDE_THIS_FRAME() {
-    shv::Invoke<void>(0x25F87B30C382FCA7ull);
 }
 
 inline void WASH_DECALS_FROM_VEHICLE(int vehicle, float p1) {

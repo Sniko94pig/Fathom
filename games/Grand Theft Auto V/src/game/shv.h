@@ -29,6 +29,7 @@ uint8_t* Address(int handle);
 int Peds(int* out, int cap);
 int Vehicles(int* out, int cap);
 int Objects(int* out, int cap);
+uint64_t* Global(int id);
 int Version();
 
 template <typename T>

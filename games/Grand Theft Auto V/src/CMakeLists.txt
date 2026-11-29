@@ -9,6 +9,7 @@ add_library(fathom_gtav SHARED
   ${GTAV_SRC}/ingame/log.cpp
   ${GTAV_SRC}/ingame/guard.cpp
   ${GTAV_SRC}/ingame/overlay.cpp
+  ${GTAV_SRC}/ingame/esp.cpp
   ${GTAV_SRC}/game/shv.cpp
   ${GTAV_SRC}/game/game.cpp
   ${GTAV_SRC}/game/mem.cpp
@@ -21,9 +22,11 @@ add_library(fathom_gtav SHARED
   ${GTAV_SRC}/game/world.cpp
   ${GTAV_SRC}/game/camera.cpp
   ${GTAV_SRC}/game/troll.cpp
-  ${GTAV_SRC}/game/mapshot.cpp
+  ${GTAV_SRC}/game/club.cpp
+  ${GTAV_SRC}/game/mappic.cpp
   ${GTAV_SRC}/game/lists.cpp
   ${GTAV_SRC}/core/gtav_features.cpp
+  ${GTAV_SRC}/map/map.rc
   ${minhook_SOURCE_DIR}/src/buffer.c
   ${minhook_SOURCE_DIR}/src/hook.c
   ${minhook_SOURCE_DIR}/src/trampoline.c

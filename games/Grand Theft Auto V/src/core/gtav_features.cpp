@@ -61,11 +61,22 @@ Feature& Page(Model& m, Tab tab, const char* group, const char* id, const char* 
     return f;
 }
 
+Feature& Number(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, const char* placeholder,
+                const char* button) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.kind = Kind::Input;
+    f.inputs = {""};
+    f.inputHints = {placeholder};
+    f.actionLabel = button;
+    f.digits = true;
+    return f;
+}
+
 }
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(48);
+    m.features.reserve(64);
     m.tabs = {Player, Weapons, Vehicles, World, Troll, Tab::Settings};
     m.plainTabs = {Vehicles, Troll};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE},
@@ -84,14 +95,17 @@ void BuildFeatures(Model& m) {
            1.0f, "%.0f", false);
     Action(m, Player, "Police", "give_stars", "Give stars", "Sets your wanted level to the Stars slider right away", "Apply");
     Toggle(m, Player, "Police", "police_blind", "Invisible to police", "The police can't see or chase you, even with stars");
-    Slider(m, Player, "Money", "money_amount", "Money amount", "How much Story Mode money Give money adds", 10000.0f, 10000000.0f, 1000000.0f,
-           10000.0f, "$%.0f", false);
-    Action(m, Player, "Money", "give_money", "Give money", "Adds the Money amount to the character you are playing. Your saves are backed up first", "Apply", true);
+    Number(m, Player, "Money", "give_money", "Give money", "Type an amount, then press Add. Your saves are backed up first", "Amount", "Add");
     Toggle(m, Player, "Money", "unlimited_money", "Unlimited money", "Your Story Mode money never goes down when you buy things");
-    Toggle(m, Player, "Movement", "fly", "Fly", "Press Space to take off, then fly like a superhero with WASD, Space and Ctrl. You still bump into walls");
+    Toggle(m, Player, "Movement", "fly", "Fly",
+           "You float upright like a superhero. Space takes off and goes up, Ctrl goes down, WASD steers and Shift is faster. Go down to the "
+           "ground to land. You still bump into walls");
     Slider(m, Player, "Movement", "fly_speed", "Fly speed", "How fast Fly moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
     Toggle(m, Player, "Movement", "noclip", "Noclip", "Fly through walls and the ground with WASD, Space and Ctrl");
     Slider(m, Player, "Movement", "noclip_speed", "Noclip speed", "How fast Noclip moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
+    Slider(m, Player, "Movement", "walk_speed", "Walk speed", "How fast you walk, run and sprint", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
+    Slider(m, Player, "Movement", "jump_height", "Jump height", "How high you jump. Landing from a high jump doesn't hurt you", 1.0f, 10.0f,
+           1.0f, 0.5f, "%.1fx");
 
     Page(m, Weapons, "Items", "item_giver", "Item giver", "Pick guns, ammo, armor, parachutes, snacks and more from a list", "add_items");
     Action(m, Weapons, "Ammo", "restore_ammo", "Restore ammo", "Refills the ammo of every weapon you have", "Apply");
@@ -100,7 +114,21 @@ void BuildFeatures(Model& m) {
     Slider(m, Weapons, "Handling", "fire_rate", "Fire rate", "How fast your guns shoot", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
     Toggle(m, Weapons, "Handling", "no_recoil", "No recoil", "Your aim doesn't kick up when you shoot");
     Toggle(m, Weapons, "Handling", "no_spread", "No spread", "Every bullet goes exactly where you aim");
-    Toggle(m, Weapons, "Aim", "silent_aim", "Silent aim", "Every shot hits the head of the person closest to your crosshair, even when your aim is off");
+    Toggle(m, Weapons, "Aim", "silent_aim", "Silent aim",
+           "Every shot hits the head of the person closest to your crosshair, even when your aim is off. Only people you can see, unless "
+           "Shoot through walls is on");
+    Toggle(m, Weapons, "Aim", "aim_walls", "Shoot through walls", "Silent aim also hits people behind walls, as far away as Through walls range");
+    Slider(m, Weapons, "Aim", "aim_wall_range", "Through walls range", "How far away Silent aim reaches people behind walls", 10.0f, 500.0f,
+           100.0f, 10.0f, "%.0f m", false);
+    Action(m, Weapons, "Aim", "aim_spare", "Spare someone",
+           "Put your crosshair on someone and press Spare: Silent aim never shoots them. Press it on them again to undo. People in your group "
+           "are always spared",
+           "Spare");
+    Action(m, Weapons, "Aim", "aim_spare_clear", "Clear spared people", "Silent aim can shoot everyone you spared again", "Clear");
+    Toggle(m, Weapons, "ESP", "esp", "ESP",
+           "A box, the distance and a health bar on every person near you, even through walls. Red is fighting you, blue is police, green is "
+           "spared or in your group");
+    Slider(m, Weapons, "ESP", "esp_range", "ESP range", "How far away ESP shows people", 10.0f, 300.0f, 100.0f, 10.0f, "%.0f m", false);
 
     Page(m, Vehicles, "Spawn", "spawn_cars", "Spawn cars", "Pick a vehicle from a list and it appears in front of you, with you in the driver's seat", "spawner");
     Toggle(m, Vehicles, "Vehicle", "vehicle_god_mode", "God mode vehicle", "The vehicle you are in can't be damaged");
@@ -108,11 +136,16 @@ void BuildFeatures(Model& m) {
     Action(m, Vehicles, "Vehicle", "steal_car", "Steal nearest car", "Throws the driver of the nearest car out and puts you in the driver's seat", "Apply");
 
     Page(m, World, "Map", "map", "Map", "Click any spot on the map to teleport there, with your vehicle if you are in one", "map");
-    Slider(m, World, "Time", "game_speed", "Game speed", "Slows down the whole game. GTA V can't run faster than 1x", 0.1f, 1.0f, 1.0f, 0.05f, "%.2fx");
+    Slider(m, World, "Time", "game_speed", "Game speed", "Slows down the whole game. GTA V itself stops at 1x, so it can't run faster", 0.1f,
+           1.0f, 1.0f, 0.05f, "%.2fx");
     Toggle(m, World, "Time", "stop_time", "Stop time", "The clock stops, so it stays the same time of day");
     Toggle(m, World, "Camera", "freecam", "Freecam", "The camera flies free with WASD, Space and Ctrl while your character stays put");
     Slider(m, World, "Camera", "freecam_speed", "Freecam speed", "How fast the free camera moves", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
     Slider(m, World, "Camera", "fov", "FOV", "How wide the camera sees in third person and Freecam. 50 is the game's normal view", 30.0f, 120.0f, 50.0f, 1.0f, "%.0f");
+    Toggle(m, World, "Strip club", "club_touch", "Touch without getting kicked out",
+           "In a Vanilla Unicorn private dance the bouncer always looks away, so you can touch as much as you like");
+    Toggle(m, World, "Strip club", "club_like", "Instant liking",
+           "In a private dance, touch for about 2 seconds and her like meter jumps to full. Your saves are backed up first");
 
     Toggle(m, Troll, "Cars", "fling_cars", "Fling cars aura", "Every car near you is flung into the air");
     Toggle(m, Troll, "Cars", "invisible_car", "Invisible car", "The vehicle you are in turns invisible");

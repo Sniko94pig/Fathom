@@ -21,6 +21,7 @@ using CallFn = uint64_t* (*)();
 using AddressFn = uint8_t* (*)(int);
 using WorldFn = int (*)(int*, int);
 using VersionFn = int (*)();
+using GlobalFn = uint64_t* (*)(int);
 
 HMODULE lib = nullptr;
 std::wstring libPath;
@@ -35,6 +36,7 @@ WorldFn fPeds = nullptr;
 WorldFn fVehicles = nullptr;
 WorldFn fObjects = nullptr;
 VersionFn fVersion = nullptr;
+GlobalFn fGlobal = nullptr;
 
 std::vector<std::string> ExportNames(HMODULE m) {
     std::vector<std::string> out;
@@ -92,6 +94,7 @@ bool Bind(std::string& why) {
     fVehicles = (WorldFn)Find(names, "?worldGetAllVehicles@@YAHPEAHH@Z", "?worldGetAllVehicles@@", nullptr);
     fObjects = (WorldFn)Find(names, "?worldGetAllObjects@@YAHPEAHH@Z", "?worldGetAllObjects@@", nullptr);
     fVersion = (VersionFn)Find(names, "?getGameVersion@@YA?AW4eGameVersion@@XZ", "?getGameVersion@@", nullptr);
+    fGlobal = (GlobalFn)Find(names, "?getGlobalPtr@@YAPEA_KH@Z", "?getGlobalPtr@@", nullptr);
     std::string missing;
     if (!fRegister) missing += " scriptRegister";
     if (!fUnregister) missing += " scriptUnregister";
@@ -105,6 +108,7 @@ bool Bind(std::string& why) {
     }
     if (!fAddress) LOG("Script Hook V: getScriptHandleBaseAddress not found");
     if (!fPeds || !fVehicles) LOG("Script Hook V: world lists not found");
+    if (!fGlobal) LOG("Script Hook V: getGlobalPtr not found");
     return true;
 }
 
@@ -189,6 +193,8 @@ int Peds(int* out, int cap) { return fPeds ? fPeds(out, cap) : 0; }
 int Vehicles(int* out, int cap) { return fVehicles ? fVehicles(out, cap) : 0; }
 
 int Objects(int* out, int cap) { return fObjects ? fObjects(out, cap) : 0; }
+
+uint64_t* Global(int id) { return fGlobal && id >= 0 ? fGlobal(id) : nullptr; }
 
 int Version() { return fVersion ? fVersion() : -1; }
 

@@ -1,7 +1,6 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace mem {
 
@@ -22,7 +21,5 @@ template <typename T>
 inline bool Write(uintptr_t p, const T& v) {
     return p && Writable((void*)p, sizeof(T)) && Copy((void*)p, &v, sizeof(T));
 }
-
-std::vector<uintptr_t> FindFloat(float value, bool dataOnly);
 
 }

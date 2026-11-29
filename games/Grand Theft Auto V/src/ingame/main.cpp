@@ -2,6 +2,7 @@
 #include "core/model.h"
 #include "game/game.h"
 #include "game/shv.h"
+#include "ingame/esp.h"
 #include "ingame/guard.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
@@ -103,6 +104,7 @@ void Frame() {
         menu->Notify(std::string("Fathom loaded. Press ") + core::KeyName(model.keyOpen) + " to open", ICON_ZAP);
     }
     for (const std::string& n : game::TakeNotes()) menu->Notify(n, ICON_INFO);
+    esp::Draw();
     menu->Frame();
     model.menuOpen = menu->open;
     game::SetMenuState(menu->open, menu->focused, model.mapVisible);

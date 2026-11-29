@@ -28,9 +28,15 @@ struct FeatureState {
     float value = 0.0f;
 };
 
+struct Submit {
+    std::string id;
+    std::string text;
+};
+
 std::unordered_map<std::string, FeatureState> snap;
 std::mutex reqLock;
 std::vector<std::string> pressedQueue, pressedNow;
+std::vector<Submit> submitQueue, submitNow;
 std::vector<std::function<void()>> postQueue, postNow;
 std::mutex noteLock;
 std::vector<std::string> notes;
@@ -92,6 +98,8 @@ void Snapshot() {
     std::lock_guard<std::mutex> g(reqLock);
     pressedNow.swap(pressedQueue);
     pressedQueue.clear();
+    submitNow.swap(submitQueue);
+    submitQueue.clear();
     for (auto& fn : postQueue) postNow.push_back(std::move(fn));
     postQueue.clear();
 }
@@ -106,7 +114,8 @@ void SafeOff(const char* name, F fn) {
 }
 
 void OffAll() {
-    SafeOff("map scan", MapshotOff);
+    SafeOff("map", MapOff);
+    SafeOff("strip club", ClubOff);
     SafeOff("camera", CameraOff);
     SafeOff("movement", MovementOff);
     SafeOff("aim", AimOff);
@@ -128,7 +137,8 @@ void InitModules() {
     WorldInit(*model);
     CameraInit();
     TrollInit();
-    MapshotInit(*model);
+    ClubInit();
+    MapInit(*model);
     std::lock_guard<std::mutex> g(*modelLock);
     for (core::Feature& f : model->features) {
         if (!f.counts) {
@@ -165,6 +175,7 @@ void Tick() {
     if (st.menuOpen && st.menuFocused) n::DISABLE_ALL_CONTROL_ACTIONS(0);
     if (st.loading) {
         pressedNow.clear();
+        submitNow.clear();
         return;
     }
     for (auto& fn : postNow) {
@@ -180,8 +191,10 @@ void Tick() {
     WorldTick();
     CameraTick();
     TrollTick();
-    MapshotTick();
+    ClubTick();
+    MapTick();
     pressedNow.clear();
+    submitNow.clear();
 }
 
 void Fault() {
@@ -242,6 +255,14 @@ bool Pressed(const char* id) {
     return true;
 }
 
+bool Submitted(const char* id, std::string& text) {
+    auto it = std::find_if(submitNow.begin(), submitNow.end(), [id](const Submit& s) { return s.id == id; });
+    if (it == submitNow.end()) return false;
+    text = it->text;
+    submitNow.erase(it);
+    return true;
+}
+
 void Ready(const char* id, bool ok, const char* missing) {
     std::lock_guard<std::mutex> g(*modelLock);
     implemented[id] = ok;
@@ -253,6 +274,12 @@ void Ready(const char* id, bool ok, const char* missing) {
         f->apply = [](core::Feature& x) {
             std::lock_guard<std::mutex> q(reqLock);
             pressedQueue.push_back(x.id);
+        };
+    } else if (f->kind == core::Kind::Input) {
+        f->apply = [](core::Feature& x) {
+            std::lock_guard<std::mutex> q(reqLock);
+            submitQueue.push_back({x.id, x.inputs.empty() ? std::string() : x.inputs[0]});
+            x.result = "Working on it...";
         };
     }
     if (!ok) LOG("feature %s unavailable: %s", id, f->missing.c_str());
@@ -386,7 +413,7 @@ bool Shutdown() {
 
 void Detach(void* module) {
     ULONGLONG start = GetTickCount64();
-    while (MapshotWriting() && GetTickCount64() - start < 3000) Sleep(50);
+    while (MapWorking() && GetTickCount64() - start < 3000) Sleep(50);
     if (!attached) return;
     shv::Unregister(module);
     attached = false;
