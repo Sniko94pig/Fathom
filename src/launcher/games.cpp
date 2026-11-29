@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <regex>
 
 namespace fs = std::filesystem;
@@ -397,28 +400,36 @@ void AddUninstall(std::vector<Found>& out) {
         }
 }
 
-const std::vector<Found>& Installs() {
-    static const std::vector<Found> list = [] {
-        std::vector<Found> out;
-        try {
-            AddEpic(out);
-        } catch (...) {
-        }
-        try {
-            AddXbox(out);
-        } catch (...) {
-        }
-        try {
-            AddGog(out);
-        } catch (...) {
-        }
-        try {
-            AddUninstall(out);
-        } catch (...) {
-        }
-        return out;
-    }();
-    return list;
+std::vector<Found> ScanInstalls() {
+    std::vector<Found> out;
+    try {
+        AddEpic(out);
+    } catch (...) {
+    }
+    try {
+        AddXbox(out);
+    } catch (...) {
+    }
+    try {
+        AddGog(out);
+    } catch (...) {
+    }
+    try {
+        AddUninstall(out);
+    } catch (...) {
+    }
+    return out;
+}
+
+std::mutex installsLock;
+std::shared_ptr<const std::vector<Found>> installsNow;
+std::vector<std::wstring> steamLibs;
+bool steamLibsRead = false;
+
+std::shared_ptr<const std::vector<Found>> Installs() {
+    std::lock_guard<std::mutex> hold(installsLock);
+    if (!installsNow) installsNow = std::make_shared<const std::vector<Found>>(ScanInstalls());
+    return installsNow;
 }
 
 bool NameMatches(const std::string& key, const std::string& base) {
@@ -430,17 +441,18 @@ bool NameMatches(const std::string& key, const std::string& base) {
     return false;
 }
 
-const Found* FindInstall(const GameDef& g) {
-    if (std::strcmp(g.id, "minecraft") == 0) return nullptr;
+std::optional<Found> FindInstall(const GameDef& g) {
+    if (std::strcmp(g.id, "minecraft") == 0) return std::nullopt;
     std::string base = Squash(Wide(g.name));
     const wchar_t* need = std::strcmp(g.id, "gtav") == 0 ? L"GTA5_Enhanced.exe" : nullptr;
-    for (const Found& f : Installs()) {
+    std::shared_ptr<const std::vector<Found>> list = Installs();
+    for (const Found& f : *list) {
         if (!NameMatches(f.key, base)) continue;
         std::error_code ec;
         if (need && !fs::exists(fs::path(f.folder) / need, ec)) continue;
-        return &f;
+        return f;
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 const char* kMinecraftApp = "shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft";
@@ -459,10 +471,19 @@ std::wstring RockstarFolder(const char* id) {
     return dir.wstring();
 }
 
+void RescanInstalls() {
+    std::shared_ptr<const std::vector<Found>> fresh = std::make_shared<const std::vector<Found>>(ScanInstalls());
+    std::vector<std::wstring> libs = SteamLibraries();
+    std::lock_guard<std::mutex> hold(installsLock);
+    installsNow = std::move(fresh);
+    steamLibs = std::move(libs);
+    steamLibsRead = true;
+}
+
 std::wstring InstallFolder(const GameDef& g) {
     std::wstring rockstar = RockstarFolder(g.id);
     if (!rockstar.empty()) return rockstar;
-    const Found* f = FindInstall(g);
+    std::optional<Found> f = FindInstall(g);
     return f ? f->folder : std::wstring();
 }
 
@@ -473,7 +494,7 @@ std::wstring LaunchTarget(const GameDef& g) {
         fs::path play = fs::path(rockstar) / L"PlayGTAV.exe";
         if (fs::exists(play, ec)) return play.wstring();
     }
-    const Found* f = FindInstall(g);
+    std::optional<Found> f = FindInstall(g);
     if (!f) return {};
     if (!f->launch.empty()) return f->launch;
     if (!f->manifest.empty()) return AppsFolderLink(f->manifest);
@@ -517,12 +538,20 @@ const char* InstalledWith(const GameDef& g) {
         if (n && n < MAX_PATH && fs::is_directory(fs::path(buf) / L".minecraft" / L"versions", ec)) return "Installed on this PC";
         return nullptr;
     }
-    if (const Found* f = FindInstall(g)) return f->with;
+    if (std::optional<Found> f = FindInstall(g)) return f->with;
     return nullptr;
 }
 
 bool SteamInstalled(int appId) {
-    static std::vector<std::wstring> libs = SteamLibraries();
+    std::vector<std::wstring> libs;
+    {
+        std::lock_guard<std::mutex> hold(installsLock);
+        if (!steamLibsRead) {
+            steamLibs = SteamLibraries();
+            steamLibsRead = true;
+        }
+        libs = steamLibs;
+    }
     std::error_code ec;
     for (const std::wstring& lib : libs)
         if (fs::exists(fs::path(lib) / L"steamapps" / (L"appmanifest_" + std::to_wstring(appId) + L".acf"), ec)) return true;

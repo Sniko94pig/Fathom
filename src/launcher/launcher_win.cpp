@@ -582,6 +582,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     int workerWhy = 0;
     bool workerFind = false;
     ULONGLONG lastPoll = 0, lastSync = 0;
+    std::thread scanWorker;
+    std::atomic<bool> scanDone{ false };
+    std::vector<const char*> scanWith;
+    ULONGLONG lastScan = GetTickCount64();
+    bool wasFront = true;
     launcher::mclink::State mcState;
     bool mcLinked = false, mcWindow = false;
     ULONGLONG lastMc = 0, lastMcWindow = 0, lastMcInstalls = 0;
@@ -623,6 +628,30 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         bool gtavOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "gtav") == 0;
         ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : mainMenu;
         ULONGLONG now = GetTickCount64();
+        bool front = GetForegroundWindow() == hwnd;
+        if (front && !scanWorker.joinable() && (now - lastScan >= 5000 || !wasFront))
+        {
+            lastScan = now;
+            scanDone = false;
+            scanWorker = std::thread([&] {
+                launcher::RescanInstalls();
+                std::vector<const char*> with(games.size());
+                for (size_t i = 0; i < games.size(); ++i)
+                    with[i] = launcher::InstalledWith(games[i]);
+                scanWith = std::move(with);
+                scanDone = true;
+            });
+        }
+        wasFront = front;
+        if (scanWorker.joinable() && scanDone)
+        {
+            scanWorker.join();
+            for (size_t i = 0; i < scanWith.size() && i < home.installedWith.size(); ++i)
+            {
+                home.installedWith[i] = scanWith[i];
+                home.installed[i] = scanWith[i] != nullptr;
+            }
+        }
         if (now - lastPoll >= 1000)
         {
             lastPoll = now;
@@ -1222,6 +1251,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         worker.join();
     if (mcWorker.joinable())
         mcWorker.join();
+    if (scanWorker.joinable())
+        scanWorker.join();
     if (core::SettingsText(model) != lastText)
         core::SaveSettings(model);
     if (core::SettingsText(sn1Model) != sn1LastText)
