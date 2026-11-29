@@ -108,7 +108,7 @@ void BuildFeatures(Model& m) {
     Action(m, Vehicles, "Vehicle", "steal_car", "Steal nearest car", "Throws the driver of the nearest car out and puts you in the driver's seat", "Apply");
 
     Page(m, World, "Map", "map", "Map", "Click any spot on the map to teleport there, with your vehicle if you are in one", "map");
-    Slider(m, World, "Time", "game_speed", "Game speed", "Slows down or speeds up the whole game", 0.1f, 2.0f, 1.0f, 0.05f, "%.2fx");
+    Slider(m, World, "Time", "game_speed", "Game speed", "Slows down the whole game. GTA V can't run faster than 1x", 0.1f, 1.0f, 1.0f, 0.05f, "%.2fx");
     Toggle(m, World, "Time", "stop_time", "Stop time", "The clock stops, so it stays the same time of day");
     Toggle(m, World, "Camera", "freecam", "Freecam", "The camera flies free with WASD, Space and Ctrl while your character stays put");
     Slider(m, World, "Camera", "freecam_speed", "Freecam speed", "How fast the free camera moves", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);

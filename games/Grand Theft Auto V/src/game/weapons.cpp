@@ -254,11 +254,10 @@ int CountShots(uint32_t w, int clip, int total) {
 
 void AmmoTick(uint32_t w, int& clip, int& total) {
     static const uint32_t unarmed = Joaat("WEAPON_UNARMED");
-    bool unlimited = On("unlimited_ammo") && st.alive;
     if (!st.alive || !w || w == unarmed) return;
-    if (unlimited) {
+    if (On("unlimited_ammo")) {
         int max = 0;
-        if (n::GET_MAX_AMMO(st.ped, w, &max) && max > 0 && total < max) {
+        if (n::GET_MAX_AMMO(st.ped, w, &max) && max > 0 && total != max) {
             n::SET_PED_AMMO(st.ped, w, max, 0);
             total = n::GET_AMMO_IN_PED_WEAPON(st.ped, w);
         }
@@ -271,7 +270,7 @@ void AmmoTick(uint32_t w, int& clip, int& total) {
             if (n::SET_AMMO_IN_CLIP(st.ped, w, want)) {
                 clip = want;
                 int after = n::GET_AMMO_IN_PED_WEAPON(st.ped, w);
-                if (after > before && !unlimited) {
+                if (after > before) {
                     n::SET_PED_AMMO(st.ped, w, before, 0);
                     after = n::GET_AMMO_IN_PED_WEAPON(st.ped, w);
                     static bool told = false;

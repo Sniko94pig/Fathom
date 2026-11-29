@@ -1,7 +1,5 @@
 #include "game/internal.h"
-#include "game/mem.h"
 #include "ingame/log.h"
-#include "ingame/overlay.h"
 #include <algorithm>
 #include <cmath>
 
@@ -53,20 +51,7 @@ V3 undoPos;
 bool canUndo = false;
 double nextMarkers = 0;
 
-struct Speed {
-    bool scaled = false;
-    std::vector<uintptr_t> addrs;
-    bool probed = false;
-    bool fast = false;
-    bool broken = false;
-    bool verified = false;
-    float written = 1.0f;
-    float window = 0;
-    int frames = 0;
-    int odd = 0;
-    double gameTime = 0;
-    double realTime = 0;
-} speed;
+bool speedScaled = false;
 
 bool clockPaused = false;
 
@@ -193,125 +178,15 @@ void MarkersTick() {
     });
 }
 
-void ProbeSpeed() {
-    speed.probed = true;
-    n::SET_TIME_SCALE(0.6125f);
-    std::vector<uintptr_t> a = mem::FindFloat(0.6125f, true);
-    n::SET_TIME_SCALE(0.4375f);
-    std::vector<uintptr_t> keep;
-    for (uintptr_t p : a) {
-        float v = 0;
-        if (mem::Read(p, v) && v == 0.4375f) keep.push_back(p);
-    }
-    n::SET_TIME_SCALE(1.0f);
-    std::vector<uintptr_t> ones;
-    for (uintptr_t p : keep) {
-        float v = 0;
-        if (mem::Read(p, v) && v == 1.0f) ones.push_back(p);
-    }
-    if (!ones.empty() && ones.size() <= 3) {
-        speed.addrs = ones;
-        for (uintptr_t p : ones) LOG("game speed value candidate at game+0x%llX", (unsigned long long)(p - mem::GameBase()));
-    } else {
-        LOG("game speed value not found for speeds above 1x (%zu matches)", ones.size());
-    }
-}
-
-void ResetWindow(float v) {
-    speed.window = v;
-    speed.frames = 0;
-    speed.gameTime = 0;
-    speed.realTime = 0;
-}
-
-void FastOff() {
-    if (speed.fast)
-        for (uintptr_t p : speed.addrs) mem::Write(p, 1.0f);
-    speed.fast = false;
-    speed.written = 1.0f;
-    speed.odd = 0;
-    ResetWindow(0);
-}
-
-void CapSpeed() {
-    FastOff();
-    n::SET_TIME_SCALE(1.0f);
-    speed.scaled = true;
-    speed.broken = true;
-    static bool told = false;
-    if (told) return;
-    told = true;
-    WithModel([](core::Model& m) {
-        if (core::Feature* f = m.find("game_speed")) {
-            f->max = 1.0f;
-            if (f->value > 1.0f) f->value = 1.0f;
-        }
-    });
-    Note("This game can't go faster than 1x, so Game speed now stops at 1x");
-    LOG("game speed above 1x is not possible, the slider now stops at 1x");
-}
-
 void SpeedTick() {
-    float v = std::clamp(Value("game_speed"), 0.1f, 2.0f);
-    bool off = std::fabs(v - 1.0f) < 0.001f;
-    if (off) {
-        FastOff();
-        if (speed.scaled) n::SET_TIME_SCALE(1.0f);
-        speed.scaled = false;
+    float v = std::clamp(Value("game_speed"), 0.1f, 1.0f);
+    if (std::fabs(v - 1.0f) < 0.001f) {
+        if (speedScaled) n::SET_TIME_SCALE(1.0f);
+        speedScaled = false;
         return;
     }
-    if (v < 1.0f) {
-        FastOff();
-        n::SET_TIME_SCALE(v);
-        speed.scaled = true;
-        return;
-    }
-    if (speed.broken) {
-        CapSpeed();
-        return;
-    }
-    if (!speed.probed) ProbeSpeed();
-    if (speed.addrs.empty()) {
-        CapSpeed();
-        return;
-    }
-    n::SET_TIME_SCALE(1.0f);
-    speed.scaled = true;
-    bool follows = true;
-    for (uintptr_t p : speed.addrs) {
-        float cur = 0;
-        if (!mem::Read(p, cur) || cur != 1.0f) follows = false;
-    }
-    if (!follows) {
-        if (++speed.odd >= 30) {
-            LOG("game speed value no longer follows the game, stopping");
-            CapSpeed();
-        }
-        return;
-    }
-    speed.odd = 0;
-    for (uintptr_t p : speed.addrs) mem::Write(p, v);
-    speed.written = v;
-    speed.fast = true;
-    if (speed.verified) return;
-    float frame = n::GET_FRAME_TIME();
-    bool counted = !st.loading && !n::IS_PAUSE_MENU_ACTIVE() && overlay::WindowActive() && frame > 0.0f && st.dt > 0.0f;
-    if (std::fabs(v - speed.window) > 0.01f || !counted) {
-        ResetWindow(v);
-        return;
-    }
-    speed.gameTime += frame;
-    speed.realTime += st.dt;
-    ++speed.frames;
-    if (speed.frames < 30 || speed.realTime < 1.5) return;
-    double ratio = speed.gameTime / speed.realTime;
-    if (ratio >= 1.0 + 0.5 * (v - 1.0)) {
-        speed.verified = true;
-        LOG("game speed above 1x works (measured %.2fx)", ratio);
-    } else {
-        LOG("game speed above 1x had no effect (measured %.2fx)", ratio);
-        CapSpeed();
-    }
+    n::SET_TIME_SCALE(v);
+    speedScaled = true;
 }
 
 void ClockTick() {
@@ -363,9 +238,8 @@ void WorldTick() {
 
 void WorldOff() {
     if (tp.active) Finish(true);
-    FastOff();
-    if (speed.scaled) n::SET_TIME_SCALE(1.0f);
-    speed.scaled = false;
+    if (speedScaled) n::SET_TIME_SCALE(1.0f);
+    speedScaled = false;
     if (clockPaused) n::PAUSE_CLOCK(0);
     clockPaused = false;
 }

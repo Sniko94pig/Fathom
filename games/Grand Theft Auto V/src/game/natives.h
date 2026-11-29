@@ -82,6 +82,10 @@ inline void DISABLE_CONTROL_ACTION(int control, int action, int disableRelatedAc
     shv::Invoke<void>(0xFE99B66D079CF6BCull, control, action, disableRelatedActions);
 }
 
+inline int DOES_ANIM_DICT_EXIST(const char* animDict) {
+    return shv::Invoke<int>(0x2DA49C3B79856961ull, animDict);
+}
+
 inline int DOES_CAM_EXIST(int cam) {
     return shv::Invoke<int>(0xA7A932170592B50Eull, cam);
 }
@@ -274,10 +278,6 @@ inline int GET_PED_IN_VEHICLE_SEAT(int vehicle, int seatIndex, int p2) {
     return shv::Invoke<int>(0xBB40DD2270B65366ull, vehicle, seatIndex, p2);
 }
 
-inline int GET_PED_PARACHUTE_STATE(int ped) {
-    return shv::Invoke<int>(0x79CFD9827CC979B6ull, ped);
-}
-
 inline uint32_t GET_PED_RELATIONSHIP_GROUP_HASH(int ped) {
     return shv::Invoke<uint32_t>(0x7DBDD04862D95F04ull, ped);
 }
@@ -358,6 +358,10 @@ inline void GIVE_WEAPON_TO_PED(int ped, uint32_t weaponHash, int ammoCount, int 
     shv::Invoke<void>(0xBF0FD6E56C964FCBull, ped, weaponHash, ammoCount, isHidden, bForceInHand);
 }
 
+inline int HAS_ANIM_DICT_LOADED(const char* animDict) {
+    return shv::Invoke<int>(0xD031A9162D01088Cull, animDict);
+}
+
 inline int HAS_COLLISION_LOADED_AROUND_ENTITY(int entity) {
     return shv::Invoke<int>(0xE9676F61BC0B3321ull, entity);
 }
@@ -388,6 +392,10 @@ inline int IS_ENTITY_DEAD(int entity, int p1) {
 
 inline int IS_ENTITY_IN_AIR(int entity) {
     return shv::Invoke<int>(0x886E37EC497200B6ull, entity);
+}
+
+inline int IS_ENTITY_PLAYING_ANIM(int entity, const char* animDict, const char* animName, int taskFlag) {
+    return shv::Invoke<int>(0x1F0B79228E461EC9ull, entity, animDict, animName, taskFlag);
 }
 
 inline int IS_ENTITY_TOUCHING_ENTITY(int entity, int targetEntity) {
@@ -432,10 +440,6 @@ inline int IS_PED_IN_ANY_VEHICLE(int ped, int atGetIn) {
 
 inline int IS_PED_IN_COMBAT(int ped, int target) {
     return shv::Invoke<int>(0x4859F1FC66A6278Eull, ped, target);
-}
-
-inline int IS_PED_IN_PARACHUTE_FREE_FALL(int ped) {
-    return shv::Invoke<int>(0x7DCE8BDA0F1C1200ull, ped);
 }
 
 inline int IS_PED_RAGDOLL(int ped) {
@@ -514,6 +518,10 @@ inline int PLAYER_PED_ID() {
     return shv::Invoke<int>(0xD80958FC74E988A6ull);
 }
 
+inline void REMOVE_ANIM_DICT(const char* animDict) {
+    shv::Invoke<void>(0xF66A602F829E2A06ull, animDict);
+}
+
 inline void REMOVE_RELATIONSHIP_GROUP(uint32_t groupHash) {
     shv::Invoke<void>(0xB6BA2444AB393DA2ull, groupHash);
 }
@@ -524,6 +532,10 @@ inline void REMOVE_WEAPON_FROM_PED(int ped, uint32_t weaponHash) {
 
 inline void RENDER_SCRIPT_CAMS(int render, int ease, int easeTime, int p3, int p4, int p5) {
     shv::Invoke<void>(0x07E5B515DB0636FCull, render, ease, easeTime, p3, p4, p5);
+}
+
+inline void REQUEST_ANIM_DICT(const char* animDict) {
+    shv::Invoke<void>(0xD3BD40951412FEF6ull, animDict);
 }
 
 inline void REQUEST_COLLISION_AT_COORD(float x, float y, float z) {
@@ -830,6 +842,10 @@ inline int STAT_SET_INT(uint32_t statName, int value, int save) {
     return shv::Invoke<int>(0xB3271D7AB655B441ull, statName, value, save);
 }
 
+inline void STOP_ANIM_TASK(int entity, const char* animDictionary, const char* animationName, float blendDelta) {
+    shv::Invoke<void>(0x97FF36A1D40EA00Aull, entity, animDictionary, animationName, blendDelta);
+}
+
 inline void STOP_ENTITY_FIRE(int entity) {
     shv::Invoke<void>(0x7F0DD2EBBB651AFFull, entity);
 }
@@ -842,8 +858,8 @@ inline void TASK_COMBAT_HATED_TARGETS_AROUND_PED(int ped, float radius, int comb
     shv::Invoke<void>(0x7BF835BB9E2698C8ull, ped, radius, combatFlags);
 }
 
-inline void TASK_SKY_DIVE(int ped, int instant) {
-    shv::Invoke<void>(0x601736CFE536B0A0ull, ped, instant);
+inline void TASK_PLAY_ANIM(int ped, const char* animDictionary, const char* animationName, float blendInSpeed, float blendOutSpeed, int duration, int flag, float playbackRate, int lockX, int lockY, int lockZ) {
+    shv::Invoke<void>(0xEA47FE3719165B94ull, ped, animDictionary, animationName, blendInSpeed, blendOutSpeed, duration, flag, playbackRate, lockX, lockY, lockZ);
 }
 
 inline void TASK_STAND_STILL(int ped, int time) {

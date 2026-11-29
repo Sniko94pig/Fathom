@@ -200,7 +200,8 @@ DWORD WINAPI MainThread(void*) {
     }
 
     MH_Initialize();
-    if (!game::Attach(self)) {
+    bool attached = game::Attach(self);
+    if (!attached) {
         LOG("could not connect to Script Hook V");
         std::lock_guard<std::mutex> g(modelLock);
         for (core::Feature& f : model.features) {
@@ -246,20 +247,21 @@ DWORD WINAPI MainThread(void*) {
     }
     auto knownTime = FileTime(settingsFile);
     ULONGLONG lastSync = 0, lastGuard = GetTickCount64(), attachedAt = GetTickCount64();
-    bool silentWarned = false;
+    bool waitTold = !attached, silentWarned = !attached;
     while (!unloadRequested) {
         Sleep(50);
         ULONGLONG now = GetTickCount64();
-        if (!silentWarned && !game::Ticking() && now - attachedAt > 20000) {
-            silentWarned = true;
-            LOG("Script Hook V has not started the menu's game loop after 20 seconds");
+        if (!waitTold && !game::Ticking() && now - attachedAt > 20000) {
+            waitTold = true;
+            LOG("waiting for Script Hook V, it starts the menu once Story Mode has finished loading");
             std::lock_guard<std::mutex> g(modelLock);
-            for (core::Feature& f : model.features) {
-                if (!f.counts) continue;
-                f.available = false;
-                f.missing = "Script Hook V did not start the menu";
-            }
-            if (menu) menu->Notify("Script Hook V did not start the menu. See the Fathom log", ICON_TRIANGLE_ALERT);
+            if (menu) menu->Notify("The cheats start once Story Mode has finished loading", ICON_INFO);
+        }
+        if (!silentWarned && !game::Ticking() && now - attachedAt > 180000) {
+            silentWarned = true;
+            LOG("Script Hook V has not started the menu's game loop after 3 minutes");
+            std::lock_guard<std::mutex> g(modelLock);
+            if (menu) menu->Notify("Script Hook V has not started the menu yet. Make sure it matches your game version", ICON_TRIANGLE_ALERT);
         }
         std::string leave;
         if (game::WantsUnload(leave)) {
