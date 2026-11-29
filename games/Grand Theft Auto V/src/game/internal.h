@@ -85,6 +85,8 @@ void GiverOff();
 void VehiclesInit(core::Model& m);
 void VehiclesTick();
 void VehiclesOff();
+std::vector<int> SpawnedCars();
+std::string VehicleName(uint32_t model);
 void WorldInit(core::Model& m);
 void WorldTick();
 void WorldOff();

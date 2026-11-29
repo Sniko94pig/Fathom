@@ -98,8 +98,8 @@ void BuildFeatures(Model& m) {
     Number(m, Player, "Money", "give_money", "Give money", "Type an amount, then press Add. Your saves are backed up first", "Amount", "Add");
     Toggle(m, Player, "Money", "unlimited_money", "Unlimited money", "Your Story Mode money never goes down when you buy things");
     Toggle(m, Player, "Movement", "fly", "Fly",
-           "You float upright like a superhero. Space takes off and goes up, Ctrl goes down, WASD steers and Shift is faster. Go down to the "
-           "ground to land. You still bump into walls");
+           "You float standing up and can still aim and shoot. Space takes off and goes up, Ctrl goes down, WASD steers and Shift is faster. "
+           "Hold Ctrl down to the ground to land. You still bump into walls");
     Slider(m, Player, "Movement", "fly_speed", "Fly speed", "How fast Fly moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
     Toggle(m, Player, "Movement", "noclip", "Noclip", "Fly through walls and the ground with WASD, Space and Ctrl");
     Slider(m, Player, "Movement", "noclip_speed", "Noclip speed", "How fast Noclip moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
@@ -135,7 +135,10 @@ void BuildFeatures(Model& m) {
     Action(m, Vehicles, "Vehicle", "car_repair", "Instant car repair", "Fixes and cleans the vehicle you are in right away", "Apply");
     Action(m, Vehicles, "Vehicle", "steal_car", "Steal nearest car", "Throws the driver of the nearest car out and puts you in the driver's seat", "Apply");
 
-    Page(m, World, "Map", "map", "Map", "Click any spot on the map to teleport there, with your vehicle if you are in one", "map");
+    Page(m, World, "Map", "map", "Map",
+         "Click any spot or icon on the map to teleport there, with your vehicle if you are in one. Click one of your cars to get in it", "map");
+    Toggle(m, World, "Map", "waypoint_tp", "Teleport to waypoint",
+           "Put a waypoint on the game's map and you go there as soon as you close the map, with your vehicle if you are in one");
     Slider(m, World, "Time", "game_speed", "Game speed", "Slows down the whole game. GTA V itself stops at 1x, so it can't run faster", 0.1f,
            1.0f, 1.0f, 0.05f, "%.2fx");
     Toggle(m, World, "Time", "stop_time", "Stop time", "The clock stops, so it stays the same time of day");
@@ -151,7 +154,6 @@ void BuildFeatures(Model& m) {
     Toggle(m, Troll, "Cars", "invisible_car", "Invisible car", "The vehicle you are in turns invisible");
     Toggle(m, Troll, "People", "angry_mob", "Angry pedestrian mob", "People near you grab weapons and fight each other and you. Turning it off calms them down");
     Toggle(m, Troll, "Touch", "ragdoll_touch", "Ragdoll touch", "Any person or car that touches you or your vehicle goes full ragdoll");
-    Toggle(m, Troll, "Touch", "freeze_touch", "Freeze character touch", "Anyone you touch freezes in place. Turning it off unfreezes everyone");
 
     m.gameName = "Grand Theft Auto V";
     m.keyOpen = ImGuiKey_RightShift;

@@ -21,6 +21,12 @@ struct SpawnJob {
 std::vector<SpawnJob> jobs;
 std::unordered_map<uint32_t, std::string> names;
 
+struct Spawned {
+    int vehicle = 0;
+    uint32_t model = 0;
+};
+std::vector<Spawned> spawned;
+
 struct Armor {
     bool active = false;
     int vehicle = 0;
@@ -142,6 +148,8 @@ void Spawn(SpawnJob& j) {
         int veh = n::CREATE_VEHICLE(j.model, at.x, at.y, at.z, heading, 0, 0, 0);
         if (!veh) continue;
         KeepInStoryMode(veh);
+        spawned.push_back({veh, j.model});
+        if (spawned.size() > 20) spawned.erase(spawned.begin());
         if (!(air && i == 0)) n::SET_VEHICLE_ON_GROUND_PROPERLY(veh, 5.0f);
         n::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(veh, 1);
         n::SET_VEHICLE_ENGINE_ON(veh, 1, 1, 0);
@@ -349,6 +357,26 @@ void VehiclesOff() {
     ArmorRelease();
     for (const SpawnJob& j : jobs) n::SET_MODEL_AS_NO_LONGER_NEEDED(j.model);
     jobs.clear();
+    spawned.clear();
+}
+
+std::vector<int> SpawnedCars() {
+    spawned.erase(std::remove_if(spawned.begin(), spawned.end(),
+                                 [](const Spawned& s) {
+                                     return !n::DOES_ENTITY_EXIST(s.vehicle) || !n::IS_ENTITY_A_VEHICLE(s.vehicle) ||
+                                            (uint32_t)n::GET_ENTITY_MODEL(s.vehicle) != s.model;
+                                 }),
+                  spawned.end());
+    std::vector<int> out;
+    for (const Spawned& s : spawned) out.push_back(s.vehicle);
+    return out;
+}
+
+std::string VehicleName(uint32_t model) {
+    auto it = names.find(model);
+    if (it != names.end()) return it->second;
+    std::string name = Text(n::GET_DISPLAY_NAME_FROM_VEHICLE_MODEL(model));
+    return name.empty() ? std::string("Vehicle") : name;
 }
 
 }

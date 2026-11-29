@@ -11,6 +11,8 @@ namespace {
 const int kOnFoot[] = {21, 22, 30, 31, 32, 33, 34, 35, 36, 44, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154};
 const int kInCar[] = {59, 60, 61, 62, 63, 64, 71, 72, 73, 76, 87, 88, 89, 90, 107, 108, 109, 110, 111, 112, 113};
 const int kProbeWorld = 1 | 2 | 16;
+const int kNoFallFlag = 150;
+const int kEnterControl = 23;
 const float kSkin = 0.4f;
 const float kFeet = 1.0f;
 const float kProbeHeights[] = {-0.75f, 0.0f, 0.65f};
@@ -151,8 +153,8 @@ V3 Sweep(int e, const V3& from, const V3& step) {
     return Add(first, Allowed(e, Add(from, first), slide, nullptr));
 }
 
-bool GroundBelow(int e, const V3& p, float& groundZ) {
-    Hit h = Probe(p, V3{p.x, p.y, p.z - kFeet - 1.5f}, e);
+bool GroundBelow(int e, const V3& p, float& groundZ, float depth = 1.5f) {
+    Hit h = Probe(p, V3{p.x, p.y, p.z - kFeet - depth}, e);
     if (!h.hit) return false;
     groundZ = h.pos.z;
     return true;
@@ -178,17 +180,29 @@ void SettleOnGround(int e) {
 
 bool OnFoot(int e) { return !n::IS_ENTITY_DEAD(e, 0) && !n::IS_PED_IN_ANY_VEHICLE(e, 1); }
 
+bool Settled(int e) {
+    return !n::IS_PED_SWIMMING(e) && !n::IS_PED_RAGDOLL(e) && !n::IS_PED_GETTING_UP(e) && !n::IS_PED_IN_COVER(e, 0) && !n::IS_PED_CLIMBING(e);
+}
+
+void MoveKeepingTasks(int e, float x, float y, float z) { n::SET_ENTITY_COORDS_NO_OFFSET(e, x, y, z, 1, 1, 0); }
+
+void FaceTo(int e, float yaw) {
+    n::SET_ENTITY_HEADING(e, yaw);
+    n::SET_PED_DESIRED_HEADING(e, yaw);
+}
+
 void HoverStart(int e, bool airborne) {
     fly.flying = true;
     fly.vel = {0, 0, 0};
     n::SET_PED_CAN_RAGDOLL(e, 0);
-    if (OnFoot(e)) n::CLEAR_PED_TASKS_IMMEDIATELY(e);
+    if (OnFoot(e) && (airborne || !Settled(e))) n::CLEAR_PED_TASKS_IMMEDIATELY(e);
     n::FREEZE_ENTITY_POSITION(e, 1);
     fly.frozen = true;
+    n::SET_PED_RESET_FLAG(e, kNoFallFlag, 1);
     if (!airborne) {
         V3 p = n::GET_ENTITY_COORDS(e, false);
         V3 lift = Allowed(e, p, V3{0, 0, 1.2f}, nullptr);
-        n::SET_ENTITY_COORDS_NO_OFFSET(e, p.x, p.y, p.z + lift.z, 0, 0, 0);
+        MoveKeepingTasks(e, p.x, p.y, p.z + lift.z);
     }
 }
 
@@ -203,14 +217,15 @@ void HoverEnd(int e) {
 
 void FallGuard(int e) {
     if (!OnFoot(e)) return;
-    if (!n::IS_PED_FALLING(e) && !n::IS_PED_IN_PARACHUTE_FREE_FALL(e)) return;
+    bool stuck = n::IS_PED_FALLING(e) || n::IS_PED_IN_PARACHUTE_FREE_FALL(e) || (n::IS_PED_SWIMMING(e) && !n::IS_ENTITY_IN_WATER(e));
+    if (!stuck) return;
     if (st.time - fly.fallFix < 0.3) return;
     fly.fallFix = st.time;
     n::CLEAR_PED_TASKS_IMMEDIATELY(e);
     static bool told = false;
     if (!told) {
         told = true;
-        LOG("fly: the game started a fall while hovering, put back to standing");
+        LOG("a fall started while floating, put back to standing");
     }
 }
 
@@ -218,6 +233,7 @@ void HoverTick(int e, const Input& in, const V3& dir, float yaw, float speed) {
     BlockControls(false);
     n::SET_PED_CAN_RAGDOLL(e, 0);
     n::FREEZE_ENTITY_POSITION(e, 1);
+    n::SET_PED_RESET_FLAG(e, kNoFallFlag, 1);
     fly.frozen = true;
     FallGuard(e);
     float dt = std::min(st.dt, 0.05f);
@@ -227,11 +243,18 @@ void HoverTick(int e, const Input& in, const V3& dir, float yaw, float speed) {
     if (!in.any() && Len(fly.vel) < 0.25f) fly.vel = {0, 0, 0};
     V3 p = n::GET_ENTITY_COORDS(e, false);
     float groundZ = 0;
-    bool ground = GroundBelow(e, p, groundZ);
-    if (in.up < 0 && ground && p.z - kFeet - groundZ < 0.45f) {
-        n::SET_ENTITY_COORDS_NO_OFFSET(e, p.x, p.y, groundZ + kFeet, 0, 0, 0);
+    bool ground = GroundBelow(e, p, groundZ, 2.5f);
+    float height = ground ? p.z - kFeet - groundZ : 99.0f;
+    if (height > 2.5f) {
+        n::DISABLE_CONTROL_ACTION(0, kEnterControl, 1);
+    } else if (n::GET_VEHICLE_PED_IS_TRYING_TO_ENTER(e) || n::IS_CONTROL_JUST_PRESSED(0, kEnterControl)) {
         HoverEnd(e);
-        n::SET_ENTITY_HEADING(e, yaw);
+        return;
+    }
+    if (in.up < 0 && height < 0.45f) {
+        MoveKeepingTasks(e, p.x, p.y, groundZ + kFeet);
+        HoverEnd(e);
+        FaceTo(e, yaw);
         return;
     }
     V3 step = Mul(fly.vel, dt);
@@ -239,10 +262,10 @@ void HoverTick(int e, const Input& in, const V3& dir, float yaw, float speed) {
         V3 move = Sweep(e, p, step);
         V3 q = Add(p, move);
         if (ground && move.z < 0.0f) q.z = std::max(q.z, groundZ + kFeet + 0.05f);
-        n::SET_ENTITY_COORDS_NO_OFFSET(e, q.x, q.y, q.z, 0, 0, 0);
+        MoveKeepingTasks(e, q.x, q.y, q.z);
         if (Len(move) < Len(step) * 0.2f) fly.vel = Mul(fly.vel, 0.5f);
     }
-    n::SET_ENTITY_HEADING(e, yaw);
+    FaceTo(e, yaw);
 }
 
 void FlyRelease(bool settle) {
@@ -346,6 +369,10 @@ void ClipTick() {
     n::SET_ENTITY_COLLISION(e, 0, 0);
     n::FREEZE_ENTITY_POSITION(e, 1);
     n::SET_ENTITY_VELOCITY(e, 0, 0, 0);
+    if (!vehicle) {
+        n::SET_PED_RESET_FLAG(e, kNoFallFlag, 1);
+        FallGuard(e);
+    }
     Input in = ReadInput();
     float yaw = 0;
     V3 dir = MoveDir(in, yaw);
@@ -353,9 +380,10 @@ void ClipTick() {
     V3 p = n::GET_ENTITY_COORDS(e, false);
     if (in.any()) {
         V3 q = Add(p, Mul(dir, speed * std::min(st.dt, 0.05f)));
-        n::SET_ENTITY_COORDS_NO_OFFSET(e, q.x, q.y, q.z, 0, 0, 0);
+        MoveKeepingTasks(e, q.x, q.y, q.z);
     }
-    n::SET_ENTITY_HEADING(e, yaw);
+    if (vehicle) n::SET_ENTITY_HEADING(e, yaw);
+    else FaceTo(e, yaw);
 }
 
 void WalkRelease() {

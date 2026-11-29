@@ -31,11 +31,6 @@ struct Mob {
 std::unordered_map<int, double> ragdolled;
 std::unordered_map<int, double> knocked;
 
-struct Frozen {
-    bool wasMission = false;
-};
-std::unordered_map<int, Frozen> frozen;
-
 struct Hidden {
     int vehicle = 0;
     bool pedWasVisible = true;
@@ -186,12 +181,11 @@ void KnockOut(int v) {
 
 void TouchTick() {
     bool rag = On("ragdoll_touch") && st.ped && st.alive;
-    bool freeze = On("freeze_touch") && st.ped && st.alive;
     if (!rag) {
         ragdolled.clear();
         knocked.clear();
+        return;
     }
-    if (!rag && !freeze) return;
     int entering = n::GET_VEHICLE_PED_IS_TRYING_TO_ENTER(st.ped);
     int entering2 = n::GET_VEHICLE_PED_IS_ENTERING(st.ped);
     auto boarding = [&](int veh) { return veh && (veh == entering || veh == entering2); };
@@ -201,25 +195,12 @@ void TouchTick() {
         if (Dist(p, st.pos) > 9.0f) continue;
         if (n::IS_PED_IN_ANY_VEHICLE(ped, 0) && boarding(n::GET_VEHICLE_PED_IS_IN(ped, 0))) continue;
         if (!Touching(ped)) continue;
-        if (freeze) {
-            if (frozen.count(ped) || n::IS_PED_IN_ANY_VEHICLE(ped, 0)) continue;
-            if (n::IS_ENTITY_A_MISSION_ENTITY(ped)) continue;
-            Frozen f;
-            f.wasMission = false;
-            n::SET_ENTITY_AS_MISSION_ENTITY(ped, 1, 1);
-            n::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, 1);
-            n::TASK_STAND_STILL(ped, -1);
-            n::FREEZE_ENTITY_POSITION(ped, 1);
-            frozen[ped] = f;
-            continue;
-        }
         auto r = ragdolled.find(ped);
         if (r != ragdolled.end() && st.time - r->second < 1.5) continue;
         if (n::IS_PED_RAGDOLL(ped) || !n::CAN_PED_RAGDOLL(ped)) continue;
         n::SET_PED_TO_RAGDOLL(ped, 4000, 4000, 0, 0, 0, 0);
         ragdolled[ped] = st.time;
     }
-    if (!rag) return;
     for (int v : AllVehicles()) {
         if (!v || v == st.vehicle || boarding(v) || !n::DOES_ENTITY_EXIST(v)) continue;
         if (Dist(n::GET_ENTITY_COORDS(v, false), st.pos) > 15.0f) continue;
@@ -230,32 +211,6 @@ void TouchTick() {
         KnockOut(v);
         knocked[v] = st.time;
     }
-}
-
-void FreezeHold() {
-    for (auto it = frozen.begin(); it != frozen.end();) {
-        if (!n::DOES_ENTITY_EXIST(it->first)) {
-            it = frozen.erase(it);
-            continue;
-        }
-        n::FREEZE_ENTITY_POSITION(it->first, 1);
-        ++it;
-    }
-}
-
-void FreezeRelease() {
-    for (auto& [ped, f] : frozen) {
-        if (!n::DOES_ENTITY_EXIST(ped)) continue;
-        n::FREEZE_ENTITY_POSITION(ped, 0);
-        n::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, 0);
-        n::CLEAR_PED_TASKS(ped);
-        if (!f.wasMission) {
-            int p = ped;
-            n::SET_PED_AS_NO_LONGER_NEEDED(&p);
-        }
-    }
-    if (!frozen.empty()) LOG("unfroze %zu people", frozen.size());
-    frozen.clear();
 }
 
 void HiddenRelease() {
@@ -284,7 +239,6 @@ void TrollInit() {
     Ready("fling_cars", true);
     Ready("angry_mob", true);
     Ready("ragdoll_touch", true);
-    Ready("freeze_touch", true);
     Ready("invisible_car", true);
 }
 
@@ -292,8 +246,6 @@ void TrollTick() {
     FlingTick();
     MobTick();
     TouchTick();
-    if (On("freeze_touch")) FreezeHold();
-    else if (!frozen.empty()) FreezeRelease();
     HiddenTick();
 }
 
@@ -302,7 +254,6 @@ void TrollOff() {
     MobRelease();
     ragdolled.clear();
     knocked.clear();
-    FreezeRelease();
     HiddenRelease();
 }
 

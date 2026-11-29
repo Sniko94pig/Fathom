@@ -1,8 +1,8 @@
 #include "game/internal.h"
-#include "ingame/esp.h"
 #include "ingame/log.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace gtav {
 
@@ -11,10 +11,21 @@ namespace {
 const int kHeadBone = 31086;
 const int kLeftFoot = 14201;
 const int kRightFoot = 52301;
+const size_t kMaxBoxes = 30;
+const int kMaxLabels = 16;
+
+enum Kind { KindPerson, KindEnemy, KindPolice, KindFriend };
+const int kColors[4][3] = {{255, 255, 255}, {255, 82, 77}, {92, 158, 255}, {92, 230, 122}};
+
+struct Seen {
+    float dist = 0;
+    float cx = 0, top = 0, bottom = 0;
+    float health = -1;
+    int kind = KindPerson;
+};
 
 std::vector<int> spared;
 double nextPrune = 0;
-bool espShown = false;
 
 bool Spared(int ped) { return std::find(spared.begin(), spared.end(), ped) != spared.end(); }
 
@@ -106,25 +117,71 @@ void Prune() {
 }
 
 int KindOf(int ped) {
-    if (Friend(ped)) return esp::Friend;
-    if (n::IS_PED_IN_COMBAT(ped, st.ped)) return esp::Enemy;
+    if (Friend(ped)) return KindFriend;
+    if (n::IS_PED_IN_COMBAT(ped, st.ped)) return KindEnemy;
     int rel = n::GET_RELATIONSHIP_BETWEEN_PEDS(ped, st.ped);
-    if (rel == 4 || rel == 5) return esp::Enemy;
+    if (rel == 4 || rel == 5) return KindEnemy;
     int type = n::GET_PED_TYPE(ped);
-    if (type == 6 || type == 27 || type == 29) return esp::Police;
-    return esp::Person;
+    if (type == 6 || type == 27 || type == 29) return KindPolice;
+    return KindPerson;
+}
+
+void Rect(float cx, float cy, float w, float h, int r, int g, int b, int a) { n::DRAW_RECT(cx, cy, w, h, r, g, b, a, 0); }
+
+void Label(float x, float y, const int* c, const char* text) {
+    n::SET_TEXT_FONT(4);
+    n::SET_TEXT_SCALE(0.0f, 0.34f);
+    n::SET_TEXT_COLOUR(c[0], c[1], c[2], 235);
+    n::SET_TEXT_OUTLINE();
+    n::SET_TEXT_CENTRE(1);
+    n::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
+    n::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
+    n::END_TEXT_COMMAND_DISPLAY_TEXT(x, y, 0);
+}
+
+void DrawBoxes(std::vector<Seen>& seen) {
+    std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.dist < b.dist; });
+    if (seen.size() > kMaxBoxes) seen.resize(kMaxBoxes);
+    int sw = 0, sh = 0;
+    n::GET_ACTUAL_SCREEN_RESOLUTION(&sw, &sh);
+    if (sw < 320 || sh < 240) {
+        sw = 1920;
+        sh = 1080;
+    }
+    float px = std::max(1.0f, std::round((float)sh / 720.0f));
+    float lw = px / (float)sw, lh = px / (float)sh;
+    float barW = std::max(2.0f, 2.0f * px) / (float)sw, gap = 3.0f * px / (float)sw;
+    int labels = 0;
+    for (const Seen& s : seen) {
+        float h = s.bottom - s.top;
+        float hpx = h * (float)sh;
+        if (hpx < 6.0f || hpx > (float)sh * 1.5f) continue;
+        float w = hpx * 0.42f / (float)sw;
+        float l = s.cx - w * 0.5f, r = s.cx + w * 0.5f, mid = (s.top + s.bottom) * 0.5f;
+        const int* c = kColors[s.kind];
+        Rect(s.cx, s.top, w + lw, lh, c[0], c[1], c[2], 235);
+        Rect(s.cx, s.bottom, w + lw, lh, c[0], c[1], c[2], 235);
+        Rect(l, mid, lw, h, c[0], c[1], c[2], 235);
+        Rect(r, mid, lw, h, c[0], c[1], c[2], 235);
+        if (s.health >= 0.0f) {
+            float bx = l - gap - barW * 0.5f;
+            Rect(bx, mid, barW, h, 0, 0, 0, 150);
+            float fill = std::clamp(s.health, 0.0f, 1.0f), fh = h * fill;
+            if (fh > lh) Rect(bx, s.bottom - fh * 0.5f, barW, fh, (int)(255 * (1.0f - fill * 0.7f)), (int)(255 * (0.35f + fill * 0.55f)), 90, 240);
+        }
+        if (labels < kMaxLabels) {
+            ++labels;
+            char buf[24];
+            std::snprintf(buf, sizeof(buf), "%.0f m", s.dist);
+            Label(s.cx, s.bottom + 3.0f * lh, c, buf);
+        }
+    }
 }
 
 void EspTick() {
-    bool want = On("esp") && st.ped && !st.cutscene && !st.loading && !n::IS_PAUSE_MENU_ACTIVE();
-    if (!want) {
-        if (espShown) esp::Clear();
-        espShown = false;
-        return;
-    }
-    espShown = true;
+    if (!On("esp") || !st.ped || st.cutscene || st.loading || n::IS_PAUSE_MENU_ACTIVE()) return;
     float range = std::clamp(Value("esp_range"), 10.0f, 300.0f);
-    std::vector<esp::Box> boxes;
+    std::vector<Seen> seen;
     for (int ped : AllPeds()) {
         if (!Person(ped)) continue;
         V3 pos = n::GET_ENTITY_COORDS(ped, false);
@@ -138,18 +195,18 @@ void EspTick() {
         float tx = 0, ty = 0, bx = 0, by = 0;
         if (!n::GET_SCREEN_COORD_FROM_WORLD_COORD(pos.x, pos.y, topZ, &tx, &ty)) continue;
         if (!n::GET_SCREEN_COORD_FROM_WORLD_COORD(pos.x, pos.y, bottomZ, &bx, &by)) continue;
-        esp::Box b;
-        b.cx = (tx + bx) * 0.5f;
-        b.top = std::min(ty, by);
-        b.bottom = std::max(ty, by);
-        b.dist = dist;
+        Seen s;
+        s.cx = (tx + bx) * 0.5f;
+        s.top = std::min(ty, by);
+        s.bottom = std::max(ty, by);
+        s.dist = dist;
         int hp = n::GET_ENTITY_HEALTH(ped), max = n::GET_ENTITY_MAX_HEALTH(ped);
-        if (max > 100) b.health = std::clamp((float)(hp - 100) / (float)(max - 100), 0.0f, 1.0f);
-        else if (max > 0) b.health = std::clamp((float)hp / (float)max, 0.0f, 1.0f);
-        b.kind = KindOf(ped);
-        boxes.push_back(b);
+        if (max > 100) s.health = std::clamp((float)(hp - 100) / (float)(max - 100), 0.0f, 1.0f);
+        else if (max > 0) s.health = std::clamp((float)hp / (float)max, 0.0f, 1.0f);
+        s.kind = KindOf(ped);
+        seen.push_back(s);
     }
-    esp::Set(std::move(boxes));
+    if (!seen.empty()) DrawBoxes(seen);
 }
 
 }
@@ -172,10 +229,7 @@ void AimTick() {
     EspTick();
 }
 
-void AimOff() {
-    esp::Clear();
-    espShown = false;
-}
+void AimOff() {}
 
 void SilentShots(uint32_t weapon, int shots) {
     if (!On("silent_aim") || !st.alive || shots <= 0) return;

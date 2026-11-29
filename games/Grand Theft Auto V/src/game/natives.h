@@ -22,8 +22,16 @@ inline int ADD_RELATIONSHIP_GROUP(const char* name, uint32_t* groupHash) {
     return shv::Invoke<int>(0xF372BC22FCB88606ull, name, groupHash);
 }
 
+inline void ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(const char* text) {
+    shv::Invoke<void>(0x6C188BE134E074AAull, text);
+}
+
 inline void APPLY_FORCE_TO_ENTITY(int entity, int forceFlags, float x, float y, float z, float offX, float offY, float offZ, int boneIndex, int isDirectionRel, int ignoreUpVec, int isForceRel, int p12, int p13) {
     shv::Invoke<void>(0xC5F68BE9613E2D18ull, entity, forceFlags, x, y, z, offX, offY, offZ, boneIndex, isDirectionRel, ignoreUpVec, isForceRel, p12, p13);
+}
+
+inline void BEGIN_TEXT_COMMAND_DISPLAY_TEXT(const char* text) {
+    shv::Invoke<void>(0x25FBB336DF1804CBull, text);
 }
 
 inline int CAN_PED_RAGDOLL(int ped) {
@@ -102,8 +110,20 @@ inline int DOES_TEXT_LABEL_EXIST(const char* gxt) {
     return shv::Invoke<int>(0xAC09CA973C564252ull, gxt);
 }
 
+inline void DRAW_RECT(float x, float y, float width, float height, int r, int g, int b, int a, int p8) {
+    shv::Invoke<void>(0x3A618A217E5154F0ull, x, y, width, height, r, g, b, a, p8);
+}
+
+inline void END_TEXT_COMMAND_DISPLAY_TEXT(float x, float y, int p2) {
+    shv::Invoke<void>(0xCD015E5BB0D96A57ull, x, y, p2);
+}
+
 inline void FREEZE_ENTITY_POSITION(int entity, int toggle) {
     shv::Invoke<void>(0x428CA6DBD1094446ull, entity, toggle);
+}
+
+inline void GET_ACTUAL_SCREEN_RESOLUTION(int* x, int* y) {
+    shv::Invoke<void>(0x873C9F3104101DD3ull, x, y);
 }
 
 inline int GET_AMMO_IN_CLIP(int ped, uint32_t weaponHash, int* ammo) {
@@ -248,6 +268,14 @@ inline int GET_MAX_WANTED_LEVEL() {
     return shv::Invoke<int>(0x462E0DB9B137DC5Full);
 }
 
+inline void GET_MODEL_DIMENSIONS(uint32_t modelHash, shv::NVec3* minimum, shv::NVec3* maximum) {
+    shv::Invoke<void>(0x03E8D3D5F549087Aull, modelHash, minimum, maximum);
+}
+
+inline const char* GET_NAME_OF_ZONE(float x, float y, float z) {
+    return shv::Invoke<const char*>(0xCD90657D4C30E1CAull, x, y, z);
+}
+
 inline int GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(uint32_t scriptHash) {
     return shv::Invoke<int>(0x2C83A9DA6BFFC4F9ull, scriptHash);
 }
@@ -284,6 +312,10 @@ inline uint32_t GET_PED_RELATIONSHIP_GROUP_HASH(int ped) {
 
 inline int GET_PED_TYPE(int ped) {
     return shv::Invoke<int>(0xFF059E1E4C01E63Cull, ped);
+}
+
+inline int GET_PLAYERS_LAST_VEHICLE() {
+    return shv::Invoke<int>(0xB6997A7EB3F5C8C0ull);
 }
 
 inline int GET_PLAYER_GROUP(int player) {
@@ -386,6 +418,10 @@ inline int HAS_PED_GOT_WEAPON(int ped, uint32_t weaponHash, int p2) {
     return shv::Invoke<int>(0x8DECB02F88F428BCull, ped, weaponHash, p2);
 }
 
+inline int IS_CONTROL_JUST_PRESSED(int control, int action) {
+    return shv::Invoke<int>(0x580417101DDB492Full, control, action);
+}
+
 inline int IS_CUTSCENE_PLAYING() {
     return shv::Invoke<int>(0xD3C2E180A40F031Eull);
 }
@@ -394,12 +430,20 @@ inline int IS_ENTITY_A_MISSION_ENTITY(int entity) {
     return shv::Invoke<int>(0x0A7B270912999B3Cull, entity);
 }
 
+inline int IS_ENTITY_A_VEHICLE(int entity) {
+    return shv::Invoke<int>(0x6AC7003FA6E5575Eull, entity);
+}
+
 inline int IS_ENTITY_DEAD(int entity, int p1) {
     return shv::Invoke<int>(0x5F9532F3B5CC2551ull, entity, p1);
 }
 
 inline int IS_ENTITY_IN_AIR(int entity) {
     return shv::Invoke<int>(0x886E37EC497200B6ull, entity);
+}
+
+inline int IS_ENTITY_IN_WATER(int entity) {
+    return shv::Invoke<int>(0xCFB0A0D8EDD145A3ull, entity);
 }
 
 inline int IS_ENTITY_TOUCHING_ENTITY(int entity, int targetEntity) {
@@ -430,6 +474,10 @@ inline int IS_PED_A_PLAYER(int ped) {
     return shv::Invoke<int>(0x12534C348C6CB68Bull, ped);
 }
 
+inline int IS_PED_CLIMBING(int ped) {
+    return shv::Invoke<int>(0x53E8CB4F48BFE623ull, ped);
+}
+
 inline int IS_PED_DEAD_OR_DYING(int ped, int checkMeleeDeathFlags) {
     return shv::Invoke<int>(0x3317DEDB88C95038ull, ped, checkMeleeDeathFlags);
 }
@@ -440,6 +488,10 @@ inline int IS_PED_FACING_PED(int ped, int otherPed, float angle) {
 
 inline int IS_PED_FALLING(int ped) {
     return shv::Invoke<int>(0xFB92A102F1C4DFA3ull, ped);
+}
+
+inline int IS_PED_GETTING_UP(int ped) {
+    return shv::Invoke<int>(0x2A74E1D5F2F00EECull, ped);
 }
 
 inline int IS_PED_GROUP_MEMBER(int ped, int groupId) {
@@ -456,6 +508,10 @@ inline int IS_PED_IN_ANY_VEHICLE(int ped, int atGetIn) {
 
 inline int IS_PED_IN_COMBAT(int ped, int target) {
     return shv::Invoke<int>(0x4859F1FC66A6278Eull, ped, target);
+}
+
+inline int IS_PED_IN_COVER(int ped, int exceptUseWeapon) {
+    return shv::Invoke<int>(0x60DFD0691A170B88ull, ped, exceptUseWeapon);
 }
 
 inline int IS_PED_IN_PARACHUTE_FREE_FALL(int ped) {
@@ -478,6 +534,10 @@ inline int IS_PED_SHOOTING(int ped) {
     return shv::Invoke<int>(0x34616828CD07F1A1ull, ped);
 }
 
+inline int IS_PED_SWIMMING(int ped) {
+    return shv::Invoke<int>(0x9DE327631295B4C2ull, ped);
+}
+
 inline int IS_PLAYER_CONTROL_ON(int player) {
     return shv::Invoke<int>(0x49C32D60007AFA47ull, player);
 }
@@ -492,6 +552,18 @@ inline int IS_PLAYER_SWITCH_IN_PROGRESS() {
 
 inline int IS_SCREEN_FADED_OUT() {
     return shv::Invoke<int>(0xB16FCE9DDC7BA182ull);
+}
+
+inline int IS_THIS_MODEL_A_BICYCLE(uint32_t model) {
+    return shv::Invoke<int>(0xBF94DD42F63BDED2ull, model);
+}
+
+inline int IS_THIS_MODEL_A_BIKE(uint32_t model) {
+    return shv::Invoke<int>(0xB50C0B0CEDC6CE84ull, model);
+}
+
+inline int IS_THIS_MODEL_A_BOAT(uint32_t model) {
+    return shv::Invoke<int>(0x45A9187928F4B9E3ull, model);
 }
 
 inline int IS_THIS_MODEL_A_HELI(uint32_t model) {
@@ -614,10 +686,6 @@ inline void SET_DISPATCH_COPS_FOR_PLAYER(int player, int toggle) {
     shv::Invoke<void>(0xDB172424876553F4ull, player, toggle);
 }
 
-inline void SET_ENTITY_AS_MISSION_ENTITY(int entity, int bScriptHostObject, int bGrabFromOtherScript) {
-    shv::Invoke<void>(0xAD738C3085FE7E11ull, entity, bScriptHostObject, bGrabFromOtherScript);
-}
-
 inline void SET_ENTITY_CAN_BE_DAMAGED(int entity, int toggle) {
     shv::Invoke<void>(0x1760FFA8AB074D66ull, entity, toggle);
 }
@@ -678,10 +746,6 @@ inline void SET_PED_ARMOUR(int ped, int amount) {
     shv::Invoke<void>(0xCEA04D83135264CCull, ped, amount);
 }
 
-inline void SET_PED_AS_NO_LONGER_NEEDED(int* ped) {
-    shv::Invoke<void>(0x2595DD4236549CE3ull, ped);
-}
-
 inline void SET_PED_CAN_RAGDOLL(int ped, int toggle) {
     shv::Invoke<void>(0xB128377056A54E2Aull, ped, toggle);
 }
@@ -692,6 +756,10 @@ inline void SET_PED_COMBAT_ABILITY(int ped, int abilityLevel) {
 
 inline void SET_PED_COMBAT_ATTRIBUTES(int ped, int attributeId, int enabled) {
     shv::Invoke<void>(0x9F7794730795E019ull, ped, attributeId, enabled);
+}
+
+inline void SET_PED_DESIRED_HEADING(int ped, float heading) {
+    shv::Invoke<void>(0xAA5A7ECE2AA8FE70ull, ped, heading);
 }
 
 inline void SET_PED_FLEE_ATTRIBUTES(int ped, int attributeFlags, int enable) {
@@ -712,6 +780,10 @@ inline void SET_PED_MOVE_RATE_OVERRIDE(int ped, float value) {
 
 inline void SET_PED_RELATIONSHIP_GROUP_HASH(int ped, uint32_t hash) {
     shv::Invoke<void>(0xC80A74AC829DDD92ull, ped, hash);
+}
+
+inline void SET_PED_RESET_FLAG(int ped, int flagId, int value) {
+    shv::Invoke<void>(0xC1E8A365BF3B29F2ull, ped, flagId, value);
 }
 
 inline void SET_PED_SUFFERS_CRITICAL_HITS(int ped, int toggle) {
@@ -740,6 +812,26 @@ inline void SET_POLICE_IGNORE_PLAYER(int player, int toggle) {
 
 inline void SET_RELATIONSHIP_BETWEEN_GROUPS(int relationship, uint32_t group1, uint32_t group2) {
     shv::Invoke<void>(0xBF25EB89375A37ADull, relationship, group1, group2);
+}
+
+inline void SET_TEXT_CENTRE(int align) {
+    shv::Invoke<void>(0xC02F4DBFB51D988Bull, align);
+}
+
+inline void SET_TEXT_COLOUR(int red, int green, int blue, int alpha) {
+    shv::Invoke<void>(0xBE6B23FFA53FB442ull, red, green, blue, alpha);
+}
+
+inline void SET_TEXT_FONT(int fontType) {
+    shv::Invoke<void>(0x66E0276CC5F6B9DAull, fontType);
+}
+
+inline void SET_TEXT_OUTLINE() {
+    shv::Invoke<void>(0x2513DFB0FB8400FEull);
+}
+
+inline void SET_TEXT_SCALE(float scale, float size) {
+    shv::Invoke<void>(0x07C837F9A01C34C9ull, scale, size);
 }
 
 inline void SET_TIME_SCALE(float timeScale) {
@@ -834,6 +926,10 @@ inline void SET_VEHICLE_WHEELS_CAN_BREAK(int vehicle, int enabled) {
     shv::Invoke<void>(0x29B18B4FD460CA8Full, vehicle, enabled);
 }
 
+inline void SET_WAYPOINT_OFF() {
+    shv::Invoke<void>(0xA7E4E2D361C2627Full);
+}
+
 inline void SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(float x1, float y1, float z1, float x2, float y2, float z2, int damage, int p7, uint32_t weaponHash, int ownerPed, int isAudible, int isInvisible, float speed, int entity, int p14) {
     shv::Invoke<void>(0xE3A7742E0B7A2F8Bull, x1, y1, z1, x2, y2, z2, damage, p7, weaponHash, ownerPed, isAudible, isInvisible, speed, entity, p14);
 }
@@ -860,10 +956,6 @@ inline void STOP_GAMEPLAY_CAM_SHAKING(int p0) {
 
 inline void TASK_COMBAT_HATED_TARGETS_AROUND_PED(int ped, float radius, int combatFlags) {
     shv::Invoke<void>(0x7BF835BB9E2698C8ull, ped, radius, combatFlags);
-}
-
-inline void TASK_STAND_STILL(int ped, int time) {
-    shv::Invoke<void>(0x919BE13EED931959ull, ped, time);
 }
 
 inline void TASK_WANDER_STANDARD(int ped, float heading, int flags) {

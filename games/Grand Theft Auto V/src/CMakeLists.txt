@@ -9,7 +9,6 @@ add_library(fathom_gtav SHARED
   ${GTAV_SRC}/ingame/log.cpp
   ${GTAV_SRC}/ingame/guard.cpp
   ${GTAV_SRC}/ingame/overlay.cpp
-  ${GTAV_SRC}/ingame/esp.cpp
   ${GTAV_SRC}/game/shv.cpp
   ${GTAV_SRC}/game/game.cpp
   ${GTAV_SRC}/game/mem.cpp
