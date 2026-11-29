@@ -817,6 +817,25 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = true;
          }, ImVec2(0, 0), nullptr},
+        {"68-launcher-gtav-scripthook", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             home.game = launcher::FindGame("gtav");
+             home.gtavState = inject::GameState::Running;
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Grand Theft Auto V";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = true;
+             u.Ask("Script Hook V is needed",
+                   "Press Open download page and download Script Hook V from dev-c.com, then press Inject again. Fathom takes "
+                   "ScriptHookV.dll from your Downloads folder by itself.",
+                   "Open download page", [] {});
+         }, ImVec2(0, 0), nullptr},
         {"30-launcher-minecraft", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
@@ -975,6 +994,17 @@ int main(int argc, char** argv) {
              m = core::Model();
              gtav::BuildFeatures(m);
              u.tab = core::Tab::Legit;
+         }, ImVec2(0, 0), nullptr},
+        {"67-gtav-giver", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             Live(m, {}, {});
+             m.spawn = [](const core::Item&, int) {};
+             m.items = {{"a", "Pistol", "Pistols"}, {"b", "Micro SMG", "SMGs"}, {"c", "Pump Shotgun", "Shotguns"},
+                        {"d", "Carbine Rifle", "Assault rifles"}, {"e", "Sniper Rifle", "Sniper rifles"}, {"f", "Body armor", "Armor and items"}};
+             m.categories = {"Pistols", "SMGs", "Shotguns", "Assault rifles", "Sniper rifles", "Armor and items"};
+             u.tab = core::Tab::Crafting;
+             u.page = "add_items";
          }, ImVec2(0, 0), nullptr},
         {"23-sotf-player", [](core::Model& m, ui::Menu& u) {
              m = core::Model();
