@@ -59,6 +59,7 @@ struct Marker {
     MarkerType type = MarkerType::Wreck;
     std::string name;
     float x = 0, y = 0, z = 0, yaw = 0;
+    const char* icon = nullptr;
 };
 
 struct EspDot {
@@ -103,6 +104,7 @@ struct ProgressStat {
 struct Location {
     std::string name;
     float x = 0, y = 0, z = 0;
+    const char* icon = nullptr;
 };
 
 struct MapSheet {

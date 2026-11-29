@@ -591,7 +591,7 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         bool h = hot == &k;
         dl->AddCircleFilled(sp, S(12), h ? Accent(0.20f) : Bg(0.85f), 24);
         dl->AddCircle(sp, S(12), h ? Accent(0.8f) : White(0.14f), 24);
-        Icon(dl, sp, S(13), h ? Accent() : White(0.82f), MarkerIcon(k.type));
+        Icon(dl, sp, S(13), h ? Accent() : White(0.82f), k.icon ? k.icon : MarkerIcon(k.type));
     }
     if (me) {
         ImVec2 sp = toScreen(me->x, me->y);
@@ -696,7 +696,7 @@ void Menu::MapView(ImVec2 b, float W, float H) {
             bool go = ImGui::InvisibleButton("pl", ImVec2(rwid, S(36)));
             float hv = Ease(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.0f : 0.0f, 18.0f);
             if (hv > 0.01f) cl->AddRectFilled(p, ImVec2(p.x + rwid, p.y + S(34)), White(0.04f * hv));
-            Icon(cl, ImVec2(p.x + S(16), p.y + S(17)), S(14), Accent(0.9f), ICON_NAVIGATION);
+            Icon(cl, ImVec2(p.x + S(16), p.y + S(17)), S(14), Accent(0.9f), l.icon ? l.icon : ICON_NAVIGATION);
             TextFit(cl, T().medium, 12.5f, ImVec2(p.x + S(30), p.y + S(9)), rwid - S(40), White(0.9f), l.name.c_str());
             ImGui::PopID();
             ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(36)));
