@@ -27,6 +27,7 @@ struct Feature {
     std::vector<float> inputSizes;
     std::string result;
     bool confirm = false;
+    bool digits = false;
     bool counts = true;
     bool available = false;
     bool building = false;

@@ -658,7 +658,7 @@ void Menu::FeatureRow(Feature& f, ImVec2 pos, float w) {
         for (size_t i = 0; i < n; ++i) {
             float iw = std::floor(room * weight(i) / std::max(total, 1.0f));
             std::string iid = f.id + "_in" + std::to_string(i);
-            Input(iid.c_str(), &f.inputs[i], i < f.inputHints.size() ? f.inputHints[i].c_str() : "", ImVec2(x, y), iw);
+            Input(iid.c_str(), &f.inputs[i], i < f.inputHints.size() ? f.inputHints[i].c_str() : "", ImVec2(x, y), iw, nullptr, f.digits);
             x += iw + gap;
         }
         std::string bid = "act_" + f.id;

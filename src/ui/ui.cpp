@@ -25,6 +25,10 @@ std::string g_tip;
 std::string g_tipShown;
 float g_tipAnim = 0.0f;
 
+int DigitsOnly(ImGuiInputTextCallbackData* data) {
+    return data->EventChar >= '0' && data->EventChar <= '9' ? 0 : 1;
+}
+
 ImU32 Mul(ImVec4 c, float a) {
     c.w *= a * ImGui::GetStyle().Alpha;
     if (c.w < 0) c.w = 0;
@@ -392,7 +396,7 @@ bool Segmented(const char* id, const char* const* labels, int count, int* index,
     return changed;
 }
 
-bool Input(const char* id, std::string* value, const char* hint, ImVec2 pos, float width, const char* icon) {
+bool Input(const char* id, std::string* value, const char* hint, ImVec2 pos, float width, const char* icon, bool digits) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float hgt = S(36);
     ImGui::PushID(id);
@@ -406,7 +410,8 @@ bool Input(const char* id, std::string* value, const char* hint, ImVec2 pos, flo
     ImDrawListSplitter split;
     split.Split(dl, 2);
     split.SetCurrentChannel(dl, 1);
-    bool changed = ImGui::InputTextWithHint("##in", hint, value);
+    bool changed = digits ? ImGui::InputTextWithHint("##in", hint, value, ImGuiInputTextFlags_CallbackCharFilter, DigitsOnly)
+                          : ImGui::InputTextWithHint("##in", hint, value);
     bool active = ImGui::IsItemActive();
     bool hov = ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + width, pos.y + hgt));
     ImGui::PopStyleVar();
