@@ -15,21 +15,26 @@ enum class Mode { None, Fly, Noclip };
 Mode mode = Mode::None;
 bool landing = false;
 bool releasing = false;
-double landStart = 0;
-double releaseStart = 0;
+double landTime = 0;
 double lastIdle = 0;
 double lastNote = 0;
 ModSet carrier;
+red::Value holder;
 V3 lastGround;
 bool haveGround = false;
 float fall = 0;
-bool prevFly = false, prevNoclip = false;
+bool prevFly = false;
 
-bool Paused() { return !st.alive || st.flags.dead || st.flags.vehicle || st.flags.scene || st.flags.workspot || st.flags.swimming || st.flags.photo; }
+bool Paused() {
+    return !st.alive || st.flags.dead || st.flags.vehicle || st.flags.scene || st.flags.workspot || st.flags.swimming || st.flags.photo ||
+           st.flags.menu;
+}
 
 void Hold(bool on) {
     PsmBool(st.player, "ForceIdle", on);
     lastIdle = st.time;
+    if (on && holder.Object() != st.player) holder = red::Weak(st.player);
+    if (!on) holder.Reset();
 }
 
 void Start(Mode m) {
@@ -37,20 +42,31 @@ void Start(Mode m) {
         carrier.Add(st.player, "CanJump", kMul, 0.0f);
         carrier.Add(st.player, "CanCrouch", kMul, 0.0f);
         Hold(true);
-        haveGround = false;
-        fall = 0;
     }
     mode = m;
     landing = false;
     releasing = false;
+    landTime = 0;
+    haveGround = false;
+    fall = 0;
     LOG("%s on", m == Mode::Fly ? "fly" : "noclip");
 }
 
 void Stop() {
-    if (mode == Mode::None) return;
+    if (mode == Mode::None && !holder.valid() && carrier.Empty()) return;
     if (st.player) Hold(false);
     carrier.Clear();
-    LOG("%s off", mode == Mode::Fly ? "fly" : "noclip");
+    if (mode != Mode::None) LOG("%s off", mode == Mode::Fly ? "fly" : "noclip");
+    mode = Mode::None;
+    landing = false;
+    releasing = false;
+}
+
+void ReleaseOld() {
+    void* old = holder.Alive() ? holder.Object() : nullptr;
+    if (old && old != st.player) PsmBool(old, "ForceIdle", false);
+    holder.Reset();
+    carrier.Clear();
     mode = Mode::None;
     landing = false;
     releasing = false;
@@ -65,6 +81,14 @@ float Yaw() {
     GetYaw(st.player, y);
     return y;
 }
+
+void NoteOnce(const char* text) {
+    if (st.time - lastNote < 6.0) return;
+    lastNote = st.time;
+    Note(text);
+}
+
+bool GroundBelow(const V3& p, float depth, V3& hit) { return Ray({p.x, p.y, p.z + 0.3f}, {p.x, p.y, p.z - depth}, hit); }
 
 V3 Collide(V3 pos, V3 delta) {
     for (int iter = 0; iter < 2; ++iter) {
@@ -116,16 +140,10 @@ void NoclipStep() {
     V3 cam, f, r;
     float fov = 0;
     if (!Camera(cam, f, r, fov)) return;
-    V3 ff{f.x, f.y, 0}, rr{r.x, r.y, 0};
-    ff = Norm(ff);
-    rr = Norm(rr);
+    V3 ff = Norm({f.x, f.y, 0}), rr = Norm({r.x, r.y, 0});
     V3 wish = Add(Mul(ff, Axis('W', 'S')), Mul(rr, Axis('D', 'A')));
     float wl = Len(wish);
     V3 pos = st.pos;
-    if (!haveGround) {
-        lastGround = pos;
-        haveGround = true;
-    }
     bool moving = wl > 1e-3f;
     if (moving) {
         wish = Mul(wish, 1.0f / wl);
@@ -138,42 +156,61 @@ void NoclipStep() {
         pos.z = hit.z;
         fall = 0;
         lastGround = pos;
+        haveGround = true;
+    } else if (Ray({pos.x, pos.y, st.pos.z + 0.7f}, {pos.x, pos.y, st.pos.z - 1000.0f}, hit)) {
+        fall = std::min(fall + 9.8f * st.dt, 30.0f);
+        pos.z = std::max(hit.z, st.pos.z - fall * st.dt);
     } else {
-        fall = std::min(fall + 9.8f * st.dt, 10.0f);
-        pos.z = st.pos.z - fall * st.dt;
-        if (pos.z < lastGround.z - 50.0f) {
-            pos = lastGround;
-            fall = 0;
-        }
+        fall = 0;
+        if (haveGround) pos = lastGround;
+        else pos.z = st.pos.z;
+        NoteOnce("There is no ground here, so Noclip keeps you where you are");
     }
-    if (!moving && std::fabs(pos.z - st.pos.z) < 0.01f) return;
+    if (!moving && std::fabs(pos.z - st.pos.z) < 0.01f && Dist(pos, st.pos) < 0.01f) return;
     Teleport(st.player, pos, Yaw());
 }
 
 bool LandStep() {
+    landTime += st.dt;
     V3 hit;
-    float above = 1e9f;
-    if (Ray(Add(st.pos, {0, 0, 0.3f}), Add(st.pos, {0, 0, -300.0f}), hit)) above = st.pos.z - hit.z;
+    bool ground = GroundBelow(st.pos, 1000.0f, hit);
+    if (!ground) {
+        NoteOnce("There is no ground under you. Fly over solid ground to land, or turn Fly back on");
+        return false;
+    }
+    float above = st.pos.z - hit.z;
     if (above <= 0.35f) return true;
-    if (st.time - landStart > 15.0) return true;
-    float step = std::min(8.0f * st.dt, above == 1e9f ? 8.0f * st.dt : above - 0.05f);
+    if (landTime > 20.0) {
+        Teleport(st.player, {st.pos.x, st.pos.y, hit.z + 0.05f}, Yaw());
+        return true;
+    }
+    float speed = std::clamp(above * 0.8f, 8.0f, 60.0f);
+    float step = std::min(speed * st.dt, above - 0.05f);
     V3 next = Collide(st.pos, {0, 0, -step});
     Teleport(st.player, next, Yaw());
     return false;
 }
 
-bool FreeHere(V3& spot) {
-    V3 half{0.3f, 0.3f, 0.85f};
-    if (!Blocked(Add(st.pos, {0, 0, 0.95f}), half)) {
-        spot = st.pos;
+bool Grounded(V3& p) {
+    V3 g;
+    if (!Ray({p.x, p.y, p.z + 0.7f}, {p.x, p.y, p.z - 0.6f}, g)) return false;
+    p.z = g.z;
+    return true;
+}
+
+bool FreeHere(V3& spot, float maxRadius) {
+    V3 half{0.3f, 0.3f, 0.8f};
+    V3 here = st.pos;
+    if (Grounded(here) && !Blocked(Add(here, {0, 0, 0.95f}), half)) {
+        spot = here;
         return true;
     }
-    for (float rad : {0.6f, 1.2f, 2.0f, 3.0f}) {
+    for (float rad : {0.6f, 1.2f, 2.0f, 3.0f, 4.5f, 6.0f}) {
+        if (rad > maxRadius) break;
         for (int k = 0; k < 8; ++k) {
             float a = k * 3.14159265f / 4.0f;
             V3 p{st.pos.x + std::cos(a) * rad, st.pos.y + std::sin(a) * rad, st.pos.z};
-            V3 g;
-            if (Ray({p.x, p.y, p.z + 0.7f}, {p.x, p.y, p.z - 3.0f}, g)) p.z = g.z;
+            if (!Grounded(p)) continue;
             if (!Blocked(Add(p, {0, 0, 0.95f}), half)) {
                 spot = p;
                 return true;
@@ -191,17 +228,8 @@ void MovementInit() {
 }
 
 void MovementTick() {
-    if (!st.inGame || !st.player) {
-        mode = Mode::None;
-        carrier.list.clear();
-        return;
-    }
-    if (st.newPlayer) {
-        mode = Mode::None;
-        landing = false;
-        releasing = false;
-        carrier.list.clear();
-    }
+    if (!st.inGame || !st.player) return;
+    if (st.newPlayer && (mode != Mode::None || holder.valid() || !carrier.Empty())) ReleaseOld();
     bool fly = On("fly"), noclip = On("noclip");
     if (fly && noclip) {
         if (!prevFly) TurnOff("noclip", "");
@@ -210,60 +238,57 @@ void MovementTick() {
         noclip = On("noclip");
     }
     prevFly = fly;
-    prevNoclip = noclip;
     if (Paused()) {
-        if (mode != Mode::None && (st.flags.dead || !st.alive || st.flags.vehicle)) {
-            carrier.Clear();
-            mode = Mode::None;
-            landing = false;
-            releasing = false;
-        }
+        bool release = st.flags.dead || !st.alive || st.flags.vehicle || st.flags.swimming;
+        if (release && mode != Mode::None) Stop();
         return;
     }
     if (fly && mode != Mode::Fly) Start(Mode::Fly);
     if (noclip && mode != Mode::Noclip && !fly) Start(Mode::Noclip);
     if (mode == Mode::None) return;
     if (st.time - lastIdle > 0.25) Hold(true);
-    if (mode == Mode::Fly && !fly) {
+    if (mode == Mode::Fly && fly) {
+        landing = false;
+        FlyStep();
+        return;
+    }
+    if (mode == Mode::Fly) {
         if (!landing) {
             landing = true;
-            landStart = st.time;
+            landTime = 0;
         }
         if (LandStep()) Stop();
         return;
     }
-    if (mode == Mode::Noclip && !noclip) {
-        if (!releasing) {
-            releasing = true;
-            releaseStart = st.time;
-        }
-        V3 spot;
-        if (FreeHere(spot)) {
-            if (Dist(spot, st.pos) > 0.05f) Teleport(st.player, spot, Yaw());
-            Stop();
-            return;
-        }
-        if (st.time - lastNote > 6.0) {
-            lastNote = st.time;
-            Note("Walk out of the wall to finish turning Noclip off");
-        }
+    if (noclip) {
+        releasing = false;
         NoclipStep();
         return;
     }
-    if (mode == Mode::Fly) FlyStep();
-    else NoclipStep();
+    releasing = true;
+    V3 spot;
+    if (FreeHere(spot, 3.0f)) {
+        if (Dist(spot, st.pos) > 0.05f) Teleport(st.player, spot, Yaw());
+        Stop();
+        return;
+    }
+    NoteOnce("Walk out of the wall to finish turning Noclip off");
+    NoclipStep();
 }
 
 void MovementOff() {
-    if (mode == Mode::None) return;
+    if (mode == Mode::None && !holder.valid() && carrier.Empty()) return;
     if (st.player && mode == Mode::Fly) {
         V3 hit;
-        if (Ray(Add(st.pos, {0, 0, 0.3f}), Add(st.pos, {0, 0, -300.0f}), hit) && st.pos.z - hit.z > 0.4f)
-            Teleport(st.player, {st.pos.x, st.pos.y, hit.z + 0.05f}, Yaw());
+        if (GroundBelow(st.pos, 1000.0f, hit) && st.pos.z - hit.z > 0.4f) Teleport(st.player, {st.pos.x, st.pos.y, hit.z + 0.05f}, Yaw());
     }
     if (st.player && mode == Mode::Noclip) {
         V3 spot;
-        if (FreeHere(spot) && Dist(spot, st.pos) > 0.05f) Teleport(st.player, spot, Yaw());
+        if (FreeHere(spot, 6.0f)) {
+            if (Dist(spot, st.pos) > 0.05f) Teleport(st.player, spot, Yaw());
+        } else if (haveGround) {
+            Teleport(st.player, lastGround, Yaw());
+        }
     }
     Stop();
 }

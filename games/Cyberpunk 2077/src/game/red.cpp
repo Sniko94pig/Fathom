@@ -1009,10 +1009,20 @@ Value Wrap(void* object, void* handleType) {
     if (!inst || !rc || *(volatile uint32_t*)rc == 0) return Value();
     Value v(ht);
     if (!v.data()) return Value();
-    InterlockedIncrement((volatile LONG*)rc);
+    if (KindOf(ht) == Kind::WeakHandle) InterlockedIncrement((volatile LONG*)((uint8_t*)rc + 4));
+    else InterlockedIncrement((volatile LONG*)rc);
     ((void**)v.data())[0] = inst;
     ((void**)v.data())[1] = rc;
     return v;
+}
+
+Value Weak(void* object) {
+    static void* type = nullptr;
+    if (!type)
+        for (const char* n : {"whandle:gameObject", "whandle:entEntity", "whandle:IScriptable"})
+            if ((type = Type(n)) != nullptr && KindOf(type) == Kind::WeakHandle) break;
+            else type = nullptr;
+    return type ? Wrap(object, type) : Value();
 }
 
 Value MakeString(const char* text) {

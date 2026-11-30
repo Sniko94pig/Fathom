@@ -61,7 +61,7 @@ bool LoadIds() {
     ids.range = IdBytes(def, "range");
     ids.attack = IdBytes(def, "attack");
     ids.attackData = IdBytes(def, "attackData");
-    ids.ready = !ids.position.empty() && !ids.forward.empty() && !ids.range.empty() && !ids.attackData.empty();
+    ids.ready = !ids.position.empty() && !ids.forward.empty() && !ids.range.empty() && !ids.attack.empty() && !ids.attackData.empty();
     if (!ids.ready) LOG("silent aim: effect data ids missing");
     return ids.ready;
 }
@@ -94,20 +94,19 @@ bool HeadOf(void* target, V3& out) {
 }
 
 bool PlayerBullet(void* fnGetVariant, const red::Value& shared) {
-    if (ids.attack.empty() || !fnGetVariant) return true;
+    if (ids.attack.empty() || !fnGetVariant) return false;
     red::Value v(red::ParamType(fnGetVariant, 2));
     red::Value ok;
-    if (!v.valid() || !red::Call(fnGetVariant, nullptr, {red::A(shared), IdArg(ids.attack), red::A(v)}, &ok) || !ok.Get<bool>()) return true;
+    if (!v.valid() || !red::Call(fnGetVariant, nullptr, {red::A(shared), IdArg(ids.attack), red::A(v)}, &ok) || !ok.Get<bool>()) return false;
     void* attack = VariantObject(v);
-    if (!attack) return true;
+    if (!attack) return false;
     void* getRecord = red::MethodOf(attack, "GetRecord", 0);
-    if (!getRecord) return true;
+    if (!getRecord) return false;
     red::Value rec = red::CallV(getRecord, attack, {});
     void* r = rec.Object();
-    if (!r) return true;
-    if (!red::Is(r, "Attack_GameEffect_Record")) return false;
+    if (!r || !red::Is(r, "Attack_GameEffect_Record")) return false;
     void* tagFn = red::MethodOf(r, "EffectTag", 0);
-    if (!tagFn) return true;
+    if (!tagFn) return false;
     return red::CallV(tagFn, r, {}).Get<uint64_t>() == CN("player_ray");
 }
 

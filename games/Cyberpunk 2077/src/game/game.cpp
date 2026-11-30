@@ -66,6 +66,20 @@ void RequestLeave(const std::string& why) {
     leave = true;
 }
 
+red::Value lastPlayer;
+
+void* PlayerFromGame() {
+    if (!st.game.instance) return nullptr;
+    void* ps = GameSystem("GetPlayerSystem");
+    if (!ps) return nullptr;
+    red::Value p;
+    if (!red::Call(fPlayerMain.Get(), ps, {}, &p)) return nullptr;
+    void* obj = p.Object();
+    if (!obj || !p.Alive()) return nullptr;
+    st.playerRef = std::move(p);
+    return obj;
+}
+
 void Refresh() {
     st.game = red::Game();
     st.player = nullptr;
@@ -74,22 +88,22 @@ void Refresh() {
     st.alive = false;
     st.newPlayer = false;
     st.flags = Flags{};
-    if (!st.game.instance) return;
-    void* ps = GameSystem("GetPlayerSystem");
-    if (!ps) return;
-    red::Value p;
-    if (!red::Call(fPlayerMain.Get(), ps, {}, &p)) return;
-    void* obj = p.Object();
-    if (!obj || !p.Alive()) return;
-    st.playerRef = std::move(p);
+    void* obj = PlayerFromGame();
+    if (!obj) {
+        st.session = 0;
+        return;
+    }
     st.player = obj;
     st.inGame = true;
     uint64_t hash = EntityHash(obj);
-    uint64_t session = (uint64_t)(uintptr_t)st.game.instance ^ (uint64_t)(uintptr_t)obj ^ hash;
-    if (session != st.session) {
+    void* rc = red::Readable((uint8_t*)obj + 0x10, 8) ? *(void**)((uint8_t*)obj + 0x10) : nullptr;
+    uint64_t session = (uint64_t)(uintptr_t)st.game.instance ^ ((uint64_t)(uintptr_t)obj * 31) ^ ((uint64_t)(uintptr_t)rc * 131) ^ hash;
+    if (session == 0) session = 1;
+    if (session != st.session || !lastPlayer.Alive() || lastPlayer.Object() != obj) {
         st.session = session;
         st.playerHash = hash;
         st.newPlayer = true;
+        lastPlayer = red::Weak(obj);
         LOG("player found: %s at %p (entity %016llx)", red::ClassName(red::ClassOf(obj)).c_str(), obj, (unsigned long long)hash);
     }
     st.flags = ReadFlags(obj);
@@ -170,6 +184,7 @@ void TickBody() {
     if (stopping) {
         OffAll();
         st.playerRef.Reset();
+        lastPlayer.Reset();
         TickCacheClear();
         stopped = true;
         return;

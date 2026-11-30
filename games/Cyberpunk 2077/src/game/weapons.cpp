@@ -22,6 +22,7 @@ const char* kSpreadStats[] = {"SpreadDefaultX",        "SpreadDefaultY",        
                              "SpreadFastSpeedMinAdd", "SpreadFastSpeedMaxAdd",   "SpreadAdsFastSpeedMin",  "SpreadAdsFastSpeedMax",
                              "SpreadAdsFastSpeedMinAdd", "SpreadAdsFastSpeedMaxAdd", "SpreadAnimation",     "SmartGunSpreadMultiplier"};
 const char* kChargePools[] = {"HealingItemsCharges", "GrenadesCharges", "ProjectileLauncherCharges", "OpticalCamoCharges"};
+const char* kPermanentFood[] = {"Items.PermanentHealthFood", "Items.PermanentStaminaRegenFood", "Items.PermanentMemoryRegenFood"};
 
 struct Hand {
     uint64_t hash = 0;
@@ -29,21 +30,37 @@ struct Hand {
     ModSet fire, recoil, spread;
     bool ranged = false;
     float fireK = 1.0f;
-    uint32_t sentCount = 0;
-    double sentAt = 0;
+    uint64_t sentTick = 0;
 };
 
 Hand hands[2];
 red::Value held[2];
 bool ammoFlagOurs = false;
 double hotkeyAt = 0;
+bool removeFailed = false, damageFailed = false;
+bool ammoBacked = false, itemsBacked = false;
 
 std::atomic<void*> gPlayer{nullptr};
+std::atomic<void*> gConsumeCaller{nullptr};
 std::atomic<bool> gItems{false}, gDamage{false}, gKill{false};
 std::atomic<float> gDamageK{1.0f};
+std::atomic<int64_t> gEdible{-1}, gBooster{-1};
+uint64_t permanentFood[3]{};
 
 native::Hook removeHook{"RemoveItem"};
 native::Hook damageHook{"ProcessSyncStageCallbacks"};
+
+bool SameTweak(uint64_t a, uint64_t b) { return (a & 0xFFFFFFFFFFull) == (b & 0xFFFFFFFFFFull); }
+
+bool Backed(const char* id, const char* label, bool& done) {
+    if (done) return true;
+    if (BackupOnce()) {
+        done = true;
+        return true;
+    }
+    TurnOff(id, std::string("Your saves could not be backed up, so ") + label + " stayed off");
+    return false;
+}
 
 void* Held(int i) {
     void* ts = GameSystem("GetTransactionSystem");
@@ -69,7 +86,10 @@ void ApplySet(void* w, ModSet& set, bool want, const char* const* stats, size_t 
         return;
     }
     if (!set.Empty()) return;
-    for (size_t i = 0; i < n; ++i) set.Add(w, stats[i], kMul, value);
+    size_t added = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (set.Add(w, stats[i], kMul, value)) ++added;
+    if (added < n) LOG("weapon: %zu of %zu stat changes applied", added, n);
 }
 
 red::Value WeaponArg(void* fn, int index, void* w) { return red::Wrap(w, red::ParamType(fn, index)); }
@@ -99,6 +119,7 @@ bool Discardable(void* w) {
 
 void NoReload(Hand& h, void* w) {
     if (Discardable(w)) return;
+    if (h.sentTick && st.tick - h.sentTick < 2) return;
     void* pending = M("gameweaponObject", "HasPendingReload", 0);
     if (pending && red::CallV(pending, w, {}).Get<bool>()) return;
     uint32_t mag = StaticU32("GetMagazineAmmoCount", w);
@@ -107,7 +128,6 @@ void NoReload(Hand& h, void* w) {
     int32_t total = totalFn ? red::CallV(totalFn, w, {}).Get<int32_t>() : 0;
     if (cap == 0 || mag >= cap || total <= (int32_t)mag) return;
     uint32_t want = std::min<uint32_t>(cap, (uint32_t)total);
-    if (h.sentCount == want && st.time - h.sentAt < 0.4) return;
     red::Value ammo = AmmoType(w);
     red::Value evt = red::New("SetAmmoCountEvent");
     void* o = evt.Object();
@@ -115,10 +135,15 @@ void NoReload(Hand& h, void* w) {
     if (!slot || !ammo.valid()) return;
     std::memcpy(slot, ammo.data(), ammo.size());
     red::SetNum(o, "count", want);
-    if (QueueEvent(w, evt)) {
-        h.sentCount = want;
-        h.sentAt = st.time;
-    }
+    if (QueueEvent(w, evt)) h.sentTick = st.tick;
+}
+
+bool GameInfiniteAmmo() {
+    void* fx = M("gameStatusEffectSystem", "ObjectHasStatusEffectWithTag", 2);
+    if (!fx) return false;
+    red::Value who = red::Wrap(st.player, red::ParamType(fx, 0));
+    uint64_t tag = CN("InfiniteAmmo");
+    return who.valid() && red::CallV(fx, nullptr, {red::A(who), red::A(tag)}).Get<bool>();
 }
 
 void AmmoFlag(bool on) {
@@ -127,27 +152,23 @@ void AmmoFlag(bool on) {
     if (!inv || flag < 0) return;
     void* has = M("gameInventoryManager", "HasEquipmentStateFlag", 1);
     bool set = has && red::CallV(has, inv, {red::N(flag)}).Get<bool>();
-    if (on && !set) {
-        void* add = M("gameInventoryManager", "AddEquipmentStateFlag", 1);
-        if (add && red::Call(add, inv, {red::N(flag)})) {
-            if (!ammoFlagOurs) LOG("unlimited ammo flag set");
-            ammoFlagOurs = true;
+    if (on) {
+        if (!set) {
+            void* add = M("gameInventoryManager", "AddEquipmentStateFlag", 1);
+            if (add && red::Call(add, inv, {red::N(flag)}) && !ammoFlagOurs) LOG("unlimited ammo flag set");
         }
-    } else if (!on && set && ammoFlagOurs) {
-        void* fx = M("gameStatusEffectSystem", "ObjectHasStatusEffectWithTag", 2);
-        bool gameOwns = false;
-        if (fx) {
-            red::Value who = red::Wrap(st.player, red::ParamType(fx, 0));
-            uint64_t tag = CN("InfiniteAmmo");
-            gameOwns = who.valid() && red::CallV(fx, nullptr, {red::A(who), red::A(tag)}).Get<bool>();
-        }
-        if (!gameOwns) {
-            void* rem = M("gameInventoryManager", "RemoveEquipmentStateFlag", 1);
-            if (rem) red::Call(rem, inv, {red::N(flag)});
-        }
-        ammoFlagOurs = false;
-        LOG("unlimited ammo flag cleared");
+        ammoFlagOurs = true;
+        return;
     }
+    if (!set || (!ammoFlagOurs && !st.newPlayer)) {
+        ammoFlagOurs = false;
+        return;
+    }
+    if (!GameInfiniteAmmo()) {
+        void* rem = M("gameInventoryManager", "RemoveEquipmentStateFlag", 1);
+        if (rem && red::Call(rem, inv, {red::N(flag)})) LOG("unlimited ammo flag cleared");
+    }
+    ammoFlagOurs = false;
 }
 
 void TopUpAmmo(void* w) {
@@ -168,10 +189,12 @@ void TopUpAmmo(void* w) {
 }
 
 void Charges() {
-    bool changed = false;
-    for (const char* pool : kChargePools)
-        if (PoolValue(st.player, pool, true) < 99.9f) changed |= PoolToMax(st.player, pool);
-    if (changed && st.time - hotkeyAt > 0.5) {
+    bool requested = false;
+    for (const char* pool : kChargePools) {
+        if (PoolMax(st.player, pool) <= 0.0f) continue;
+        if (PoolValue(st.player, pool, true) < 99.9f && PoolToMax(st.player, pool)) requested = true;
+    }
+    if (requested && st.time - hotkeyAt > 1.0) {
         hotkeyAt = st.time;
         void* fn = M("ConsumablesChargesHelper", "HotkeyRefresh", 1);
         if (fn) red::Call(fn, nullptr, {red::A(st.game)});
@@ -182,7 +205,8 @@ bool PlayerObject(void* o) { return o && o == gPlayer.load(); }
 
 void HkRemoveItem(void* ctx, void* frame, void* result, void* rtype) {
     hooks::Scope scope;
-    if (!gItems.load()) {
+    void* caller = frame ? *(void**)((uint8_t*)frame + 0x08) : nullptr;
+    if (!gItems.load() || !caller || caller != gConsumeCaller.load()) {
         removeHook.original(ctx, frame, result, rtype);
         return;
     }
@@ -190,11 +214,14 @@ void HkRemoveItem(void* ctx, void* frame, void* result, void* rtype) {
     std::vector<red::Value> args;
     bool skip = false;
     if (native::Read(removeHook.func, frame, args) && args.size() == 3 && PlayerObject(args[0].Object())) {
+        uint64_t id = args[1].Get<uint64_t>();
+        bool permanent = false;
+        for (uint64_t p : permanentFood)
+            if (p && SameTweak(id, p)) permanent = true;
         void* typeFn = M("RPGManager", "GetItemType", 1);
-        if (typeFn) {
+        if (!permanent && typeFn) {
             int64_t t = red::CallV(typeFn, nullptr, {red::A(args[1])}).Get<uint8_t>();
-            for (const char* name : {"Con_Edible", "Con_Inhaler", "Con_Injector", "Con_LongLasting"})
-                if (t == E("gamedataItemType", name)) skip = true;
+            skip = (t == gEdible.load() || t == gBooster.load()) && t >= 0;
         }
     }
     if (skip) {
@@ -226,10 +253,14 @@ bool KillAllowed(void* target) {
     if (!target || PlayerObject(target) || !red::Is(target, "ScriptedPuppet")) return false;
     void* dead = red::MethodOf(target, "IsDead", 0);
     if (dead && red::CallV(dead, target, {}).Get<bool>()) return false;
-    for (void* check : {M("gameObject", "IsFriendlyTowardsPlayer", 1), M("ScriptedPuppet", "IsPlayerCompanion", 1)}) {
-        if (!check) continue;
-        red::Value t = red::Wrap(target, red::ParamType(check, 0));
-        if (t.valid() && red::CallV(check, nullptr, {red::A(t)}).Get<bool>()) return false;
+    void* hostile = G("IsHostileTowardsPlayer", 1);
+    if (!hostile) return false;
+    red::Value h = red::Wrap(target, red::ParamType(hostile, 0));
+    if (!h.valid() || !red::CallV(hostile, nullptr, {red::A(h)}).Get<bool>()) return false;
+    void* companion = M("ScriptedPuppet", "IsPlayerCompanion", 1);
+    if (companion) {
+        red::Value c = red::Wrap(target, red::ParamType(companion, 0));
+        if (c.valid() && red::CallV(companion, nullptr, {red::A(c)}).Get<bool>()) return false;
     }
     void* gm = red::System("gameGodModeSystem");
     void* hasGm = M("gameGodModeSystem", "HasGodMode", 2);
@@ -256,12 +287,10 @@ void HkDamage(void* ctx, void* frame, void* result, void* rtype) {
         int64_t stage = args[0].Get<uint8_t>();
         int64_t type = args[2].Get<uint8_t>();
         void* hit = args[1].Object();
-        void* attack = hit ? *(void**)red::Field(hit, "attackData") : nullptr;
-        void* target = nullptr;
-        if (hit) {
-            void* t = red::Field(hit, "target");
-            target = t ? *(void**)t : nullptr;
-        }
+        void* ad = hit ? red::Field(hit, "attackData") : nullptr;
+        void* attack = ad ? *(void**)ad : nullptr;
+        void* tg = hit ? red::Field(hit, "target") : nullptr;
+        void* target = tg ? *(void**)tg : nullptr;
         void* inst = nullptr;
         if (attack) {
             void* fn = red::MethodOf(attack, "GetInstigator", 0);
@@ -286,16 +315,34 @@ void HkDamage(void* ctx, void* frame, void* result, void* rtype) {
 
 void Hooks() {
     bool items = On("unlimited_items");
-    bool dmg = Value("damage_multiplier") > 1.001f;
-    bool kill = On("one_hit_kill");
+    float dk = Value("damage_multiplier");
+    bool dmg = dk > 1.001f && !damageFailed;
+    bool kill = On("one_hit_kill") && !damageFailed;
     gPlayer = st.player;
-    gItems = items;
+    if (items && !removeHook.created && !removeFailed) {
+        gConsumeCaller = M("ConsumeAction", "RemoveConsumableItem", 1);
+        gEdible = E("gamedataItemType", "Con_Edible");
+        gBooster = E("gamedataItemType", "Con_LongLasting");
+        for (int i = 0; i < 3; ++i) permanentFood[i] = red::Tweak(kPermanentFood[i]);
+        if (!gConsumeCaller.load() || !native::Prepare(removeHook, M("gameTransactionSystem", "RemoveItem", 3), (void*)&HkRemoveItem)) {
+            removeFailed = true;
+            LOG("unlimited items: food and drinks are still used up in this version, charges still refill");
+        }
+    }
+    if ((dmg || kill) && !damageHook.created && !damageFailed) {
+        if (!native::Prepare(damageHook, M("gameDamageSystem", "ProcessSyncStageCallbacks", 3), (void*)&HkDamage)) {
+            damageFailed = true;
+            TurnOff("one_hit_kill", "One hit kill could not start in this version of the game");
+            Ready("one_hit_kill", false, "Could not start in this version of the game");
+            Ready("damage_multiplier", false, "Could not start in this version of the game");
+            dmg = false;
+            kill = false;
+        }
+    }
+    gItems = items && removeHook.created;
     gDamage = dmg;
-    gDamageK = Value("damage_multiplier");
+    gDamageK = dk;
     gKill = kill;
-    if (items && !removeHook.created) native::Prepare(removeHook, M("gameTransactionSystem", "RemoveItem", 3), (void*)&HkRemoveItem);
-    if ((dmg || kill) && !damageHook.created)
-        native::Prepare(damageHook, M("gameDamageSystem", "ProcessSyncStageCallbacks", 3), (void*)&HkDamage);
     native::Enable(removeHook, items);
     native::Enable(damageHook, dmg || kill);
 }
@@ -313,15 +360,17 @@ void WeaponsTick() {
     if (!st.inGame || !st.player) return;
     if (st.newPlayer)
         for (Hand& h : hands) {
-            h.fire.list.clear();
-            h.recoil.list.clear();
-            h.spread.list.clear();
+            h.fire.Clear();
+            h.recoil.Clear();
+            h.spread.Clear();
             h.hash = 0;
             h.obj = nullptr;
             h.ranged = false;
         }
-    Hooks();
+    if (On("unlimited_items")) Backed("unlimited_items", "Unlimited items", itemsBacked);
     bool ammo = On("unlimited_ammo");
+    if (ammo && !Backed("unlimited_ammo", "Unlimited ammo", ammoBacked)) ammo = false;
+    Hooks();
     AmmoFlag(ammo);
     float k = Value("fire_rate");
     for (int i = 0; i < 2; ++i) {
@@ -333,8 +382,7 @@ void WeaponsTick() {
             h.recoil.Clear();
             h.spread.Clear();
             h.hash = hash;
-            h.obj = w;
-            h.sentCount = 0;
+            h.sentTick = 0;
         }
         h.obj = w;
         h.ranged = w && IsRanged(w);

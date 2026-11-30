@@ -46,9 +46,12 @@ native::Hook removeTdbHook{"RemoveItemByTDBID"};
 ModSet capacity;
 double capacityTried = -100;
 int32_t given[4]{};
+int32_t base[4]{};
 bool compOn = false;
 double compCheck = 0;
 bool xpFailed = false;
+bool xpBacked = false;
+bool compHookFailed = false;
 
 std::string Num(int64_t v) {
     std::string s = std::to_string(v < 0 ? -v : v);
@@ -135,7 +138,7 @@ int32_t SpentPoints(void* pdd, const char* type) {
     void* field = red::Field(pdd, "m_devPoints");
     void* elemType = red::Inner(arrType);
     uint32_t es = red::SizeOf(elemType);
-    if (!field || !es) return 0;
+    if (!field || !es) return -1;
     struct Arr {
         uint8_t* entries;
         uint32_t cap;
@@ -148,7 +151,7 @@ int32_t SpentPoints(void* pdd, const char* type) {
         void* s = StructField("SDevelopmentPoints", e, "spent");
         if (t && s && *(uint8_t*)t == (uint8_t)want) return *(int32_t*)s;
     }
-    return 0;
+    return -1;
 }
 
 void RefreshUi(void* pdd) {
@@ -238,6 +241,11 @@ void AddAttributePoints(int64_t n) {
     int64_t need = 0;
     for (const char* a : kAttributes) {
         int cur = (int)std::lround(StatValue(st.player, a));
+        if (cur < 1) {
+            Result("add_attribute_points", "Could not read your attributes, so nothing was added");
+            LOG("attribute %s read as %d", a, cur);
+            return;
+        }
         float maxF = 20.0f;
         if (!tdb::ReadFloat(tdb::Id(std::string("BaseStats.") + a + ".max"), maxF) || maxF < 1.0f || maxF > 100.0f) maxF = 20.0f;
         int max = (int)std::lround(maxF);
@@ -279,6 +287,10 @@ void AddPerkPoints(int64_t n) {
     }
     int32_t unspent = DevPoints(pdd, "Primary");
     int32_t spent = SpentPoints(pdd, "Primary");
+    if (spent < 0) {
+        Result("add_perk_points", "Could not read your perk points, so nothing was added");
+        return;
+    }
     int64_t room = (int64_t)kPerkLevels - spent - unspent;
     if (room <= 0) {
         Result("add_perk_points", "You already have enough perk points to buy every perk");
@@ -385,6 +397,16 @@ void HkQueue(void* ctx, void* frame, void* result, void* rtype) {
 void XpTick() {
     float k = Value("xp_multiplier");
     bool on = k > 1.001f && !xpFailed;
+    if (on && !xpBacked) {
+        if (!BackupOnce()) {
+            Note("Your saves could not be backed up, so the XP multiplier stays at 1x");
+            xpFailed = true;
+            Ready("xp_multiplier", false, "Your saves could not be backed up");
+            on = false;
+        } else {
+            xpBacked = true;
+        }
+    }
     gXpK = k;
     if (on && !queueHook.created) {
         gAddExp = red::Class("AddExperience");
@@ -405,8 +427,8 @@ void ReleaseComponents() {
         if (given[i] <= 0) continue;
         red::Value item = ItemId(kComponents[i]);
         int32_t q = Quantity(item);
-        int32_t take = std::min(given[i], std::max(q, 0));
-        if (take > 0) Take(item, take);
+        int32_t take = std::min(given[i], std::max(q - base[i], 0));
+        if (take > 0 && Take(item, take)) LOG("components %d: took back %d of %d added", i, take, given[i]);
         given[i] = 0;
     }
 }
@@ -417,9 +439,12 @@ void ComponentsTick() {
         for (int32_t& g : given) g = 0;
         compOn = false;
     }
-    if (on && !removeTdbHook.created) {
+    if (on && !removeTdbHook.created && !compHookFailed) {
         for (int i = 0; i < 4; ++i) compIds[i] = red::Tweak(kComponents[i]);
-        native::Prepare(removeTdbHook, M("gameTransactionSystem", "RemoveItemByTDBID", 4), (void*)&HkRemoveTdb);
+        if (!native::Prepare(removeTdbHook, M("gameTransactionSystem", "RemoveItemByTDBID", 4), (void*)&HkRemoveTdb)) {
+            compHookFailed = true;
+            LOG("unlimited components: crafting still uses components, they are refilled right after");
+        }
     }
     native::Enable(removeTdbHook, on);
     gComp = on;
@@ -431,6 +456,10 @@ void ComponentsTick() {
             }
             compOn = true;
             compCheck = 0;
+            for (int i = 0; i < 4; ++i) {
+                base[i] = std::max(Quantity(ItemId(kComponents[i])), 0);
+                given[i] = 0;
+            }
             LOG("unlimited components on");
         }
         if (st.time - compCheck < 0.5) return;

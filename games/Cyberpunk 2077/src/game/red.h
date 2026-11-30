@@ -181,6 +181,7 @@ std::string StringText(const void* cstring);
 std::string Localize(const std::string& key);
 std::string LocalizeKey(const char* key);
 Value Wrap(void* object, void* handleType = nullptr);
+Value Weak(void* object);
 
 void* FieldPtr(void* object, void* prop);
 void* FieldType(void* object, std::string_view name);

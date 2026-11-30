@@ -24,7 +24,7 @@ constexpr int kTile = 512;
 
 std::atomic<int> loadState{0};
 std::atomic<bool> cancelAll{false};
-std::thread loader;
+std::thread* loader = nullptr;
 cpmap::World world;
 std::atomic<uint64_t> baseTex{0};
 float bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
@@ -37,7 +37,7 @@ struct View {
 
 std::mutex detailLock;
 std::condition_variable detailCv;
-std::thread detailWorker;
+std::thread* detailWorker = nullptr;
 bool detailQuit = false;
 View detailWant;
 uint64_t detailWantTag = 0;
@@ -64,7 +64,24 @@ struct Job {
     float top = 0, bottom = 0;
     std::vector<V3> spots;
     bool chosen = false;
+    bool verified = false;
     V3 landing;
+    int landIndex = -1;
+    std::vector<int> bad;
+    bool haveCand = false;
+    int candIndex = -1;
+    float candZ = 0;
+    double candSince = 0;
+    double nextScan = 0;
+    double landedAt = 0;
+    bool distant = false;
+    float gridGround = 0, gridTop = 0;
+    bool gridKnown = false;
+};
+
+struct NameJob {
+    std::vector<std::pair<std::string, std::string>> districts;
+    std::vector<uint64_t> ft;
 };
 
 struct Anchor {
@@ -96,6 +113,7 @@ bool undoValid = false;
 V3 undoPos;
 float undoYaw = 0;
 std::vector<Anchor> anchors;
+std::vector<std::pair<float, float>> inexact;
 std::mutex namesLock;
 std::condition_variable namesCv;
 bool namesReady = false;
@@ -186,17 +204,17 @@ std::string RecordText(void* getter, uint64_t id, const char* field) {
     return Good(red::Localize(key), key);
 }
 
-void ResolveNames() {
+void ResolveNames(const NameJob& job) {
     Names n;
     void* districtFn = M("TweakDBInterface", "GetDistrictRecord", 1);
     void* ftFn = M("TweakDBInterface", "GetFastTravelPointRecord", 1);
-    for (const cpmap::DistrictArea& d : world.districts) {
-        if (n.districts.count(d.name)) continue;
-        std::string text = RecordText(districtFn, red::Tweak("Districts." + d.key), "LocalizedName");
-        n.districts[d.name] = text.empty() ? d.name : text;
+    for (const auto& [pretty, key] : job.districts) {
+        if (n.districts.count(pretty)) continue;
+        std::string text = RecordText(districtFn, red::Tweak("Districts." + key), "LocalizedName");
+        n.districts[pretty] = text.empty() ? pretty : text;
     }
-    for (const cpmap::RawPin& p : world.pins)
-        if (p.kind == cpmap::PlaceKind::FastTravel && p.record && !n.ft.count(p.record)) n.ft[p.record] = RecordText(ftFn, p.record, "DisplayName");
+    for (uint64_t id : job.ft)
+        if (id && !n.ft.count(id)) n.ft[id] = RecordText(ftFn, id, "DisplayName");
     auto key = [](const char* k, const char* fallback) {
         std::string text = Good(red::LocalizeKey(k), k);
         return text.empty() ? std::string(fallback) : text;
@@ -245,6 +263,31 @@ void BuildPlaces() {
     for (cpmap::Label& l : world.labels) {
         std::string text = district(l.text);
         if (cpmap::CanDraw(text)) l.text = text;
+    }
+    std::unordered_map<std::string, const cpmap::DistrictArea*> areaOf;
+    for (const cpmap::DistrictArea& d : world.districts) areaOf.emplace(d.name, &d);
+    inexact.clear();
+    for (cpmap::Place& p : world.places) {
+        if (p.kind != cpmap::PlaceKind::District) continue;
+        auto it = areaOf.find(p.name);
+        const cpmap::RawPin* best = nullptr;
+        float bestD = 1e30f;
+        if (it != areaOf.end())
+            for (const cpmap::RawPin& pin : world.pins)
+                if (pin.kind == cpmap::PlaceKind::FastTravel && it->second->Contains(pin.x, pin.y)) {
+                    float d = std::hypot(pin.x - it->second->cx, pin.y - it->second->cy);
+                    if (d < bestD) {
+                        bestD = d;
+                        best = &pin;
+                    }
+                }
+        if (best) {
+            p.x = best->x;
+            p.y = best->y;
+            p.z = best->z;
+        } else {
+            inexact.push_back({p.x, p.y});
+        }
     }
     for (cpmap::DistrictArea& d : world.districts) d.name = district(d.name);
     auto fallback = [](const std::string& s, const char* f) { return s.empty() ? std::string(f) : s; };
@@ -359,7 +402,11 @@ void LoadMain() {
         return;
     }
     LOG("map: %s in %.1f s", world.summary.c_str(), Now() - t0);
-    Post([] { ResolveNames(); });
+    NameJob nj;
+    for (const cpmap::DistrictArea& d : world.districts) nj.districts.push_back({d.name, d.key});
+    for (const cpmap::RawPin& pin : world.pins)
+        if (pin.kind == cpmap::PlaceKind::FastTravel && pin.record) nj.ft.push_back(pin.record);
+    Post([nj] { ResolveNames(nj); });
     {
         std::unique_lock<std::mutex> g(namesLock);
         namesCv.wait_for(g, std::chrono::seconds(20), [] { return namesReady || cancelAll.load(); });
@@ -440,10 +487,24 @@ bool FindFloor(const V3& at, float hint, float top, float bottom, bool preferSky
     return any || anySky;
 }
 
-std::vector<V3> Spots(float x, float y, float z, bool exact) {
+const char* TeleportBlocked() {
+    if (st.flags.dead || !st.alive) return "V can't be moved right now";
+    if (st.flags.vehicle) return "Get out of the vehicle first, then teleport";
+    if (st.flags.scene || st.flags.workspot) return "Finish what V is doing first, then teleport";
+    if (st.flags.photo) return "Close photo mode first, then teleport";
+    return nullptr;
+}
+
+bool Inexact(float x, float y) {
+    for (const auto& [ix, iy] : inexact)
+        if (std::fabs(ix - x) < 0.5f && std::fabs(iy - y) < 0.5f) return true;
+    return false;
+}
+
+std::vector<V3> Spots(float x, float y, float z, bool exact, bool ready) {
     std::vector<V3> out;
     const Anchor* a = nullptr;
-    if (exact)
+    if (exact && ready)
         for (const Anchor& k : anchors)
             if (std::fabs(k.x - x) < 0.5f && std::fabs(k.y - y) < 0.5f) a = &k;
     if (a && (a->fx != 0 || a->fy != 0)) {
@@ -467,9 +528,15 @@ void StartJob(float mx, float my, float mz, bool useZ, const std::string& name) 
         Note("Load a save first, then teleport");
         return;
     }
+    if (const char* why = TeleportBlocked()) {
+        Note(why);
+        return;
+    }
     float wx = mx, wy = -my;
+    bool ready = loadState == 2;
+    if (useZ && ready && Inexact(wx, wy)) useZ = false;
     float g = 0, top = 0;
-    bool have = world.heights.Sample(wx, wy, g, top);
+    bool have = ready && world.heights.Sample(wx, wy, g, top);
     float z = useZ ? mz : (have ? g : st.pos.z);
     float yaw = 0;
     GetYaw(st.player, yaw);
@@ -488,7 +555,11 @@ void StartJob(float mx, float my, float mz, bool useZ, const std::string& name) 
     job.name = name;
     job.top = useZ ? z + 3.0f : std::max(z, have ? top : z) + 8.0f;
     job.bottom = useZ ? z - 8.0f : z - 60.0f;
-    job.spots = Spots(wx, wy, z, useZ);
+    job.spots = Spots(wx, wy, z, useZ, ready);
+    job.distant = Dist(st.pos, {wx, wy, z}) > 150.0f;
+    job.gridKnown = have;
+    job.gridGround = g;
+    job.gridTop = top;
     Teleport(st.player, {wx, wy, z + 1.0f}, yaw);
     LOG("teleport: %s to %.1f %.1f %.1f (%s), scan %.1f..%.1f", name.c_str(), wx, wy, z,
         useZ ? "exact" : have ? "ground from map" : "current height", job.top, job.bottom);
@@ -499,30 +570,70 @@ void JobTick() {
         job.active = false;
         return;
     }
-    double t = Now() - job.start;
+    if (const char* why = TeleportBlocked()) {
+        job.active = false;
+        LOG("teleport stopped: %s", why);
+        return;
+    }
+    double now = Now();
+    double t = now - job.start;
     V3 at = job.target;
     if (job.chosen) {
         Teleport(st.player, job.landing, job.yaw);
+        if (!job.verified) {
+            if (now - job.landedAt < 1.0) return;
+            if (Blocked(Add(job.landing, {0, 0, 0.95f}), {0.3f, 0.3f, 0.8f})) {
+                LOG("teleport: the landing spot turned out to be blocked, looking again");
+                job.bad.push_back(job.landIndex);
+                job.chosen = false;
+                job.haveCand = false;
+                return;
+            }
+            job.verified = true;
+        }
         if (++job.settled >= 3) {
             LOG("teleport: landed at %.1f %.1f %.1f after %.2f s", job.landing.x, job.landing.y, job.landing.z, t);
             job.active = false;
         }
         return;
     }
+    if (now < job.nextScan) {
+        Teleport(st.player, {at.x, at.y, at.z + 1.0f}, job.yaw);
+        return;
+    }
+    job.nextScan = now + 0.25;
     int scannedAll = 0;
-    for (const V3& spot : job.spots) {
+    for (int i = 0; i < (int)job.spots.size(); ++i) {
+        if (std::find(job.bad.begin(), job.bad.end(), i) != job.bad.end()) continue;
+        const V3& spot = job.spots[(size_t)i];
         float floor = 0;
         int scanned = 0;
         bool ok = FindFloor(spot, at.z, job.top, job.bottom, !job.exactZ, floor, scanned);
         scannedAll += scanned;
         if (!ok) continue;
-        job.chosen = true;
-        job.landing = {spot.x, spot.y, floor + 0.05f};
-        Teleport(st.player, job.landing, job.yaw);
-        job.settled = 1;
-        LOG("teleport: floor found %.1f m from the target at height %.1f", Dist({spot.x, spot.y, 0}, {at.x, at.y, 0}), floor);
+        if (!job.haveCand || job.candIndex != i || std::fabs(job.candZ - floor) > 0.3f) {
+            job.haveCand = true;
+            job.candIndex = i;
+            job.candZ = floor;
+            job.candSince = now;
+        }
+        bool settledScan = now - job.candSince >= 0.5;
+        bool waited = t >= (job.distant ? 1.5 : 0.3);
+        bool roofPending = !job.exactZ && job.gridKnown && job.gridTop > job.gridGround + 3.0f && floor < job.gridTop - 2.0f && t < 6.0;
+        if (settledScan && waited && !roofPending) {
+            job.chosen = true;
+            job.landIndex = i;
+            job.landing = {spot.x, spot.y, floor + 0.05f};
+            job.landedAt = now;
+            job.settled = 0;
+            Teleport(st.player, job.landing, job.yaw);
+            LOG("teleport: floor found %.1f m from the target at height %.1f", Dist({spot.x, spot.y, 0}, {at.x, at.y, 0}), floor);
+            return;
+        }
+        Teleport(st.player, {at.x, at.y, at.z + 1.0f}, job.yaw);
         return;
     }
+    job.haveCand = false;
     if (t > 20.0) {
         LOG("teleport: no open floor found near %.1f %.1f (%d surfaces), moved back", at.x, at.y, scannedAll);
         job.active = false;
@@ -580,6 +691,10 @@ void MapInit(core::Model& m) {
     m.undoTeleport = [] {
         Post([] {
             if (!undoValid || !st.player) return;
+            if (const char* why = TeleportBlocked()) {
+                Note(why);
+                return;
+            }
             job.active = false;
             Teleport(st.player, {undoPos.x, undoPos.y, undoPos.z + 0.2f}, undoYaw);
             undoValid = false;
@@ -592,8 +707,8 @@ void MapInit(core::Model& m) {
 void MapTick() {
     if (loadState == 0 && st.inGame) {
         loadState = 1;
-        loader = std::thread(LoadMain);
-        detailWorker = std::thread(DetailMain);
+        loader = new std::thread(LoadMain);
+        detailWorker = new std::thread(DetailMain);
     }
     UpdatePlayer();
     JobTick();
@@ -699,8 +814,12 @@ void MapDetailReady(uint64_t tex, uint64_t tag) {
 }
 
 bool MapBusy() {
-    if (loader.joinable() || detailWorker.joinable()) {
-        cancelAll = true;
+    bool running = (loader && loader->joinable()) || (detailWorker && detailWorker->joinable());
+    if (running) {
+        {
+            std::lock_guard<std::mutex> g(namesLock);
+            cancelAll = true;
+        }
         namesCv.notify_all();
         {
             std::lock_guard<std::mutex> g(detailLock);
@@ -708,8 +827,8 @@ bool MapBusy() {
             detailCancel = true;
         }
         detailCv.notify_all();
-        if (loader.joinable()) loader.join();
-        if (detailWorker.joinable()) detailWorker.join();
+        if (loader && loader->joinable()) loader->join();
+        if (detailWorker && detailWorker->joinable()) detailWorker->join();
     }
     return false;
 }
