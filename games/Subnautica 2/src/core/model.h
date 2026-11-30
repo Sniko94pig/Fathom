@@ -53,6 +53,7 @@ struct MapWords {
     std::string scanTitle = "Scan the whole map?";
     std::string scanBody = "A camera flies over the whole world and takes a picture of every part. Your character is frozen and can't be hurt "
                            "while it runs. It takes about 10 to 30 minutes, and you can stop it at any time.";
+    std::string search;
 };
 
 struct Marker {

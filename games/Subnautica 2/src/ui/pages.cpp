@@ -19,6 +19,42 @@ std::string Lower(std::string s) {
     return s;
 }
 
+std::string FindText(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        unsigned char c = (unsigned char)ch;
+        if (c == '\'' || c == '-') continue;
+        if (c >= 0x80) out += ch;
+        else if (std::isalnum(c)) out += (char)std::tolower(c);
+        else out += ' ';
+    }
+    return out;
+}
+
+std::vector<std::string> FindWords(const std::string& s) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char ch : FindText(s)) {
+        if (ch != ' ') {
+            cur += ch;
+            continue;
+        }
+        if (!cur.empty()) out.push_back(cur);
+        cur.clear();
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+bool Finds(const std::vector<std::string>& words, const std::string& name) {
+    if (words.empty()) return true;
+    std::string t = FindText(name);
+    for (const std::string& w : words)
+        if (t.find(w) == std::string::npos) return false;
+    return true;
+}
+
 void Empty(ImDrawList* dl, ImVec2 a, ImVec2 size, const char* icon, const char* text) {
     ImVec2 ts = Measure(T().regular, 12.5f, text);
     Icon(dl, ImVec2(a.x + size.x * 0.5f, a.y + size.y * 0.5f - S(16)), S(22), White(0.22f), icon);
@@ -467,6 +503,8 @@ void Menu::LoadoutView(ImVec2 b, float W, float H) {
 
 void Menu::MapView(ImVec2 b, float W, float H) {
     m.mapVisible = true;
+    bool findOn = !m.mapWords.search.empty();
+    bool findTop = findOn && m.mapSheets.empty();
     if (!m.mapSheets.empty()) {
         std::string all = "All maps (" + std::to_string(m.mapSheets.size()) + ")";
         const char* seg[] = {"Live map", all.c_str()};
@@ -478,6 +516,10 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         }
     } else {
         mapMode = 0;
+    }
+    if (findTop) {
+        float fw = std::min(S(300), W * 0.5f);
+        Input("mapfind", &mapFind, m.mapWords.search.c_str(), ImVec2(b.x + W - fw, b.y - S(52)), fw, ICON_SEARCH);
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
@@ -510,6 +552,48 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         zoom = mapZoom * T().scale;
         mapCx = wx - (io.MousePos.x - c.x) / zoom;
         mapCy = wy - (io.MousePos.y - c.y) / zoom;
+    }
+    std::vector<std::string> findWords = findOn ? FindWords(mapFind) : std::vector<std::string>();
+    if (act || (hov && io.MouseWheel != 0.0f)) mapGo = false;
+    if (findOn && mapFind != mapFindSeen) {
+        mapFindSeen = mapFind;
+        mapFindAt = ImGui::GetTime();
+        mapFindFit = !findWords.empty();
+    }
+    if (mapFindFit && ImGui::GetTime() - mapFindAt > 0.4) {
+        mapFindFit = false;
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        int found = 0;
+        for (const core::Marker& k : m.markers) {
+            if (k.type == MarkerType::Player || !showType[(int)k.type] || !Finds(findWords, k.name)) continue;
+            x0 = found ? std::min(x0, k.x) : k.x;
+            x1 = found ? std::max(x1, k.x) : k.x;
+            y0 = found ? std::min(y0, k.y) : k.y;
+            y1 = found ? std::max(y1, k.y) : k.y;
+            ++found;
+        }
+        if (found > 0) {
+            float px = std::max(lw - S(120), S(60)), py = std::max(H - S(120), S(60));
+            float fit = std::min(px / std::max(x1 - x0, 1.0f), py / std::max(y1 - y0, 1.0f)) / T().scale;
+            mapGo = true;
+            mapGoX = (x0 + x1) * 0.5f;
+            mapGoY = (y0 + y1) * 0.5f;
+            mapGoZoom = std::clamp(fit, 0.02f, 1.0f);
+        }
+    }
+    if (mapGo) {
+        float t = 1.0f - std::exp(-io.DeltaTime * 8.0f);
+        mapCx += (mapGoX - mapCx) * t;
+        mapCy += (mapGoY - mapCy) * t;
+        mapZoom = std::exp(std::log(mapZoom) + (std::log(mapGoZoom) - std::log(mapZoom)) * t);
+        if (std::fabs(mapGoX - mapCx) * mapZoom < 0.5f && std::fabs(mapGoY - mapCy) * mapZoom < 0.5f &&
+            std::fabs(mapGoZoom - mapZoom) < mapGoZoom * 0.01f) {
+            mapCx = mapGoX;
+            mapCy = mapGoY;
+            mapZoom = mapGoZoom;
+            mapGo = false;
+        }
+        zoom = mapZoom * T().scale;
     }
     auto toScreen = [&](float wx, float wy) { return ImVec2(c.x + (wx - mapCx) * zoom, c.y + (wy - mapCy) * zoom); };
 
@@ -577,7 +661,7 @@ void Menu::MapView(ImVec2 b, float W, float H) {
     const core::Marker* hot = nullptr;
     float best = S(14);
     for (const core::Marker& k : m.markers) {
-        if (k.type == MarkerType::Player || !showType[(int)k.type]) continue;
+        if (k.type == MarkerType::Player || !showType[(int)k.type] || !Finds(findWords, k.name)) continue;
         ImVec2 sp = toScreen(k.x, k.y);
         float d = std::hypot(sp.x - io.MousePos.x, sp.y - io.MousePos.y);
         if (hov && d < best) {
@@ -586,9 +670,9 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         }
     }
     for (const core::Marker& k : m.markers) {
-        if (k.type == MarkerType::Player || !showType[(int)k.type]) continue;
+        if (k.type == MarkerType::Player || !showType[(int)k.type] || !Finds(findWords, k.name)) continue;
         ImVec2 sp = toScreen(k.x, k.y);
-        bool h = hot == &k;
+        bool h = hot == &k || (findOn && !mapRowHover.empty() && k.name == mapRowHover);
         dl->AddCircleFilled(sp, S(12), h ? Accent(0.20f) : Bg(0.85f), 24);
         dl->AddCircle(sp, S(12), h ? Accent(0.8f) : White(0.14f), 24);
         Icon(dl, sp, S(13), h ? Accent() : White(0.82f), k.icon ? k.icon : MarkerIcon(k.type));
@@ -675,6 +759,10 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         Label(dl, ImVec2(x, y), "SAVED LOCATIONS");
         y += S(22);
     }
+    if (findOn && !findTop) {
+        Input("mapfind", &mapFind, m.mapWords.search.c_str(), ImVec2(x, y), iw, ICON_SEARCH);
+        y += S(46);
+    }
 
     float bottom = rp.y + H - S(16);
     bool scanning = m.mapScanning;
@@ -684,17 +772,30 @@ void Menu::MapView(ImVec2 b, float W, float H) {
     float undoY = bottom - scanH - S(8) - S(36);
     float ny = undoY - S(8) - S(36);
     float listH = ny - S(12) - y;
+    std::string rowHover;
+    std::vector<int> rows;
     if (placesTab && mapListSub == 0) {
+        for (int i = 0; i < (int)m.places.size(); ++i)
+            if (Finds(findWords, m.places[i].name)) rows.push_back(i);
+    } else {
+        for (int i = 0; i < (int)m.locations.size(); ++i)
+            if (Finds(findWords, m.locations[i].name)) rows.push_back(i);
+    }
+    if (placesTab && mapListSub == 0 && rows.empty()) {
+        Empty(dl, ImVec2(x, y), ImVec2(iw, listH), ICON_SEARCH, "No places match");
+    } else if (placesTab && mapListSub == 0) {
         ImGui::SetCursorScreenPos(ImVec2(x - S(8), y));
         ImGui::BeginChild("places", ImVec2(iw + S(16), listH), 0, ImGuiWindowFlags_NoBackground);
         ImDrawList* cl = ImGui::GetWindowDrawList();
         float rwid = ImGui::GetContentRegionAvail().x;
-        for (int i = 0; i < (int)m.places.size(); ++i) {
+        for (int i : rows) {
             const core::Location& l = m.places[i];
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImGui::PushID(i);
             bool go = ImGui::InvisibleButton("pl", ImVec2(rwid, S(36)));
-            float hv = Ease(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.0f : 0.0f, 18.0f);
+            bool rh = ImGui::IsItemHovered();
+            if (rh) rowHover = l.name;
+            float hv = Ease(ImGui::GetID("h"), rh ? 1.0f : 0.0f, 18.0f);
             if (hv > 0.01f) cl->AddRectFilled(p, ImVec2(p.x + rwid, p.y + S(34)), White(0.04f * hv));
             Icon(cl, ImVec2(p.x + S(16), p.y + S(17)), S(14), Accent(0.9f), l.icon ? l.icon : ICON_NAVIGATION);
             TextFit(cl, T().medium, 12.5f, ImVec2(p.x + S(30), p.y + S(9)), rwid - S(40), White(0.9f), l.name.c_str());
@@ -706,13 +807,15 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         ImGui::EndChild();
     } else if (m.locations.empty()) {
         Empty(dl, ImVec2(x, y), ImVec2(iw, listH), ICON_MAP_PIN, "No saved locations yet");
+    } else if (rows.empty()) {
+        Empty(dl, ImVec2(x, y), ImVec2(iw, listH), ICON_SEARCH, "No saved locations match");
     } else {
         ImGui::SetCursorScreenPos(ImVec2(x - S(8), y));
         ImGui::BeginChild("locs", ImVec2(iw + S(16), listH), 0, ImGuiWindowFlags_NoBackground);
         ImDrawList* cl = ImGui::GetWindowDrawList();
         float rwid = ImGui::GetContentRegionAvail().x;
         int remove = -1;
-        for (int i = 0; i < (int)m.locations.size(); ++i) {
+        for (int i : rows) {
             const core::Location& l = m.locations[i];
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImGui::PushID(i);
@@ -738,6 +841,7 @@ void Menu::MapView(ImVec2 b, float W, float H) {
             m.locations.erase(m.locations.begin() + remove);
         }
     }
+    mapRowHover = rowHover;
 
     Input("locname", &locName, "Name this spot", ImVec2(x, ny), iw - S(44));
     if (IconButton("addloc", ICON_PLUS, ImVec2(x + iw - S(36), ny), S(36), me != nullptr)) {

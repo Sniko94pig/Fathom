@@ -161,6 +161,13 @@ private:
     bool sessionBackup = false;
     int loadoutSub = 0;
     int mapListSub = 0;
+    std::string mapFind;
+    std::string mapFindSeen;
+    double mapFindAt = 0;
+    bool mapFindFit = false;
+    bool mapGo = false;
+    float mapGoX = 0, mapGoY = 0, mapGoZoom = 0.22f;
+    std::string mapRowHover;
     int progSub = 0;
     std::string progSearch;
     bool progHideDone = false;
