@@ -98,6 +98,10 @@ inline void DISABLE_CONTROL_ACTION(int control, int action, int disableRelatedAc
     shv::Invoke<void>(0xFE99B66D079CF6BCull, control, action, disableRelatedActions);
 }
 
+inline int DOES_BLIP_EXIST(int blip) {
+    return shv::Invoke<int>(0xA6DB27D19ECBB7DAull, blip);
+}
+
 inline int DOES_CAM_EXIST(int cam) {
     return shv::Invoke<int>(0xA7A932170592B50Eull, cam);
 }
@@ -145,6 +149,10 @@ inline float GET_APPROX_HEIGHT_FOR_POINT(float x, float y) {
 inline V3 GET_BLIP_INFO_ID_COORD(int blip) {
     shv::NVec3 r = shv::Invoke<shv::NVec3>(0xFA7C7F0AADF25D09ull, blip);
     return {r.x, r.y, r.z};
+}
+
+inline int GET_BLIP_INFO_ID_TYPE(int blip) {
+    return shv::Invoke<int>(0xBE9B0959FFD0779Bull, blip);
 }
 
 inline float GET_DISABLED_CONTROL_NORMAL(int control, int action) {
@@ -276,6 +284,10 @@ inline const char* GET_NAME_OF_ZONE(float x, float y, float z) {
     return shv::Invoke<const char*>(0xCD90657D4C30E1CAull, x, y, z);
 }
 
+inline int GET_NEXT_BLIP_INFO_ID(int blipSprite) {
+    return shv::Invoke<int>(0x14F96AA50D6FBEA7ull, blipSprite);
+}
+
 inline int GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(uint32_t scriptHash) {
     return shv::Invoke<int>(0x2C83A9DA6BFFC4F9ull, scriptHash);
 }
@@ -304,6 +316,10 @@ inline V3 GET_PED_BONE_COORDS(int ped, int boneId, float offsetX, float offsetY,
 
 inline int GET_PED_IN_VEHICLE_SEAT(int vehicle, int seatIndex, int p2) {
     return shv::Invoke<int>(0xBB40DD2270B65366ull, vehicle, seatIndex, p2);
+}
+
+inline int GET_PED_PARACHUTE_STATE(int ped) {
+    return shv::Invoke<int>(0x79CFD9827CC979B6ull, ped);
 }
 
 inline uint32_t GET_PED_RELATIONSHIP_GROUP_HASH(int ped) {
@@ -380,6 +396,10 @@ inline int GET_VEHICLE_TYRES_CAN_BURST(int vehicle) {
 
 inline int GET_WATER_HEIGHT(float x, float y, float z, float* height) {
     return shv::Invoke<int>(0xF6829842C06AE524ull, x, y, z, height);
+}
+
+inline int GET_WAYPOINT_BLIP_ENUM_ID() {
+    return shv::Invoke<int>(0x186E5D252FA50E7Dull);
 }
 
 inline uint32_t GET_WEAPONTYPE_GROUP(uint32_t weaponHash) {
@@ -516,6 +536,10 @@ inline int IS_PED_IN_COVER(int ped, int exceptUseWeapon) {
 
 inline int IS_PED_IN_PARACHUTE_FREE_FALL(int ped) {
     return shv::Invoke<int>(0x7DCE8BDA0F1C1200ull, ped);
+}
+
+inline int IS_PED_IN_VEHICLE(int ped, int vehicle, int atGetIn) {
+    return shv::Invoke<int>(0xA3EE4A07279BB9DBull, ped, vehicle, atGetIn);
 }
 
 inline int IS_PED_JUMPING(int ped) {
@@ -924,10 +948,6 @@ inline void SET_VEHICLE_UNDRIVEABLE(int vehicle, int toggle) {
 
 inline void SET_VEHICLE_WHEELS_CAN_BREAK(int vehicle, int enabled) {
     shv::Invoke<void>(0x29B18B4FD460CA8Full, vehicle, enabled);
-}
-
-inline void SET_WAYPOINT_OFF() {
-    shv::Invoke<void>(0xA7E4E2D361C2627Full);
 }
 
 inline void SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(float x1, float y1, float z1, float x2, float y2, float z2, int damage, int p7, uint32_t weaponHash, int ownerPed, int isAudible, int isInvisible, float speed, int entity, int p14) {

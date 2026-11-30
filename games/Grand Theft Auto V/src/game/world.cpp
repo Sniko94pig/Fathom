@@ -193,12 +193,6 @@ struct CarMark {
     float x = 0, y = 0, z = 0;
 };
 
-struct AutoWaypoint {
-    bool armed = false;
-    bool known = false;
-    float x = 0, y = 0;
-} autoWp;
-
 V3 undoPos;
 bool canUndo = false;
 double nextMarkers = 0;
@@ -393,6 +387,51 @@ void AddCar(std::vector<core::Marker>& marks, int v, const char* how) {
     carMarks.push_back({v, p.x, p.y, p.z});
 }
 
+bool FindWaypoint(V3& out) {
+    int listed = n::GET_WAYPOINT_BLIP_ENUM_ID();
+    const int sprites[2] = {listed > 0 ? listed : 8, 8};
+    for (int i = 0; i < 2; ++i) {
+        if (i == 1 && sprites[1] == sprites[0]) break;
+        int s = sprites[i];
+        bool spare = false;
+        V3 spareAt{};
+        int b = n::GET_FIRST_BLIP_INFO_ID(s);
+        for (int guard = 0; guard < 32 && b && n::DOES_BLIP_EXIST(b); ++guard, b = n::GET_NEXT_BLIP_INFO_ID(s)) {
+            V3 w = n::GET_BLIP_INFO_ID_COORD(b);
+            if (w.x == 0.0f && w.y == 0.0f) continue;
+            if (n::GET_BLIP_INFO_ID_TYPE(b) == 4) {
+                out = w;
+                return true;
+            }
+            if (!spare) {
+                spare = true;
+                spareAt = w;
+            }
+        }
+        if (spare) {
+            out = spareAt;
+            return true;
+        }
+    }
+    return false;
+}
+
+void GoToWaypoint() {
+    if (!st.ped || !st.alive) {
+        Note("Teleport works when your character is alive");
+        return;
+    }
+    V3 w{};
+    if (!FindWaypoint(w)) {
+        LOG("teleport to waypoint: none found, waypoint active %d", n::IS_WAYPOINT_ACTIVE() ? 1 : 0);
+        Note("Put a waypoint on the game's map first");
+        return;
+    }
+    LOG("teleport to waypoint at %.0f, %.0f", w.x, w.y);
+    StartTeleport(w.x, w.y, 0.0f, Land::Top);
+    Note("Teleporting to your waypoint");
+}
+
 void MarkersTick() {
     if (st.time < nextMarkers) return;
     nextMarkers = st.time + (st.mapVisible ? 0.1 : 0.5);
@@ -409,18 +448,15 @@ void MarkersTick() {
         me.yaw = MapYaw(heading);
         marks.push_back(me);
     }
-    if (n::IS_WAYPOINT_ACTIVE()) {
-        int blip = n::GET_FIRST_BLIP_INFO_ID(8);
-        if (blip) {
-            V3 w = n::GET_BLIP_INFO_ID_COORD(blip);
-            core::Marker wp;
-            wp.type = core::MarkerType::Beacon;
-            wp.name = "Waypoint";
-            wp.x = w.x;
-            wp.y = -w.y;
-            wp.z = 0;
-            marks.push_back(wp);
-        }
+    V3 w{};
+    if (FindWaypoint(w)) {
+        core::Marker wp;
+        wp.type = core::MarkerType::Beacon;
+        wp.name = "Waypoint";
+        wp.x = w.x;
+        wp.y = -w.y;
+        wp.z = 0;
+        marks.push_back(wp);
     }
     carMarks.clear();
     if (st.ped) {
@@ -435,40 +471,6 @@ void MarkersTick() {
         m.canUndoTeleport = undo;
         m.inWorld = st.ped != 0;
     });
-}
-
-void WaypointTick() {
-    if (!On("waypoint_tp")) {
-        autoWp = AutoWaypoint{};
-        return;
-    }
-    bool active = n::IS_WAYPOINT_ACTIVE() != 0;
-    V3 w{};
-    if (active) {
-        int blip = n::GET_FIRST_BLIP_INFO_ID(8);
-        if (blip) w = n::GET_BLIP_INFO_ID_COORD(blip);
-        else active = false;
-    }
-    if (!autoWp.armed) {
-        autoWp.armed = true;
-        autoWp.known = active;
-        autoWp.x = w.x;
-        autoWp.y = w.y;
-        return;
-    }
-    if (!active) {
-        autoWp.known = false;
-        return;
-    }
-    if (autoWp.known && std::fabs(w.x - autoWp.x) < 1.0f && std::fabs(w.y - autoWp.y) < 1.0f) return;
-    if (!st.ped || !st.alive || st.cutscene || st.switching || tp.active) return;
-    if (n::IS_PAUSE_MENU_ACTIVE() || !n::IS_PLAYER_CONTROL_ON(st.player)) return;
-    autoWp.known = true;
-    autoWp.x = w.x;
-    autoWp.y = w.y;
-    n::SET_WAYPOINT_OFF();
-    StartTeleport(w.x, w.y, 0.0f, Land::Top);
-    Note("Teleported to your waypoint");
 }
 
 void SpeedTick() {
@@ -525,6 +527,7 @@ void WorldInit(core::Model& m) {
         mm.mapDrawn = true;
         mm.mapWords.chips = {"Vehicles", "Houses", "Waypoint", "Places"};
         mm.mapWords.empty = "Click anywhere to teleport";
+        mm.mapWords.search = "Search places";
         mm.mapWords.photos = "";
         mm.mapWords.photosMore = "";
         mm.teleport = [](float x, float y, float z, bool useZ) {
@@ -547,7 +550,7 @@ void WorldInit(core::Model& m) {
 
 void WorldTick() {
     TeleportTick();
-    WaypointTick();
+    if (Pressed("waypoint_tp")) GoToWaypoint();
     MarkersTick();
     SpeedTick();
     ClockTick();
@@ -556,7 +559,6 @@ void WorldTick() {
 void WorldOff() {
     if (tp.active) Finish(true);
     carMarks.clear();
-    autoWp = AutoWaypoint{};
     if (speedScaled) n::SET_TIME_SCALE(1.0f);
     speedScaled = false;
     if (clockPaused) n::PAUSE_CLOCK(0);

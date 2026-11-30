@@ -99,9 +99,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, Player, "Money", "unlimited_money", "Unlimited money", "Your Story Mode money never goes down when you buy things");
     Toggle(m, Player, "Movement", "fly", "Fly",
            "You float standing up and can still aim and shoot. Space takes off and goes up, Ctrl goes down, WASD steers and Shift is faster. "
-           "Hold Ctrl down to the ground to land. You still bump into walls");
+           "Hold Ctrl down to the ground to land, or turn Fly off in the air to fall and land without getting hurt. You still bump into walls");
     Slider(m, Player, "Movement", "fly_speed", "Fly speed", "How fast Fly moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
-    Toggle(m, Player, "Movement", "noclip", "Noclip", "Fly through walls and the ground with WASD, Space and Ctrl");
+    Toggle(m, Player, "Movement", "noclip", "Noclip", "Fly through walls and the ground with WASD, Space and Ctrl. Turn it off in the air to fall and land without getting hurt");
     Slider(m, Player, "Movement", "noclip_speed", "Noclip speed", "How fast Noclip moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
     Slider(m, Player, "Movement", "walk_speed", "Walk speed", "How fast you walk, run and sprint", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
     Slider(m, Player, "Movement", "jump_height", "Jump height", "How high you jump. Landing from a high jump doesn't hurt you", 1.0f, 10.0f,
@@ -136,9 +136,11 @@ void BuildFeatures(Model& m) {
     Action(m, Vehicles, "Vehicle", "steal_car", "Steal nearest car", "Throws the driver of the nearest car out and puts you in the driver's seat", "Apply");
 
     Page(m, World, "Map", "map", "Map",
-         "Click any spot or icon on the map to teleport there, with your vehicle if you are in one. Click one of your cars to get in it", "map");
-    Toggle(m, World, "Map", "waypoint_tp", "Teleport to waypoint",
-           "Put a waypoint on the game's map and you go there as soon as you close the map, with your vehicle if you are in one");
+         "Click any spot or icon on the map to teleport there, with your vehicle if you are in one. Click one of your cars to get in it. Type "
+         "in Search places to find a place by name",
+         "map");
+    Action(m, World, "Map", "waypoint_tp", "Teleport to waypoint",
+           "Put a waypoint on the game's map, then press Apply to go there, with your vehicle if you are in one", "Apply");
     Slider(m, World, "Time", "game_speed", "Game speed", "Slows down the whole game. GTA V itself stops at 1x, so it can't run faster", 0.1f,
            1.0f, 1.0f, 0.05f, "%.2fx");
     Toggle(m, World, "Time", "stop_time", "Stop time", "The clock stops, so it stays the same time of day");
