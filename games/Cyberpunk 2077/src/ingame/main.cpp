@@ -207,6 +207,7 @@ DWORD WINAPI MainThread(void*) {
         model.logoTexture = tex;
     };
     cb.mapReady = [](uint64_t tex) { game::MapTextureReady(tex); };
+    cb.detailReady = [](uint64_t tex, uint64_t tag) { game::MapDetailReady(tex, tag); };
     cb.folder = dir;
     if (!overlay::Start(cb)) {
         LOG("overlay failed to start");

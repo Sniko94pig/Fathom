@@ -594,6 +594,23 @@ void* Method(void* cls, std::string_view name, int params) {
 
 void* Method(std::string_view cls, std::string_view name, int params) { return Method(Class(cls), name, params); }
 
+void* MethodOf(void* object, std::string_view name, int params) {
+    void* cls = ClassOf(object);
+    if (!cls) return nullptr;
+    static std::mutex lock;
+    static std::unordered_map<uint64_t, void*> cache;
+    uint64_t key = (uint64_t)(uintptr_t)cls * 31 + Name(name) * 7 + (uint64_t)(params + 1);
+    {
+        std::lock_guard<std::mutex> g(lock);
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+    }
+    void* f = Method(cls, name, params);
+    std::lock_guard<std::mutex> g(lock);
+    cache[key] = f;
+    return f;
+}
+
 void* Global(std::string_view name, int params) {
     {
         std::lock_guard<std::mutex> g(cacheLock);

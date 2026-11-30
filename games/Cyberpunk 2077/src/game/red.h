@@ -63,6 +63,7 @@ bool Is(void* object, void* cls);
 bool Is(void* object, std::string_view cls);
 void* Method(void* cls, std::string_view name, int params = -1);
 void* Method(std::string_view cls, std::string_view name, int params = -1);
+void* MethodOf(void* object, std::string_view name, int params = -1);
 void* Global(std::string_view name, int params = -1);
 void* Prop(void* cls, std::string_view name);
 int ParamCount(void* func);

@@ -108,6 +108,7 @@ void MapTick();
 void MapOff();
 void MapAfterMenu();
 void MapTexture(uint64_t tex);
+void MapDetailReady(uint64_t tex, uint64_t tag);
 bool MapBusy();
 
 }

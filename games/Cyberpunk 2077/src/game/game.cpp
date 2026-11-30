@@ -55,8 +55,6 @@ Fn fPlayerMain{"cpPlayerSystem", "GetLocalPlayerMainGameObject", 0};
 Fn fEntityId{"entEntity", "GetEntityID", 0};
 Fn fWorldPos{"entEntity", "GetWorldPosition", 0};
 Fn fWorldYaw{"entEntity", "GetWorldYaw", 0};
-Fn fIsDead{"gameObject", "IsDead", 0};
-Fn fGetStatsId{"gameObject", "GetEntityID", 0};
 Fn fTeleport{"gameTeleportationFacility", "Teleport", 3};
 
 void RequestLeave(const std::string& why) {
@@ -90,7 +88,7 @@ void Refresh() {
     }
     red::Value dead;
     bool isDead = false;
-    if (red::Call(fIsDead.Get(), obj, {}, &dead)) isDead = dead.Get<bool>();
+    if (red::Call(red::MethodOf(obj, "IsDead", 0), obj, {}, &dead)) isDead = dead.Get<bool>();
     st.alive = !isDead;
     GetPos(obj, st.pos);
 }
@@ -529,5 +527,7 @@ void DrawWorld() { AimDraw(); }
 void AfterMenu() { MapAfterMenu(); }
 
 void MapTextureReady(uint64_t tex) { MapTexture(tex); }
+
+void MapDetailReady(uint64_t tex, uint64_t tag) { cp::MapDetailReady(tex, tag); }
 
 }

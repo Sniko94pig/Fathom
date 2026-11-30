@@ -18,8 +18,11 @@ add_library(fathom_cyberpunk SHARED
   ${CP_SRC}/game/progression.cpp
   ${CP_SRC}/game/world.cpp
   ${CP_SRC}/map/archive.cpp
+  ${CP_SRC}/map/cr2w.cpp
   ${CP_SRC}/map/mapdata.cpp
+  ${CP_SRC}/map/pins.cpp
   ${CP_SRC}/map/raster.cpp
+  ${CP_SRC}/map/labels.cpp
   ${CP_SRC}/game/mapgame.cpp
   ${CP_SRC}/core/cyberpunk_features.cpp
   ${minhook_SOURCE_DIR}/src/buffer.c

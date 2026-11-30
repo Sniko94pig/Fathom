@@ -24,5 +24,6 @@ void SetMenuState(bool open, bool focused, bool mapVisible);
 void DrawWorld();
 void AfterMenu();
 void MapTextureReady(uint64_t tex);
+void MapDetailReady(uint64_t tex, uint64_t tag);
 
 }
