@@ -18,8 +18,8 @@ bool releasing = false;
 double landTime = 0;
 double lastIdle = 0;
 double lastNote = 0;
-ModSet carrier;
-red::Value holder;
+ModSet& carrier = *new ModSet;
+red::Value& holder = *new red::Value;
 V3 lastGround;
 bool haveGround = false;
 float fall = 0;
@@ -55,6 +55,7 @@ void Start(Mode m) {
 void Stop() {
     if (mode == Mode::None && !holder.valid() && carrier.Empty()) return;
     if (st.player) Hold(false);
+    holder.Reset();
     carrier.Clear();
     if (mode != Mode::None) LOG("%s off", mode == Mode::Fly ? "fly" : "noclip");
     mode = Mode::None;
@@ -229,7 +230,8 @@ void MovementInit() {
 
 void MovementTick() {
     if (!st.inGame || !st.player) return;
-    if (st.newPlayer && (mode != Mode::None || holder.valid() || !carrier.Empty())) ReleaseOld();
+    bool same = holder.Alive() && holder.Object() == st.player;
+    if (st.newPlayer && !same && (mode != Mode::None || holder.valid() || !carrier.Empty())) ReleaseOld();
     bool fly = On("fly"), noclip = On("noclip");
     if (fly && noclip) {
         if (!prevFly) TurnOff("noclip", "");
@@ -284,10 +286,13 @@ void MovementOff() {
     }
     if (st.player && mode == Mode::Noclip) {
         V3 spot;
+        V3 hit;
         if (FreeHere(spot, 6.0f)) {
             if (Dist(spot, st.pos) > 0.05f) Teleport(st.player, spot, Yaw());
         } else if (haveGround) {
             Teleport(st.player, lastGround, Yaw());
+        } else if (GroundBelow(st.pos, 1000.0f, hit)) {
+            Teleport(st.player, {st.pos.x, st.pos.y, hit.z + 0.05f}, Yaw());
         }
     }
     Stop();

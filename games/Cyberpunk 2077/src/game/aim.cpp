@@ -32,7 +32,7 @@ struct Target {
 
 Ids ids;
 std::mutex lock;
-Target cur;
+Target& cur = *new Target;
 std::atomic<bool> gOn{false};
 std::atomic<void*> gPlayer{nullptr};
 std::atomic<void*> gWeapon{nullptr};

@@ -43,7 +43,7 @@ std::atomic<void*> gAddExp{nullptr}, gCombatExp{nullptr};
 uint64_t compIds[4]{};
 native::Hook queueHook{"QueueRequest"};
 native::Hook removeTdbHook{"RemoveItemByTDBID"};
-ModSet capacity;
+ModSet& capacity = *new ModSet;
 double capacityTried = -100;
 int32_t given[4]{};
 int32_t base[4]{};
@@ -479,7 +479,7 @@ void ComponentsTick() {
 
 void CapacityTick() {
     bool on = On("ignore_cyberware_capacity");
-    if (st.newPlayer) capacity.list.clear();
+    if (st.newPlayer) capacity.Clear();
     if (on && capacity.Empty()) {
         if (st.time - capacityTried < 2.0) return;
         capacityTried = st.time;

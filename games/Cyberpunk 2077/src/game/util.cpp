@@ -9,8 +9,8 @@ namespace cp {
 
 namespace {
 
-std::map<std::string, red::Value> tickSystems;
-std::map<std::string, red::Value> tickScriptSystems;
+std::map<std::string, red::Value>& tickSystems = *new std::map<std::string, red::Value>;
+std::map<std::string, red::Value>& tickScriptSystems = *new std::map<std::string, red::Value>;
 std::unordered_map<std::string, void*> methods;
 std::unordered_map<std::string, void*> globals;
 std::unordered_map<std::string, int64_t> enums;
@@ -241,8 +241,8 @@ void* StructField(const char* structType, void* data, const char* field) {
 
 namespace {
 
-red::Value filter;
-red::Value spaceFilter;
+red::Value& filter = *new red::Value;
+red::Value& spaceFilter = *new red::Value;
 void* filterGame = nullptr;
 
 bool MakeFilter(red::Value& out, std::initializer_list<const char*> groups) {

@@ -23,6 +23,7 @@ constexpr int kBase = 4096;
 constexpr int kTile = 512;
 
 std::atomic<int> loadState{0};
+std::atomic<bool> placesReady{false};
 std::atomic<bool> cancelAll{false};
 std::thread* loader = nullptr;
 cpmap::World world;
@@ -77,6 +78,7 @@ struct Job {
     bool distant = false;
     float gridGround = 0, gridTop = 0;
     bool gridKnown = false;
+    int lastReport = -1;
 };
 
 struct NameJob {
@@ -413,6 +415,7 @@ void LoadMain() {
     }
     if (cancelAll) return;
     BuildPlaces();
+    placesReady = true;
     PublishPlaces();
     BuildBase();
     if (cancelAll) return;
@@ -491,8 +494,19 @@ const char* TeleportBlocked() {
     if (st.flags.dead || !st.alive) return "V can't be moved right now";
     if (st.flags.vehicle) return "Get out of the vehicle first, then teleport";
     if (st.flags.scene || st.flags.workspot) return "Finish what V is doing first, then teleport";
-    if (st.flags.photo) return "Close photo mode first, then teleport";
     return nullptr;
+}
+
+bool RoofLoaded(const V3& at, float top) {
+    V3 hit;
+    return Ray({at.x, at.y, top + 8.0f}, {at.x, at.y, top - 6.0f}, hit);
+}
+
+void ShiftJob(double d) {
+    job.start += d;
+    job.candSince += d;
+    job.landedAt += d;
+    job.nextScan += d;
 }
 
 bool Inexact(float x, float y) {
@@ -532,8 +546,12 @@ void StartJob(float mx, float my, float mz, bool useZ, const std::string& name) 
         Note(why);
         return;
     }
+    if (st.flags.photo) {
+        Note("Close photo mode first, then teleport");
+        return;
+    }
     float wx = mx, wy = -my;
-    bool ready = loadState == 2;
+    bool ready = placesReady.load();
     if (useZ && ready && Inexact(wx, wy)) useZ = false;
     float g = 0, top = 0;
     bool have = ready && world.heights.Sample(wx, wy, g, top);
@@ -575,9 +593,20 @@ void JobTick() {
         LOG("teleport stopped: %s", why);
         return;
     }
+    if (st.flags.photo || st.flags.menu) {
+        ShiftJob(st.dt);
+        return;
+    }
     double now = Now();
     double t = now - job.start;
     V3 at = job.target;
+    if (!job.chosen && t > 20.0) {
+        LOG("teleport: no steady floor found near %.1f %.1f, moved back", at.x, at.y);
+        job.active = false;
+        if (undoValid) Teleport(st.player, {undoPos.x, undoPos.y, undoPos.z + 0.2f}, undoYaw);
+        Note("No safe floor was found there, so you were moved back");
+        return;
+    }
     if (job.chosen) {
         Teleport(st.player, job.landing, job.yaw);
         if (!job.verified) {
@@ -617,9 +646,10 @@ void JobTick() {
             job.candZ = floor;
             job.candSince = now;
         }
-        bool settledScan = now - job.candSince >= 0.5;
+        bool settledScan = now - job.candSince >= 0.5 || t > 8.0;
         bool waited = t >= (job.distant ? 1.5 : 0.3);
-        bool roofPending = !job.exactZ && job.gridKnown && job.gridTop > job.gridGround + 3.0f && floor < job.gridTop - 2.0f && t < 6.0;
+        bool roofPending = !job.exactZ && job.distant && job.gridKnown && job.gridTop > job.gridGround + 3.0f && floor < job.gridTop - 2.0f &&
+                           t < 6.0 && !RoofLoaded(at, job.gridTop);
         if (settledScan && waited && !roofPending) {
             job.chosen = true;
             job.landIndex = i;
@@ -634,12 +664,9 @@ void JobTick() {
         return;
     }
     job.haveCand = false;
-    if (t > 20.0) {
-        LOG("teleport: no open floor found near %.1f %.1f (%d surfaces), moved back", at.x, at.y, scannedAll);
-        job.active = false;
-        if (undoValid) Teleport(st.player, {undoPos.x, undoPos.y, undoPos.z + 0.2f}, undoYaw);
-        Note("No safe floor was found there, so you were moved back");
-        return;
+    if (scannedAll == 0 && t > 10.0 && (int)t != job.lastReport) {
+        job.lastReport = (int)t;
+        LOG("teleport: still waiting for the ground to load at %.1f %.1f", at.x, at.y);
     }
     Teleport(st.player, {at.x, at.y, at.z + 1.0f}, job.yaw);
 }
@@ -693,6 +720,10 @@ void MapInit(core::Model& m) {
             if (!undoValid || !st.player) return;
             if (const char* why = TeleportBlocked()) {
                 Note(why);
+                return;
+            }
+            if (st.flags.photo) {
+                Note("Close photo mode first, then teleport");
                 return;
             }
             job.active = false;

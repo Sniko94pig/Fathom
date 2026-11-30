@@ -24,13 +24,20 @@ struct Slot {
     double retry = 0;
 };
 
-Slot health, stamina, speed, jump, dbl, stealth;
+Slot& health = *new Slot;
+Slot& stamina = *new Slot;
+Slot& speed = *new Slot;
+Slot& jump = *new Slot;
+Slot& dbl = *new Slot;
+Slot& stealth = *new Slot;
+Slot& ride = *new Slot;
+uint64_t rideHash = 0;
 double invisCheck = 0;
 double heatCheck = 0;
 double flatRetry = 0;
 float speedFlat = 1.0f, jumpFlat = 1.0f;
 bool dblFlat = false;
-red::Value hidden;
+red::Value& hidden = *new red::Value;
 
 const char* kAirStates[] = {"jump",         "doubleJump",          "fall",         "chargeJump",    "hoverJump",
                             "dodgeAir",     "slideFall",           "unsecureFootingFall", "airThrusters", "airHover",
@@ -169,6 +176,32 @@ void HealthTick() {
     if (PoolValue(st.player, "Health", true) < 99.9f) PoolToMax(st.player, "Health");
 }
 
+void RideTick() {
+    void* vehicle = nullptr;
+    red::Value keep;
+    if (On("unlimited_health") && st.flags.vehicle && st.alive) {
+        void* fn = G("GetMountedVehicle", 1);
+        red::Value who = fn ? red::Wrap(st.player, red::ParamType(fn, 0)) : red::Value();
+        if (who.valid()) keep = red::CallV(fn, nullptr, {red::A(who)});
+        vehicle = keep.Alive() ? keep.Object() : nullptr;
+    }
+    uint64_t hash = vehicle ? EntityHash(vehicle) : 0;
+    if (hash && hash == rideHash && ride.applied) return;
+    if (ride.applied || !ride.mods.Empty()) {
+        Release(ride);
+        rideHash = 0;
+        LOG("car protection off");
+    }
+    if (!vehicle || !Due(ride)) return;
+    if (ride.mods.Add(vehicle, "IsInvulnerable", kAdd, 1.0f)) {
+        ride.applied = true;
+        rideHash = hash;
+        LOG("car protection on while V is inside");
+    } else {
+        ride.retry = st.time + 1.0;
+    }
+}
+
 void StaminaTick() {
     if (!On("unlimited_stamina")) {
         if (stamina.applied) {
@@ -298,10 +331,12 @@ void PlayerTick() {
     FlatsTick();
     if (!st.inGame || !st.player) return;
     if (st.newPlayer) {
-        for (Slot* s : {&health, &stamina, &speed, &jump, &dbl, &stealth}) Release(*s);
+        for (Slot* s : {&health, &stamina, &speed, &jump, &dbl, &stealth, &ride}) Release(*s);
+        rideHash = 0;
         Reveal();
     }
     HealthTick();
+    RideTick();
     StaminaTick();
     RamTick();
     SpeedTick();
@@ -311,7 +346,8 @@ void PlayerTick() {
 }
 
 void PlayerOff() {
-    for (Slot* s : {&health, &stamina, &speed, &jump, &dbl, &stealth}) Release(*s);
+    for (Slot* s : {&health, &stamina, &speed, &jump, &dbl, &stealth, &ride}) Release(*s);
+    rideHash = 0;
     Reveal();
     SpeedFlats(1.0f);
     JumpFlats(1.0f);

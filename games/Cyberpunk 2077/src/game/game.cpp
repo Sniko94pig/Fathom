@@ -66,7 +66,7 @@ void RequestLeave(const std::string& why) {
     leave = true;
 }
 
-red::Value lastPlayer;
+red::Value& lastPlayer = *new red::Value;
 
 void* PlayerFromGame() {
     if (!st.game.instance) return nullptr;
@@ -91,6 +91,7 @@ void Refresh() {
     void* obj = PlayerFromGame();
     if (!obj) {
         st.session = 0;
+        lastPlayer.Reset();
         return;
     }
     st.player = obj;
@@ -216,6 +217,7 @@ void Fault() {
     } catch (...) {
         LOG("error while switching off");
     }
+    lastPlayer.Reset();
     RequestLeave("Fathom switched everything off and unloads after repeated errors");
     stopped = true;
 }

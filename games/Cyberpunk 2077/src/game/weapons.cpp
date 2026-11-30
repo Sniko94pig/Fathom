@@ -3,6 +3,7 @@
 #include "game/native.h"
 #include "ingame/log.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 
@@ -33,8 +34,8 @@ struct Hand {
     uint64_t sentTick = 0;
 };
 
-Hand hands[2];
-red::Value held[2];
+std::array<Hand, 2>& hands = *new std::array<Hand, 2>();
+std::array<red::Value, 2>& held = *new std::array<red::Value, 2>();
 bool ammoFlagOurs = false;
 double hotkeyAt = 0;
 bool removeFailed = false, damageFailed = false;
