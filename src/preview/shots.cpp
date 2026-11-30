@@ -332,6 +332,50 @@ void FillShotSheets(core::Model& m, int here) {
     m.mapSpotHere = here;
 }
 
+void GtavShotMap(core::Model& m) {
+    struct P { const char* name; float x, y; const char* icon; bool home; };
+    static const P ps[] = {
+        {"Ammu-Nation Pillbox Hill", 20, 1110, ICON_CROSSHAIR, false},
+        {"Ammu-Nation Sandy Shores", 1693, -3760, ICON_CROSSHAIR, false},
+        {"Ammu-Nation Paleto Bay", -330, -6080, ICON_CROSSHAIR, false},
+        {"Michael's house", -815, -178, ICON_HOUSE, true},
+        {"Franklin's house", 7, -536, ICON_HOUSE, true},
+        {"Trevor's trailer", 1974, -3815, ICON_HOUSE, true},
+        {"Los Santos International Airport", -1037, 2737, ICON_LANDMARK, false},
+        {"Mount Chiliad", 501, -5604, ICON_MOUNTAIN, false},
+        {"Vanilla Unicorn", 128, 1290, ICON_MAP_PIN, false},
+        {"Del Perro Pier", -1600, 1050, ICON_ANCHOR, false},
+    };
+    m.places.clear();
+    m.markers.clear();
+    for (const P& q : ps) {
+        core::Location l;
+        l.name = q.name;
+        l.x = q.x;
+        l.y = q.y;
+        l.icon = q.icon;
+        m.places.push_back(l);
+        core::Marker k;
+        k.type = q.home ? core::MarkerType::Base : core::MarkerType::Place;
+        k.name = q.name;
+        k.x = q.x;
+        k.y = q.y;
+        k.icon = q.icon;
+        m.markers.push_back(k);
+    }
+    core::Marker me;
+    me.type = core::MarkerType::Player;
+    me.x = -200;
+    me.y = 600;
+    m.markers.push_back(me);
+    m.mapDrawn = true;
+    m.mapWords.chips = {"Vehicles", "Houses", "Waypoint", "Places"};
+    m.mapWords.empty = "Click anywhere to teleport";
+    m.mapWords.search = "Search places";
+    m.mapWords.photos = "";
+    m.mapWords.photosMore = "";
+}
+
 std::function<void(core::Model&, ui::Menu&, int)> Clicks(std::vector<ImVec2> at) {
     return [at](core::Model&, ui::Menu&, int f) {
         for (size_t i = 0; i < at.size(); ++i) {
@@ -1006,6 +1050,25 @@ int main(int argc, char** argv) {
              u.tab = core::Tab::Crafting;
              u.page = "add_items";
          }, ImVec2(0, 0), nullptr},
+        {"69-gtav-map", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             Live(m, {}, {});
+             GtavShotMap(m);
+             u.tab = core::Tab::World;
+             u.page = "map";
+         }, ImVec2(0, 0), nullptr},
+        {"70-gtav-map-search", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             Live(m, {}, {});
+             GtavShotMap(m);
+             u.tab = core::Tab::World;
+             u.page = "map";
+         }, ImVec2(0, 0), [](core::Model& m, ui::Menu& u, int f) {
+             Clicks({ImVec2(860, 153)})(m, u, f);
+             if (f == 10) ImGui::GetIO().AddInputCharactersUTF8("ammu");
+         }},
         {"23-sotf-player", [](core::Model& m, ui::Menu& u) {
              m = core::Model();
              sotf::BuildFeatures(m);
