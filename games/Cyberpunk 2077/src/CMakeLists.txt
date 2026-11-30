@@ -10,6 +10,9 @@ add_library(fathom_cyberpunk SHARED
   ${CP_SRC}/ingame/overlay.cpp
   ${CP_SRC}/game/red.cpp
   ${CP_SRC}/game/hooks.cpp
+  ${CP_SRC}/game/native.cpp
+  ${CP_SRC}/game/tweak.cpp
+  ${CP_SRC}/game/util.cpp
   ${CP_SRC}/game/game.cpp
   ${CP_SRC}/game/player.cpp
   ${CP_SRC}/game/movement.cpp

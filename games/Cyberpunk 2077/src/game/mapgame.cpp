@@ -9,9 +9,11 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 namespace cp {
 
@@ -59,14 +61,45 @@ struct Job {
     float yaw = 0;
     std::string name;
     int settled = 0;
+    float top = 0, bottom = 0;
+    std::vector<V3> spots;
+    bool chosen = false;
+    V3 landing;
+};
+
+struct Anchor {
+    float x = 0, y = 0, z = 0, fx = 0, fy = 0;
+};
+
+struct Names {
+    std::unordered_map<std::string, std::string> districts;
+    std::unordered_map<uint64_t, std::string> ft;
+    std::string ripperdoc, gun, clothing, apartment, rent, fastTravel;
+};
+
+struct LandmarkSpot {
+    float x, y;
+};
+
+const LandmarkSpot kLandmarks[] = {
+    {-1470.20f, 1063.66f}, {-1447.67f, 43.01f},    {485.90f, 1223.15f},    {154.04f, 577.06f},    {-1774.87f, -510.81f},
+    {-1328.77f, -1003.60f}, {-2188.23f, -2206.69f}, {-644.58f, 886.11f},    {-1159.44f, 2014.97f}, {222.00f, 1077.96f},
+    {-1396.31f, 1277.96f}, {283.00f, 799.81f},     {-1861.23f, -1935.82f}, {879.58f, -2990.63f},  {-890.72f, -82.93f},
+    {-72.89f, 1987.44f},   {-1624.68f, -332.66f},  {-1878.33f, -1627.22f}, {1633.79f, -737.53f},  {-701.38f, 953.52f},
+    {-1658.76f, 998.70f},  {-304.26f, 222.74f},    {-736.02f, -979.37f},   {2535.21f, -96.26f},   {1801.80f, 2247.83f},
+    {3080.58f, -2224.60f}, {-301.21f, 1088.13f},   {-1514.95f, -5080.08f}, {3201.53f, 620.69f},   {-2393.80f, 88.89f},
+    {-1480.51f, 2957.45f},
 };
 
 Job job;
 bool undoValid = false;
 V3 undoPos;
 float undoYaw = 0;
-
-Fn fSpatial{"gameSpatialQueriesSystem", "SyncRaycastByCollisionGroup", 6};
+std::vector<Anchor> anchors;
+std::mutex namesLock;
+std::condition_variable namesCv;
+bool namesReady = false;
+Names names;
 
 const char* KindIcon(cpmap::PlaceKind k) {
     switch (k) {
@@ -137,6 +170,157 @@ void BuildBase() {
     LOG("map: base picture %dx%d covering %.0f..%.0f, %.0f..%.0f", w, h, bx0, bx1, by0, by1);
 }
 
+std::string Good(const std::string& text, const std::string& key) {
+    if (text.empty() || text == key || text.rfind("LocKey#", 0) == 0) return {};
+    return text;
+}
+
+std::string RecordText(void* getter, uint64_t id, const char* field) {
+    if (!getter || !id) return {};
+    red::Value rec = red::CallV(getter, nullptr, {red::A(id)});
+    void* r = rec.Object();
+    void* fn = r ? red::MethodOf(r, field, 0) : nullptr;
+    if (!fn) return {};
+    red::Value s = red::CallV(fn, r, {});
+    std::string key = s.valid() ? red::StringText(s.data()) : std::string();
+    return Good(red::Localize(key), key);
+}
+
+void ResolveNames() {
+    Names n;
+    void* districtFn = M("TweakDBInterface", "GetDistrictRecord", 1);
+    void* ftFn = M("TweakDBInterface", "GetFastTravelPointRecord", 1);
+    for (const cpmap::DistrictArea& d : world.districts) {
+        if (n.districts.count(d.name)) continue;
+        std::string text = RecordText(districtFn, red::Tweak("Districts." + d.key), "LocalizedName");
+        n.districts[d.name] = text.empty() ? d.name : text;
+    }
+    for (const cpmap::RawPin& p : world.pins)
+        if (p.kind == cpmap::PlaceKind::FastTravel && p.record && !n.ft.count(p.record)) n.ft[p.record] = RecordText(ftFn, p.record, "DisplayName");
+    auto key = [](const char* k, const char* fallback) {
+        std::string text = Good(red::LocalizeKey(k), k);
+        return text.empty() ? std::string(fallback) : text;
+    };
+    n.ripperdoc = key("UI-MappinTypes-RipperdocServicePoint", "Ripperdoc");
+    n.gun = key("UI-MappinTypes-GunServicePoint", "Gun shop");
+    n.clothing = key("UI-MappinTypes-ClothingServicePoint", "Clothing shop");
+    n.apartment = key("UI-MappinTypes-Apartment", "Apartment");
+    n.rent = key("UI-MappinTypes-ApartmentToPurchase", "Apartment for rent");
+    n.fastTravel = key("UI-MappinTypes-FastTravel", "Fast travel");
+    size_t named = 0;
+    for (auto& [id, text] : n.ft)
+        if (!text.empty()) ++named;
+    LOG("map: names from the game for %zu districts and %zu of %zu fast travel points", n.districts.size(), named, n.ft.size());
+    {
+        std::lock_guard<std::mutex> g(namesLock);
+        names = std::move(n);
+        namesReady = true;
+    }
+    namesCv.notify_all();
+}
+
+bool IsLandmark(float x, float y) {
+    for (const LandmarkSpot& l : kLandmarks)
+        if (std::fabs(l.x - x) < 3.0f && std::fabs(l.y - y) < 3.0f) return true;
+    return false;
+}
+
+std::string AreaName(float x, float y) {
+    for (int pass = 0; pass < 2; ++pass)
+        for (const cpmap::DistrictArea& d : world.districts)
+            if (d.main == (pass == 1) && d.Contains(x, y)) return d.name;
+    return {};
+}
+
+void BuildPlaces() {
+    Names n;
+    {
+        std::lock_guard<std::mutex> g(namesLock);
+        if (namesReady) n = names;
+    }
+    auto district = [&](const std::string& pretty) {
+        auto it = n.districts.find(pretty);
+        return it != n.districts.end() && !it->second.empty() ? it->second : pretty;
+    };
+    for (cpmap::Label& l : world.labels) {
+        std::string text = district(l.text);
+        if (cpmap::CanDraw(text)) l.text = text;
+    }
+    for (cpmap::DistrictArea& d : world.districts) d.name = district(d.name);
+    auto fallback = [](const std::string& s, const char* f) { return s.empty() ? std::string(f) : s; };
+    std::string ripperdoc = fallback(n.ripperdoc, "Ripperdoc"), gun = fallback(n.gun, "Gun shop"), clothing = fallback(n.clothing, "Clothing shop");
+    std::string apartment = fallback(n.apartment, "Apartment"), rent = fallback(n.rent, "Apartment for rent"), ft = fallback(n.fastTravel, "Fast travel");
+    std::vector<std::pair<int, cpmap::Place>> out;
+    for (cpmap::Place p : world.places) {
+        if (p.kind != cpmap::PlaceKind::District) continue;
+        p.name = district(p.name);
+        out.push_back({0, p});
+    }
+    std::vector<const cpmap::RawPin*> kept;
+    auto closeTo = [&](const cpmap::RawPin& a, cpmap::PlaceKind kind, float r) {
+        for (const cpmap::RawPin* b : kept)
+            if (b->kind == kind && std::fabs(a.x - b->x) < r && std::fabs(a.y - b->y) < r) return true;
+        return false;
+    };
+    std::vector<const cpmap::RawPin*> order;
+    for (const cpmap::RawPin& p : world.pins)
+        if (p.variant != "Zzz05_ApartmentToPurchaseVariant") order.push_back(&p);
+    for (const cpmap::RawPin& p : world.pins)
+        if (p.variant == "Zzz05_ApartmentToPurchaseVariant") order.push_back(&p);
+    anchors.clear();
+    for (const cpmap::RawPin* pp : order) {
+        const cpmap::RawPin& p = *pp;
+        cpmap::Place pl;
+        pl.x = p.x;
+        pl.y = p.y;
+        pl.z = p.z;
+        pl.hasZ = true;
+        std::string area = AreaName(p.x, p.y);
+        int group = 6;
+        switch (p.kind) {
+        case cpmap::PlaceKind::FastTravel: {
+            auto it = n.ft.find(p.record);
+            std::string name = it != n.ft.end() ? it->second : std::string();
+            if (name.empty()) name = area.empty() ? ft : ft + " - " + area;
+            pl.name = name;
+            bool landmark = IsLandmark(p.x, p.y);
+            pl.kind = landmark ? cpmap::PlaceKind::Landmark : cpmap::PlaceKind::FastTravel;
+            group = landmark ? 1 : 6;
+            anchors.push_back({p.x, p.y, p.z, p.fx, p.fy});
+            break;
+        }
+        case cpmap::PlaceKind::Ripperdoc:
+        case cpmap::PlaceKind::GunShop:
+        case cpmap::PlaceKind::ClothingShop: {
+            if (closeTo(p, p.kind, 25.0f)) continue;
+            const std::string& cat = p.kind == cpmap::PlaceKind::Ripperdoc ? ripperdoc : p.kind == cpmap::PlaceKind::GunShop ? gun : clothing;
+            pl.name = area.empty() ? cat : cat + " - " + area;
+            pl.kind = p.kind;
+            group = p.kind == cpmap::PlaceKind::Ripperdoc ? 3 : p.kind == cpmap::PlaceKind::GunShop ? 4 : 5;
+            break;
+        }
+        case cpmap::PlaceKind::Apartment: {
+            if (closeTo(p, cpmap::PlaceKind::Apartment, 40.0f)) continue;
+            const std::string& cat = p.variant == "Zzz05_ApartmentToPurchaseVariant" ? rent : apartment;
+            pl.name = area.empty() ? cat : cat + " - " + area;
+            pl.kind = cpmap::PlaceKind::Apartment;
+            group = 2;
+            break;
+        }
+        default: continue;
+        }
+        kept.push_back(pp);
+        out.push_back({group, pl});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first < b.first;
+        return a.second.name < b.second.name;
+    });
+    world.places.clear();
+    for (auto& [g, p] : out) world.places.push_back(std::move(p));
+    LOG("map: %zu places in the list", world.places.size());
+}
+
 void PublishPlaces() {
     WithModel([](core::Model& m) {
         m.places.clear();
@@ -152,6 +336,7 @@ void PublishPlaces() {
             l.z = p.z;
             l.icon = KindIcon(p.kind);
             m.places.push_back(l);
+            if (p.kind == cpmap::PlaceKind::District) continue;
             core::Marker mk;
             mk.type = KindMarker(p.kind);
             mk.name = p.name;
@@ -174,6 +359,13 @@ void LoadMain() {
         return;
     }
     LOG("map: %s in %.1f s", world.summary.c_str(), Now() - t0);
+    Post([] { ResolveNames(); });
+    {
+        std::unique_lock<std::mutex> g(namesLock);
+        namesCv.wait_for(g, std::chrono::seconds(20), [] { return namesReady || cancelAll.load(); });
+    }
+    if (cancelAll) return;
+    BuildPlaces();
     PublishPlaces();
     BuildBase();
     if (cancelAll) return;
@@ -216,26 +408,58 @@ void AskDetail(const View& v) {
     detailCv.notify_one();
 }
 
-bool Raycast(const V3& from, const V3& to, V3& hit) {
-    void* sq = Sys("gameSpatialQueriesSystem");
-    void* fn = fSpatial.Get();
-    if (!sq || !fn) return false;
-    red::Vec4 a{from.x, from.y, from.z, 1}, b{to.x, to.y, to.z, 1};
-    uint64_t group = red::AddName("Static");
-    void* resType = red::ParamType(fn, 3);
-    red::Value res(resType);
-    red::Value ok;
-    if (!red::Call(fn, sq, {red::A(a), red::A(b), red::A(group), red::A(res), red::N(0), red::N(0)}, &ok)) return false;
-    if (!ok.Get<bool>()) return false;
-    red::Vec4 p = *(red::Vec4*)res.data();
-    hit = {p.x, p.y, p.z};
-    return true;
+bool FindFloor(const V3& at, float hint, float top, float bottom, bool preferSky, float& floorZ, int& scanned) {
+    std::vector<float> floors;
+    float z = top;
+    for (int i = 0; i < 24 && z > bottom; ++i) {
+        V3 hit;
+        if (!Ray({at.x, at.y, z}, {at.x, at.y, bottom}, hit)) break;
+        floors.push_back(hit.z);
+        z = hit.z - 0.3f;
+    }
+    scanned = (int)floors.size();
+    float best = 0, bestScore = 1e30f, sky = -1e30f;
+    bool any = false, anySky = false;
+    for (float f : floors) {
+        V3 hit;
+        if (Ray({at.x, at.y, f + 0.2f}, {at.x, at.y, f + 1.95f}, hit)) continue;
+        if (Blocked({at.x, at.y, f + 0.95f}, {0.3f, 0.3f, 0.8f})) continue;
+        float score = std::fabs(f - hint);
+        if (score < bestScore) {
+            bestScore = score;
+            best = f;
+            any = true;
+        }
+        if (preferSky && f > sky && !Ray({at.x, at.y, f + 2.0f}, {at.x, at.y, f + 80.0f}, hit)) {
+            sky = f;
+            anySky = true;
+        }
+    }
+    if (anySky) floorZ = sky;
+    else if (any) floorZ = best;
+    return any || anySky;
 }
 
-float FloorBelow(const V3& at, float above, float below, bool& found) {
-    V3 hit;
-    found = Raycast({at.x, at.y, at.z + above}, {at.x, at.y, at.z - below}, hit);
-    return found ? hit.z : at.z;
+std::vector<V3> Spots(float x, float y, float z, bool exact) {
+    std::vector<V3> out;
+    const Anchor* a = nullptr;
+    if (exact)
+        for (const Anchor& k : anchors)
+            if (std::fabs(k.x - x) < 0.5f && std::fabs(k.y - y) < 0.5f) a = &k;
+    if (a && (a->fx != 0 || a->fy != 0)) {
+        float rx = a->fy, ry = -a->fx;
+        out.push_back({x + a->fx * 1.5f, y + a->fy * 1.5f, z});
+        out.push_back({x - a->fx * 1.5f, y - a->fy * 1.5f, z});
+        out.push_back({x + rx * 1.3f, y + ry * 1.3f, z});
+        out.push_back({x - rx * 1.3f, y - ry * 1.3f, z});
+    }
+    out.push_back({x, y, z});
+    for (float r : {1.5f, 3.0f})
+        for (int k = 0; k < 8; ++k) {
+            float ang = k * 3.14159265f / 4.0f;
+            out.push_back({x + std::cos(ang) * r, y + std::sin(ang) * r, z});
+        }
+    return out;
 }
 
 void StartJob(float mx, float my, float mz, bool useZ, const std::string& name) {
@@ -262,8 +486,12 @@ void StartJob(float mx, float my, float mz, bool useZ, const std::string& name) 
     job.start = Now();
     job.yaw = yaw;
     job.name = name;
+    job.top = useZ ? z + 3.0f : std::max(z, have ? top : z) + 8.0f;
+    job.bottom = useZ ? z - 8.0f : z - 60.0f;
+    job.spots = Spots(wx, wy, z, useZ);
     Teleport(st.player, {wx, wy, z + 1.0f}, yaw);
-    LOG("teleport: %s to %.1f %.1f %.1f (%s)", name.c_str(), wx, wy, z, useZ ? "exact" : have ? "ground from map" : "current height");
+    LOG("teleport: %s to %.1f %.1f %.1f (%s), scan %.1f..%.1f", name.c_str(), wx, wy, z,
+        useZ ? "exact" : have ? "ground from map" : "current height", job.top, job.bottom);
 }
 
 void JobTick() {
@@ -272,21 +500,34 @@ void JobTick() {
         return;
     }
     double t = Now() - job.start;
-    bool found = false;
     V3 at = job.target;
-    float floor = FloorBelow(at, job.exactZ ? 3.0f : 40.0f, job.exactZ ? 10.0f : 120.0f, found);
-    if (found) {
-        float z = floor + 0.05f;
-        Teleport(st.player, {at.x, at.y, z}, job.yaw);
+    if (job.chosen) {
+        Teleport(st.player, job.landing, job.yaw);
         if (++job.settled >= 3) {
-            LOG("teleport: landed at %.1f %.1f %.1f after %.2f s", at.x, at.y, z, t);
+            LOG("teleport: landed at %.1f %.1f %.1f after %.2f s", job.landing.x, job.landing.y, job.landing.z, t);
             job.active = false;
         }
         return;
     }
-    if (t > 6.0) {
-        LOG("teleport: no floor found under %.1f %.1f, left at %.1f", at.x, at.y, at.z);
+    int scannedAll = 0;
+    for (const V3& spot : job.spots) {
+        float floor = 0;
+        int scanned = 0;
+        bool ok = FindFloor(spot, at.z, job.top, job.bottom, !job.exactZ, floor, scanned);
+        scannedAll += scanned;
+        if (!ok) continue;
+        job.chosen = true;
+        job.landing = {spot.x, spot.y, floor + 0.05f};
+        Teleport(st.player, job.landing, job.yaw);
+        job.settled = 1;
+        LOG("teleport: floor found %.1f m from the target at height %.1f", Dist({spot.x, spot.y, 0}, {at.x, at.y, 0}), floor);
+        return;
+    }
+    if (t > 20.0) {
+        LOG("teleport: no open floor found near %.1f %.1f (%d surfaces), moved back", at.x, at.y, scannedAll);
         job.active = false;
+        if (undoValid) Teleport(st.player, {undoPos.x, undoPos.y, undoPos.z + 0.2f}, undoYaw);
+        Note("No safe floor was found there, so you were moved back");
         return;
     }
     Teleport(st.player, {at.x, at.y, at.z + 1.0f}, job.yaw);
@@ -460,6 +701,7 @@ void MapDetailReady(uint64_t tex, uint64_t tag) {
 bool MapBusy() {
     if (loader.joinable() || detailWorker.joinable()) {
         cancelAll = true;
+        namesCv.notify_all();
         {
             std::lock_guard<std::mutex> g(detailLock);
             detailQuit = true;

@@ -3,6 +3,7 @@
 #include "game/internal.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
+#include "game/tweak.h"
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
@@ -51,7 +52,7 @@ std::string leaveWhy;
 std::vector<ULONGLONG> faults;
 std::atomic<uint64_t> lastTick{0};
 
-Fn fPlayerMain{"cpPlayerSystem", "GetLocalPlayerMainGameObject", 0};
+Fn fPlayerMain{"cpPlayerSystem", "GetLocalPlayerControlledGameObject", 0};
 Fn fEntityId{"entEntity", "GetEntityID", 0};
 Fn fWorldPos{"entEntity", "GetWorldPosition", 0};
 Fn fWorldYaw{"entEntity", "GetWorldYaw", 0};
@@ -71,8 +72,10 @@ void Refresh() {
     st.playerRef.Reset();
     st.inGame = false;
     st.alive = false;
+    st.newPlayer = false;
+    st.flags = Flags{};
     if (!st.game.instance) return;
-    void* ps = Sys("cpPlayerSystem");
+    void* ps = GameSystem("GetPlayerSystem");
     if (!ps) return;
     red::Value p;
     if (!red::Call(fPlayerMain.Get(), ps, {}, &p)) return;
@@ -81,15 +84,19 @@ void Refresh() {
     st.playerRef = std::move(p);
     st.player = obj;
     st.inGame = true;
-    uint64_t session = (uint64_t)(uintptr_t)st.game.instance ^ (uint64_t)(uintptr_t)obj;
+    uint64_t hash = EntityHash(obj);
+    uint64_t session = (uint64_t)(uintptr_t)st.game.instance ^ (uint64_t)(uintptr_t)obj ^ hash;
     if (session != st.session) {
         st.session = session;
-        LOG("player found: %s at %p", red::ClassName(red::ClassOf(obj)).c_str(), obj);
+        st.playerHash = hash;
+        st.newPlayer = true;
+        LOG("player found: %s at %p (entity %016llx)", red::ClassName(red::ClassOf(obj)).c_str(), obj, (unsigned long long)hash);
     }
+    st.flags = ReadFlags(obj);
     red::Value dead;
     bool isDead = false;
     if (red::Call(red::MethodOf(obj, "IsDead", 0), obj, {}, &dead)) isDead = dead.Get<bool>();
-    st.alive = !isDead;
+    st.alive = !isDead && !st.flags.dead;
     GetPos(obj, st.pos);
 }
 
@@ -127,6 +134,7 @@ void OffAll() {
     SafeOff("movement", MovementOff);
     SafeOff("progression", ProgressionOff);
     SafeOff("player", PlayerOff);
+    SafeOff("game data", [] { tdb::RestoreAll(); });
 }
 
 void InitModules() {
@@ -162,6 +170,7 @@ void TickBody() {
     if (stopping) {
         OffAll();
         st.playerRef.Reset();
+        TickCacheClear();
         stopped = true;
         return;
     }
@@ -178,6 +187,7 @@ void TickBody() {
     pressedNow.clear();
     submitNow.clear();
     st.playerRef.Reset();
+    TickCacheClear();
 }
 
 void Fault() {
@@ -336,6 +346,8 @@ void WithModel(const std::function<void(core::Model&)>& fn) {
     fn(*model);
 }
 
+core::Model* LockedModel() { return model; }
+
 bool KeyDown(int vk) {
     if (menuOpen && menuFocused) return false;
     if (!overlay::GameActive()) return false;
@@ -393,7 +405,7 @@ bool GetYaw(void* entity, float& out) {
 }
 
 bool Teleport(void* entity, const V3& pos, float yaw) {
-    void* tf = Sys("gameTeleportationFacility");
+    void* tf = GameSystem("GetTeleportationFacility");
     if (!tf || !entity) return false;
     red::Value ref = red::Wrap(entity, red::ParamType(fTeleport.Get(), 0));
     red::Vec4 p{pos.x, pos.y, pos.z, 1.0f};

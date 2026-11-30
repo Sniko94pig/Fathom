@@ -1,6 +1,7 @@
 #pragma once
 #include "core/model.h"
 #include "game/red.h"
+#include "game/util.h"
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -41,6 +42,9 @@ struct State {
     uint64_t tick = 0;
     V3 pos;
     uint64_t session = 0;
+    uint64_t playerHash = 0;
+    bool newPlayer = false;
+    Flags flags;
 };
 
 extern State st;
@@ -71,6 +75,7 @@ void Note(const std::string& text);
 void Result(const char* id, const std::string& text);
 void TurnOff(const char* id, const std::string& why);
 void WithModel(const std::function<void(core::Model&)>& fn);
+core::Model* LockedModel();
 bool KeyDown(int vk);
 bool BackupOnce();
 std::wstring Folder();
@@ -83,6 +88,10 @@ bool GetPos(void* entity, V3& out);
 bool GetYaw(void* entity, float& out);
 red::Value StatsId(void* object);
 bool Teleport(void* entity, const V3& pos, float yaw);
+bool Ray(const V3& from, const V3& to, V3& hit, V3* normal = nullptr);
+bool Blocked(const V3& center, const V3& half);
+bool Camera(V3& pos, V3& fwd, V3& right, float& fovDeg);
+void* StructField(const char* structType, void* data, const char* field);
 
 void PlayerInit();
 void PlayerTick();
@@ -97,6 +106,8 @@ void AimInit();
 void AimTick();
 void AimOff();
 void AimDraw();
+float AimCircleRadius(float screenH);
+void* RightWeapon();
 void ProgressionInit();
 void ProgressionTick();
 void ProgressionOff();

@@ -17,6 +17,7 @@ public:
     bool Open(const std::wstring& contentDir, const std::vector<std::wstring>& names, std::string& why);
     bool Read(std::string_view path, Resource& out);
     bool Read(uint64_t hash, Resource& out);
+    bool ReadMain(uint64_t hash, std::vector<uint8_t>& out);
     bool Has(std::string_view path) const;
     static uint64_t Hash(std::string_view path);
     size_t Count() const { return files.size(); }

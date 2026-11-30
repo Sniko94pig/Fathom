@@ -129,6 +129,22 @@ bool Archives::Has(std::string_view path) const { return files.count(Hash(path))
 
 bool Archives::Read(std::string_view path, Resource& out) { return Read(Hash(path), out); }
 
+bool Archives::ReadMain(uint64_t hash, std::vector<uint8_t>& out) {
+    auto it = files.find(hash);
+    if (it == files.end()) return false;
+    const Entry& e = it->second;
+    const Segment& s = segments[e.archive][e.first];
+    if (s.size > (512u << 20) || s.zsize > (512u << 20)) return false;
+    HANDLE f = CreateFileW(paths[e.archive].c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    std::vector<uint8_t> packed(s.zsize);
+    bool ok = ReadAt(f, s.offset, packed.data(), s.zsize);
+    CloseHandle(f);
+    if (!ok) return false;
+    out.resize(s.size);
+    return Decompress(packed.data(), packed.size(), out.data(), out.size());
+}
+
 bool Archives::Read(uint64_t hash, Resource& out) {
     auto it = files.find(hash);
     if (it == files.end()) return false;

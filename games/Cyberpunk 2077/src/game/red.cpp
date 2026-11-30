@@ -405,7 +405,11 @@ void BuildGlobals() {
             void* fn = node->value;
             if (fn) {
                 std::string shortName = NameText(*(uint64_t*)((uint8_t*)fn + 0x10));
-                if (!shortName.empty()) globals[shortName].push_back(fn);
+                std::string fullName = NameText(*(uint64_t*)((uint8_t*)fn + 0x08));
+                size_t semi = fullName.find(';');
+                std::string prefix = semi == std::string::npos ? fullName : fullName.substr(0, semi);
+                if (!shortName.empty() && shortName[0] != '#') globals[shortName].push_back(fn);
+                if (!prefix.empty() && prefix != shortName && prefix[0] != '#') globals[prefix].push_back(fn);
             }
             idx = node->next;
         }
@@ -495,7 +499,8 @@ bool Start(std::string& why) {
     if (ready) return true;
     base = (uintptr_t)GetModuleHandleW(nullptr);
     std::vector<uint32_t> wanted = {kRttiGet,  kEngine,    kExecScripted, kExecNative, kStackVtbl,   kCreate,     kHandleCtor, kNameAdd,
-                                    kNameGet,  kStrCtor,   kGetProp,      kInitProps,  kDefaults,    kRunningTick, kInputUpdate};
+                                    kNameGet,  kStrCtor,   kGetProp,      kInitProps,  kDefaults,    kRunningTick, kInputUpdate,
+                                    0x36800DE4u, 0x5A7D28A9u, 0x39532858u};
     if (!LoadAddresses(wanted, why)) return false;
     rttiGet = (RttiGetFn)A(kRttiGet);
     enginePtr = (void**)A(kEngine);
@@ -582,11 +587,32 @@ bool Is(void* object, std::string_view cls) { return Is(object, Class(cls)); }
 void* Method(void* cls, std::string_view name, int params) {
     if (!cls) return nullptr;
     uint64_t n = Name(name);
+    bool full = name.find(';') != std::string_view::npos;
     for (void* c = cls; c; c = *(void**)((uint8_t*)c + 0x10)) {
         for (int list : {0x58, 0x48}) {
             auto* arr = (DynArr*)((uint8_t*)c + list);
-            for (uint32_t i = 0; i < arr->size; ++i)
-                if (FuncMatches(arr->entries[i], n, params)) return arr->entries[i];
+            for (uint32_t i = 0; i < arr->size; ++i) {
+                void* fn = arr->entries[i];
+                if (!fn) continue;
+                if (full) {
+                    if (*(uint64_t*)((uint8_t*)fn + 0x08) == n) return fn;
+                } else if (FuncMatches(fn, n, params)) {
+                    return fn;
+                }
+            }
+        }
+    }
+    if (full) return nullptr;
+    for (void* c = cls; c; c = *(void**)((uint8_t*)c + 0x10)) {
+        for (int list : {0x58, 0x48}) {
+            auto* arr = (DynArr*)((uint8_t*)c + list);
+            for (uint32_t i = 0; i < arr->size; ++i) {
+                void* fn = arr->entries[i];
+                if (!fn || (params >= 0 && ParamCount(fn) != params)) continue;
+                std::string fname = NameText(*(uint64_t*)((uint8_t*)fn + 0x08));
+                size_t semi = fname.find(';');
+                if (semi != std::string::npos && std::string_view(fname).substr(0, semi) == name) return fn;
+            }
         }
     }
     return nullptr;
@@ -612,6 +638,10 @@ void* MethodOf(void* object, std::string_view name, int params) {
 }
 
 void* Global(std::string_view name, int params) {
+    if (name.find(';') != std::string_view::npos) {
+        void* rtti = Rtti();
+        return rtti ? Virt<void*>(rtti, 6, Name(name)) : nullptr;
+    }
     {
         std::lock_guard<std::mutex> g(cacheLock);
         BuildGlobals();
@@ -622,6 +652,68 @@ void* Global(std::string_view name, int params) {
     }
     void* rtti = Rtti();
     return rtti ? Virt<void*>(rtti, 6, Name(name)) : nullptr;
+}
+
+namespace {
+
+bool TypeIs(void* t, std::string_view want) {
+    if (!t) return false;
+    void* w = Class(want);
+    if (!w) w = Type(want);
+    void* in = Inner(t);
+    if (w && (t == w || in == w)) return true;
+    if (TypeName(t) == want) return true;
+    return in && TypeName(in) == want;
+}
+
+bool Signature(void* fn, std::initializer_list<std::string_view> params, std::string_view ret) {
+    if (ParamCount(fn) != (int)params.size()) return false;
+    int i = 0;
+    for (std::string_view p : params)
+        if (!TypeIs(ParamType(fn, i++), p)) return false;
+    if (!ret.empty() && !TypeIs(ReturnType(fn), ret)) return false;
+    return true;
+}
+
+bool NameIs(void* fn, uint64_t shortName, std::string_view name) {
+    if (*(uint64_t*)((uint8_t*)fn + 0x10) == shortName) return true;
+    std::string full = NameText(*(uint64_t*)((uint8_t*)fn + 0x08));
+    size_t semi = full.find(';');
+    return semi != std::string::npos && std::string_view(full).substr(0, semi) == name;
+}
+
+}
+
+void* Overload(void* cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret) {
+    if (!cls) return nullptr;
+    uint64_t n = Name(name);
+    for (void* c = cls; c; c = *(void**)((uint8_t*)c + 0x10)) {
+        for (int list : {0x58, 0x48}) {
+            auto* arr = (DynArr*)((uint8_t*)c + list);
+            for (uint32_t i = 0; i < arr->size; ++i) {
+                void* fn = arr->entries[i];
+                if (fn && NameIs(fn, n, name) && Signature(fn, params, ret)) return fn;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void* Overload(std::string_view cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret) {
+    return Overload(Class(cls), name, params, ret);
+}
+
+void* GlobalOverload(std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret) {
+    std::vector<void*> list;
+    {
+        std::lock_guard<std::mutex> g(cacheLock);
+        BuildGlobals();
+        auto it = globals.find(std::string(name));
+        if (it != globals.end()) list = it->second;
+    }
+    for (void* fn : list)
+        if (Signature(fn, params, ret)) return fn;
+    return nullptr;
 }
 
 void* Prop(void* cls, std::string_view name) {
@@ -940,6 +1032,31 @@ std::string StringText(const void* cstring) {
     return std::string(s, n);
 }
 
+std::string Localize(const std::string& key) {
+    if (key.empty()) return {};
+    void* fn = Global("GetLocalizedText", 1);
+    void* pt = fn ? ParamType(fn, 0) : nullptr;
+    if (!pt || KindOf(pt) != Kind::ScriptRef || SizeOf(pt) != 0x28) return {};
+    Value text = MakeString(key.c_str());
+    if (!text.valid()) return {};
+    alignas(16) uint8_t ref[0x28]{};
+    void* inner = Inner(pt);
+    *(void**)(ref + 0x10) = inner ? inner : stringType;
+    *(void**)(ref + 0x18) = text.data();
+    Value out;
+    if (!Call(fn, nullptr, {R(ref, 0x28)}, &out) || !out.valid()) return {};
+    return StringText(out.data());
+}
+
+std::string LocalizeKey(const char* key) {
+    void* fn = Global("GetLocalizedTextByKey", 1);
+    if (!fn || !key) return {};
+    uint64_t n = AddName(key);
+    Value out;
+    if (!Call(fn, nullptr, {A(n)}, &out) || !out.valid()) return {};
+    return StringText(out.data());
+}
+
 void* FieldPtr(void* object, void* prop) {
     if (!object || !prop) return nullptr;
     uint64_t flags = *(uint64_t*)((uint8_t*)prop + 0x28);
@@ -960,6 +1077,74 @@ void* FieldPtr(void* object, void* prop) {
 void* Field(void* object, std::string_view name) {
     if (!object) return nullptr;
     return FieldPtr(object, Prop(ClassOf(object), name));
+}
+
+void* FieldType(void* object, std::string_view name) {
+    void* p = object ? Prop(ClassOf(object), name) : nullptr;
+    return p ? *(void**)p : nullptr;
+}
+
+bool SetNum(void* object, std::string_view name, int64_t v) {
+    void* prop = object ? Prop(ClassOf(object), name) : nullptr;
+    if (!prop) return false;
+    void* t = *(void**)prop;
+    uint32_t sz = SizeOf(t);
+    void* p = FieldPtr(object, prop);
+    if (!p || sz == 0 || sz > 8) return false;
+    std::memcpy(p, &v, sz);
+    return true;
+}
+
+bool SetReal(void* object, std::string_view name, double v) {
+    void* prop = object ? Prop(ClassOf(object), name) : nullptr;
+    if (!prop) return false;
+    uint32_t sz = SizeOf(*(void**)prop);
+    void* p = FieldPtr(object, prop);
+    if (!p) return false;
+    if (sz == 4) {
+        float f = (float)v;
+        std::memcpy(p, &f, 4);
+        return true;
+    }
+    if (sz == 8) {
+        std::memcpy(p, &v, 8);
+        return true;
+    }
+    return false;
+}
+
+bool GetNum(void* object, std::string_view name, int64_t& v) {
+    void* prop = object ? Prop(ClassOf(object), name) : nullptr;
+    if (!prop) return false;
+    uint32_t sz = SizeOf(*(void**)prop);
+    void* p = FieldPtr(object, prop);
+    if (!p || sz == 0 || sz > 8) return false;
+    v = 0;
+    std::memcpy(&v, p, sz);
+    if (sz < 8 && KindOf(*(void**)prop) == Kind::Fundamental && TypeName(*(void**)prop).rfind("Int", 0) == 0) {
+        uint64_t sign = 1ull << (sz * 8 - 1);
+        if ((uint64_t)v & sign) v |= (int64_t)~((sign << 1) - 1);
+    }
+    return true;
+}
+
+bool GetReal(void* object, std::string_view name, double& v) {
+    void* prop = object ? Prop(ClassOf(object), name) : nullptr;
+    if (!prop) return false;
+    uint32_t sz = SizeOf(*(void**)prop);
+    void* p = FieldPtr(object, prop);
+    if (!p) return false;
+    if (sz == 4) {
+        float f;
+        std::memcpy(&f, p, 4);
+        v = f;
+        return true;
+    }
+    if (sz == 8) {
+        std::memcpy(&v, p, 8);
+        return true;
+    }
+    return false;
 }
 
 void* GameInstance() {

@@ -72,6 +72,7 @@ public:
 private:
     const uint8_t* data = nullptr;
     size_t size = 0;
+    int version = 4;
     std::vector<std::string> refs;
     std::vector<std::string> names;
     std::vector<std::pair<std::string, size_t>> chunks;

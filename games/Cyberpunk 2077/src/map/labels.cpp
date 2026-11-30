@@ -30,17 +30,42 @@ void Blend(uint8_t* px, uint32_t color, int cover) {
     }
 }
 
-void Text(std::vector<uint8_t>& rgba, int w, int h, float cx, float cy, const std::string& text, float px, uint32_t color) {
-    if (!fontOk || text.empty() || px < 6) return;
+std::vector<int> Codepoints(const std::string& text) {
+    std::vector<int> out;
+    for (size_t i = 0; i < text.size();) {
+        unsigned char c = (unsigned char)text[i];
+        int cp = c, extra = 0;
+        if (c >= 0xF0) {
+            cp = c & 0x07;
+            extra = 3;
+        } else if (c >= 0xE0) {
+            cp = c & 0x0F;
+            extra = 2;
+        } else if (c >= 0xC0) {
+            cp = c & 0x1F;
+            extra = 1;
+        } else if (c >= 0x80) {
+            cp = '?';
+        }
+        ++i;
+        for (int k = 0; k < extra && i < text.size(); ++k, ++i) cp = (cp << 6) | ((unsigned char)text[i] & 0x3F);
+        out.push_back(cp);
+    }
+    return out;
+}
+
+void Text(std::vector<uint8_t>& rgba, int w, int h, float cx, float cy, const std::string& utf8, float px, uint32_t color) {
+    if (!fontOk || utf8.empty() || px < 6) return;
+    std::vector<int> text = Codepoints(utf8);
     float scale = stbtt_ScaleForPixelHeight(&font, px);
     int ascent = 0, descent = 0, gap = 0;
     stbtt_GetFontVMetrics(&font, &ascent, &descent, &gap);
     float width = 0;
     for (size_t i = 0; i < text.size(); ++i) {
         int adv = 0, lsb = 0;
-        stbtt_GetCodepointHMetrics(&font, (unsigned char)text[i], &adv, &lsb);
+        stbtt_GetCodepointHMetrics(&font, text[i], &adv, &lsb);
         width += adv * scale;
-        if (i + 1 < text.size()) width += stbtt_GetCodepointKernAdvance(&font, (unsigned char)text[i], (unsigned char)text[i + 1]) * scale;
+        if (i + 1 < text.size()) width += stbtt_GetCodepointKernAdvance(&font, text[i], text[i + 1]) * scale;
     }
     float x = cx - width * 0.5f;
     float base = cy + (ascent + descent) * scale * 0.5f;
@@ -48,7 +73,7 @@ void Text(std::vector<uint8_t>& rgba, int w, int h, float cx, float cy, const st
     uint32_t shadow = 0xD0000000u;
     std::vector<uint8_t> glyph;
     for (size_t i = 0; i < text.size(); ++i) {
-        int ch = (unsigned char)text[i];
+        int ch = text[i];
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         float fx = x - std::floor(x);
         stbtt_GetCodepointBitmapBoxSubpixel(&font, ch, scale, scale, fx, 0, &x0, &y0, &x1, &y1);
@@ -79,10 +104,18 @@ void Text(std::vector<uint8_t>& rgba, int w, int h, float cx, float cy, const st
         int adv = 0, lsb = 0;
         stbtt_GetCodepointHMetrics(&font, ch, &adv, &lsb);
         x += adv * scale;
-        if (i + 1 < text.size()) x += stbtt_GetCodepointKernAdvance(&font, ch, (unsigned char)text[i + 1]) * scale;
+        if (i + 1 < text.size()) x += stbtt_GetCodepointKernAdvance(&font, ch, text[i + 1]) * scale;
     }
 }
 
+}
+
+bool CanDraw(const std::string& text) {
+    std::call_once(fontOnce, InitFont);
+    if (!fontOk) return false;
+    for (int cp : Codepoints(text))
+        if (cp != ' ' && stbtt_FindGlyphIndex(&font, cp) == 0) return false;
+    return true;
 }
 
 void DrawLabels(std::vector<uint8_t>& rgba, int w, int h, float x0, float y0, float x1, float y1, const std::vector<Label>& labels,

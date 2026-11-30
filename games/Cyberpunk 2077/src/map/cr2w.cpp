@@ -402,6 +402,7 @@ bool Package::Parse(const uint8_t* d, size_t n) {
     uint16_t nsec = 0;
     uint32_t ncru = 0;
     if (!Rd(d, n, 0, ver) || !Rd(d, n, 1, x) || !Rd(d, n, 2, nsec) || !Rd(d, n, 4, ncru)) return false;
+    version = ver;
     size_t o = 8;
     uint32_t rpd = 0, rpdata = 0, npd = 0, npdata = 0, cd = 0, cdata = 0;
     if (nsec == 7) {
@@ -479,6 +480,23 @@ bool Package::ReadObj(size_t o, Node& out, size_t& end) {
 bool Package::ReadValue(const std::string& t, size_t& o, Node& out) {
     int bytes = 0;
     bool fl = false, sg = false;
+    if (t == "TweakDBID" && version < 4) {
+        uint16_t n = 0;
+        if (!Rd(data, size, o, n) || o + 2 + n > size) return false;
+        std::string name((const char*)data + o + 2, n);
+        o += 2 + (size_t)n;
+        out.t = Node::T::Int;
+        out.s = name;
+        uint32_t c = 0xFFFFFFFFu;
+        for (unsigned char ch : name) {
+            c ^= ch;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        }
+        c ^= 0xFFFFFFFFu;
+        out.i = name.empty() ? 0 : (int64_t)((uint64_t)c | ((uint64_t)(name.size() & 0xFF) << 32));
+        out.f = (double)out.i;
+        return true;
+    }
     if (Prim(t, bytes, fl, sg)) return ReadPrim(data, size, o, bytes, fl, sg, out);
     if (t == "CName") {
         uint16_t i = 0;
@@ -489,8 +507,12 @@ bool Package::ReadValue(const std::string& t, size_t& o, Node& out) {
         return true;
     }
     if (t == "String" || t == "NodeRef") {
+        uint16_t n = 0;
+        if (!Rd(data, size, o, n) || o + 2 + n > size) return false;
         out.t = Node::T::Str;
-        return ReadLpString(data, size, o, out.s);
+        out.s.assign((const char*)data + o + 2, n);
+        o += 2 + (size_t)n;
+        return true;
     }
     if (StartsWith(t, "array:") || StartsWith(t, "static:")) {
         std::string et = StartsWith(t, "array:") ? t.substr(6) : t.substr(t.find(',') + 1);
@@ -507,10 +529,17 @@ bool Package::ReadValue(const std::string& t, size_t& o, Node& out) {
         return true;
     }
     if (StartsWith(t, "handle:") || StartsWith(t, "whandle:")) {
+        out.t = Node::T::Handle;
+        if (version < 4) {
+            int16_t v = 0;
+            if (!Rd(data, size, o, v)) return false;
+            o += 2;
+            out.i = v;
+            return true;
+        }
         int32_t v = 0;
         if (!Rd(data, size, o, v)) return false;
         o += 4;
-        out.t = Node::T::Handle;
         out.i = v;
         return true;
     }

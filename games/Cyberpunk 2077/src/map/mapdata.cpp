@@ -566,6 +566,15 @@ void PolygonCentroid(const std::vector<double>& xs, const std::vector<double>& y
 
 }
 
+bool DistrictArea::Contains(float x, float y) const {
+    bool inside = false;
+    size_t n = xs.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        if ((ys[i] > y) != (ys[j] > y) && x < (xs[j] - xs[i]) * (y - ys[i]) / (ys[j] - ys[i] + 1e-30f) + xs[i]) inside = !inside;
+    }
+    return inside;
+}
+
 bool HeightGrid::Sample(float wx, float wy, float& groundZ, float& topZ) const {
     if (w <= 0 || h <= 0) return false;
     int x = (int)std::floor((wx - minX) / cell), y = (int)std::floor((wy - minY) / cell);
@@ -732,6 +741,17 @@ bool LoadWorld(World& w, std::string& why, const std::atomic<bool>* cancel) {
         ++districtIndex;
         double cx = 0, cy = 0;
         PolygonCentroid(xs, ys, cx, cy);
+        DistrictArea area;
+        area.key = key;
+        area.name = DistrictName(key);
+        area.main = main;
+        for (size_t i = 0; i < xs.size(); ++i) {
+            area.xs.push_back((float)xs[i]);
+            area.ys.push_back((float)ys[i]);
+        }
+        area.cx = (float)cx;
+        area.cy = (float)cy;
+        w.districts.push_back(std::move(area));
         Label lb;
         lb.text = DistrictName(key);
         lb.x = (float)cx;
@@ -785,9 +805,8 @@ bool LoadWorld(World& w, std::string& why, const std::atomic<bool>* cancel) {
         if (g.Sample(p.x, p.y, gz, tz)) p.z = gz;
     }
     std::string pinNote;
-    std::vector<Place> pins;
-    LoadPins(ar, pins, pinNote, cancel);
-    for (Place& p : pins) places.push_back(std::move(p));
+    w.pins.clear();
+    LoadPins(ar, w.pins, pinNote, cancel);
     w.places = std::move(places);
     w.summary = std::to_string(meshes) + " map meshes, " + std::to_string(sc.tris.size()) + " triangles, " + boxNote + ", " +
                 std::to_string(districtIndex) + " districts, " + pinNote;

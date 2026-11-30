@@ -65,6 +65,9 @@ void* Method(void* cls, std::string_view name, int params = -1);
 void* Method(std::string_view cls, std::string_view name, int params = -1);
 void* MethodOf(void* object, std::string_view name, int params = -1);
 void* Global(std::string_view name, int params = -1);
+void* Overload(void* cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
+void* Overload(std::string_view cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
+void* GlobalOverload(std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
 void* Prop(void* cls, std::string_view name);
 int ParamCount(void* func);
 void* ParamType(void* func, int index);
@@ -155,6 +158,13 @@ inline Arg F(double v) {
     return a;
 }
 
+inline Arg R(const void* p, uint32_t size) {
+    Arg a;
+    a.ptr = p;
+    a.size = size;
+    return a;
+}
+
 inline Arg Null() {
     Arg a;
     a.mode = 3;
@@ -168,9 +178,16 @@ bool CallRaw(void* func, void* self, const std::vector<Arg>& args, Value* out);
 Value New(std::string_view cls);
 Value MakeString(const char* text);
 std::string StringText(const void* cstring);
+std::string Localize(const std::string& key);
+std::string LocalizeKey(const char* key);
 Value Wrap(void* object, void* handleType = nullptr);
 
 void* FieldPtr(void* object, void* prop);
+void* FieldType(void* object, std::string_view name);
+bool SetNum(void* object, std::string_view name, int64_t v);
+bool SetReal(void* object, std::string_view name, double v);
+bool GetNum(void* object, std::string_view name, int64_t& v);
+bool GetReal(void* object, std::string_view name, double& v);
 void* Field(void* object, std::string_view name);
 template <typename T>
 inline bool GetField(void* object, std::string_view name, T& out) {
