@@ -333,6 +333,15 @@ fs::path GtavMenu() {
     return out;
 }
 
+fs::path CyberpunkSaves(const inject::Paths&) {
+    PWSTR saved = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_SavedGames, 0, nullptr, &saved)) && saved)
+        out = fs::path(saved) / L"CD Projekt Red" / L"Cyberpunk 2077";
+    CoTaskMemFree(saved);
+    return out;
+}
+
 fs::path GtavSaves(const inject::Paths&) {
     PWSTR docs = nullptr;
     fs::path out;
@@ -361,6 +370,8 @@ const Spec kBorderlands3{L"Borderlands3.exe", L"Borderlands 3\\OakGame\\Binaries
                          L"Borderlands3", Bl3Saves};
 const Spec kGtav{L"GTA5_Enhanced.exe", L"Grand Theft Auto V Enhanced", L"fathom_gtav.dll", L"fathom_gtav.run.dll", "Grand Theft Auto V", 3240220, L"GTAV",
                  GtavSaves, nullptr, GtavInstall, GtavMenu, true};
+const Spec kCyberpunk{L"Cyberpunk2077.exe", L"Cyberpunk 2077\\bin\\x64", L"fathom_cyberpunk.dll", L"fathom_cyberpunk.run.dll", "Cyberpunk 2077", 1091500,
+                      L"Cyberpunk2077", CyberpunkSaves};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -494,8 +505,10 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
             } else if (code == 5) {
                 if (why) *why = 5;
                 result = kScriptHookText;
+            } else if (code == 4) {
+                result = "This is not " + std::string(s.name) + ". Start the game from Steam";
             } else if (code == 6) {
-                result = "This GTA V version is newer than this Fathom. Wait for a Fathom update.";
+                result = "This " + std::string(s.name) + " version is newer than this Fathom. Wait for a Fathom update.";
             } else {
                 ok = true;
                 result = code == 2 ? "The menu was already running" : "Injected. Press " + openKey + " in the game";

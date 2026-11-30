@@ -14,6 +14,7 @@
 #include "core/gd_features.h"
 #include "core/bl3_features.h"
 #include "core/gtav_features.h"
+#include "core/cyberpunk_features.h"
 #include "launcher/prefs.h"
 #include "launcher/backups.h"
 #include "ui/icons.h"
@@ -337,6 +338,22 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     core::LoadSettings(gtavModel);
     std::string gtavLastText = core::SettingsText(gtavModel);
     auto gtavKnownTime = FileTime(gtavSettingsPath);
+    core::Model cpModel;
+    cyberpunk::BuildFeatures(cpModel);
+    home.cpPaths = gameinject::Locate(gameinject::kCyberpunk);
+    std::wstring cpSettingsPath = home.cpPaths.found ? home.cpPaths.settings : (std::filesystem::path(ExeDir()) / L"cyberpunk-settings.json").wstring();
+    if (home.cpPaths.found) { std::error_code ec; std::filesystem::create_directories(home.cpPaths.folder, ec); }
+    cpModel.settingsPath = Narrow(cpSettingsPath);
+    for (core::Feature& f : cpModel.features)
+    {
+        f.available = false;
+        f.missing = "Turn this on inside the game. Cheats always start off.";
+    }
+    cpModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths); };
+    cpModel.openUrl = model.openUrl;
+    core::LoadSettings(cpModel);
+    std::string cpLastText = core::SettingsText(cpModel);
+    auto cpKnownTime = FileTime(cpSettingsPath);
 
     ui::Loader loader;
     loader.version = FATHOM_VERSION;
@@ -413,7 +430,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     ui::Menu gdMenu(gdModel);
     ui::Menu bl3Menu(bl3Model);
     ui::Menu gtavMenu(gtavModel);
-    for (ui::Menu* mm : { &mainMenu, &sn1Menu, &sotfMenu, &mcMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu })
+    ui::Menu cpMenu(cpModel);
+    for (ui::Menu* mm : { &mainMenu, &sn1Menu, &sotfMenu, &mcMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu })
     {
         mm->embedded = true;
         mm->homePage = [&home, mm] {
@@ -426,7 +444,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         mm->homeIcon = ICON_LAYERS;
         mm->onHome = true;
         mm->showGameTabs = false;
-        mm->onBack = [&] { home.game = -1; mainMenu.onHome = true; sn1Menu.onHome = true; sotfMenu.onHome = true; mcMenu.onHome = true; ukMenu.onHome = true; gdMenu.onHome = true; bl3Menu.onHome = true; gtavMenu.onHome = true; };
+        mm->onBack = [&] { home.game = -1; mainMenu.onHome = true; sn1Menu.onHome = true; sotfMenu.onHome = true; mcMenu.onHome = true; ukMenu.onHome = true; gdMenu.onHome = true; bl3Menu.onHome = true; gtavMenu.onHome = true; cpMenu.onHome = true; };
         mm->loader = &loader;
         mm->uiScale = loader.s.scale * g_dpi;
     }
@@ -439,7 +457,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         ULONGLONG since = 0;
         bool tried = false;
     };
-    Watch watch[7];
+    Watch watch[8];
     auto openPath = [](const std::wstring& path) {
         std::error_code ec;
         std::filesystem::create_directories(path, ec);
@@ -455,7 +473,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                                       gameinject::BackupSaves(gameinject::kUltrakill, home.ukPaths),
                                       gameinject::BackupSaves(gameinject::kGeometryDash, home.gdPaths),
                                       gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths),
-                                      gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths) })
+                                      gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths),
+                                      gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths) })
             if (!p.empty())
                 last = p;
         return last;
@@ -574,6 +593,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     gdModel.logoTexture = model.logoTexture;
     bl3Model.logoTexture = model.logoTexture;
     gtavModel.logoTexture = model.logoTexture;
+    cpModel.logoTexture = model.logoTexture;
 
     std::thread worker;
     std::atomic<bool> workerDone{ false };
@@ -626,7 +646,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         bool gdOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "geometrydash") == 0;
         bool bl3Open = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "borderlands3") == 0;
         bool gtavOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "gtav") == 0;
-        ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : mainMenu;
+        bool cpOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "cyberpunk2077") == 0;
+        ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : cpOpen ? cpMenu : mainMenu;
         ULONGLONG now = GetTickCount64();
         bool front = GetForegroundWindow() == hwnd;
         if (front && !scanWorker.joinable() && (now - lastScan >= 5000 || !wasFront))
@@ -663,10 +684,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             home.bl3State = gameinject::State(gameinject::kBorderlands3);
             home.gtavBattlEye = gameinject::BattlEyeOn();
             home.gtavState = gameinject::State(gameinject::kGtav);
-            for (int gi = 0; gi < 7; ++gi)
+            home.cpState = gameinject::State(gameinject::kCyberpunk);
+            for (int gi = 0; gi < 8; ++gi)
             {
-                inject::GameState st = gi == 1 ? home.sn1State : gi == 2 ? home.sotfState : gi == 3 ? home.ukState : gi == 4 ? home.gdState : gi == 5 ? home.bl3State : gi == 6 ? home.gtavState : home.state;
-                bool found = gi == 1 ? home.sn1Paths.found : gi == 2 ? home.sotfPaths.found : gi == 3 ? home.ukPaths.found : gi == 4 ? home.gdPaths.found : gi == 5 ? home.bl3Paths.found : gi == 6 ? home.gtavPaths.found : home.paths.found;
+                inject::GameState st = gi == 1 ? home.sn1State : gi == 2 ? home.sotfState : gi == 3 ? home.ukState : gi == 4 ? home.gdState : gi == 5 ? home.bl3State : gi == 6 ? home.gtavState : gi == 7 ? home.cpState : home.state;
+                bool found = gi == 1 ? home.sn1Paths.found : gi == 2 ? home.sotfPaths.found : gi == 3 ? home.ukPaths.found : gi == 4 ? home.gdPaths.found : gi == 5 ? home.bl3Paths.found : gi == 6 ? home.gtavPaths.found : gi == 7 ? home.cpPaths.found : home.paths.found;
                 Watch& wt = watch[gi];
                 if (wt.last == inject::GameState::Injected && st == inject::GameState::Running)
                     menu.Notify("The menu was unloaded from the game", ICON_INFO);
@@ -745,7 +767,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             bool inGame = home.game >= 0 && home.game < (int)games.size();
             bool sn2 = inGame && strcmp(games[home.game].id, "subnautica2") == 0;
-            menu.showGameTabs = sn2 || sn1Open || sotfOpen || mcOpen || ukOpen || gdOpen || bl3Open || gtavOpen;
+            menu.showGameTabs = sn2 || sn1Open || sotfOpen || mcOpen || ukOpen || gdOpen || bl3Open || gtavOpen || cpOpen;
             menu.homeName = inGame ? games[home.game].name : "Games";
             menu.homeIcon = inGame ? ICON_PLAY : ICON_LAYERS;
             menu.backName = inGame ? (mainMenu.homeIndex == 1 ? "My games" : "All games") : nullptr;
@@ -757,7 +779,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 mainMenu.homeTabs.push_back({ "Maps", ICON_MAP });
                 mainMenu.homeTabs.push_back({ "Help", ICON_CIRCLE_HELP });
             }
-            const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : model;
+            const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : cpOpen ? cpModel : model;
             home.openKey = core::KeyName(keyModel.keyOpen);
             home.showSoon = loader.s.showSoon;
             home.installedFirst = loader.s.installedFirst;
@@ -829,6 +851,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             {
                 menu.status = home.gtavBattlEye ? "BattlEye is on" : home.gtavState == inject::GameState::Injected ? "Menu active in game" : home.gtavState == inject::GameState::Running ? "Game running" : "Game not running";
                 menu.statusGood = !home.gtavBattlEye && home.gtavState != inject::GameState::NotRunning;
+            }
+            else if (cpOpen)
+            {
+                menu.status = home.cpState == inject::GameState::Injected ? "Menu active in game" : home.cpState == inject::GameState::Running ? "Game running" : "Game not running";
+                menu.statusGood = home.cpState != inject::GameState::NotRunning;
             }
             else
             {
@@ -1037,6 +1064,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 gtavLastText = core::SettingsText(gtavModel);
                 gtavKnownTime = FileTime(gtavSettingsPath);
             }
+            else if (target == 7)
+            {
+                core::SaveSettings(cpModel);
+                cpLastText = core::SettingsText(cpModel);
+                cpKnownTime = FileTime(cpSettingsPath);
+            }
             else
             {
                 core::SaveSettings(model);
@@ -1045,8 +1078,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
             workerDone = false;
             workerWhy = 0;
-            inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : target == 6 ? home.gtavPaths : home.paths;
-            std::string key = core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : sn1Model.keyOpen);
+            inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : target == 6 ? home.gtavPaths : target == 7 ? home.cpPaths : home.paths;
+            std::string key = core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : target == 7 ? cpModel.keyOpen : sn1Model.keyOpen);
             bool backupFirst = loader.s.backupOnInject;
             worker = std::thread([&, paths, target, key, backupFirst] {
                 if (backupFirst)
@@ -1063,6 +1096,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                         gameinject::BackupSaves(gameinject::kBorderlands3, paths);
                     else if (target == 6)
                         gameinject::BackupSaves(gameinject::kGtav, paths);
+                    else if (target == 7)
+                        gameinject::BackupSaves(gameinject::kCyberpunk, paths);
                     else
                         inject::BackupSaves();
                 }
@@ -1072,6 +1107,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                              : target == 4 ? gameinject::Inject(gameinject::kGeometryDash, paths, workerOk, key)
                              : target == 5 ? gameinject::Inject(gameinject::kBorderlands3, paths, workerOk, key)
                              : target == 6 ? gameinject::Inject(gameinject::kGtav, paths, workerOk, key, &workerWhy)
+                             : target == 7 ? gameinject::Inject(gameinject::kCyberpunk, paths, workerOk, key)
                                            : inject::Inject(paths, workerOk);
                 workerDone = true;
             });
@@ -1136,6 +1172,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             sync(gdModel, gdMenu, gdSettingsPath, gdLastText, gdKnownTime);
             sync(bl3Model, bl3Menu, bl3SettingsPath, bl3LastText, bl3KnownTime);
             sync(gtavModel, gtavMenu, gtavSettingsPath, gtavLastText, gtavKnownTime);
+            sync(cpModel, cpMenu, cpSettingsPath, cpLastText, cpKnownTime);
         }
         if (closeAt && now >= closeAt)
             done = true;
@@ -1212,6 +1249,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         gdModel.requestUnload = false;
         bl3Model.requestUnload = false;
         gtavModel.requestUnload = false;
+        cpModel.requestUnload = false;
         ImGui::Render();
 
         FrameContext* frameCtx = WaitForNextFrameContext();
@@ -1269,6 +1307,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         core::SaveSettings(bl3Model);
     if (core::SettingsText(gtavModel) != gtavLastText)
         core::SaveSettings(gtavModel);
+    if (core::SettingsText(cpModel) != cpLastText)
+        core::SaveSettings(cpModel);
 
     launcher::art::Stop();
     launcher::maps::Stop();

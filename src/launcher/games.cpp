@@ -22,7 +22,7 @@ const std::vector<GameDef>& Games() {
         {"borderlands2", "Borderlands 2", 49520, "BL2", false},
         {"borderlands3", "Borderlands 3", 397540, "BL3", true},
         {"borderlands4", "Borderlands 4", 1285190, "BL4", false},
-        {"cyberpunk2077", "Cyberpunk 2077", 1091500, "CP", false},
+        {"cyberpunk2077", "Cyberpunk 2077", 1091500, "CP", true},
         {"doom", "DOOM + DOOM II", 2280, "DOOM", false},
         {"dunea", "Dune: Awakening", 1172710, "DUNE", false},
         {"dyinglight", "Dying Light", 239140, "DL", false},

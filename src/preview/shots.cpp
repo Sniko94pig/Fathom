@@ -19,6 +19,7 @@
 #include "core/gd_features.h"
 #include "core/bl3_features.h"
 #include "core/gtav_features.h"
+#include "core/cyberpunk_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
 #include "ui/ui.h"
@@ -880,6 +881,21 @@ int main(int argc, char** argv) {
                    "ScriptHookV.dll from your Downloads folder by itself.",
                    "Open download page", [] {});
          }, ImVec2(0, 0), nullptr},
+        {"75-launcher-cyberpunk", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             cyberpunk::BuildFeatures(m);
+             home.game = launcher::FindGame("cyberpunk2077");
+             home.cpState = inject::GameState::Running;
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Cyberpunk 2077";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = true;
+         }, ImVec2(0, 0), nullptr},
         {"30-launcher-minecraft", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
@@ -1069,6 +1085,26 @@ int main(int argc, char** argv) {
              Clicks({ImVec2(860, 153)})(m, u, f);
              if (f == 10) ImGui::GetIO().AddInputCharactersUTF8("ammu");
          }},
+        {"71-cp-player", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             cyberpunk::BuildFeatures(m);
+             u.tab = core::Tab::Survival;
+         }, ImVec2(0, 0), nullptr},
+        {"72-cp-weapons", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             cyberpunk::BuildFeatures(m);
+             u.tab = core::Tab::Crafting;
+         }, ImVec2(0, 0), nullptr},
+        {"73-cp-progression", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             cyberpunk::BuildFeatures(m);
+             u.tab = core::Tab::BaseHub;
+         }, ImVec2(0, 0), nullptr},
+        {"74-cp-world", [](core::Model& m, ui::Menu& u) {
+             m = core::Model();
+             cyberpunk::BuildFeatures(m);
+             u.tab = core::Tab::World;
+         }, ImVec2(0, 0), nullptr},
         {"23-sotf-player", [](core::Model& m, ui::Menu& u) {
              m = core::Model();
              sotf::BuildFeatures(m);

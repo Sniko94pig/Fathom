@@ -12,10 +12,9 @@ Every game has its own folder in [games](games).
 
 | Game | Status |
 |---|---|
-| [Subnautica 2](<games/Subnautica 2>), [Subnautica](<games/Subnautica>), [Sons of the Forest](<games/Sons of the Forest>), [Minecraft: Java Edition](<games/Minecraft Java>), [ULTRAKILL](<games/ULTRAKILL>), [Geometry Dash](<games/Geometry Dash>), [Borderlands 3](<games/Borderlands 3>) | Ready |
+| [Subnautica 2](<games/Subnautica 2>), [Subnautica](<games/Subnautica>), [Sons of the Forest](<games/Sons of the Forest>), [Minecraft: Java Edition](<games/Minecraft Java>), [ULTRAKILL](<games/ULTRAKILL>), [Geometry Dash](<games/Geometry Dash>), [Borderlands 3](<games/Borderlands 3>), [Cyberpunk 2077](<games/Cyberpunk 2077>) | Ready |
 | [Grand Theft Auto V](<games/Grand Theft Auto V>) | Ready, Story Mode only |
 | [Borderlands](<games/Borderlands>), [Borderlands 2](<games/Borderlands 2>), [Borderlands 4](<games/Borderlands 4>) | Coming soon |
-| [Cyberpunk 2077](<games/Cyberpunk 2077>) | Coming soon |
 | [Fallout 4](<games/Fallout 4>), [Fallout: New Vegas](<games/Fallout New Vegas>) | Coming soon |
 | [Outlast](<games/Outlast>) | Coming soon |
 | [Satisfactory](<games/Satisfactory>) | Coming soon |
@@ -35,6 +34,8 @@ The Geometry Dash menu has game speed, noclip, unlimited jumps, hitboxes, comple
 The Borderlands 3 menu has god mode, unlimited shield and ammo, money, eridium, keys, levels and skill points, gun handling and damage, silent aim, aim assist, enemy and loot ESP, skill cooldowns, speed, fly, noclip and a free camera, a giver for guns and gear, a map with teleport, every planet and DLC map with its areas, bosses, people, chests and collectibles, drop filters, and vehicle cheats. Borderlands 3 has online co-op, so cheats only work when you play alone or are the host, and some only work when you play alone. They never touch other players or anything sent to SHiFT.
 
 The Grand Theft Auto V menu is for Story Mode only. It needs BattlEye turned off (Rockstar Games Launcher, Settings, untick BattlEye) and Script Hook V, which you download yourself from its own site and put in the folder Fathom opens. It has god mode, unlimited health, stamina and money, wanted stars, invisible to police, give money, fly and noclip, an item giver, unlimited ammo, no reload, fire rate, no recoil, no spread, silent aim, a car spawner, vehicle god mode and repair, steal nearest car, a map with teleport, game speed, stop time, a free camera, FOV and a troll page. If BattlEye is on, the menu doesn't start, and if the game goes online, every cheat switches off and the menu unloads.
+
+The Cyberpunk 2077 menu has unlimited health, stamina and RAM, walk speed, jump height, unlimited double jump, stealth, fly and noclip, unlimited ammo and items, no reload, fire rate, damage, one hit kill, no recoil, no spread, silent aim, money, XP, levels, Street Cred, attribute, perk and skill points, unlimited quickhack components, no cyberware limit, game speed, and a sharp map of Night City drawn from the game itself, with places, search and teleport. It is single-player only, and the saves are backed up before anything that changes them. It works on game version 2.5; on other versions the menu waits for a Fathom update.
 
 Minecraft: Java Edition needs Fabric. Press **Start game** on its page and Fathom makes a **Fathom** install in the Minecraft Launcher, with the newest Fabric API and the Fathom mod, `fathom_mc.jar`, which has all the cheats and Baritone inside. In the game, **Right Shift** opens the Fathom menu while you play. The menu needs OpenGL, so leave Graphics API on Default or Prefer OpenGL.
 
