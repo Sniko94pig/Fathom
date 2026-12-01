@@ -60,6 +60,66 @@ int NewKey(const fs::path& file) {
     return 0;
 }
 
+bool SignAndWrite(const std::vector<unsigned char>& priv, const std::string& body, const std::string& kind, const fs::path& out) {
+    unsigned char digest[32];
+    fathomsign::Sha256 h;
+    h.Add(body.data(), body.size());
+    if (!h.Finish(digest)) return false;
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    unsigned char sig[64];
+    ULONG sigSize = 0;
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 &&
+              BCryptImportKeyPair(alg, nullptr, BCRYPT_ECCPRIVATE_BLOB, &key, (PUCHAR)priv.data(), (ULONG)priv.size(), 0) == 0 &&
+              BCryptSignHash(key, nullptr, digest, 32, sig, sizeof(sig), &sigSize, 0) == 0;
+    if (key) BCryptDestroyKey(key);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok || sigSize != 64) {
+        std::fprintf(stderr, "could not sign\n");
+        return false;
+    }
+    std::string text = body + "sig " + fathomsign::Hex(sig, 64) + "\n";
+    fathomsign::Release check;
+    if (!fathomsign::Verify(text, check, kind)) {
+        std::fprintf(stderr, "this key is not the one built into Fathom, nothing was written\n");
+        return false;
+    }
+    if (!WriteAll(out, text.data(), text.size())) {
+        std::fprintf(stderr, "could not write %s\n", Narrow(out.wstring()).c_str());
+        return false;
+    }
+    return true;
+}
+
+int HookList(const fs::path& keyFile, const std::string& serial, const fs::path& out, const std::vector<fs::path>& files) {
+    if (serial.empty() || serial.size() > 9 || serial.find_first_not_of("0123456789") != std::string::npos) {
+        std::fprintf(stderr, "the list number must be a whole number with at most 9 digits\n");
+        return 1;
+    }
+    std::vector<unsigned char> priv;
+    if (!ReadAll(keyFile, priv) || priv.empty()) {
+        std::fprintf(stderr, "could not read the signing key\n");
+        return 1;
+    }
+    std::string body = "fathom-scripthook 1\nversion " + serial + "\n";
+    for (const fs::path& f : files) {
+        std::string name = Narrow(f.filename().wstring()), sha;
+        uint64_t size = 0;
+        if (name.rfind("ScriptHookV_", 0) != 0 || name.size() < 17 || name.compare(name.size() - 4, 4, ".dll") != 0) {
+            std::fprintf(stderr, "%s must be named like ScriptHookV_3889.0_1158.13.dll\n", name.c_str());
+            return 1;
+        }
+        if (!fathomsign::HashFile(f, sha, size)) {
+            std::fprintf(stderr, "could not read %s\n", name.c_str());
+            return 1;
+        }
+        body += "file " + name + " " + std::to_string(size) + " " + sha + "\n";
+    }
+    if (!SignAndWrite(priv, body, "fathom-scripthook", out)) return 1;
+    std::printf("signed a Script Hook V list with %zu files, list number %s\n", files.size(), serial.c_str());
+    return 0;
+}
+
 int Manifest(const fs::path& keyFile, const std::string& version, const fs::path& out, const std::vector<fs::path>& files) {
     if (version.empty() || version.find_first_not_of("0123456789.") != std::string::npos) {
         std::fprintf(stderr, "the version must look like 1.2.3\n");
@@ -90,33 +150,7 @@ int Manifest(const fs::path& keyFile, const std::string& version, const fs::path
         }
         body += "file " + Narrow(f.filename().wstring()) + " " + std::to_string(size) + " " + sha + "\n";
     }
-    unsigned char digest[32];
-    fathomsign::Sha256 h;
-    h.Add(body.data(), body.size());
-    if (!h.Finish(digest)) return 1;
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_KEY_HANDLE key = nullptr;
-    unsigned char sig[64];
-    ULONG sigSize = 0;
-    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 &&
-              BCryptImportKeyPair(alg, nullptr, BCRYPT_ECCPRIVATE_BLOB, &key, priv.data(), (ULONG)priv.size(), 0) == 0 &&
-              BCryptSignHash(key, nullptr, digest, 32, sig, sizeof(sig), &sigSize, 0) == 0;
-    if (key) BCryptDestroyKey(key);
-    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
-    if (!ok || sigSize != 64) {
-        std::fprintf(stderr, "could not sign\n");
-        return 1;
-    }
-    std::string text = body + "sig " + fathomsign::Hex(sig, 64) + "\n";
-    fathomsign::Release check;
-    if (!fathomsign::Verify(text, check)) {
-        std::fprintf(stderr, "this key is not the one built into Fathom, nothing was written\n");
-        return 1;
-    }
-    if (!WriteAll(out, text.data(), text.size())) {
-        std::fprintf(stderr, "could not write %s\n", Narrow(out.wstring()).c_str());
-        return 1;
-    }
+    if (!SignAndWrite(priv, body, "fathom-release", out)) return 1;
     std::printf("signed %zu files for version %s\n", files.size(), version.c_str());
     return 0;
 }
@@ -128,7 +162,8 @@ int Check(const fs::path& manifest, const std::vector<fs::path>& files) {
         return 1;
     }
     fathomsign::Release rel;
-    if (!fathomsign::Verify(std::string(raw.begin(), raw.end()), rel)) {
+    std::string text(raw.begin(), raw.end());
+    if (!fathomsign::Verify(text, rel) && !fathomsign::Verify(text, rel, "fathom-scripthook")) {
         std::fprintf(stderr, "the signature is not valid\n");
         return 1;
     }
@@ -152,6 +187,10 @@ int wmain(int argc, wchar_t** argv) {
         std::vector<fs::path> files(argv + 5, argv + argc);
         return Manifest(argv[2], Narrow(argv[3]), argv[4], files);
     }
+    if (cmd == L"hooklist" && argc >= 6) {
+        std::vector<fs::path> files(argv + 5, argv + argc);
+        return HookList(argv[2], Narrow(argv[3]), argv[4], files);
+    }
     if (cmd == L"verify" && argc >= 3) {
         std::vector<fs::path> files(argv + 3, argv + argc);
         return Check(argv[2], files);
@@ -159,6 +198,7 @@ int wmain(int argc, wchar_t** argv) {
     std::fprintf(stderr,
                  "fathom_sign new-key <key file>\n"
                  "fathom_sign manifest <key file> <version> <list file> <files...>\n"
+                 "fathom_sign hooklist <key file> <list number> <list file> <ScriptHookV_x_y.dll files...>\n"
                  "fathom_sign verify <list file> [files...]\n");
     return 2;
 }

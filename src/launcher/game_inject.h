@@ -1,7 +1,9 @@
 #pragma once
 #include "launcher/inject.h"
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace gameinject {
 
@@ -34,7 +36,22 @@ inject::Paths Locate(const Spec& s);
 inject::GameState State(const Spec& s);
 std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why = nullptr);
 bool HasScriptHook(const inject::Paths& p);
-std::string InstallScriptHook(const inject::Paths& p, bool& ok, bool* found = nullptr);
+
+struct HookCandidate {
+    bool found = false;
+    bool official = false;
+    bool fits = false;
+    bool closeFit = false;
+    std::wstring file;
+    std::string label;
+    std::string game;
+    std::string message;
+    std::vector<uint8_t> dll;
+};
+
+HookCandidate FindScriptHook(const inject::Paths& p);
+std::string InstallHook(const inject::Paths& p, const HookCandidate& c, bool& ok);
+std::wstring NewestHookFile(std::filesystem::file_time_type& time, uintmax_t& size);
 std::string BackupSaves(const Spec& s, const inject::Paths& p);
 
 }

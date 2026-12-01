@@ -131,7 +131,7 @@ inline bool CheckSignature(const std::string& body, const std::vector<unsigned c
     return ok;
 }
 
-inline bool Parse(const std::string& body, Release& out) {
+inline bool Parse(const std::string& body, Release& out, const std::string& kind = "fathom-release") {
     out = Release();
     size_t at = 0;
     bool first = true;
@@ -149,7 +149,7 @@ inline bool Parse(const std::string& body, Release& out) {
             p = q + 1;
         }
         if (first) {
-            if (line != "fathom-release 1") return false;
+            if (line != kind + " 1") return false;
             first = false;
             continue;
         }
@@ -169,7 +169,8 @@ inline bool Parse(const std::string& body, Release& out) {
     return !first && !out.version.empty() && !out.files.empty();
 }
 
-inline bool Verify(const std::string& text, Release& out, const unsigned char* key = kPublicKey, ULONG keySize = sizeof(kPublicKey)) {
+inline bool Verify(const std::string& text, Release& out, const std::string& kind = "fathom-release", const unsigned char* key = kPublicKey,
+                   ULONG keySize = sizeof(kPublicKey)) {
     size_t at = text.rfind("\nsig ");
     if (at == std::string::npos) return false;
     std::string body = text.substr(0, at + 1);
@@ -178,7 +179,7 @@ inline bool Verify(const std::string& text, Release& out, const unsigned char* k
     std::vector<unsigned char> sig;
     if (!Unhex(hex, sig) || sig.size() != 64) return false;
     if (!CheckSignature(body, sig, key, keySize)) return false;
-    return Parse(body, out);
+    return Parse(body, out, kind);
 }
 
 }

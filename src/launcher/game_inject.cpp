@@ -1,8 +1,10 @@
 #include "launcher/game_inject.h"
 #include "launcher/games.h"
+#include "common/release_sign.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wininet.h>
 #include <tlhelp32.h>
 #include "stb_image.h"
 #include <algorithm>
@@ -156,7 +158,7 @@ fs::path Bl3Saves(const inject::Paths&) {
 }
 
 const char* const kBattlEyeText = "BattlEye is on. Turn it off for Story Mode first: close GTA V, open the Rockstar Games Launcher, click Settings, untick BattlEye, then start GTA V again.";
-const char* const kScriptHookText = "Press Open download page and download Script Hook V from dev-c.com, then press Inject again. Fathom takes ScriptHookV.dll from your Downloads folder by itself.";
+const char* const kScriptHookText = "GTA V needs Script Hook V. Press Get Script Hook V and download it on dev-c.com. Fathom finds it in your Downloads folder, checks that it is the official file and asks before it installs it.";
 
 fs::path DownloadsFolder() {
     PWSTR d = nullptr;
@@ -260,42 +262,164 @@ void FindHooks(const fs::path& dir, int depth, size_t& budget, std::vector<HookF
     for (const fs::path& sub : subs) FindHooks(sub, depth + 1, budget, out);
 }
 
-std::string InstallFrom(const fs::path& downloads, const inject::Paths& p, bool& ok, bool* found) {
-    ok = false;
-    if (found) *found = false;
-    if (p.folder.empty()) return "The menu folder was not found";
+bool FetchUrl(const wchar_t* url, std::string& out) {
+    HINTERNET net = InternetOpenW(L"Fathom", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
+    if (!net) return false;
+    DWORD ms = 8000;
+    InternetSetOptionW(net, INTERNET_OPTION_CONNECT_TIMEOUT, &ms, sizeof(ms));
+    InternetSetOptionW(net, INTERNET_OPTION_RECEIVE_TIMEOUT, &ms, sizeof(ms));
+    bool ok = false;
+    HINTERNET h = InternetOpenUrlW(net, url, nullptr, 0, INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_UI, 0);
+    if (h) {
+        DWORD code = 0, len = sizeof(code);
+        HttpQueryInfoW(h, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &code, &len, nullptr);
+        char buf[8192];
+        DWORD got = 0;
+        while (InternetReadFile(h, buf, sizeof(buf), &got) && got && out.size() < (1u << 20)) out.append(buf, got);
+        ok = code == 200 && !out.empty();
+        InternetCloseHandle(h);
+    }
+    InternetCloseHandle(net);
+    return ok;
+}
+
+uint64_t ListNumber(const fathomsign::Release& r) {
+    return r.version.empty() || r.version.size() > 9 || r.version.find('.') != std::string::npos ? 0 : std::stoull(r.version);
+}
+
+fathomsign::Release HookList() {
+    fathomsign::Release best;
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(302), MAKEINTRESOURCEW(10));
+    HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
+    const char* text = data ? (const char*)LockResource(data) : nullptr;
+    if (text && !fathomsign::Verify(std::string(text, SizeofResource(nullptr, res)), best, "fathom-scripthook")) best = fathomsign::Release();
+    std::string body;
+    fathomsign::Release web;
+    if (FetchUrl(L"https://raw.githubusercontent.com/Sniko94pig/Fathom/main/assets/scripthookv.txt", body) &&
+        fathomsign::Verify(body, web, "fathom-scripthook") && ListNumber(web) >= ListNumber(best))
+        best = web;
+    return best;
+}
+
+std::string GameVersion(const inject::Paths& p) {
+    if (p.win64.empty()) return {};
+    std::wstring exe = (fs::path(p.win64) / L"GTA5_Enhanced.exe").wstring();
+    DWORD handle = 0, size = GetFileVersionInfoSizeW(exe.c_str(), &handle);
+    if (!size) return {};
+    std::vector<uint8_t> info(size);
+    VS_FIXEDFILEINFO* fixed = nullptr;
+    UINT len = 0;
+    if (!GetFileVersionInfoW(exe.c_str(), 0, size, info.data()) || !VerQueryValueW(info.data(), L"\\", (void**)&fixed, &len) || !fixed) return {};
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u", HIWORD(fixed->dwFileVersionMS), LOWORD(fixed->dwFileVersionMS), HIWORD(fixed->dwFileVersionLS),
+                  LOWORD(fixed->dwFileVersionLS));
+    return buf;
+}
+
+std::vector<std::string> Supported(const std::string& label) {
+    std::vector<std::string> out;
+    size_t at = 0;
+    while (at <= label.size()) {
+        size_t end = label.find('_', at);
+        if (end == std::string::npos) end = label.size();
+        if (end > at) out.push_back("1.0." + label.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+
+std::string Build(const std::string& v) {
+    size_t a = v.find('.'), b = a == std::string::npos ? a : v.find('.', a + 1), c = b == std::string::npos ? b : v.find('.', b + 1);
+    return c == std::string::npos ? v : v.substr(0, c);
+}
+
+void Fit(HookCandidate& c) {
+    c.fits = false;
+    c.closeFit = false;
+    std::vector<std::string> versions = Supported(c.label);
+    std::string list;
+    for (const std::string& v : versions) list += (list.empty() ? "" : " and ") + v;
+    if (c.game.empty()) {
+        c.fits = true;
+        c.message = "It is made for GTA V " + list + ". Fathom could not read your GTA V version.";
+        return;
+    }
+    for (const std::string& v : versions)
+        if (v == c.game) {
+            c.fits = true;
+            c.message = "It is made for your GTA V version " + c.game + ".";
+            return;
+        }
+    for (const std::string& v : versions)
+        if (Build(v) == Build(c.game)) {
+            c.fits = true;
+            c.closeFit = true;
+            c.message = "It is made for GTA V " + list + " and your game is " + c.game +
+                        ". That is the same game build, so it should work. If GTA V shows a Script Hook V error at start, a newer Script Hook V is needed.";
+            return;
+        }
+    c.message = "It is made for GTA V " + list + ", but your game is " + c.game + ". Download the newest Script Hook V from dev-c.com.";
+}
+
+}
+
+HookCandidate FindScriptHook(const inject::Paths& p) {
+    HookCandidate none;
+    fs::path downloads = DownloadsFolder();
     std::error_code ec;
-    if (downloads.empty() || !fs::is_directory(downloads, ec)) return "Your Downloads folder was not found";
+    if (downloads.empty() || !fs::is_directory(downloads, ec)) {
+        none.message = "Your Downloads folder was not found.";
+        return none;
+    }
     std::vector<HookFile> files;
     size_t budget = 20000;
     FindHooks(downloads, 0, budget, files);
-    if (files.empty()) return "No Script Hook V download was found in your Downloads folder";
-    if (found) *found = true;
+    if (files.empty()) {
+        none.message = "No Script Hook V download was found in your Downloads folder.";
+        return none;
+    }
     std::stable_sort(files.begin(), files.end(), [](const HookFile& a, const HookFile& b) { return a.time > b.time; });
-    std::string why;
-    std::vector<uint8_t> dll;
-    fs::path from;
+    fathomsign::Release list = HookList();
+    std::string game = GameVersion(p);
     for (const HookFile& h : files) {
-        std::vector<uint8_t> raw;
-        std::string reason;
-        dll.clear();
+        std::vector<uint8_t> raw, dll;
         std::wstring ext = h.path.extension().wstring();
-        for (wchar_t& c : ext) c = (wchar_t)towlower(c);
-        if (!ReadFileBytes(h.path, raw)) {
-            reason = "The Script Hook V download could not be read";
-        } else if (ext == L".zip") {
-            if (!DllFromZip(raw, dll)) reason = "ScriptHookV.dll was not found in " + Narrow(h.path.filename().wstring());
+        for (wchar_t& ch : ext) ch = (wchar_t)towlower(ch);
+        if (!ReadFileBytes(h.path, raw)) continue;
+        if (ext == L".zip") {
+            if (!DllFromZip(raw, dll)) continue;
         } else {
             dll.swap(raw);
         }
-        if (reason.empty() && !LooksLikeDll(dll)) reason = "The Script Hook V download is damaged, download it again";
-        if (reason.empty()) {
-            from = h.path;
-            break;
+        if (!LooksLikeDll(dll)) continue;
+        std::string sha = fathomsign::HashBytes(dll.data(), dll.size());
+        std::string name;
+        for (const auto& [n, e] : list.files)
+            if (e.size == dll.size() && e.sha == sha) name = n;
+        HookCandidate c;
+        c.found = true;
+        c.file = h.path.wstring();
+        c.game = game;
+        if (name.empty()) {
+            c.message = Narrow(h.path.filename().wstring()) +
+                        " is not on Fathom's list of official Script Hook V files. It may be a fake copy, or a new version Fathom does not know yet. Only download Script Hook V from dev-c.com, and if it is new, wait for a Fathom update.";
+            return c;
         }
-        if (why.empty()) why = reason;
+        c.official = true;
+        c.label = name.substr(12, name.size() - 16);
+        c.dll = std::move(dll);
+        Fit(c);
+        return c;
     }
-    if (from.empty()) return why;
+    none.message = "No usable Script Hook V download was found in your Downloads folder.";
+    return none;
+}
+
+std::string InstallHook(const inject::Paths& p, const HookCandidate& c, bool& ok) {
+    ok = false;
+    if (!c.official || !c.fits || c.dll.empty()) return "This Script Hook V file was not checked";
+    if (p.folder.empty()) return "The menu folder was not found";
+    std::error_code ec;
     fs::create_directories(p.folder, ec);
     fs::path target = fs::path(p.folder) / L"ScriptHookV.dll";
     fs::path temp = fs::path(p.folder) / L"ScriptHookV.dll.part";
@@ -303,12 +427,12 @@ std::string InstallFrom(const fs::path& downloads, const inject::Paths& p, bool&
     {
         std::ofstream f(temp, std::ios::binary | std::ios::trunc);
         if (f) {
-            f.write((const char*)dll.data(), (std::streamsize)dll.size());
+            f.write((const char*)c.dll.data(), (std::streamsize)c.dll.size());
             f.close();
             written = !f.fail();
         }
     }
-    if (written) written = fs::file_size(temp, ec) == dll.size() && !ec;
+    if (written) written = fs::file_size(temp, ec) == c.dll.size() && !ec;
     if (written) {
         fs::rename(temp, target, ec);
         written = !ec;
@@ -319,8 +443,25 @@ std::string InstallFrom(const fs::path& downloads, const inject::Paths& p, bool&
         return "ScriptHookV.dll could not be saved in the menu folder";
     }
     ok = true;
-    return "Script Hook V added from " + Narrow(from.filename().wstring());
+    return "Script Hook V " + c.label + " is installed";
 }
+
+std::wstring NewestHookFile(fs::file_time_type& time, uintmax_t& size) {
+    fs::path downloads = DownloadsFolder();
+    std::error_code ec;
+    if (downloads.empty() || !fs::is_directory(downloads, ec)) return {};
+    std::vector<HookFile> files;
+    size_t budget = 20000;
+    FindHooks(downloads, 0, budget, files);
+    if (files.empty()) return {};
+    auto it = std::max_element(files.begin(), files.end(), [](const HookFile& a, const HookFile& b) { return a.time < b.time; });
+    time = it->time;
+    size = fs::file_size(it->path, ec);
+    if (ec) size = 0;
+    return it->path.wstring();
+}
+
+namespace {
 
 std::wstring GtavInstall() { return launcher::RockstarFolder("gtav"); }
 
@@ -442,10 +583,6 @@ bool HasScriptHook(const inject::Paths& p) {
            (!p.win64.empty() && fs::exists(fs::path(p.win64) / L"ScriptHookV.dll", ec));
 }
 
-std::string InstallScriptHook(const inject::Paths& p, bool& ok, bool* found) {
-    return InstallFrom(DownloadsFolder(), p, ok, found);
-}
-
 bool HookReady(const inject::Paths& p, DWORD pid) {
     if (HasScriptHook(p) || RemoteModule(pid, L"ScriptHookV.dll")) return true;
     std::wstring exe = ProcessPath(pid);
@@ -464,14 +601,9 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     DWORD pid = FindGame(s);
     if (!pid) return "Start the game first";
     if (MenuLoaded(pid, s)) return "The menu is already running in the game";
-    bool added = false;
     if (s.battleye && !HookReady(p, pid)) {
-        bool found = false;
-        std::string said = InstallScriptHook(p, added, &found);
-        if (!added) {
-            if (why) *why = 5;
-            return found ? said + ". " + kScriptHookText : std::string(kScriptHookText);
-        }
+        if (why) *why = 9;
+        return kScriptHookText;
     }
 
     std::error_code ec;
@@ -535,7 +667,6 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
                     RunRemote(proc, (void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "FreeLibrary"), (void*)base, freed, 5000);
                 }
                 result = code == 2 ? "The menu was already running" : "Injected. Press " + openKey + " in the game";
-                if (added) result = "Script Hook V added from Downloads. " + result;
             }
         }
     }

@@ -897,9 +897,9 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = true;
              u.Ask("Script Hook V is needed",
-                   "Press Open download page and download Script Hook V from dev-c.com, then press Inject again. Fathom takes "
-                   "ScriptHookV.dll from your Downloads folder by itself.",
-                   "Open download page", [] {});
+                   "No Script Hook V download was found in your Downloads folder. Press Get Script Hook V and download it on dev-c.com. "
+                   "Fathom notices the download and asks before it installs it.",
+                   "Get Script Hook V", [] {});
          }, ImVec2(0, 0), nullptr},
         {"75-launcher-cyberpunk", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

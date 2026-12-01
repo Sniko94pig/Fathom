@@ -1301,7 +1301,7 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
             ImVec2 fp(c2.x + S(16) + S(120), y + S(125));
             if (fw > S(40) && Button("findhook", label, fp, ImVec2(fw, S(24)), Btn::Tint, ICON_SEARCH, !busy && paths.found)) findHook = true;
             if (ImGui::IsMouseHoveringRect(ImVec2(c2.x, y + S(124)), ImVec2(c2.x + colW, y + S(150))))
-                Tip("Download Script Hook V from dev-c.com, then press Find in Downloads. Fathom copies ScriptHookV.dll into the menu folder by itself");
+                Tip("Download Script Hook V from dev-c.com, then press Find in Downloads. Fathom checks that it is the official file and asks before it installs it");
         }
     }
     float bw = std::floor((colW - S(40)) * 0.5f);

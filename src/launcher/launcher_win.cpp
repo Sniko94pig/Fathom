@@ -598,6 +598,43 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     bool workerOk = false;
     int workerWhy = 0;
     bool workerFind = false;
+    bool workerHookInstall = false, hookInstallNow = false, hookInjectAfter = false, hookFromInject = false;
+    gameinject::HookCandidate hookFound;
+    std::thread hookWatcher;
+    std::atomic<bool> hookWatchStop{ false }, hookArrived{ false };
+    auto getHook = [&] {
+        ShellExecuteW(nullptr, L"open", L"https://www.dev-c.com/gtav/scripthookv/", nullptr, nullptr, SW_SHOWNORMAL);
+        if (hookWatcher.joinable())
+        {
+            hookWatchStop = true;
+            hookWatcher.join();
+        }
+        hookWatchStop = false;
+        hookArrived = false;
+        hookWatcher = std::thread([&] {
+            std::filesystem::file_time_type seen{};
+            uintmax_t seenSize = 0, lastSize = 0;
+            gameinject::NewestHookFile(seen, seenSize);
+            std::wstring lastPath;
+            for (int i = 0; i < 450 && !hookWatchStop; ++i)
+            {
+                for (int k = 0; k < 20 && !hookWatchStop; ++k)
+                    Sleep(100);
+                std::filesystem::file_time_type t{};
+                uintmax_t size = 0;
+                std::wstring path = gameinject::NewestHookFile(t, size);
+                if (path.empty() || t <= seen || size == 0)
+                    continue;
+                if (path == lastPath && size == lastSize)
+                {
+                    hookArrived = true;
+                    return;
+                }
+                lastPath = path;
+                lastSize = size;
+            }
+        });
+    };
     ULONGLONG lastPoll = 0, lastSync = 0;
     std::thread scanWorker;
     std::atomic<bool> scanDone{ false };
@@ -1017,6 +1054,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 menu.Notify("Pick Fathom in the Minecraft Launcher and press Play", ICON_PLAY);
             }
         }
+        if (hookArrived && !home.busy)
+        {
+            hookArrived = false;
+            if (hookWatcher.joinable())
+                hookWatcher.join();
+            home.findHook = true;
+        }
         if (home.findHook && !home.busy)
         {
             home.findHook = false;
@@ -1024,11 +1068,28 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             workerFind = true;
             workerDone = false;
             workerWhy = 0;
+            hookInstallNow = false;
+            if (hookFromInject)
+                hookInjectAfter = true;
+            hookFromInject = false;
             inject::Paths paths = home.gtavPaths;
             worker = std::thread([&, paths] {
-                bool found = false;
-                workerResult = gameinject::InstallScriptHook(paths, workerOk, &found);
-                workerWhy = found ? 0 : 5;
+                hookFound = gameinject::FindScriptHook(paths);
+                workerOk = hookFound.official && hookFound.fits;
+                workerResult = hookFound.message;
+                workerDone = true;
+            });
+        }
+        if (hookInstallNow && !home.busy)
+        {
+            hookInstallNow = false;
+            home.busy = true;
+            workerHookInstall = true;
+            workerDone = false;
+            workerWhy = 0;
+            inject::Paths paths = home.gtavPaths;
+            worker = std::thread([&, paths] {
+                workerResult = gameinject::InstallHook(paths, hookFound, workerOk);
                 workerDone = true;
             });
         }
@@ -1125,28 +1186,48 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             worker.join();
             home.busy = false;
-            bool workerWasFind = workerFind;
+            bool workerWasFind = workerFind, workerWasInstall = workerHookInstall;
             workerFind = false;
-            if (workerWasFind)
+            workerHookInstall = false;
+            if (workerWasInstall)
             {
-                if (workerOk)
-                    menu.Notify(workerResult, ICON_CHECK);
-                else if (workerWhy == 5)
-                    menu.Ask("Script Hook V is needed", workerResult + ". Press Open download page and download Script Hook V from dev-c.com, then press Find in Downloads again.",
-                             "Open download page", [] { ShellExecuteW(nullptr, L"open", L"https://www.dev-c.com/gtav/scripthookv/", nullptr, nullptr, SW_SHOWNORMAL); });
+                menu.Notify(workerResult, workerOk ? ICON_CHECK : ICON_TRIANGLE_ALERT);
+                if (workerOk && hookInjectAfter)
+                {
+                    home.injectNow = true;
+                    home.injectGame = 6;
+                }
+                hookInjectAfter = false;
+            }
+            else if (workerWasFind)
+            {
+                std::string file = Narrow(std::filesystem::path(hookFound.file).filename().wstring());
+                if (hookFound.official && hookFound.fits)
+                    menu.Ask("Install Script Hook V?",
+                             "Found " + file + " in your Downloads folder. It is the official Script Hook V " + hookFound.label + " from dev-c.com. " + hookFound.message +
+                                 " Install it for Fathom's GTA V menu?",
+                             "Install", [&] { hookInstallNow = true; });
+                else if (hookFound.official)
+                    menu.Ask("Script Hook V does not fit", "Found the official Script Hook V " + hookFound.label + ". " + hookFound.message, "Get Script Hook V", getHook);
+                else if (hookFound.found)
+                    menu.Ask("Script Hook V could not be checked", hookFound.message, "Get Script Hook V", getHook);
                 else
-                    menu.Notify(workerResult, ICON_TRIANGLE_ALERT);
+                    menu.Ask("Script Hook V is needed",
+                             hookFound.message + " Press Get Script Hook V and download it on dev-c.com. Fathom notices the download and asks before it installs it.",
+                             "Get Script Hook V", getHook);
             }
             else if (workerWhy == 3)
                 menu.Ask("BattlEye is on", workerResult, "OK", [] {});
-            else if (workerWhy == 5)
+            else if (workerWhy == 9)
             {
-                menu.Ask("Script Hook V is needed", workerResult, "Open download page",
-                         [] { ShellExecuteW(nullptr, L"open", L"https://www.dev-c.com/gtav/scripthookv/", nullptr, nullptr, SW_SHOWNORMAL); });
+                home.findHook = true;
+                hookFromInject = true;
             }
+            else if (workerWhy == 5)
+                menu.Ask("Script Hook V is needed", workerResult, "Get Script Hook V", getHook);
             else
                 menu.Notify(workerResult, workerOk ? ICON_CHECK : ICON_TRIANGLE_ALERT);
-            if (!workerWasFind)
+            if (!workerWasFind && !workerWasInstall)
             {
                 loader.backupsTime = -100.0;
                 lastPoll = 0;
@@ -1296,6 +1377,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
 
     if (worker.joinable())
         worker.join();
+    hookWatchStop = true;
+    if (hookWatcher.joinable())
+        hookWatcher.join();
     if (mcWorker.joinable())
         mcWorker.join();
     if (scanWorker.joinable())

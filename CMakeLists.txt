@@ -128,7 +128,7 @@ if(WIN32)
   set_target_properties(fathom_launcher PROPERTIES OUTPUT_NAME Fathom)
   target_include_directories(fathom_launcher PRIVATE ${SN1} ${SOTF} ${MC} ${UK} ${GD} ${BL3} ${GTAV} ${CP})
   target_compile_definitions(fathom_launcher PRIVATE NOMINMAX _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING FATHOM_VERSION="${FATHOM_VERSION}")
-  target_link_libraries(fathom_launcher PRIVATE fathom_ui d3d12 dxgi d3dcompiler dwmapi urlmon ole32 wininet advapi32 bcrypt)
+  target_link_libraries(fathom_launcher PRIVATE fathom_ui d3d12 dxgi d3dcompiler dwmapi urlmon ole32 wininet advapi32 bcrypt version)
 
   add_executable(fathom_setup WIN32 src/setup/setup.cpp src/setup/setup.rc)
   set_target_properties(fathom_setup PROPERTIES OUTPUT_NAME FathomSetup)
