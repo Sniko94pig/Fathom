@@ -129,7 +129,7 @@ bool WantsKeyboard() { return cbs.wantsKeyboard && cbs.wantsKeyboard(); }
 
 LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     Guard guard;
-    bool want = WantsInput() && !stopping;
+    bool want = !stopping && WantsInput();
     menuCapture = want;
     bool keys = want && WantsKeyboard();
     bool input = false;
@@ -526,13 +526,18 @@ bool Start(Callbacks cb) {
     return true;
 }
 
-void Stop() {
+bool Stop() {
     stopping = true;
-    if (hwnd && oWndProc) SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)oWndProc);
+    bool stuck = false;
+    if (hwnd && oWndProc) {
+        if (GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == (LONG_PTR)&WndProc) SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)oWndProc);
+        else if (IsWindow(hwnd)) stuck = true;
+    }
     if (tPresent) MH_DisableHook(tPresent);
     if (tPresent1) MH_DisableHook(tPresent1);
     if (tResize) MH_DisableHook(tResize);
     for (int i = 0; i < 200 && inflight.load() > 0; ++i) Sleep(10);
+    bool busy = inflight.load() > 0;
     Sleep(100);
     if (atlasJob.valid()) atlasJob.wait();
     if (ready) {
@@ -551,6 +556,9 @@ void Stop() {
         ready = false;
     }
     running = false;
+    if (stuck) LOG("another program changed the game window after Fathom, so the menu file stays loaded but does nothing until the game closes");
+    else if (busy) LOG("the game is still running Fathom's overlay code, so the menu file stays loaded but does nothing until the game closes");
+    return !stuck && !busy;
 }
 
 bool Rendering() { return drawn.load(); }

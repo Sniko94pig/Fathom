@@ -198,7 +198,7 @@ bool Unload() {
         std::lock_guard<std::mutex> g(modelLock);
         core::SaveSettings(model);
     }
-    overlay::Stop();
+    if (!overlay::Stop()) safe = false;
     if (!ukgame::HoldsHooks()) {
         MH_DisableHook(MH_ALL_HOOKS);
         Sleep(150);

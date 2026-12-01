@@ -138,7 +138,7 @@ bool Unload() {
         std::lock_guard<std::mutex> g(modelLock);
         core::SaveSettings(model);
     }
-    overlay::Stop();
+    if (!overlay::Stop()) safe = false;
     MH_DisableHook(MH_ALL_HOOKS);
     for (int i = 0; i < 200 && !sotfgame::Idle(); ++i) Sleep(10);
     Sleep(150);

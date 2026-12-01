@@ -13,7 +13,7 @@ struct Callbacks {
 };
 
 bool Start(Callbacks cb);
-void Stop();
+bool Stop();
 bool Rendering();
 int VirtualKeyFor(int imguiKey);
 

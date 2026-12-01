@@ -236,7 +236,7 @@ bool Unload(bool hooked) {
         core::SaveSettings(model);
     }
     if (api.setReloadKey) api.setReloadKey(overlay::VirtualKeyFor(model.keyOpen));
-    overlay::Stop();
+    bool windowFree = overlay::Stop();
     bool safe = done && game::Unhook();
     if (safe) {
         MH_DisableHook(MH_ALL_HOOKS);
@@ -249,7 +249,7 @@ bool Unload(bool hooked) {
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
     LOG("unloaded");
     glog::Close();
-    return safe;
+    return safe && windowFree;
 }
 
 DWORD WINAPI MainThread(void*) {
