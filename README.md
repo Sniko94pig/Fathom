@@ -30,6 +30,12 @@ Every game has its own folder in [games](games).
 | [Stardew Valley](<games/Stardew Valley>), [Terraria](<games/Terraria>) | Coming soon |
 | [Hogwarts Legacy](<games/Hogwarts Legacy>), [The Witcher 3: Wild Hunt](<games/The Witcher 3>), [Skyrim Special Edition](<games/Skyrim Special Edition>) | Coming soon |
 | [Hollow Knight](<games/Hollow Knight>) | Coming soon |
+| [Red Dead Redemption](<games/Red Dead Redemption>), [Red Dead Redemption 2](<games/Red Dead Redemption 2>) | Coming soon |
+| [Fallout 3](<games/Fallout 3>), [No Man's Sky](<games/No Mans Sky>) | Coming soon |
+| [Green Hell](<games/Green Hell>), [RV There Yet?](<games/RV There Yet>) | Coming soon |
+| [Five Nights at Freddy's](<games/Five Nights at Freddys>), [Little Nightmares II](<games/Little Nightmares II>), [Side Effects](<games/Side Effects>) | Coming soon |
+| [Cookie Clicker](<games/Cookie Clicker>), [Waterpark Simulator](<games/Waterpark Simulator>) | Coming soon |
+| [Titanfall 2](<games/Titanfall 2>) | Coming soon |
 
 The Subnautica 2 menu has survival cheats, no-clip and fly, a free camera, creature and item ESP, an item spawner, a photo map of the seabed with teleport, base tools, and a Legit Run mode that unlocks things the normal way, step by step.
 
