@@ -76,7 +76,7 @@ std::string BackupSaves() {
         fs::path dst = root / stamp / L"SaveGames";
         fs::create_directories(dst);
         fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        LOG("saves backed up to %s", ue::Utf8(dst.wstring()).c_str());
+        LOG("saves backed up to save-backups\\%s", ue::Utf8(dst.lexically_relative(root).wstring()).c_str());
         return ue::Utf8((root / stamp).wstring());
     } catch (...) {
         LOG("save backup failed");

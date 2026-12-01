@@ -155,7 +155,7 @@ void ExploreTick() {
             Note("Save backup failed, the map was not changed");
             return;
         }
-        LOG("explore map: saves backed up to %s", path.c_str());
+        LOG("explore map: saves backed up to save-backups\\%s", path.substr(path.find_last_of("\\/") + 1).c_str());
         if (!st.alone) {
             Note("Explore whole map only works when you play alone");
             return;

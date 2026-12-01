@@ -74,8 +74,7 @@ std::string BackupSaves() {
                 if (fs::is_directory(fs::path(home), ec)) root = fs::path(home) / L"save-backups";
             }
         }
-        if (root.empty()) root = fs::path(Env(L"USERPROFILE")) / L"Desktop" / L"sbn2 Mod menu" / L"save-backups";
-        if (!fs::exists(root.parent_path())) root = fs::path(dir) / L"save-backups";
+        if (root.empty()) root = fs::path(dir) / L"save-backups";
         SYSTEMTIME t;
         GetLocalTime(&t);
         wchar_t stamp[64];
@@ -83,7 +82,7 @@ std::string BackupSaves() {
         fs::path dst = root / stamp / L"SaveGames";
         fs::create_directories(dst);
         fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        LOG("saves backed up to %s", Narrow(dst.wstring()).c_str());
+        LOG("saves backed up to save-backups\\%s", Narrow(dst.lexically_relative(root).wstring()).c_str());
         return Narrow((root / stamp).wstring());
     } catch (...) {
         return {};

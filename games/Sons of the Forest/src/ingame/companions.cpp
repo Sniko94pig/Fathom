@@ -642,7 +642,7 @@ Saved BackupSave(const Kind& k, std::wstring& where) {
             dst = root / L"Saves";
         }
         if (!CopyTree(src, dst)) return Saved::Failed;
-        where = dst.wstring();
+        where = dst.lexically_relative(fs::path(base)).wstring();
         return Saved::Done;
     } catch (...) {
         return Saved::Failed;
