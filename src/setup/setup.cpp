@@ -183,11 +183,39 @@ std::vector<fs::path> MenuFolders(const fs::path& dir) {
 
 bool FathomFolder(const fs::path& dir) {
     std::error_code ec;
-    if (fs::exists(dir / L"Fathom.exe", ec)) return true;
+    for (const wchar_t* f : kFiles)
+        if (fs::exists(dir / f, ec)) return true;
     wchar_t buf[MAX_PATH * 2] = {};
     DWORD size = sizeof(buf);
     if (RegGetValueW(HKEY_CURRENT_USER, kKey, L"InstallLocation", RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS || !buf[0]) return false;
     return fs::equivalent(fs::path(buf), dir, ec);
+}
+
+bool KeepInMenu(const fs::path& p) {
+    std::wstring n = p.filename().wstring();
+    for (const wchar_t* k : {L"save_backup", L"save-backups", L"macros"})
+        if (_wcsicmp(n.c_str(), k) == 0) {
+            std::error_code ec;
+            return !(fs::is_directory(p, ec) && fs::is_empty(p, ec));
+        }
+    return false;
+}
+
+bool ClearMenuFolder(const fs::path& f) {
+    std::error_code ec;
+    std::vector<fs::path> items;
+    for (auto it = fs::directory_iterator(f, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) items.push_back(it->path());
+    if (ec) return false;
+    bool ok = true;
+    for (const fs::path& p : items) {
+        if (KeepInMenu(p)) continue;
+        std::error_code re;
+        fs::remove_all(p, re);
+        if (re) ok = false;
+    }
+    std::error_code ee;
+    if (fs::is_empty(f, ee)) fs::remove(f, ee);
+    return ok;
 }
 
 void TrimOldBuilds(const fs::path& root, size_t keep) {
@@ -420,13 +448,13 @@ bool Uninstall() {
     fs::remove_all(dir / L"art", ec);
     fs::remove(dir / L"launcher.json", ec);
     fs::remove(dir / L"launcher.json.tmp", ec);
-    fs::remove(dir / kMenuList, ec);
     if (fs::is_directory(dir / L"save-backups", ec) && fs::is_empty(dir / L"save-backups", ec)) fs::remove(dir / L"save-backups", ec);
-    for (const fs::path& m : menus) {
-        std::error_code me;
-        fs::remove_all(m, me);
-        if (me) Log(L"could not remove " + m.wstring());
-    }
+    for (const fs::path& m : menus)
+        if (!ClearMenuFolder(m)) {
+            Log(L"could not remove everything in " + m.wstring());
+            ok = false;
+        }
+    if (ok) fs::remove(dir / kMenuList, ec);
     if (removeGameData) {
         std::wstring local = Known(FOLDERID_LocalAppData);
         if (!local.empty() && fs::is_directory(fs::path(local) / L"Fathom", ec) && fs::is_empty(fs::path(local) / L"Fathom", ec))
@@ -439,7 +467,7 @@ bool Uninstall() {
         std::wstring target = ShortcutTarget(link);
         if (!desktop.empty() && !target.empty() && fs::path(target).parent_path() == dir) DeleteFileW(link.c_str());
     }
-    if (opt.registry) {
+    if (opt.registry && ok) {
         RegDeleteTreeW(HKEY_CURRENT_USER, kKey);
         HKEY run;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &run) ==

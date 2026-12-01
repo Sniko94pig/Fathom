@@ -469,10 +469,10 @@ void DetailMain() {
         DetailBody();
     } catch (const std::exception& e) {
         detailRendering = false;
-        Failed(std::string("error while drawing a close-up (") + e.what() + ")");
+        LOG("map: close-ups stopped after an error: %s", e.what());
     } catch (...) {
         detailRendering = false;
-        Failed("unknown error while drawing a close-up");
+        LOG("map: close-ups stopped after an unknown error");
     }
 }
 
