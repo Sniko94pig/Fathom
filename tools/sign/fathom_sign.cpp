@@ -1,0 +1,154 @@
+#include "common/release_sign.h"
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+bool ReadAll(const fs::path& p, std::vector<unsigned char>& out) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return false;
+    out.assign(std::istreambuf_iterator<char>(in), {});
+    return true;
+}
+
+bool WriteAll(const fs::path& p, const void* data, size_t n) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    out.write((const char*)data, (std::streamsize)n);
+    return (bool)out;
+}
+
+std::string Narrow(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+int NewKey(const fs::path& file) {
+    std::error_code ec;
+    if (fs::exists(file, ec)) {
+        std::fprintf(stderr, "%s already exists, refusing to replace a signing key\n", Narrow(file.wstring()).c_str());
+        return 1;
+    }
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    unsigned char priv[200], pub[100];
+    ULONG privSize = 0, pubSize = 0;
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 && BCryptGenerateKeyPair(alg, &key, 256, 0) == 0 &&
+              BCryptFinalizeKeyPair(key, 0) == 0 && BCryptExportKey(key, nullptr, BCRYPT_ECCPRIVATE_BLOB, priv, sizeof(priv), &privSize, 0) == 0 &&
+              BCryptExportKey(key, nullptr, BCRYPT_ECCPUBLIC_BLOB, pub, sizeof(pub), &pubSize, 0) == 0;
+    if (key) BCryptDestroyKey(key);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok || pubSize != 72) {
+        std::fprintf(stderr, "could not make a key\n");
+        return 1;
+    }
+    fs::create_directories(file.parent_path(), ec);
+    if (!WriteAll(file, priv, privSize)) {
+        std::fprintf(stderr, "could not write the key file\n");
+        return 1;
+    }
+    std::printf("inline const unsigned char kPublicKey[72] = {");
+    for (ULONG i = 0; i < pubSize; ++i) std::printf("%s0x%02x", i ? ", " : "", pub[i]);
+    std::printf("};\n");
+    return 0;
+}
+
+int Manifest(const fs::path& keyFile, const std::string& version, const fs::path& out, const std::vector<fs::path>& files) {
+    if (version.empty() || version.find_first_not_of("0123456789.") != std::string::npos) {
+        std::fprintf(stderr, "the version must look like 1.2.3\n");
+        return 1;
+    }
+    std::vector<unsigned char> priv;
+    if (!ReadAll(keyFile, priv) || priv.empty()) {
+        std::fprintf(stderr, "could not read the signing key\n");
+        return 1;
+    }
+    std::string body = "fathom-release 1\nversion " + version + "\n";
+    for (const fs::path& f : files) {
+        std::string sha;
+        uint64_t size = 0;
+        if (!fathomsign::HashFile(f, sha, size)) {
+            std::fprintf(stderr, "could not read %s\n", Narrow(f.wstring()).c_str());
+            return 1;
+        }
+        body += "file " + Narrow(f.filename().wstring()) + " " + std::to_string(size) + " " + sha + "\n";
+    }
+    unsigned char digest[32];
+    fathomsign::Sha256 h;
+    h.Add(body.data(), body.size());
+    if (!h.Finish(digest)) return 1;
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    unsigned char sig[64];
+    ULONG sigSize = 0;
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 &&
+              BCryptImportKeyPair(alg, nullptr, BCRYPT_ECCPRIVATE_BLOB, &key, priv.data(), (ULONG)priv.size(), 0) == 0 &&
+              BCryptSignHash(key, nullptr, digest, 32, sig, sizeof(sig), &sigSize, 0) == 0;
+    if (key) BCryptDestroyKey(key);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok || sigSize != 64) {
+        std::fprintf(stderr, "could not sign\n");
+        return 1;
+    }
+    std::string text = body + "sig " + fathomsign::Hex(sig, 64) + "\n";
+    fathomsign::Release check;
+    if (!fathomsign::Verify(text, check)) {
+        std::fprintf(stderr, "this key is not the one built into Fathom, nothing was written\n");
+        return 1;
+    }
+    if (!WriteAll(out, text.data(), text.size())) {
+        std::fprintf(stderr, "could not write %s\n", Narrow(out.wstring()).c_str());
+        return 1;
+    }
+    std::printf("signed %zu files for version %s\n", files.size(), version.c_str());
+    return 0;
+}
+
+int Check(const fs::path& manifest, const std::vector<fs::path>& files) {
+    std::vector<unsigned char> raw;
+    if (!ReadAll(manifest, raw)) {
+        std::fprintf(stderr, "could not read the list\n");
+        return 1;
+    }
+    fathomsign::Release rel;
+    if (!fathomsign::Verify(std::string(raw.begin(), raw.end()), rel)) {
+        std::fprintf(stderr, "the signature is not valid\n");
+        return 1;
+    }
+    int bad = 0;
+    for (const fs::path& f : files) {
+        auto it = rel.files.find(Narrow(f.filename().wstring()));
+        bool good = it != rel.files.end() && fathomsign::FileMatches(f, it->second);
+        std::printf("%s %s\n", good ? "ok  " : "BAD ", Narrow(f.filename().wstring()).c_str());
+        if (!good) ++bad;
+    }
+    std::printf("version %s, %zu files listed, %d bad\n", rel.version.c_str(), rel.files.size(), bad);
+    return bad ? 1 : 0;
+}
+
+}
+
+int wmain(int argc, wchar_t** argv) {
+    std::wstring cmd = argc > 1 ? argv[1] : L"";
+    if (cmd == L"new-key" && argc == 3) return NewKey(argv[2]);
+    if (cmd == L"manifest" && argc >= 6) {
+        std::vector<fs::path> files(argv + 5, argv + argc);
+        return Manifest(argv[2], Narrow(argv[3]), argv[4], files);
+    }
+    if (cmd == L"verify" && argc >= 3) {
+        std::vector<fs::path> files(argv + 3, argv + argc);
+        return Check(argv[2], files);
+    }
+    std::fprintf(stderr,
+                 "fathom_sign new-key <key file>\n"
+                 "fathom_sign manifest <key file> <version> <list file> <files...>\n"
+                 "fathom_sign verify <list file> [files...]\n");
+    return 2;
+}

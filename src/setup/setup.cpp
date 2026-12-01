@@ -6,6 +6,7 @@
 #include <tlhelp32.h>
 #include <urlmon.h>
 #include <wininet.h>
+#include "../common/release_sign.h"
 #include <algorithm>
 namespace Gdiplus {
 using std::max;
@@ -15,6 +16,7 @@ using std::min;
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <regex>
 #include <string>
@@ -25,7 +27,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const wchar_t* kBase = L"https://github.com/Sniko94pig/Fathom/releases/latest/download/";
+const wchar_t* kLatest = L"https://github.com/Sniko94pig/Fathom/releases/latest/download/";
+const wchar_t* kTagged = L"https://github.com/Sniko94pig/Fathom/releases/download/v";
+const wchar_t* kManifest = L"fathom-release.txt";
 const wchar_t* kFiles[] = {L"Fathom.exe", L"fathom.dll", L"fathom_sn1.dll", L"fathom_sotf.dll", L"fathom_ultrakill.dll", L"fathom_gd.dll", L"fathom_bl3.dll", L"fathom_gtav.dll", L"fathom_cyberpunk.dll", L"fathom_mc.jar"};
 const wchar_t* kKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Fathom";
 const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
@@ -44,7 +48,7 @@ enum Stage { Ready, Working, Done, Failed };
 struct Options {
     Mode mode = Mode::Install;
     bool quiet = false, shortcut = true, registry = true, relaunched = false;
-    std::wstring dir, log, snapshot;
+    std::wstring dir, log, snapshot, version;
 } opt;
 
 HWND wnd = nullptr, btnMain = nullptr, btnSecond = nullptr, btnCheck = nullptr;
@@ -62,6 +66,20 @@ const COLORREF cBg = RGB(12, 12, 15), cText = RGB(246, 246, 248), cDim = RGB(143
                cAccentText = RGB(255, 255, 255), cGhost = RGB(29, 29, 36), cTrack = RGB(42, 42, 51), cLine = RGB(48, 48, 58);
 
 int S(int v) { return (int)(v * scale + 0.5f); }
+
+std::wstring Wide(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+std::string Narrow(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
 
 void Log(const std::wstring& line) {
     if (opt.log.empty()) return;
@@ -367,10 +385,41 @@ bool Install() {
         Show(Failed, L"Could not make the folder", dir.wstring());
         return false;
     }
+    fathomsign::Release release;
+    {
+        std::wstring url = opt.version.empty() ? std::wstring(kLatest) + kManifest : std::wstring(kTagged) + opt.version + L"/" + kManifest;
+        fs::path part = dir / (std::wstring(kManifest) + L".download");
+        Show(Working, L"Downloading Fathom...", L"Getting the list of Fathom files from GitHub");
+        DeleteUrlCacheEntryW(url.c_str());
+        HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), part.c_str(), 0, nullptr);
+        std::string text;
+        if (SUCCEEDED(hr)) {
+            std::ifstream in(part, std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        fs::remove(part, ec);
+        if (FAILED(hr) || text.empty()) {
+            Show(Failed, L"The download did not work",
+                 L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
+            return false;
+        }
+        if (!fathomsign::Verify(text, release)) {
+            Show(Failed, L"Fathom's files could not be checked",
+                 L"The file list on GitHub is not signed by Fathom, so nothing was installed. Try again later or ask on the Fathom Discord.");
+            return false;
+        }
+        Log(L"installing version " + Wide(release.version));
+    }
+    std::wstring base = std::wstring(kTagged) + Wide(release.version) + L"/";
     Callback cb;
     cb.count = (int)(sizeof(kFiles) / sizeof(kFiles[0]));
     for (int i = 0; i < cb.count; ++i) {
-        std::wstring url = std::wstring(kBase) + kFiles[i];
+        auto entry = release.files.find(Narrow(kFiles[i]));
+        if (entry == release.files.end()) {
+            Show(Failed, L"Fathom's files could not be checked", std::wstring(kFiles[i]) + L" is missing from the signed file list, so nothing was installed.");
+            return false;
+        }
+        std::wstring url = base + kFiles[i];
         fs::path part = dir / (std::wstring(kFiles[i]) + L".download");
         Show(Working, L"Downloading Fathom...", std::wstring(L"Getting ") + kFiles[i] + L" from GitHub");
         DeleteUrlCacheEntryW(url.c_str());
@@ -380,6 +429,12 @@ bool Install() {
             fs::remove(part, ec);
             Show(Failed, L"The download did not work",
                  L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
+            return false;
+        }
+        if (!fathomsign::FileMatches(part, entry->second)) {
+            fs::remove(part, ec);
+            Log(std::wstring(L"checksum mismatch: ") + kFiles[i]);
+            Show(Failed, L"A download did not match", std::wstring(kFiles[i]) + L" is not the file Fathom signed, so nothing was installed. Press Try again.");
             return false;
         }
     }
@@ -771,6 +826,7 @@ void ParseArgs() {
         else if (a == L"--dir" && i + 1 < argc) opt.dir = argv[++i];
         else if (a == L"--log" && i + 1 < argc) opt.log = argv[++i];
         else if (a == L"--snapshot" && i + 1 < argc) opt.snapshot = argv[++i];
+        else if (a == L"--version" && i + 1 < argc) opt.version = argv[++i];
     }
     if (argv) LocalFree(argv);
     fs::path self = SelfPath();

@@ -1,4 +1,5 @@
 #include "launcher/prefs.h"
+#include "common/release_sign.h"
 #include <nlohmann/json.hpp>
 #include <windows.h>
 #include <wininet.h>
@@ -192,8 +193,15 @@ void CheckJob() {
 }
 
 void DownloadJob() {
-    std::string body;
-    bool ok = Fetch(L"https://github.com/Sniko94pig/Fathom/releases/latest/download/FathomSetup.exe", nullptr, body);
+    std::string list, body;
+    fathomsign::Release release;
+    bool ok = Fetch(L"https://github.com/Sniko94pig/Fathom/releases/latest/download/fathom-release.txt", nullptr, list) && fathomsign::Verify(list, release);
+    auto entry = ok ? release.files.find("FathomSetup.exe") : release.files.end();
+    ok = entry != release.files.end();
+    if (ok) {
+        std::wstring url = L"https://github.com/Sniko94pig/Fathom/releases/download/v" + std::wstring(release.version.begin(), release.version.end()) + L"/FathomSetup.exe";
+        ok = Fetch(url.c_str(), nullptr, body) && fathomsign::BytesMatch(body, entry->second);
+    }
     std::wstring file;
     if (ok && body.size() > 100000 && body[0] == 'M' && body[1] == 'Z') {
         wchar_t tmp[MAX_PATH];
