@@ -9,8 +9,8 @@ namespace game {
 void Wire(core::Model& model, std::mutex& lock, unsigned long gameThread);
 void SetFolder(const std::wstring& folder);
 bool Hook();
-void Shutdown();
-void Unhook();
+bool Shutdown();
+bool Unhook();
 std::vector<std::string> TakeNotes();
 void SetMenuState(bool open, bool mapVisible, bool legitVisible);
 

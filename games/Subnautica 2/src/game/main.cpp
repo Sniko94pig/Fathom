@@ -228,23 +228,28 @@ bool WaitForEngine() {
     return false;
 }
 
-void Unload(bool hooked) {
+bool Unload(bool hooked) {
     LOG("unloading");
-    if (hooked) game::Shutdown();
+    bool done = !hooked || game::Shutdown();
     {
         std::lock_guard<std::mutex> g(modelLock);
         core::SaveSettings(model);
     }
     if (api.setReloadKey) api.setReloadKey(overlay::VirtualKeyFor(model.keyOpen));
     overlay::Stop();
-    game::Unhook();
-    MH_DisableHook(MH_ALL_HOOKS);
-    Sleep(150);
-    MH_Uninitialize();
+    bool safe = done && game::Unhook();
+    if (safe) {
+        MH_DisableHook(MH_ALL_HOOKS);
+        Sleep(150);
+        MH_Uninitialize();
+    } else {
+        LOG("the menu file stays loaded but does nothing until the game closes");
+    }
     menu.reset();
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
     LOG("unloaded");
     glog::Close();
+    return safe;
 }
 
 DWORD WINAPI MainThread(void*) {
@@ -352,9 +357,10 @@ DWORD WINAPI MainThread(void*) {
             LOG("settings reloaded from the app");
         }
     }
-    Unload(hooked);
+    bool safe = Unload(hooked);
     if (api.unloaded) api.unloaded();
-    FreeLibraryAndExitThread(self, 0);
+    if (safe) FreeLibraryAndExitThread(self, 0);
+    ExitThread(0);
 }
 
 }

@@ -5543,16 +5543,20 @@ bool Hook() {
     return true;
 }
 
-void Shutdown() {
+bool Shutdown() {
     shuttingDown = true;
     for (int i = 0; i < 300 && !shutdownDone; ++i) Sleep(10);
-    if (!shutdownDone) LOG("game thread did not respond before unload");
+    if (!shutdownDone) LOG("game thread did not respond before unload, the cheats switch off when it runs again");
     if (mapJob.valid()) mapJob.wait();
+    return shutdownDone.load();
 }
 
-void Unhook() {
+bool Unhook() {
     if (peTarget) MH_DisableHook(peTarget);
     for (int i = 0; i < 200 && peInflight.load() > 0; ++i) Sleep(10);
+    if (peInflight.load() == 0) return true;
+    LOG("a game call is still running inside Fathom");
+    return false;
 }
 
 void SetMenuState(bool open, bool mapVisible, bool legitVisible) {
