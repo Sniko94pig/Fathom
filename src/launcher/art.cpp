@@ -12,6 +12,7 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -85,8 +86,46 @@ bool Fetch(const std::wstring& url, const fs::path& to, uintmax_t minSize, bool 
     return !ec;
 }
 
+std::string AssetPath(int appId, int kind, const fs::path& to) {
+    fs::path info = to;
+    info += L".json";
+    std::wstring url = L"https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=%7B%22ids%22%3A%5B%7B%22appid%22%3A" +
+                       std::to_wstring(appId) +
+                       L"%7D%5D%2C%22context%22%3A%7B%22language%22%3A%22english%22%2C%22country_code%22%3A%22US%22%7D%2C%22data_request%22%3A%7B%22include_assets%22%3Atrue%7D%7D";
+    if (!Fetch(url, info, 20, true)) return {};
+    std::string out;
+    try {
+        std::ifstream in(info);
+        nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+        const nlohmann::json& a = j.at("response").at("store_items").at(0).at("assets");
+        std::string fmt = a.value("asset_url_format", std::string());
+        std::vector<std::string> keys = kind == Hero ? std::vector<std::string>{"library_hero"}
+                                                     : std::vector<std::string>{"library_capsule_2x", "library_capsule"};
+        std::string file;
+        for (const std::string& k : keys) {
+            auto it = a.find(k);
+            if (it != a.end() && it->is_string()) {
+                file = it->get<std::string>();
+                break;
+            }
+        }
+        size_t at = fmt.find("${FILENAME}");
+        if (!file.empty() && at != std::string::npos) out = fmt.replace(at, 11, file);
+    } catch (...) {
+        out.clear();
+    }
+    std::error_code ec;
+    fs::remove(info, ec);
+    std::string want = "steam/apps/" + std::to_string(appId) + "/";
+    if (out.rfind(want, 0) != 0 || out.find_first_of("\"<> \\") != std::string::npos || out.find("..") != std::string::npos) return {};
+    return out;
+}
+
 bool FromWeb(int appId, int kind, const fs::path& to) {
-    return Fetch(L"https://cdn.cloudflare.steamstatic.com/steam/apps/" + std::to_wstring(appId) + L"/" + SteamName(kind), to, 1000, false);
+    if (Fetch(L"https://cdn.cloudflare.steamstatic.com/steam/apps/" + std::to_wstring(appId) + L"/" + SteamName(kind), to, 1000, false)) return true;
+    std::string path = AssetPath(appId, kind, to);
+    if (path.empty()) return false;
+    return Fetch(L"https://shared.akamai.steamstatic.com/store_item_assets/" + std::wstring(path.begin(), path.end()), to, 1000, false);
 }
 
 std::string MojangHero(const fs::path& dir) {
