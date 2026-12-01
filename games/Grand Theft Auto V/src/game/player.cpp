@@ -195,7 +195,10 @@ void GiveMoney(const std::string& text) {
     digits.erase(0, lead);
     long long typed = digits.size() > 10 ? INT_MAX : std::stoll(digits);
     int amount = (int)std::min<long long>(typed, INT_MAX);
-    BackupOnce();
+    if (!BackupOnce()) {
+        Note("Your saves could not be backed up, so your money was not changed");
+        return;
+    }
     int cash = 0;
     if (!ReadCash(st.character, cash)) {
         Note("Could not read your money");
@@ -222,8 +225,11 @@ void MoneyTick() {
         return;
     }
     if (!money.backed) {
+        if (!BackupOnce()) {
+            TurnOff("unlimited_money", "Your saves could not be backed up, so Unlimited money was turned off");
+            return;
+        }
         money.backed = true;
-        BackupOnce();
     }
     int cash = 0;
     if (!ReadCash(st.character, cash)) return;

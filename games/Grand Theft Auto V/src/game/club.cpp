@@ -142,7 +142,10 @@ void FirstCompare() {
 }
 
 void Fill() {
-    BackupOnce();
+    if (!BackupOnce()) {
+        TurnOff("club_like", "Your saves could not be backed up, so her like meter was not changed");
+        return;
+    }
     int filled = 0;
     for (const Candidate& c : like.cands) {
         uint64_t* p = shv::Global(c.id);
