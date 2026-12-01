@@ -89,13 +89,10 @@ void Menu::LoaderPage() {
         }
     }
     {
-        float h = S(38) + S(52) * 3 + S(8) + bh + S(16);
+        float h = S(38) + S(52) * 2 + S(8) + bh + S(16);
         ImVec2 p = ms.Place(h);
         float y = CardBegin(p, w, h, "Library");
         ToggleRow("soon", ImVec2(p.x + S(8), y), w - S(16), "Show coming soon games", "Games Fathom does not support yet", &s.showSoon, true);
-        y += S(52);
-        ToggleRow("instfirst", ImVec2(p.x + S(8), y), w - S(16), "Installed games first", "Games on this PC go to the top", &s.installedFirst,
-                  true);
         y += S(52);
         ToggleRow("webart", ImVec2(p.x + S(8), y), w - S(16), "Download missing artwork", "Gets covers from Steam's website when needed",
                   &s.webArt, true);

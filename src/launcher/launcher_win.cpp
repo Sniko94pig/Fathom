@@ -511,11 +511,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     const auto& games = launcher::Games();
     home.installed.resize(games.size());
     home.installedWith.resize(games.size());
+    home.lastPlayed.resize(games.size());
+    home.sortPick = &loader.s.gameSort;
     std::vector<std::pair<int, int>> wantedArt;
     for (size_t i = 0; i < games.size(); ++i)
     {
         home.installedWith[i] = launcher::InstalledWith(games[i]);
         home.installed[i] = home.installedWith[i] != nullptr;
+        home.lastPlayed[i] = launcher::LastPlayed(games[i].appId);
         if (games[i].appId > 0 || games[i].appId == -1)
             wantedArt.push_back({ games[i].appId, launcher::art::Capsule });
     }
@@ -605,6 +608,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     std::thread scanWorker;
     std::atomic<bool> scanDone{ false };
     std::vector<const char*> scanWith;
+    std::vector<long long> scanPlayed;
     ULONGLONG lastScan = GetTickCount64();
     bool wasFront = true;
     launcher::mclink::State mcState;
@@ -657,9 +661,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             scanWorker = std::thread([&] {
                 launcher::RescanInstalls();
                 std::vector<const char*> with(games.size());
+                std::vector<long long> played(games.size());
                 for (size_t i = 0; i < games.size(); ++i)
+                {
                     with[i] = launcher::InstalledWith(games[i]);
+                    played[i] = launcher::LastPlayed(games[i].appId);
+                }
                 scanWith = std::move(with);
+                scanPlayed = std::move(played);
                 scanDone = true;
             });
         }
@@ -672,6 +681,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 home.installedWith[i] = scanWith[i];
                 home.installed[i] = scanWith[i] != nullptr;
             }
+            for (size_t i = 0; i < scanPlayed.size() && i < home.lastPlayed.size(); ++i)
+                home.lastPlayed[i] = scanPlayed[i];
         }
         if (now - lastPoll >= 1000)
         {
@@ -782,7 +793,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : cpOpen ? cpModel : model;
             home.openKey = core::KeyName(keyModel.keyOpen);
             home.showSoon = loader.s.showSoon;
-            home.installedFirst = loader.s.installedFirst;
             ui::T().accent = ui::AccentColor(loader.s.accent);
             launcher::update::Status us = launcher::update::Get();
             if (us.checked && us.newer && !updateAsked && !downloading)

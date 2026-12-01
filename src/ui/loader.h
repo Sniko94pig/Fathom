@@ -16,7 +16,7 @@ struct LoaderSettings {
     float scale = 1.0f;
     int accent = 0;
     bool showSoon = true;
-    bool installedFirst = false;
+    int gameSort = 0;
     bool webArt = true;
     bool checkUpdates = true;
     bool backupOnInject = true;

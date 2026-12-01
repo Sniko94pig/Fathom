@@ -55,7 +55,9 @@ struct Home {
     std::vector<bool> installed;
     std::vector<const char*> installedWith;
     bool showSoon = true;
-    bool installedFirst = false;
+    std::vector<long long> lastPlayed;
+    int* sortPick = nullptr;
+    int sortLocal = 0;
     int featStart = 0;
     bool mine = false;
     bool mcOpen = false;

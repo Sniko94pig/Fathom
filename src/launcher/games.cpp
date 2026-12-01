@@ -542,6 +542,34 @@ const char* InstalledWith(const GameDef& g) {
     return nullptr;
 }
 
+long long LastPlayed(int appId) {
+    if (appId <= 0) return 0;
+    std::vector<std::wstring> libs;
+    {
+        std::lock_guard<std::mutex> hold(installsLock);
+        if (!steamLibsRead) {
+            steamLibs = SteamLibraries();
+            steamLibsRead = true;
+        }
+        libs = steamLibs;
+    }
+    static const std::regex played("\"LastPlayed\"\\s+\"(\\d+)\"");
+    for (const std::wstring& lib : libs) {
+        std::ifstream in(fs::path(lib) / L"steamapps" / (L"appmanifest_" + std::to_wstring(appId) + L".acf"));
+        if (!in) continue;
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::smatch m;
+        if (std::regex_search(text, m, played)) {
+            try {
+                return std::stoll(m[1].str());
+            } catch (...) {
+                return 0;
+            }
+        }
+    }
+    return 0;
+}
+
 bool SteamInstalled(int appId) {
     std::vector<std::wstring> libs;
     {

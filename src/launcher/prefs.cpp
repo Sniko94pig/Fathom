@@ -36,7 +36,7 @@ json ToJson(const ui::LoaderSettings& s) {
     return json{{"startWithWindows", s.startWithWindows}, {"closeAfterInject", s.closeAfterInject},
                 {"autoInject", s.autoInject},             {"onTop", s.onTop},
                 {"scale", s.scale},                       {"accent", s.accent},
-                {"showSoon", s.showSoon},                 {"installedFirst", s.installedFirst},
+                {"showSoon", s.showSoon},                 {"gameSort", s.gameSort},
                 {"webArt", s.webArt},                     {"checkUpdates", s.checkUpdates},
                 {"backupOnInject", s.backupOnInject}};
 }
@@ -66,12 +66,16 @@ bool LoadPrefs(ui::LoaderSettings& s, const std::wstring& file) {
     Read(j, "scale", d.scale);
     Read(j, "accent", d.accent);
     Read(j, "showSoon", d.showSoon);
-    Read(j, "installedFirst", d.installedFirst);
+    bool installedFirst = false;
+    Read(j, "installedFirst", installedFirst);
+    if (installedFirst) d.gameSort = 3;
+    Read(j, "gameSort", d.gameSort);
     Read(j, "webArt", d.webArt);
     Read(j, "checkUpdates", d.checkUpdates);
     Read(j, "backupOnInject", d.backupOnInject);
     d.scale = std::clamp(d.scale, 0.7f, 2.0f);
     d.accent = std::clamp(d.accent, 0, ui::AccentCount() - 1);
+    d.gameSort = std::clamp(d.gameSort, 0, 4);
     s = d;
     return true;
 }

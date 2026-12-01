@@ -917,11 +917,19 @@ void Home::DrawLibrary() {
     std::vector<int> shown;
     for (int i = 0; i < (int)games.size(); ++i)
         if ((showSoon || games[i].ready || games[i].building) && (q.empty() || Lower(games[i].name).find(q) != std::string::npos)) shown.push_back(i);
-    auto rank = [&](int i) {
-        bool inst = i < (int)installed.size() && installed[i];
-        return (installedFirst && !inst ? 2 : 0) + (games[i].ready || games[i].building ? 0 : 1);
-    };
-    std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return rank(a) < rank(b); });
+    int& sort = sortPick ? *sortPick : sortLocal;
+    auto readyRank = [&](int i) { return games[i].ready ? 0 : games[i].building ? 1 : 2; };
+    auto played = [&](int i) { return i < (int)lastPlayed.size() ? lastPlayed[i] : 0LL; };
+    auto isInst = [&](int i) { return i < (int)installed.size() && installed[i]; };
+    std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) {
+        if (sort == 1 || sort == 2) {
+            std::string la = Lower(games[a].name), lb = Lower(games[b].name);
+            return sort == 1 ? la < lb : la > lb;
+        }
+        if (sort == 3 && isInst(a) != isInst(b)) return isInst(a);
+        if (sort == 4 && played(a) != played(b)) return played(a) > played(b);
+        return readyRank(a) < readyRank(b);
+    });
 
     std::vector<int> feat, rest = shown;
     for (int i : shown)
@@ -1006,12 +1014,27 @@ void Home::DrawLibrary() {
         if (carousel && IconButton("featnext", ICON_CHEVRON_RIGHT, ImVec2(o.x + w - arrow, top + std::floor((fh - arrow) * 0.5f)), arrow))
             ++featStart;
         top += rows * (fh + gap) + S(6);
-        if (!rest.empty()) {
-            ImVec2 ls = MeasureUpper(T().semibold, 11.5f, "All games");
-            Upper(dl, T().semibold, 11.5f, ImVec2(o.x, top), White(0.92f), "All games");
-            dl->AddRectFilled(ImVec2(o.x, top + ls.y + S(5)), ImVec2(o.x + ls.x, top + ls.y + S(7)), Accent());
-            top += ls.y + S(22);
+    }
+    if (!mine) {
+        ImVec2 ls = MeasureUpper(T().semibold, 11.5f, "All games");
+        Upper(dl, T().semibold, 11.5f, ImVec2(o.x, top), White(0.92f), "All games");
+        dl->AddRectFilled(ImVec2(o.x, top + ls.y + S(5)), ImVec2(o.x + ls.x, top + ls.y + S(7)), Accent());
+        static const char* const kSorts[] = {"Ready first", "A to Z", "Z to A", "Installed", "Recently played"};
+        float cgap = S(6), cx = o.x + w;
+        for (int k = 4; k >= 0; --k) cx -= ChipWidth(kSorts[k]) + (k < 4 ? cgap : 0.0f);
+        float cy = top + std::floor((ls.y - S(28)) * 0.5f);
+        ImVec2 sl = Measure(T().regular, 12, "Sort");
+        Text(dl, T().regular, 12, ImVec2(cx - S(10) - sl.x, cy + std::floor((S(28) - sl.y) * 0.5f)), White(0.45f), "Sort");
+        for (int k = 0; k < 5; ++k) {
+            char id[16];
+            std::snprintf(id, sizeof(id), "sort%d", k);
+            if (Chip(id, kSorts[k], ImVec2(cx, cy), sort == k)) {
+                sort = k;
+                featStart = 0;
+            }
+            cx += ChipWidth(kSorts[k]) + cgap;
         }
+        top += std::max(ls.y + S(22), S(28) + S(14));
     }
 
     float minW = mine ? S(210) : S(118);

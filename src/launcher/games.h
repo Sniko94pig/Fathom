@@ -22,6 +22,7 @@ std::vector<std::wstring> SteamLibraries();
 bool SteamInstalled(int appId);
 const char* InstalledWith(const GameDef& g);
 void RescanInstalls();
+long long LastPlayed(int appId);
 std::wstring LocalArt(int appId);
 bool StartGame(const GameDef& g);
 std::wstring RockstarFolder(const char* id);
