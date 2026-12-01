@@ -994,7 +994,7 @@ void Home::DrawLibrary() {
         int rows = carousel ? 1 : (n + fc - 1) / fc;
         float arrow = S(44);
         float areaW = carousel ? w - arrow - gap : w;
-        float fw = std::floor((areaW - gap * (fc - 1)) / fc), fh = S(150), step = fw + gap;
+        float fw = std::floor((areaW - gap * (fc - 1)) / fc), fh = S(240), step = fw + gap;
         float off = carousel ? Ease(ImGui::GetID("featoff"), (float)featStart, 10.0f, (float)featStart) : 0.0f;
         if (carousel) dl->PushClipRect(ImVec2(o.x, top - S(2)), ImVec2(o.x + areaW, top + fh + S(2)), true);
         for (int k = 0; k < n; ++k) {
