@@ -514,7 +514,7 @@ bool Install() {
     if (opt.registry) Register(dir);
     RefreshIcons(dir, link);
     Show(Done, L"Fathom " + Wide(release.version) + L" is installed",
-         std::wstring(older ? L"The newest version on GitHub isn't ready yet, so you got the one before it. " : L"") +
+         std::wstring(older ? L"This is the newest version on GitHub with a valid Fathom signature. " : L"") +
              L"Open it with the Fathom shortcut on your desktop. To remove it later, use Uninstall Fathom in the Fathom folder or in Windows Settings > Apps.");
     return true;
 }
