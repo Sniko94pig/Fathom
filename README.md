@@ -26,6 +26,10 @@ Every game has its own folder in [games](games).
 | [Dying Light](<games/Dying Light>) | Coming soon |
 | [Escape the Backrooms](<games/Escape the Backrooms>), [Hello Neighbor](<games/Hello Neighbor>), [Poppy Playtime](<games/Poppy Playtime>) | Coming soon |
 | [Schedule I](<games/Schedule I>) | Coming soon |
+| [Lethal Company](<games/Lethal Company>), [R.E.P.O.](<games/REPO>) | Coming soon |
+| [Stardew Valley](<games/Stardew Valley>), [Terraria](<games/Terraria>) | Coming soon |
+| [Hogwarts Legacy](<games/Hogwarts Legacy>), [The Witcher 3: Wild Hunt](<games/The Witcher 3>), [Skyrim Special Edition](<games/Skyrim Special Edition>) | Coming soon |
+| [Hollow Knight](<games/Hollow Knight>) | Coming soon |
 
 The Subnautica 2 menu has survival cheats, no-clip and fly, a free camera, creature and item ESP, an item spawner, a photo map of the seabed with teleport, base tools, and a Legit Run mode that unlocks things the normal way, step by step.
 
