@@ -32,16 +32,8 @@ const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
 const wchar_t* kSetup = L"FathomSetup.exe";
 const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.exe", L"SonsOfTheForest.exe", L"ULTRAKILL.exe", L"GeometryDash.exe", L"Borderlands3.exe",
                               L"GTA5_Enhanced.exe", L"Cyberpunk2077.exe"};
-const struct {
-    const wchar_t* dir;
-    const wchar_t* exe;
-} kSteamGames[] = {{L"Subnautica2\\Subnautica2\\Binaries\\Win64", L"Subnautica2-Win64-Shipping.exe"},
-                   {L"Subnautica", L"Subnautica.exe"},
-                   {L"Sons Of The Forest", L"SonsOfTheForest.exe"},
-                   {L"ULTRAKILL", L"ULTRAKILL.exe"},
-                   {L"Geometry Dash", L"GeometryDash.exe"},
-                   {L"Borderlands 3\\OakGame\\Binaries\\Win64", L"Borderlands3.exe"},
-                   {L"Cyberpunk 2077\\bin\\x64", L"Cyberpunk2077.exe"}};
+const wchar_t* kSteamMenus[] = {L"Subnautica2/Subnautica2/Binaries/Win64", L"Subnautica", L"Sons Of The Forest", L"ULTRAKILL", L"Geometry Dash",
+                                L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64"};
 const wchar_t* kMenuList = L"menu-folders.txt";
 const UINT WM_REFRESH = WM_APP + 1;
 const int ID_MAIN = 101, ID_SECOND = 102, ID_CHECK = 103;
@@ -170,12 +162,8 @@ std::vector<fs::path> MenuFolders(const fs::path& dir) {
             if (fs::equivalent(o, f, ec)) return;
         out.push_back(f);
     };
-    std::error_code ec;
     for (const fs::path& lib : SteamLibraries())
-        for (const auto& g : kSteamGames) {
-            fs::path w = lib / L"steamapps" / L"common" / g.dir;
-            if (fs::exists(w / g.exe, ec)) add(w / L"fathom");
-        }
+        for (const wchar_t* g : kSteamMenus) add(lib / L"steamapps" / L"common" / g / L"fathom");
     std::wstring local = Known(FOLDERID_LocalAppData);
     if (!local.empty()) add(fs::path(local) / L"Fathom" / L"Grand Theft Auto V");
     std::wstring roaming = Known(FOLDERID_RoamingAppData);
