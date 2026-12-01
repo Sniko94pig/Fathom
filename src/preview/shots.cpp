@@ -10,6 +10,7 @@
 #include <thread>
 #endif
 #include "preview/sample.h"
+#include "ui/atlas.h"
 #include "ui/icons.h"
 #include "ui/menu.h"
 #include "core/sn1_features.h"
@@ -1308,6 +1309,22 @@ int main(int argc, char** argv) {
         model.menuScale = menuScale;
         ui::Menu menu(model);
         if (shot.setup) shot.setup(model, menu);
+        static ImTextureData* logo = [] {
+            std::vector<uint8_t> px;
+            int lw = 0, lh = 0;
+            if (!ui::LogoPixels(px, lw, lh) || lw <= 0 || lh <= 0 || px.size() < (size_t)lw * lh * 4) return (ImTextureData*)nullptr;
+            ImTextureData* t = IM_NEW(ImTextureData)();
+            t->Format = ImTextureFormat_RGBA32;
+            t->Width = lw;
+            t->Height = lh;
+            t->BytesPerPixel = 4;
+            t->Pixels = (unsigned char*)IM_ALLOC((size_t)lw * lh * 4);
+            std::memcpy(t->Pixels, px.data(), (size_t)lw * lh * 4);
+            return t;
+        }();
+        if (logo && !model.logoTexture) model.logoTexture = (uint64_t)(intptr_t)logo;
+        if (menu.embedded && std::strcmp(menu.homeName, "Games") == 0)
+            menu.homeTabs = {{"My games", ICON_GAMEPAD_2}, {"Maps", ICON_MAP}, {"Help", ICON_CIRCLE_HELP}};
         io.AddMousePosEvent(shot.mouse.x, shot.mouse.y);
 
         Canvas cv;
