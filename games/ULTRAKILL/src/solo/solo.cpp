@@ -134,11 +134,10 @@ DWORD WINAPI Loader(void*) {
     if (!ScriptsLoaded()) return 0;
     HMODULE m = LoadLibraryW(menu.c_str());
     auto inject = m ? (DWORD(WINAPI*)(LPVOID))GetProcAddress(m, "FathomInject") : nullptr;
-    if (!inject) {
+    if (!inject || inject(nullptr) != 1) {
         if (m) FreeLibrary(m);
         return 0;
     }
-    inject(nullptr);
     return 1;
 }
 

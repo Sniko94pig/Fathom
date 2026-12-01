@@ -30,6 +30,7 @@ std::unique_ptr<ui::Menu> menu;
 std::mutex backupMutex;
 std::atomic<bool> unloadRequested{false};
 std::atomic<bool> started{false};
+HANDLE claim = nullptr;
 bool greeted = false;
 mono::Thread* monoThread = nullptr;
 
@@ -214,6 +215,23 @@ bool Unload() {
     return safe;
 }
 
+DWORD ClaimProcess() {
+    std::wstring name = L"Local\\FathomUltrakill-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = CreateMutexW(nullptr, FALSE, name.c_str());
+    if (!h) return 0;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        return 2;
+    }
+    claim = h;
+    return 1;
+}
+
+void ReleaseProcess() {
+    if (claim) CloseHandle(claim);
+    claim = nullptr;
+}
+
 DWORD WINAPI MainThread(void*) {
     slog::Open(dir + L"\\fathom.log");
     LOG("Fathom for ULTRAKILL starting");
@@ -223,6 +241,7 @@ DWORD WINAPI MainThread(void*) {
         MH_Uninitialize();
         if (monoThread) mono::Detach(monoThread);
         slog::Close();
+        ReleaseProcess();
         FreeLibraryAndExitThread(self, 0);
     }
     LOG("game found");
@@ -310,7 +329,10 @@ DWORD WINAPI MainThread(void*) {
             LOG("settings reloaded from the app");
         }
     }
-    if (Unload()) FreeLibraryAndExitThread(self, 0);
+    if (Unload()) {
+        ReleaseProcess();
+        FreeLibraryAndExitThread(self, 0);
+    }
     ExitThread(0);
 }
 
@@ -325,9 +347,17 @@ std::wstring ModuleFolder() {
 
 extern "C" __declspec(dllexport) DWORD WINAPI FathomInject(LPVOID) {
     if (started.exchange(true)) return 2;
+    DWORD claimed = ClaimProcess();
+    if (claimed != 1) {
+        started = false;
+        return claimed;
+    }
     dir = ModuleFolder();
     HANDLE t = CreateThread(nullptr, 0, MainThread, nullptr, 0, nullptr);
-    if (!t) return 0;
+    if (!t) {
+        ReleaseProcess();
+        return 0;
+    }
     CloseHandle(t);
     return 1;
 }
