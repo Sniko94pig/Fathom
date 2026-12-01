@@ -142,7 +142,12 @@ bool Unload() {
     MH_DisableHook(MH_ALL_HOOKS);
     for (int i = 0; i < 200 && !sotfgame::Idle(); ++i) Sleep(10);
     Sleep(150);
-    MH_Uninitialize();
+    if (sotfgame::Idle()) {
+        MH_Uninitialize();
+    } else {
+        LOG("a game hook is still running, the menu file stays loaded but does nothing until the game closes");
+        safe = false;
+    }
     menu.reset();
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
     Sleep(300);

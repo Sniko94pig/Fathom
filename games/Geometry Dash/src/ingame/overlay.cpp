@@ -236,7 +236,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         captured = false;
         if (GetCapture() == h) ReleaseCapture();
     }
-    return CallWindowProcW(oWndProc, h, msg, w, l);
+    WNDPROC next = oWndProc;
+    return next ? CallWindowProcW(next, h, msg, w, l) : DefWindowProcW(h, msg, w, l);
 }
 
 bool __fastcall hkKey(void* self, int key, bool down, bool repeat, double ts) {
@@ -438,12 +439,13 @@ bool Init() {
 
 void RestoreWndProc(bool final) {
     if (!hwnd || !oWndProc) return;
-    if (GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == (LONG_PTR)&WndProc) SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)oWndProc);
+    bool ours = GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == (LONG_PTR)&WndProc;
+    if (ours) SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)oWndProc);
     else if (final && IsWindow(hwnd)) stuck = true;
     if (captured && GetCapture() == hwnd) ReleaseCapture();
     captured = false;
+    if (ours || !IsWindow(hwnd)) oWndProc = nullptr;
     hwnd = nullptr;
-    oWndProc = nullptr;
 }
 
 void Teardown(bool final) {
