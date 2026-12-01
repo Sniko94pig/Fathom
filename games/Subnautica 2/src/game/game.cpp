@@ -740,7 +740,7 @@ void EnforceConfig(bool allowed) {
         void* groupStruct = ue::FindObject(std::string("/Script/UWEGameConfiguration.") + f.groupStruct);
         ue::Prop g = ue::FindProp(settingsStruct, f.group);
         ue::Prop p = groupStruct ? ue::FindProp(groupStruct, f.field) : ue::Prop{};
-        if (!g || !p) continue;
+        if (!g || !p || g.offset + p.offset + (f.isFloat ? (int)sizeof(float) : 1) > gs.size) continue;
         uint8_t* at = buf + g.offset + p.offset;
         float cur = f.isFloat ? *(float*)at : (*at ? 1.0f : 0.0f);
         bool userOn = allowed && On(f.feature);
@@ -3792,14 +3792,20 @@ CellLayout Layout() {
     L.occupancy = o(cell, "OccupancyOverride");
     L.facing = o(cell, "FacingDirection");
     L.support = o(cell, "SupportAmount");
+    auto in = [](int outer, int inner) { return outer >= 0 && inner >= 0 ? outer + inner : -1; };
     int mm = o(cell, "ModuleMatch");
-    int pid = o(match, "PieceId");
-    L.module = mm + pid + o(piece, "Module");
-    L.moduleCoords = mm + pid + o(piece, "Coords");
-    L.pieceHash = mm + pid + o(piece, "ComputedHash");
-    L.rotation = mm + o(match, "Rotation");
-    L.matchHash = mm + o(match, "ComputedHash");
-    L.ok = L.size > 0 && L.coords >= 0 && L.brush >= 0 && mm >= 0 && pid >= 0;
+    int pid = in(mm, o(match, "PieceId"));
+    L.module = in(pid, o(piece, "Module"));
+    L.moduleCoords = in(pid, o(piece, "Coords"));
+    L.pieceHash = in(pid, o(piece, "ComputedHash"));
+    L.rotation = in(mm, o(match, "Rotation"));
+    L.matchHash = in(mm, o(match, "ComputedHash"));
+    auto fits = [&](int off, size_t bytes) { return off >= 0 && (size_t)off + bytes <= (size_t)L.size; };
+    L.ok = L.size > 0 && fits(L.coords, 3 * sizeof(int32_t)) && fits(L.brush, sizeof(ue::FName)) &&
+           fits(L.baseBrush, sizeof(ue::TArray<ue::FName>)) && fits(L.flags, 1) && fits(L.structure, 1) && fits(L.variant, 1) &&
+           fits(L.decon, 1) && fits(L.occupancy, 1) && fits(L.module, sizeof(void*)) && fits(L.moduleCoords, 3 * sizeof(int32_t)) &&
+           fits(L.pieceHash, sizeof(uint32_t)) && fits(L.rotation, sizeof(int32_t)) && fits(L.matchHash, sizeof(uint32_t)) &&
+           fits(L.facing, 3 * sizeof(int32_t)) && fits(L.support, sizeof(float));
     return L;
 }
 
@@ -3830,8 +3836,8 @@ void ListBases() {
         nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
         if (!j.is_object()) continue;
         core::BaseInfo b;
-        b.name = j.value("name", e.path().stem().string());
-        b.date = j.value("date", std::string());
+        b.name = j.contains("name") && j["name"].is_string() ? j["name"].get<std::string>() : e.path().stem().string();
+        b.date = j.contains("date") && j["date"].is_string() ? j["date"].get<std::string>() : std::string();
         b.pieces = j.contains("cells") && j["cells"].is_array() ? (int)j["cells"].size() : 0;
         b.file = e.path().string();
         list.push_back(b);
@@ -3934,7 +3940,49 @@ void PlaceBase(const std::string& file) {
         Note("Could not read that base file");
         return;
     }
+    auto isNum = [](const nlohmann::json& o, const char* k) {
+        auto it = o.find(k);
+        return it == o.end() || it->is_number();
+    };
+    auto isStr = [](const nlohmann::json& o, const char* k) {
+        auto it = o.find(k);
+        return it == o.end() || it->is_string();
+    };
+    auto isVec = [](const nlohmann::json& o, const char* k) {
+        auto it = o.find(k);
+        if (it == o.end()) return true;
+        if (!it->is_array() || it->size() != 3) return false;
+        for (const auto& x : *it)
+            if (!x.is_number()) return false;
+        return true;
+    };
+    auto isNames = [](const nlohmann::json& o, const char* k) {
+        auto it = o.find(k);
+        if (it == o.end()) return true;
+        if (!it->is_array()) return false;
+        for (const auto& x : *it)
+            if (!x.is_string()) return false;
+        return true;
+    };
+    const auto& cells = j["cells"];
+    bool readable = cells.is_array() && isStr(j, "class") && isNum(j, "yaw");
+    for (size_t i = 0; readable && i < cells.size(); ++i) {
+        const auto& e = cells[i];
+        readable = e.is_object() && e.contains("c") && isVec(e, "c") && isVec(e, "mc") && isVec(e, "fd") && isStr(e, "b") &&
+                   isStr(e, "m") && isNames(e, "bb") && isNum(e, "f") && isNum(e, "s") && isNum(e, "v") && isNum(e, "d") &&
+                   isNum(e, "o") && isNum(e, "mh") && isNum(e, "r") && isNum(e, "h") && isNum(e, "sa");
+        if (!readable) LOG("base place failed: piece %zu in the base file is damaged", i + 1);
+    }
+    if (!readable) {
+        Note("That base file is damaged, nothing was placed");
+        return;
+    }
     CellLayout L = Layout();
+    if (!L.ok) {
+        Note("Place base needs a Fathom update for this game version");
+        LOG("base place failed: the base piece layout was not found in this game version");
+        return;
+    }
     void* dataCls = ue::FindClassByName("UWESavedBaseData");
     void* baseCls = ue::FindObject(j.value("class", std::string()));
     if (!baseCls) {
@@ -3945,12 +3993,11 @@ void PlaceBase(const std::string& file) {
                 break;
             }
     }
-    if (!L.ok || !dataCls || !baseCls) {
+    if (!dataCls || !baseCls) {
         Note("This game version can't place bases this way");
-        LOG("base place failed: layout %d data %p class %p", (int)L.ok, dataCls, baseCls);
+        LOG("base place failed: data %p class %p", dataCls, baseCls);
         return;
     }
-    const auto& cells = j["cells"];
     size_t n = cells.size();
     std::vector<std::wstring> keep;
     uint8_t* buf = (uint8_t*)UEAlloc(n * L.size, keep);
@@ -3962,23 +4009,24 @@ void PlaceBase(const std::string& file) {
     for (size_t i = 0; i < n; ++i) {
         const auto& e = cells[i];
         uint8_t* c = buf + i * L.size;
-        auto setIv = [&](int off, const nlohmann::json& a) {
-            if (!a.is_array() || a.size() != 3) return;
+        auto setIv = [&](int off, const char* key) {
+            auto a = e.find(key);
+            if (a == e.end()) return;
             int32_t* p = (int32_t*)(c + off);
-            for (int k = 0; k < 3; ++k) p[k] = a[k].get<int32_t>();
+            for (int k = 0; k < 3; ++k) p[k] = (*a)[k].get<int32_t>();
         };
-        setIv(L.coords, e["c"]);
+        setIv(L.coords, "c");
         std::string brush = e.value("b", std::string());
         *(ue::FName*)(c + L.brush) = ue::MakeName(std::wstring(brush.begin(), brush.end()));
-        const auto& bb = e["bb"];
-        if (bb.is_array() && !bb.empty()) {
-            ue::FName* tags = (ue::FName*)UEAlloc(bb.size() * sizeof(ue::FName), keep);
+        auto bb = e.find("bb");
+        if (bb != e.end() && !bb->empty()) {
+            ue::FName* tags = (ue::FName*)UEAlloc(bb->size() * sizeof(ue::FName), keep);
             if (tags) {
-                for (size_t k = 0; k < bb.size(); ++k) {
-                    std::string s = bb[k].get<std::string>();
+                for (size_t k = 0; k < bb->size(); ++k) {
+                    std::string s = (*bb)[k].get<std::string>();
                     tags[k] = ue::MakeName(std::wstring(s.begin(), s.end()));
                 }
-                *(ue::TArray<ue::FName>*)(c + L.baseBrush) = {tags, (int32_t)bb.size(), (int32_t)bb.size()};
+                *(ue::TArray<ue::FName>*)(c + L.baseBrush) = {tags, (int32_t)bb->size(), (int32_t)bb->size()};
             }
         }
         c[L.flags] = (uint8_t)e.value("f", 0);
@@ -3990,11 +4038,11 @@ void PlaceBase(const std::string& file) {
         void* module = mp.empty() ? nullptr : ue::FindObject(mp);
         if (!mp.empty() && !module) ++skippedModules;
         *(void**)(c + L.module) = module;
-        setIv(L.moduleCoords, e["mc"]);
+        setIv(L.moduleCoords, "mc");
         *(uint32_t*)(c + L.pieceHash) = e.value("mh", 0u);
         *(int32_t*)(c + L.rotation) = e.value("r", 0);
         *(uint32_t*)(c + L.matchHash) = e.value("h", 0u);
-        setIv(L.facing, e["fd"]);
+        setIv(L.facing, "fd");
         *(float*)(c + L.support) = e.value("sa", 0.0f);
     }
     ue::Call so(Gameplay(), "SpawnObject");
