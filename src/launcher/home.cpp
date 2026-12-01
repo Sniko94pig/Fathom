@@ -130,6 +130,23 @@ const char* const kHelpEmail = "ion_fiber94@tutamail.com";
 const char* const kDiscordUrl = "https://discord.gg/vsyAbTkvRm";
 const char* const kWebsiteUrl = "";
 
+void OpenLicenses() {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(301), MAKEINTRESOURCEW(10));
+    HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
+    const char* text = data ? (const char*)LockResource(data) : nullptr;
+    DWORD size = res ? SizeofResource(nullptr, res) : 0;
+    if (!text || !size) return;
+    wchar_t tmp[MAX_PATH] = {};
+    if (!GetTempPathW(MAX_PATH, tmp)) return;
+    std::filesystem::path file = std::filesystem::path(tmp) / L"Fathom licenses.txt";
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(text, (std::streamsize)size);
+        if (!out) return;
+    }
+    ShellExecuteW(nullptr, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 struct Faq {
     const char* q;
     const char* a;
@@ -252,6 +269,18 @@ void Home::DrawHelp() {
             dl->PopClipRect();
         }
         y = b.y + S(6);
+    }
+    {
+        const char* lic = "Open-source licenses";
+        ImVec2 ls = Measure(T().regular, 12.5f, lic);
+        y += S(10);
+        ImGui::SetCursorScreenPos(ImVec2(o.x, y));
+        bool clicked = ImGui::InvisibleButton("licenses", ImVec2(ls.x, ls.y + S(4)));
+        bool hov = ImGui::IsItemHovered();
+        if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        Text(dl, T().regular, 12.5f, ImVec2(o.x, y), hov ? Accent() : White(0.45f), lic);
+        if (clicked) OpenLicenses();
+        y += ls.y + S(4);
     }
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(w, y - o.y + S(10)));

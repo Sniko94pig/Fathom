@@ -2,6 +2,7 @@
 201 RCDATA "../../assets/maps/subnautica.jpg"
 202 RCDATA "../../assets/maps/sonsoftheforest.jpg"
 203 RCDATA "../../assets/maps/subnautica2.jpg"
+301 RCDATA "../../THIRD_PARTY_LICENSES.txt"
 211 RCDATA "../../games/Borderlands 3/src/maps/pandora.png"
 212 RCDATA "../../games/Borderlands 3/src/maps/sanctuary.png"
 213 RCDATA "../../games/Borderlands 3/src/maps/promethea.png"
