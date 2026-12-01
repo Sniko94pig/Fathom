@@ -530,6 +530,10 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
                 result = "This " + std::string(s.name) + " version is newer than this Fathom. Wait for a Fathom update.";
             } else {
                 ok = true;
+                if (code == 2 && s.solo) {
+                    DWORD freed = 0;
+                    RunRemote(proc, (void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "FreeLibrary"), (void*)base, freed, 5000);
+                }
                 result = code == 2 ? "The menu was already running" : "Injected. Press " + openKey + " in the game";
                 if (added) result = "Script Hook V added from Downloads. " + result;
             }

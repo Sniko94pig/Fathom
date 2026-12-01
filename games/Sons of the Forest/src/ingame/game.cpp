@@ -380,8 +380,13 @@ void SafeStop() {
     }
 }
 
+struct HookCount {
+    HookCount() { inHook.fetch_add(1); }
+    ~HookCount() { inHook.fetch_sub(1); }
+};
+
 void HookTick(const void* mi) {
-    inHook.fetch_add(1);
+    HookCount count;
     int st = stop.load();
     if (st < 2) {
         ticking.fetch_add(1);
@@ -395,7 +400,6 @@ void HookTick(const void* mi) {
         ticking.fetch_sub(1);
     }
     oTick(mi);
-    inHook.fetch_sub(1);
 }
 
 }
