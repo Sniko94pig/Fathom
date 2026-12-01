@@ -169,8 +169,18 @@ inline bool Parse(const std::string& body, Release& out, const std::string& kind
     return !first && !out.version.empty() && !out.files.empty();
 }
 
+inline bool VerifyExact(const std::string& text, Release& out, const std::string& kind, const unsigned char* key, ULONG keySize);
+
 inline bool Verify(const std::string& text, Release& out, const std::string& kind = "fathom-release", const unsigned char* key = kPublicKey,
                    ULONG keySize = sizeof(kPublicKey)) {
+    std::string clean;
+    clean.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i)
+        if (!(text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n')) clean.push_back(text[i]);
+    return VerifyExact(clean, out, kind, key, keySize);
+}
+
+inline bool VerifyExact(const std::string& text, Release& out, const std::string& kind, const unsigned char* key, ULONG keySize) {
     size_t at = text.rfind("\nsig ");
     if (at == std::string::npos) return false;
     std::string body = text.substr(0, at + 1);
