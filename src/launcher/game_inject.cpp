@@ -351,6 +351,23 @@ fs::path GtavSaves(const inject::Paths&) {
     return out;
 }
 
+void Remember(const std::wstring& folder) {
+    fs::path list = fs::path(ExeFolder()) / L"menu-folders.txt";
+    std::string line = Narrow(folder);
+    {
+        std::ifstream in(list, std::ios::binary);
+        std::string have;
+        while (std::getline(in, have)) {
+            if (!have.empty() && have.back() == '\r') have.pop_back();
+            if (_stricmp(have.c_str(), line.c_str()) == 0) return;
+        }
+    }
+    std::ofstream out(list, std::ios::binary | std::ios::app);
+    out << line << "\r\n";
+}
+
+bool MenuLoaded(DWORD pid, const Spec& s) { return RemoteModule(pid, s.run) || (s.solo && RemoteModule(pid, s.solo)); }
+
 bool GdKeep(const std::wstring& name) {
     std::wstring low = name;
     for (wchar_t& c : low) c = (wchar_t)towlower(c);
@@ -363,7 +380,8 @@ bool GdKeep(const std::wstring& name) {
 const Spec kSubnautica{L"Subnautica.exe", L"Subnautica", L"fathom_sn1.dll", L"fathom_sn1.run.dll", "Subnautica", 264710, L"Subnautica", Sn1Saves};
 const Spec kSonsOfTheForest{L"SonsOfTheForest.exe", L"Sons Of The Forest", L"fathom_sotf.dll", L"fathom_sotf.run.dll", "Sons of the Forest", 1326470,
                             L"SonsOfTheForest", SotfSaves};
-const Spec kUltrakill{L"ULTRAKILL.exe", L"ULTRAKILL", L"fathom_ultrakill.dll", L"fathom_ultrakill.run.dll", "ULTRAKILL", 1229490, L"ULTRAKILL", UkSaves};
+const Spec kUltrakill{L"ULTRAKILL.exe", L"ULTRAKILL", L"fathom_ultrakill.dll", L"fathom_ultrakill.run.dll", "ULTRAKILL", 1229490, L"ULTRAKILL", UkSaves,
+                      nullptr, nullptr, nullptr, false, L"fathom_ultrakill.dll"};
 const Spec kGeometryDash{L"GeometryDash.exe", L"Geometry Dash", L"fathom_gd.dll", L"fathom_gd.run.dll", "Geometry Dash", 322170, L"GeometryDash", GdSaves,
                          GdKeep};
 const Spec kBorderlands3{L"Borderlands3.exe", L"Borderlands 3\\OakGame\\Binaries\\Win64", L"fathom_bl3.dll", L"fathom_bl3.run.dll", "Borderlands 3", 397540,
@@ -415,7 +433,7 @@ inject::GameState State(const Spec& s) {
     DWORD pid = FindGame(s);
     if (!pid) return inject::GameState::NotRunning;
     if (s.battleye && BattlEyeOn()) return inject::GameState::Running;
-    return RemoteModule(pid, s.run) ? inject::GameState::Injected : inject::GameState::Running;
+    return MenuLoaded(pid, s) ? inject::GameState::Injected : inject::GameState::Running;
 }
 
 bool HasScriptHook(const inject::Paths& p) {
@@ -445,7 +463,7 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     if (!p.found) return std::string(s.name) + " was not found";
     DWORD pid = FindGame(s);
     if (!pid) return "Start the game first";
-    if (RemoteModule(pid, s.run)) return "The menu is already running in the game";
+    if (MenuLoaded(pid, s)) return "The menu is already running in the game";
     bool added = false;
     if (s.battleye && !HookReady(p, pid)) {
         bool found = false;
@@ -458,6 +476,7 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
 
     std::error_code ec;
     fs::create_directories(p.folder, ec);
+    Remember(p.folder);
     {
         std::wstring home = ExeFolder();
         std::ofstream h(fs::path(p.folder) / L"home.txt", std::ios::binary | std::ios::trunc);

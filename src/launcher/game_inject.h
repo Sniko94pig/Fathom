@@ -18,6 +18,7 @@ struct Spec {
     std::wstring (*install)() = nullptr;
     std::filesystem::path (*menuFolder)() = nullptr;
     bool battleye = false;
+    const wchar_t* solo = nullptr;
 };
 
 extern const Spec kSubnautica;

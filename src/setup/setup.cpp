@@ -30,8 +30,19 @@ const wchar_t* kFiles[] = {L"Fathom.exe", L"fathom.dll", L"fathom_sn1.dll", L"fa
 const wchar_t* kKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Fathom";
 const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
 const wchar_t* kSetup = L"FathomSetup.exe";
-const wchar_t* kGameExe = L"Subnautica2-Win64-Shipping.exe";
-const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.exe", L"SonsOfTheForest.exe", L"ULTRAKILL.exe", L"GeometryDash.exe", L"Borderlands3.exe"};
+const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.exe", L"SonsOfTheForest.exe", L"ULTRAKILL.exe", L"GeometryDash.exe", L"Borderlands3.exe",
+                              L"GTA5_Enhanced.exe", L"Cyberpunk2077.exe"};
+const struct {
+    const wchar_t* dir;
+    const wchar_t* exe;
+} kSteamGames[] = {{L"Subnautica2\\Subnautica2\\Binaries\\Win64", L"Subnautica2-Win64-Shipping.exe"},
+                   {L"Subnautica", L"Subnautica.exe"},
+                   {L"Sons Of The Forest", L"SonsOfTheForest.exe"},
+                   {L"ULTRAKILL", L"ULTRAKILL.exe"},
+                   {L"Geometry Dash", L"GeometryDash.exe"},
+                   {L"Borderlands 3\\OakGame\\Binaries\\Win64", L"Borderlands3.exe"},
+                   {L"Cyberpunk 2077\\bin\\x64", L"Cyberpunk2077.exe"}};
+const wchar_t* kMenuList = L"menu-folders.txt";
 const UINT WM_REFRESH = WM_APP + 1;
 const int ID_MAIN = 101, ID_SECOND = 102, ID_CHECK = 103;
 
@@ -107,7 +118,7 @@ bool Running(const wchar_t* exe) {
     return found;
 }
 
-std::wstring SteamWin64() {
+std::vector<fs::path> SteamLibraries() {
     HKEY key;
     wchar_t steam[MAX_PATH] = {};
     DWORD size = sizeof(steam);
@@ -135,12 +146,78 @@ std::wstring SteamWin64() {
             libs.push_back(w);
         }
     }
-    for (const fs::path& lib : libs) {
-        fs::path w = lib / L"steamapps" / L"common" / L"Subnautica2" / L"Subnautica2" / L"Binaries" / L"Win64";
+    return libs;
+}
+
+bool IsMenuFolder(const fs::path& f) {
+    std::error_code ec;
+    std::wstring name = f.filename().wstring();
+    if (_wcsicmp(name.c_str(), L"fathom") != 0 && _wcsicmp(name.c_str(), L"Grand Theft Auto V") != 0) return false;
+    if (!fs::is_directory(f, ec)) return false;
+    for (const wchar_t* n : {L"home.txt", L"settings.json", L"fathom.log", L"mods", L"native"})
+        if (fs::exists(f / n, ec)) return true;
+    for (auto it = fs::directory_iterator(f, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        if (_wcsnicmp(it->path().filename().c_str(), L"fathom", 6) == 0) return true;
+    return false;
+}
+
+std::vector<fs::path> MenuFolders(const fs::path& dir) {
+    std::vector<fs::path> out;
+    auto add = [&](const fs::path& f) {
         std::error_code ec;
-        if (fs::exists(w / kGameExe, ec)) return w.wstring();
+        if (!IsMenuFolder(f)) return;
+        for (const fs::path& o : out)
+            if (fs::equivalent(o, f, ec)) return;
+        out.push_back(f);
+    };
+    std::error_code ec;
+    for (const fs::path& lib : SteamLibraries())
+        for (const auto& g : kSteamGames) {
+            fs::path w = lib / L"steamapps" / L"common" / g.dir;
+            if (fs::exists(w / g.exe, ec)) add(w / L"fathom");
+        }
+    std::wstring local = Known(FOLDERID_LocalAppData);
+    if (!local.empty()) add(fs::path(local) / L"Fathom" / L"Grand Theft Auto V");
+    std::wstring roaming = Known(FOLDERID_RoamingAppData);
+    if (!roaming.empty()) add(fs::path(roaming) / L".minecraft" / L"fathom");
+    std::ifstream list(dir / kMenuList, std::ios::binary);
+    std::string line;
+    while (std::getline(list, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        int n = MultiByteToWideChar(CP_UTF8, 0, line.c_str(), (int)line.size(), nullptr, 0);
+        std::wstring w(n, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, line.c_str(), (int)line.size(), w.data(), n);
+        add(fs::path(w));
     }
-    return {};
+    return out;
+}
+
+bool FathomFolder(const fs::path& dir) {
+    std::error_code ec;
+    if (fs::exists(dir / L"Fathom.exe", ec)) return true;
+    wchar_t buf[MAX_PATH * 2] = {};
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, kKey, L"InstallLocation", RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS || !buf[0]) return false;
+    return fs::equivalent(fs::path(buf), dir, ec);
+}
+
+void TrimOldBuilds(const fs::path& root, size_t keep) {
+    std::error_code ec;
+    std::vector<fs::path> builds;
+    for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::error_code de;
+        std::wstring n = it->path().filename().wstring();
+        if (it->is_directory(de) && n.size() == 19 && n[4] == L'-' && n[7] == L'-' && n[10] == L'_' && n[13] == L'-' && n[16] == L'-')
+            builds.push_back(it->path());
+    }
+    if (builds.size() <= keep) return;
+    std::sort(builds.begin(), builds.end());
+    for (size_t i = 0; i + keep < builds.size(); ++i) {
+        std::error_code re;
+        fs::remove_all(builds[i], re);
+        if (re) Log(L"could not remove the old build " + builds[i].wstring());
+    }
 }
 
 class Callback : public IBindStatusCallback {
@@ -302,6 +379,7 @@ bool Install() {
         fs::path keep = dir / L"old-builds" / stamp;
         fs::create_directories(keep, ec);
         for (const wchar_t* f : kFiles) CopyFileW((dir / f).c_str(), (keep / f).c_str(), FALSE);
+        TrimOldBuilds(dir / L"old-builds", 5);
     }
     for (const wchar_t* f : kFiles)
         if (!Replace(dir / (std::wstring(f) + L".download"), dir / f)) {
@@ -328,12 +406,17 @@ bool Install() {
 bool Uninstall() {
     fs::path dir = opt.dir;
     std::error_code ec;
+    if (!FathomFolder(dir)) {
+        Show(Failed, L"Fathom is not in this folder", L"Nothing was removed from " + dir.wstring() + L". Use Uninstall Fathom in the Fathom folder or in Windows Settings > Apps.");
+        return false;
+    }
     bool open = Running(L"Fathom.exe");
     for (const wchar_t* exe : kGameExes) open = open || Running(exe);
     if (open) {
         Show(Failed, L"Close Fathom and your games first", L"They have to be closed before Fathom can be removed. Then press Try again.");
         return false;
     }
+    std::vector<fs::path> menus = removeGameData ? MenuFolders(dir) : std::vector<fs::path>();
     Show(Working, L"Removing Fathom...", dir.wstring());
     progress = 0.3f;
     bool ok = true;
@@ -349,10 +432,17 @@ bool Uninstall() {
     fs::remove_all(dir / L"art", ec);
     fs::remove(dir / L"launcher.json", ec);
     fs::remove(dir / L"launcher.json.tmp", ec);
+    fs::remove(dir / kMenuList, ec);
     if (fs::is_directory(dir / L"save-backups", ec) && fs::is_empty(dir / L"save-backups", ec)) fs::remove(dir / L"save-backups", ec);
+    for (const fs::path& m : menus) {
+        std::error_code me;
+        fs::remove_all(m, me);
+        if (me) Log(L"could not remove " + m.wstring());
+    }
     if (removeGameData) {
-        std::wstring win64 = SteamWin64();
-        if (!win64.empty()) fs::remove_all(fs::path(win64) / L"fathom", ec);
+        std::wstring local = Known(FOLDERID_LocalAppData);
+        if (!local.empty() && fs::is_directory(fs::path(local) / L"Fathom", ec) && fs::is_empty(fs::path(local) / L"Fathom", ec))
+            fs::remove(fs::path(local) / L"Fathom", ec);
     }
     progress = 0.7f;
     if (opt.shortcut) {
@@ -742,7 +832,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     btnMain = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, S(540) - S(32) - bw, by, bw, bh, wnd, (HMENU)(INT_PTR)ID_MAIN, inst, nullptr);
     btnSecond = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, S(540) - S(32) - bw - S(12) - S(120), by, S(120), bh, wnd,
                               (HMENU)(INT_PTR)ID_SECOND, inst, nullptr);
-    btnCheck = CreateWindowW(L"BUTTON", L"Also remove settings, map pictures and logs from the game folder", WS_CHILD | BS_OWNERDRAW, S(32),
+    btnCheck = CreateWindowW(L"BUTTON", L"Also remove settings, map pictures and logs from the game folders", WS_CHILD | BS_OWNERDRAW, S(32),
                              S(204), S(540) - S(64), S(28), wnd, (HMENU)(INT_PTR)ID_CHECK, inst, nullptr);
     Layout();
     if (!opt.snapshot.empty()) {
