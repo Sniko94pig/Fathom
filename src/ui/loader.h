@@ -17,6 +17,7 @@ struct LoaderSettings {
     int accent = 0;
     bool showSoon = true;
     int gameSort = 0;
+    std::vector<std::string> favorites;
     bool webArt = true;
     bool checkUpdates = true;
     bool backupOnInject = true;

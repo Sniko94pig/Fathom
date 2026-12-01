@@ -503,6 +503,18 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_LAYERS;
              u.onHome = true;
          }, ImVec2(470, 230), nullptr},
+        {"77-launcher-games-favorites", [&](core::Model&, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             home.game = -1;
+             home.sortLocal = 5;
+             home.favLocal = {"dyinglight", "geometrydash"};
+             u.showGameTabs = false;
+             u.homePage = [] { home.Draw(); };
+             u.homeName = "Games";
+             u.homeIcon = ICON_LAYERS;
+             u.onHome = true;
+         }, ImVec2(470, 230), nullptr},
         {"29-launcher-mine", [&](core::Model&, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);

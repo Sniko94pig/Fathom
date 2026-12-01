@@ -513,6 +513,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     home.installedWith.resize(games.size());
     home.lastPlayed.resize(games.size());
     home.sortPick = &loader.s.gameSort;
+    home.favPick = &loader.s.favorites;
     std::vector<std::pair<int, int>> wantedArt;
     for (size_t i = 0; i < games.size(); ++i)
     {

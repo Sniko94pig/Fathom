@@ -921,6 +921,8 @@ void Home::DrawLibrary() {
     auto readyRank = [&](int i) { return games[i].ready ? 0 : games[i].building ? 1 : 2; };
     auto played = [&](int i) { return i < (int)lastPlayed.size() ? lastPlayed[i] : 0LL; };
     auto isInst = [&](int i) { return i < (int)installed.size() && installed[i]; };
+    std::vector<std::string>& favs = favPick ? *favPick : favLocal;
+    auto isFav = [&](int i) { return std::find(favs.begin(), favs.end(), std::string(games[i].id)) != favs.end(); };
     std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) {
         if (sort == 1 || sort == 2) {
             std::string la = Lower(games[a].name), lb = Lower(games[b].name);
@@ -928,6 +930,7 @@ void Home::DrawLibrary() {
         }
         if (sort == 3 && isInst(a) != isInst(b)) return isInst(a);
         if (sort == 4 && played(a) != played(b)) return played(a) > played(b);
+        if (sort == 5 && isFav(a) != isFav(b)) return isFav(a);
         return readyRank(a) < readyRank(b);
     });
 
@@ -1019,13 +1022,15 @@ void Home::DrawLibrary() {
         ImVec2 ls = MeasureUpper(T().semibold, 11.5f, "All games");
         Upper(dl, T().semibold, 11.5f, ImVec2(o.x, top), White(0.92f), "All games");
         dl->AddRectFilled(ImVec2(o.x, top + ls.y + S(5)), ImVec2(o.x + ls.x, top + ls.y + S(7)), Accent());
-        static const char* const kSorts[] = {"Ready first", "A to Z", "Z to A", "Installed", "Recently played"};
+        static const char* const kSorts[] = {"Ready first", "A to Z", "Z to A", "Installed", "Recently played", "Favorites"};
+        static const int kOrder[] = {0, 5, 1, 2, 3, 4};
         float cgap = S(6), cx = o.x + w;
-        for (int k = 4; k >= 0; --k) cx -= ChipWidth(kSorts[k]) + (k < 4 ? cgap : 0.0f);
+        for (int k = 5; k >= 0; --k) cx -= ChipWidth(kSorts[kOrder[k]]) + (k < 5 ? cgap : 0.0f);
         float cy = top + std::floor((ls.y - S(28)) * 0.5f);
         ImVec2 sl = Measure(T().regular, 12, "Sort");
         Text(dl, T().regular, 12, ImVec2(cx - S(10) - sl.x, cy + std::floor((S(28) - sl.y) * 0.5f)), White(0.45f), "Sort");
-        for (int k = 0; k < 5; ++k) {
+        for (int j = 0; j < 6; ++j) {
+            int k = kOrder[j];
             char id[16];
             std::snprintf(id, sizeof(id), "sort%d", k);
             if (Chip(id, kSorts[k], ImVec2(cx, cy), sort == k)) {
@@ -1046,10 +1051,24 @@ void Home::DrawLibrary() {
         ImVec2 a(o.x + (k % cols) * (cw + gap), top + (k / cols) * (ch + gap));
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(idx);
+        ImGui::SetNextItemAllowOverlap();
         bool clicked = ImGui::InvisibleButton("game", ImVec2(cw, ch));
         bool hov = ImGui::IsItemHovered();
+        float star = S(30);
+        ImVec2 sa(a.x + cw - star - S(6), a.y + S(4));
+        ImGui::SetCursorScreenPos(sa);
+        bool starClick = ImGui::InvisibleButton("fav", ImVec2(star, star));
+        bool starHov = ImGui::IsItemHovered();
+        if (starHov) hov = true;
         float hv = Ease(ImGui::GetID("hover"), hov ? 1.0f : 0.0f, 18.0f);
         ImGui::PopID();
+        bool fav = isFav(idx);
+        if (starClick) {
+            if (fav) favs.erase(std::remove(favs.begin(), favs.end(), std::string(g.id)), favs.end());
+            else favs.push_back(g.id);
+            fav = !fav;
+            clicked = false;
+        }
         float lift = std::floor(hv * S(3));
         ImVec2 pa(a.x, a.y - lift), pb(a.x + cw, a.y + ph - lift);
         float shade = g.ready || g.building ? 1.0f : 0.5f + 0.35f * hv;
@@ -1058,6 +1077,13 @@ void Home::DrawLibrary() {
         dl->AddRect(pa, pb, hv > 0.01f ? Mix(ImVec4(1, 1, 1, 0.06f), T().accent, hv) : White(0.06f));
         if (g.ready || hv > 0.01f) dl->AddRectFilled(ImVec2(pa.x, pb.y - S(4)), pb, Accent(g.ready ? 1.0f : hv));
         Badge(dl, ImVec2(pa.x + S(8), pa.y + S(8)), g);
+        if (fav || hv > 0.01f) {
+            ImVec2 sc(pa.x + cw - S(6) - star * 0.5f, pa.y + S(6) + star * 0.5f);
+            float sa2 = fav ? 1.0f : hv;
+            dl->AddCircleFilled(sc, star * 0.5f, Bg(0.8f * sa2), 24);
+            Icon(dl, sc, S(15), fav ? Accent() : White((starHov ? 0.95f : 0.6f) * hv), ICON_STAR);
+            if (starHov) Tip(fav ? "Remove from favorites" : "Add to favorites");
+        }
         TextFit(dl, T().semibold, mine ? 16.0f : 13.0f, ImVec2(a.x, a.y + ph + S(10)), cw, White(g.ready || g.building ? 0.96f : 0.8f), g.name);
         bool inst = idx < (int)installed.size() && installed[idx];
         Status(dl, ImVec2(a.x, a.y + ph + (mine ? S(34) : S(28))), inst);

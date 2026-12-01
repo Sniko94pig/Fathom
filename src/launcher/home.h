@@ -58,6 +58,8 @@ struct Home {
     std::vector<long long> lastPlayed;
     int* sortPick = nullptr;
     int sortLocal = 0;
+    std::vector<std::string>* favPick = nullptr;
+    std::vector<std::string> favLocal;
     int featStart = 0;
     bool mine = false;
     bool mcOpen = false;

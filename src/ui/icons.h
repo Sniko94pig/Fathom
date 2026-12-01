@@ -11,6 +11,7 @@
 #define ICON_SHIELD_CHECK "\xee\x87\xbf"
 #define ICON_SETTINGS "\xee\x85\x94"
 #define ICON_SEARCH "\xee\x85\x91"
+#define ICON_STAR "\xee\x85\xb6"
 #define ICON_X "\xee\x86\xb2"
 #define ICON_CHECK "\xee\x81\xac"
 #define ICON_TRIANGLE_ALERT "\xee\x86\x93"
