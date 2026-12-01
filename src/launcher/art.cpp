@@ -121,11 +121,37 @@ std::string AssetPath(int appId, int kind, const fs::path& to) {
     return out;
 }
 
+bool FromScreenshot(int appId, const fs::path& to) {
+    fs::path info = to;
+    info += L".json";
+    if (!Fetch(L"https://store.steampowered.com/api/appdetails?appids=" + std::to_wstring(appId) + L"&filters=screenshots", info, 20, true)) return false;
+    std::string url;
+    try {
+        std::ifstream in(info);
+        nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+        const nlohmann::json& shots = j.at(std::to_string(appId)).at("data").at("screenshots");
+        if (!shots.empty()) url = shots.at(0).value("path_full", std::string());
+    } catch (...) {
+        url.clear();
+    }
+    std::error_code ec;
+    fs::remove(info, ec);
+    std::string host = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/" + std::to_string(appId) + "/";
+    std::string host2 = "https://cdn.akamai.steamstatic.com/steam/apps/" + std::to_string(appId) + "/";
+    if ((url.rfind(host, 0) != 0 && url.rfind(host2, 0) != 0) || url.find_first_of("\"<> \\") != std::string::npos || url.find("..") != std::string::npos)
+        return false;
+    return Fetch(std::wstring(url.begin(), url.end()), to, 1000, false);
+}
+
+bool ShotCover(int appId) { return appId == 319510; }
+
 bool FromWeb(int appId, int kind, const fs::path& to) {
+    if (kind == Capsule && ShotCover(appId)) return FromScreenshot(appId, to);
     if (Fetch(L"https://cdn.cloudflare.steamstatic.com/steam/apps/" + std::to_wstring(appId) + L"/" + SteamName(kind), to, 1000, false)) return true;
     std::string path = AssetPath(appId, kind, to);
-    if (path.empty()) return false;
-    return Fetch(L"https://shared.akamai.steamstatic.com/store_item_assets/" + std::wstring(path.begin(), path.end()), to, 1000, false);
+    if (!path.empty() && Fetch(L"https://shared.akamai.steamstatic.com/store_item_assets/" + std::wstring(path.begin(), path.end()), to, 1000, false))
+        return true;
+    return kind == Hero && FromScreenshot(appId, to);
 }
 
 std::string MojangHero(const fs::path& dir) {
@@ -196,6 +222,18 @@ bool Load(const fs::path& file, Image& img) {
     return true;
 }
 
+void CropPortrait(Image& img) {
+    if (img.width <= img.height) return;
+    int nw = std::max(1, img.height * 2 / 3);
+    if (nw >= img.width) return;
+    int x0 = (img.width - nw) / 2;
+    std::vector<uint8_t> out((size_t)nw * img.height * 4);
+    for (int y = 0; y < img.height; ++y)
+        std::copy_n(img.rgba.data() + ((size_t)y * img.width + x0) * 4, (size_t)nw * 4, out.data() + (size_t)y * nw * 4);
+    img.rgba.swap(out);
+    img.width = nw;
+}
+
 void Shrink(Image& img, int maxW) {
     if (img.width <= maxW) return;
     int nw = maxW, nh = std::max(1, (int)((int64_t)img.height * maxW / img.width));
@@ -230,8 +268,9 @@ void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool we
     bool mcChecked = false, mcHave = false;
     for (const auto& [appId, kind] : wanted) {
         if (stopping) break;
+        bool shot = kind == Capsule && ShotCover(appId);
         fs::path file = appId < 0 ? fs::path(cacheDir) / L"mc_java_art.img"
-                                  : fs::path(cacheDir) / (std::to_wstring(appId) + (kind == Hero ? L"_hero.jpg" : L"_capsule.jpg"));
+                                  : fs::path(cacheDir) / (std::to_wstring(appId) + (kind == Hero ? L"_hero.jpg" : shot ? L"_cover.jpg" : L"_capsule.jpg"));
         bool have;
         if (appId < 0) {
             if (!mcChecked) {
@@ -241,7 +280,7 @@ void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool we
             have = mcHave;
         } else {
             have = fs::exists(file, ec);
-            if (!have) have = FromSteam(appId, kind, file) || (web && FromWeb(appId, kind, file));
+            if (!have) have = (!shot && FromSteam(appId, kind, file)) || (web && FromWeb(appId, kind, file));
         }
         if (!have) continue;
         Image img;
@@ -251,6 +290,7 @@ void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool we
             fs::remove(file, ec);
             continue;
         }
+        if (kind == Capsule && appId >= 0) CropPortrait(img);
         Shrink(img, kind == Hero || appId < 0 ? 1280 : 360);
         std::lock_guard<std::mutex> g(lock);
         ready.push_back(std::move(img));
