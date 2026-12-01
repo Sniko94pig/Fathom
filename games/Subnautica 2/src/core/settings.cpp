@@ -64,7 +64,7 @@ std::string SettingsText(const Model& m) {
     json locs = json::array();
     for (const Location& l : m.locations) locs.push_back({{"name", l.name}, {"x", l.x}, {"y", l.y}, {"z", l.z}});
     j["locations"] = locs;
-    j["hub"] = {{"repo", m.hubRepo}, {"legs_to_seabed", m.legsToSeabed}};
+    j["hub"] = {{"legs_to_seabed", m.legsToSeabed}};
     j["legit"] = {{"enabled", m.legit}};
     j["map"] = {{"show_picture", m.mapShowImage}, {"points", m.calibPoints}, {"u", {m.calibU[0], m.calibU[1]}}, {"v", {m.calibV[0], m.calibV[1]}}, {"x", {m.calibX[0], m.calibX[1]}}, {"y", {m.calibY[0], m.calibY[1]}}};
     if (!m.loadout.empty() || m.loadoutKey) {
@@ -113,10 +113,7 @@ static void ApplySettings(Model& m, const json& j) {
         pair("x", m.calibX);
         pair("y", m.calibY);
     }
-    if (j.contains("hub") && j["hub"].is_object()) {
-        m.hubRepo = j["hub"].value("repo", m.hubRepo);
-        m.legsToSeabed = j["hub"].value("legs_to_seabed", m.legsToSeabed);
-    }
+    if (j.contains("hub") && j["hub"].is_object()) m.legsToSeabed = j["hub"].value("legs_to_seabed", m.legsToSeabed);
     if (j.contains("locations") && j["locations"].is_array()) {
         m.locations.clear();
         for (const json& l : j["locations"]) {

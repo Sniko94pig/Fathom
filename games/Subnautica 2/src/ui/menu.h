@@ -23,7 +23,6 @@ public:
     bool focused = true;
     core::Tab tab = core::Tab::Survival;
     int spawnSub = 0;
-    int hubSub = 0;
     std::string page;
     ImVec2 windowPos{0, 0};
     ImVec2 windowSize{0, 0};

@@ -129,9 +129,8 @@ struct SheetSpot {
 };
 
 struct BaseInfo {
-    std::string name, author, file, date;
+    std::string name, file, date;
     int pieces = 0;
-    bool downloaded = false;
 };
 
 struct TierStep {
@@ -215,14 +214,13 @@ struct Model {
     int mapSheetShown = -1;
     int mapSheetHere = -1, mapSpotHere = -1;
 
-    std::vector<BaseInfo> localBases, sharedBases;
-    std::string hubRepo = "https://raw.githubusercontent.com/your-name/fathom-bases/main/index.json";
+    std::vector<BaseInfo> localBases;
     bool legsToSeabed = true;
     bool ghostActive = false;
     std::string ghostName;
     std::function<void(const std::string&)> saveBase;
-    std::function<void(const BaseInfo&)> previewBase, placeBase, deleteBase, downloadBase;
-    std::function<void()> confirmGhost, cancelGhost, refreshShared;
+    std::function<void(const BaseInfo&)> previewBase, placeBase, deleteBase;
+    std::function<void()> confirmGhost, cancelGhost;
 
     std::vector<ProgressStat> progressStats;
     std::vector<ProgressEntry> progress[4];

@@ -56,10 +56,7 @@ void Fill(core::Model& m) {
     };
     m.locations = {{"Home base", -180, 140, -35}, {"Thermal vent", 640, -420, -310}, {"Kelp forest", -60, 300, -40}};
 
-    m.localBases = {{"Shallows starter", "", "", "12 Nov 2026", 34, false}, {"Deep lab", "", "", "9 Nov 2026", 87, false}};
-    m.sharedBases = {{"Compact scanner outpost", "example-user", "", "", 21, false},
-                     {"Moonpool hub", "example-user", "", "", 64, true},
-                     {"Thermal plant", "another-user", "", "", 112, false}};
+    m.localBases = {{"Shallows starter", "", "12 Nov 2026", 34}, {"Deep lab", "", "9 Nov 2026", 87}};
 
     m.tiers = {
         {"Shallows", "First tools, first shelter, safe water.", "Speed 1.2x  \xc2\xb7  Jump 1.0x  \xc2\xb7  Vehicle 1.0x",
@@ -103,7 +100,7 @@ void Fill(core::Model& m) {
         }
         m.canUndoTeleport = false;
     };
-    m.saveBase = [&m](const std::string& name) { m.localBases.insert(m.localBases.begin(), {name, "", "", "today", 40, false}); };
+    m.saveBase = [&m](const std::string& name) { m.localBases.insert(m.localBases.begin(), {name, "", "today", 40}); };
     m.previewBase = [&m](const core::BaseInfo& b) {
         m.ghostActive = true;
         m.ghostName = b.name;
@@ -116,13 +113,8 @@ void Fill(core::Model& m) {
                 break;
             }
     };
-    m.downloadBase = [&m](const core::BaseInfo& b) {
-        for (core::BaseInfo& s : m.sharedBases)
-            if (s.name == b.name) s.downloaded = true;
-    };
     m.confirmGhost = [&m] { m.ghostActive = false; };
     m.cancelGhost = [&m] { m.ghostActive = false; };
-    m.refreshShared = [] {};
     m.advanceTier = [&m](int i) {
         core::Tier& t = m.tiers[i];
         for (core::TierStep& s : t.steps)

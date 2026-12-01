@@ -474,10 +474,6 @@ int main(int argc, char** argv) {
              m.ghostActive = true;
              m.ghostName = "Deep lab";
          }, ImVec2(0, 0), nullptr},
-        {"8-basehub-shared", [](core::Model&, ui::Menu& u) {
-             u.tab = core::Tab::BaseHub;
-             u.hubSub = 1;
-         }, ImVec2(0, 0), nullptr},
         {"9-legit", [](core::Model& m, ui::Menu& u) {
              u.tab = core::Tab::Legit;
              m.legit = true;

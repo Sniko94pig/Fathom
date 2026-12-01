@@ -1271,132 +1271,97 @@ void Menu::HubPage() {
     ImVec2 o = ImGui::GetCursorScreenPos();
     float W = ImGui::GetContentRegionAvail().x;
     bool allowed = m.cheatsAllowed();
-    static const char* seg[] = {"My bases", "Shared"};
-    if (Segmented("seg", seg, 2, &hubSub, o, S(200))) SetAnim(ImGui::GetID("subfade"), 0.0f);
-    float fade = Ease(ImGui::GetID("subfade"), 1.0f, 14.0f, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
-    float y = o.y + S(52);
+    float y = o.y;
     char buf[160];
 
-    auto baseRow = [&](const core::BaseInfo& bi, int i, bool shared) {
+    auto baseRow = [&](const core::BaseInfo& bi, int i) {
         ImVec2 p(o.x, y);
         float h = S(64);
         Panel(dl, p, ImVec2(W, h));
         dl->AddRectFilled(ImVec2(p.x + S(14), p.y + S(14)), ImVec2(p.x + S(50), p.y + S(50)), Accent(0.10f));
-        Icon(dl, ImVec2(p.x + S(32), p.y + S(32)), S(17), Accent(), shared ? ICON_CLOUD_DOWNLOAD : ICON_HOUSE);
-        if (shared) std::snprintf(buf, sizeof(buf), "by %s  \xc2\xb7  %d pieces", bi.author.c_str(), bi.pieces);
-        else std::snprintf(buf, sizeof(buf), "%d pieces  \xc2\xb7  %s", bi.pieces, bi.date.c_str());
+        Icon(dl, ImVec2(p.x + S(32), p.y + S(32)), S(17), Accent(), ICON_HOUSE);
+        std::snprintf(buf, sizeof(buf), "%d pieces  \xc2\xb7  %s", bi.pieces, bi.date.c_str());
         float tw = W - S(64) - S(260);
         TextFit(dl, T().medium, 14, ImVec2(p.x + S(64), p.y + S(14)), tw, White(0.95f), bi.name.c_str());
         TextFit(dl, T().regular, 12, ImVec2(p.x + S(64), p.y + S(35)), tw, White(0.46f), buf);
-        ImGui::PushID(shared ? 1000 + i : i);
+        ImGui::PushID(i);
         float bx = p.x + W - S(14), byy = p.y + S(16);
-        if (shared) {
-            if (bi.downloaded) {
-                ImVec2 ts = Measure(T().medium, 12.5f, "Saved");
-                Icon(dl, ImVec2(bx - ts.x - S(14), p.y + h * 0.5f), S(14), Accent(), ICON_CHECK);
-                Text(dl, T().medium, 12.5f, ImVec2(bx - ts.x, p.y + (h - ts.y) * 0.5f), Accent(), "Saved");
-            } else if (Button("dl", "Download", ImVec2(bx - S(116), byy), ImVec2(S(116), S(32)), Btn::Tint, ICON_DOWNLOAD,
-                              (bool)m.downloadBase)) {
-                m.downloadBase(bi);
-                Notify("Downloaded " + bi.name, ICON_DOWNLOAD);
-            }
-        } else {
-            if (IconButton("del", ICON_TRASH_2, ImVec2(bx - S(32), byy), S(32), (bool)m.deleteBase, true)) {
-                core::BaseInfo copy = bi;
-                Ask("Delete this base file?", "\"" + bi.name + "\" is removed from your saved bases. Bases already placed in the game stay.",
-                    "Delete", [this, copy] {
-                        if (m.deleteBase) m.deleteBase(copy);
-                        Notify("Deleted " + copy.name, ICON_TRASH_2);
-                    });
-            }
-            if (Button("place", "Place copy", ImVec2(bx - S(40) - S(96), byy), ImVec2(S(96), S(32)), Btn::Tint, nullptr,
-                       m.placeBase && allowed && m.inWorld)) {
-                core::BaseInfo copy = bi;
-                Ask("Place a copy of \"" + bi.name + "\"?",
-                    "Experimental: the copy appears 30 m in front of you. Your save files are backed up first. Try it in a test save.",
-                    "Place", [this, copy] {
-                        if (m.backupSaves) {
-                            std::string path = m.backupSaves();
-                            if (path.empty()) {
-                                Notify("Backup failed, nothing was placed", ICON_TRIANGLE_ALERT);
-                                return;
-                            }
-                            m.lastBackup = path;
+        if (IconButton("del", ICON_TRASH_2, ImVec2(bx - S(32), byy), S(32), (bool)m.deleteBase, true)) {
+            core::BaseInfo copy = bi;
+            Ask("Delete this base file?", "\"" + bi.name + "\" is removed from your saved bases. Bases already placed in the game stay.",
+                "Delete", [this, copy] {
+                    if (m.deleteBase) m.deleteBase(copy);
+                    Notify("Deleted " + copy.name, ICON_TRASH_2);
+                });
+        }
+        if (Button("place", "Place copy", ImVec2(bx - S(40) - S(96), byy), ImVec2(S(96), S(32)), Btn::Tint, nullptr,
+                   m.placeBase && allowed && m.inWorld)) {
+            core::BaseInfo copy = bi;
+            Ask("Place a copy of \"" + bi.name + "\"?",
+                "Experimental: the copy appears 30 m in front of you. Your save files are backed up first. Try it in a test save.",
+                "Place", [this, copy] {
+                    if (m.backupSaves) {
+                        std::string path = m.backupSaves();
+                        if (path.empty()) {
+                            Notify("Backup failed, nothing was placed", ICON_TRIANGLE_ALERT);
+                            return;
                         }
-                        m.placeBase(copy);
-                        Notify("Placing " + copy.name + "\xe2\x80\xa6", ICON_HOUSE);
-                    });
-            }
-            if (Button("prev", "Preview", ImVec2(bx - S(40) - S(96) - S(8) - S(88), byy), ImVec2(S(88), S(32)), Btn::Ghost, nullptr,
-                       m.previewBase && allowed)) {
-                m.previewBase(bi);
-                Notify("Ghost preview of " + bi.name, ICON_EYE);
-            }
+                        m.lastBackup = path;
+                    }
+                    m.placeBase(copy);
+                    Notify("Placing " + copy.name + "\xe2\x80\xa6", ICON_HOUSE);
+                });
+        }
+        if (Button("prev", "Preview", ImVec2(bx - S(40) - S(96) - S(8) - S(88), byy), ImVec2(S(88), S(32)), Btn::Ghost, nullptr,
+                   m.previewBase && allowed)) {
+            m.previewBase(bi);
+            Notify("Ghost preview of " + bi.name, ICON_EYE);
         }
         ImGui::PopID();
         y += h + S(8);
     };
 
-    if (hubSub == 0) {
-        float bw = S(176);
-        Input("basename", &baseName, "Name for the base near you", ImVec2(o.x, y), W - bw - S(8), ICON_HOUSE);
-        if (Button("savebase", "Save nearby base", ImVec2(o.x + W - bw, y), ImVec2(bw, S(36)), Btn::Primary, ICON_SAVE,
-                   m.saveBase && m.inWorld)) {
-            std::string name = baseName.empty() ? "Base " + std::to_string(m.localBases.size() + 1) : baseName;
-            m.saveBase(name);
-            baseName.clear();
-            Notify("Saved " + name, ICON_SAVE);
-        }
-        y += S(44);
-        Text(dl, T().regular, 12, ImVec2(o.x + S(2), y), White(0.42f), "Saves the base you are in, or the closest one within 150 m (rooms and corridors).");
-        y += S(28);
-
-        Panel(dl, ImVec2(o.x, y), ImVec2(W, S(52) + S(8)));
-        if (ToggleRow("legs", ImVec2(o.x + S(8), y + S(4)), W - S(16), "Foundation legs reach the seabed",
-                      "Legs stretch down to the ground when a base is placed", &m.legsToSeabed, true))
-            Notify(m.legsToSeabed ? "Legs reach the seabed" : "Legs keep their saved length", ICON_CHECK);
-        y += S(60) + S(12);
-
-        if (m.ghostActive) {
-            ImVec2 p(o.x, y);
-            dl->AddRectFilled(p, ImVec2(p.x + W, p.y + S(52)), Accent(0.10f));
-            dl->AddRect(p, ImVec2(p.x + W, p.y + S(52)), Accent(0.35f));
-            Icon(dl, ImVec2(p.x + S(24), p.y + S(26)), S(16), Accent(), ICON_EYE);
-            std::string t = "Previewing \"" + m.ghostName + "\". Move to where you want it.";
-            TextFit(dl, T().medium, 13, ImVec2(p.x + S(44), p.y + S(17)), W - S(260), Accent(), t.c_str());
-            if (Button("gplace", "Place here", ImVec2(p.x + W - S(10) - S(100), p.y + S(10)), ImVec2(S(100), S(32)), Btn::Primary, nullptr,
-                       (bool)m.confirmGhost)) {
-                m.confirmGhost();
-                Notify("Placed " + m.ghostName, ICON_HOUSE);
-            }
-            if (Button("gcancel", "Cancel", ImVec2(p.x + W - S(10) - S(100) - S(8) - S(76), p.y + S(10)), ImVec2(S(76), S(32)), Btn::Ghost,
-                       nullptr, (bool)m.cancelGhost))
-                m.cancelGhost();
-            y += S(64);
-        }
-        if (m.localBases.empty()) {
-            Empty(dl, ImVec2(o.x, y), ImVec2(W, S(140)), ICON_HOUSE, "No saved bases yet");
-            y += S(140);
-        }
-        for (int i = 0; i < (int)m.localBases.size(); ++i) baseRow(m.localBases[i], i, false);
-    } else {
-        float bw = S(108);
-        dl->AddRectFilled(ImVec2(o.x, y), ImVec2(o.x + W - bw - S(8), y + S(36)), White(0.05f));
-        Icon(dl, ImVec2(o.x + S(18), y + S(18)), S(15), White(0.45f), ICON_GITHUB);
-        TextFit(dl, T().regular, 12.5f, ImVec2(o.x + S(36), y + S(10)), W - bw - S(60), White(0.6f), m.hubRepo.c_str());
-        if (Button("refresh", "Refresh", ImVec2(o.x + W - bw, y), ImVec2(bw, S(36)), Btn::Ghost, ICON_REFRESH_CW, (bool)m.refreshShared)) {
-            m.refreshShared();
-            Notify("Shared list refreshed", ICON_REFRESH_CW);
-        }
-        y += S(52);
-        if (m.sharedBases.empty()) {
-            Empty(dl, ImVec2(o.x, y), ImVec2(W, S(180)), ICON_CLOUD_DOWNLOAD, "No shared bases loaded. Press Refresh.");
-            y += S(180);
-        }
-        for (int i = 0; i < (int)m.sharedBases.size(); ++i) baseRow(m.sharedBases[i], i, true);
+    float bw = S(176);
+    Input("basename", &baseName, "Name for the base near you", ImVec2(o.x, y), W - bw - S(8), ICON_HOUSE);
+    if (Button("savebase", "Save nearby base", ImVec2(o.x + W - bw, y), ImVec2(bw, S(36)), Btn::Primary, ICON_SAVE,
+               m.saveBase && m.inWorld)) {
+        std::string name = baseName.empty() ? "Base " + std::to_string(m.localBases.size() + 1) : baseName;
+        m.saveBase(name);
+        baseName.clear();
+        Notify("Saved " + name, ICON_SAVE);
     }
-    ImGui::PopStyleVar();
+    y += S(44);
+    Text(dl, T().regular, 12, ImVec2(o.x + S(2), y), White(0.42f), "Saves the base you are in, or the closest one within 150 m (rooms and corridors).");
+    y += S(28);
+
+    Panel(dl, ImVec2(o.x, y), ImVec2(W, S(52) + S(8)));
+    if (ToggleRow("legs", ImVec2(o.x + S(8), y + S(4)), W - S(16), "Foundation legs reach the seabed",
+                  "Legs stretch down to the ground when a base is placed", &m.legsToSeabed, true))
+        Notify(m.legsToSeabed ? "Legs reach the seabed" : "Legs keep their saved length", ICON_CHECK);
+    y += S(60) + S(12);
+
+    if (m.ghostActive) {
+        ImVec2 p(o.x, y);
+        dl->AddRectFilled(p, ImVec2(p.x + W, p.y + S(52)), Accent(0.10f));
+        dl->AddRect(p, ImVec2(p.x + W, p.y + S(52)), Accent(0.35f));
+        Icon(dl, ImVec2(p.x + S(24), p.y + S(26)), S(16), Accent(), ICON_EYE);
+        std::string t = "Previewing \"" + m.ghostName + "\". Move to where you want it.";
+        TextFit(dl, T().medium, 13, ImVec2(p.x + S(44), p.y + S(17)), W - S(260), Accent(), t.c_str());
+        if (Button("gplace", "Place here", ImVec2(p.x + W - S(10) - S(100), p.y + S(10)), ImVec2(S(100), S(32)), Btn::Primary, nullptr,
+                   (bool)m.confirmGhost)) {
+            m.confirmGhost();
+            Notify("Placed " + m.ghostName, ICON_HOUSE);
+        }
+        if (Button("gcancel", "Cancel", ImVec2(p.x + W - S(10) - S(100) - S(8) - S(76), p.y + S(10)), ImVec2(S(76), S(32)), Btn::Ghost,
+                   nullptr, (bool)m.cancelGhost))
+            m.cancelGhost();
+        y += S(64);
+    }
+    if (m.localBases.empty()) {
+        Empty(dl, ImVec2(o.x, y), ImVec2(W, S(140)), ICON_HOUSE, "No saved bases yet");
+        y += S(140);
+    }
+    for (int i = 0; i < (int)m.localBases.size(); ++i) baseRow(m.localBases[i], i);
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(W, y - o.y));
 }
