@@ -9,6 +9,8 @@ import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -16,27 +18,53 @@ import java.util.zip.ZipOutputStream;
 public final class Rebrand {
     private static final String KEEP = "Night Client encryption";
     private static final String HOLD = "\u0001keep\u0001";
-    private static final String[][] RULES = {
-        {"https://oldsite.com", "https://github.com/Sniko94pig/Fathom"},
-        {"http://oldsite.com", "https://github.com/Sniko94pig/Fathom"},
-        {"oldsite.com", "Fathom"},
-        {"oldsite.com", "github.com/Sniko94pig/Fathom"},
-        {"Night Client", "Fathom"},
-    };
+    private static final String SITE = "https://github.com/Sniko94pig/Fathom";
+    private static final String REPO = "github.com/Sniko94pig/Fathom";
     private static final long TIME = 1704067200000L;
     private static int changed;
+    private static String host;
 
     public static void main(String[] args) throws IOException {
-        byte[] out = jar(Files.readAllBytes(Paths.get(args[0])));
+        byte[] data = Files.readAllBytes(Paths.get(args[0]));
+        host = homepage(data);
+        byte[] out = jar(data);
         Files.write(Paths.get(args[1]), out);
         System.out.println("rebranded " + changed + " entries");
     }
 
+    private static String homepage(byte[] data) throws IOException {
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(data))) {
+            ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                if (!e.getName().equals("fabric.mod.json")) continue;
+                Matcher m = Pattern.compile("\"homepage\"\\s*:\\s*\"(?:https?://)?([^\"/]+)").matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                if (!m.find()) return null;
+                String h = m.group(1).toLowerCase(Locale.ROOT);
+                return h.contains("github.com") || h.indexOf('.') < 0 ? null : h;
+            }
+        }
+        return null;
+    }
+
     private static String text(String s) {
-        if (s.indexOf("ldsite") < 0 && s.indexOf("ldsite") < 0 && s.indexOf("Night Client") < 0) return s;
+        boolean site = host != null && s.toLowerCase(Locale.ROOT).contains(host);
+        if (!site && s.indexOf("Night Client") < 0) return s;
         String r = s.replace(KEEP, HOLD);
-        for (String[] rule : RULES) r = r.replace(rule[0], rule[1]);
+        if (site) r = mixed(r.replace("https://" + host, SITE).replace("http://" + host, SITE)).replace(host, REPO);
+        r = r.replace("Night Client", "Fathom");
         return r.replace(HOLD, KEEP);
+    }
+
+    private static String mixed(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        int i = 0;
+        for (int j = 0; j + host.length() <= s.length(); j++) {
+            if (!s.regionMatches(true, j, host, 0, host.length())) continue;
+            b.append(s, i, j).append(s.startsWith(host, j) ? host : "Fathom");
+            i = j + host.length();
+            j = i - 1;
+        }
+        return b.append(s, i, s.length()).toString();
     }
 
     private static byte[] jar(byte[] data) throws IOException {
