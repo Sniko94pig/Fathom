@@ -32,6 +32,7 @@ std::atomic<bool> unloadRequested{false};
 std::atomic<bool> started{false};
 HANDLE claim = nullptr;
 bool greeted = false;
+std::string settingsNote;
 mono::Thread* monoThread = nullptr;
 
 std::string Narrow(const std::wstring& w) {
@@ -143,6 +144,13 @@ std::string BackupSaves() {
     }
 }
 
+void LoadSettingsFile() {
+    std::string note = core::LoadSettingsChecked(model);
+    if (note.empty()) return;
+    settingsNote = note;
+    LOG("%s", note.c_str());
+}
+
 void Frame() {
     std::lock_guard<std::mutex> g(modelLock);
     if (!greeted) {
@@ -150,6 +158,10 @@ void Frame() {
         menu->Notify(std::string("Fathom loaded. Press ") + core::KeyName(model.keyOpen) + " to open", ICON_CROSSHAIR);
     }
     for (const std::string& n : ukgame::TakeNotes()) menu->Notify(n, ICON_INFO);
+    if (menu->open && !settingsNote.empty()) {
+        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        settingsNote.clear();
+    }
     menu->Frame();
     model.menuOpen = menu->open;
     ukgame::SetMenu(menu->open, menu->focused);
@@ -267,7 +279,7 @@ DWORD WINAPI MainThread(void*) {
         ukgame::SetFolder(dir);
         ukgame::SetBackup([] { return BackupSaves(); });
         ukgame::Wire(model, modelLock);
-        core::LoadSettings(model);
+        LoadSettingsFile();
         menu = std::make_unique<ui::Menu>(model);
         menu->SyncFromModel();
         menu->open = false;
@@ -322,7 +334,7 @@ DWORD WINAPI MainThread(void*) {
             lastText = text;
             knownTime = FileTime(settingsFile);
         } else if (t != knownTime && t != fs::file_time_type::min()) {
-            core::LoadSettings(model);
+            LoadSettingsFile();
             menu->SyncFromModel();
             lastText = core::SettingsText(model);
             knownTime = t;

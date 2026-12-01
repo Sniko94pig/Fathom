@@ -33,6 +33,7 @@ std::unordered_map<std::string, ULONGLONG> pending;
 std::unordered_map<std::string, ULONGLONG> sliders;
 ULONGLONG lastState = 0, lastSave = 0;
 bool greeted = false;
+std::string settingsNote;
 bool grabbedBefore = false;
 bool unloaded = false;
 
@@ -102,12 +103,23 @@ void Capture(bool want) {
     }
 }
 
+void LoadSettingsFile() {
+    std::string note = core::LoadSettingsChecked(model);
+    if (note.empty()) return;
+    settingsNote = note;
+    LOG("%s", note.c_str());
+}
+
 void Frame() {
     if (unloaded) return;
     ULONGLONG now = GetTickCount64();
     if (!greeted) {
         greeted = true;
         menu->Notify(std::string("Fathom loaded. Press ") + core::KeyName(model.keyOpen) + " while playing to open it", ICON_HEART_PULSE);
+    }
+    if (menu->open && !settingsNote.empty()) {
+        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        settingsNote.clear();
     }
     if (now - lastState >= 250) {
         lastState = now;
@@ -210,7 +222,7 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
         };
     }
     if (core::Feature* f = model.find("b_goto")) gotoHint = f->hint;
-    core::LoadSettings(model);
+    LoadSettingsFile();
     lastText = core::SettingsText(model);
     menu = std::make_unique<ui::Menu>(model);
     menu->SyncFromModel();

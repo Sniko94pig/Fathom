@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 
 namespace core {
 
@@ -87,12 +88,7 @@ bool SaveSettings(const Model& m) {
     return std::rename(tmp.c_str(), m.settingsPath.c_str()) == 0;
 }
 
-bool LoadSettings(Model& m) {
-    std::ifstream in(m.settingsPath, std::ios::binary);
-    if (!in) return false;
-    json j = json::parse(in, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return false;
-
+static void ApplySettings(Model& m, const json& j) {
     if (j.contains("menu") && j["menu"].is_object()) {
         const json& u = j["menu"];
         m.menuScale = std::clamp(u.value("scale", m.menuScale), 0.8f, 1.4f);
@@ -153,7 +149,49 @@ bool LoadSettings(Model& m) {
                     if ((*in)[i].is_string()) f.inputs[i] = (*in)[i].get<std::string>();
         }
     }
-    return true;
+}
+
+enum class SettingsFile { Missing, Loaded, Damaged };
+
+static SettingsFile ReadSettings(Model& m, std::string& text) {
+    std::ifstream in(m.settingsPath, std::ios::binary);
+    if (!in) return SettingsFile::Missing;
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return SettingsFile::Damaged;
+    try {
+        Model probe = m;
+        ApplySettings(probe, j);
+    } catch (const json::exception&) {
+        return SettingsFile::Damaged;
+    }
+    ApplySettings(m, j);
+    return SettingsFile::Loaded;
+}
+
+bool LoadSettings(Model& m) {
+    std::string text;
+    return ReadSettings(m, text) == SettingsFile::Loaded;
+}
+
+std::string LoadSettingsChecked(Model& m) {
+    std::string text;
+    if (ReadSettings(m, text) != SettingsFile::Damaged) return {};
+    std::string broken = m.settingsPath;
+    if (broken.size() >= 5 && broken.compare(broken.size() - 5, 5, ".json") == 0) broken.resize(broken.size() - 5);
+    broken += ".broken.json";
+    bool kept = false;
+    {
+        std::ofstream out(broken, std::ios::binary | std::ios::trunc);
+        if (out) {
+            out << text;
+            kept = out.good();
+        }
+    }
+    auto name = [](const std::string& path) { return path.substr(path.find_last_of("\\/") + 1); };
+    std::string note = "Your " + name(m.settingsPath) + " was damaged, so Fathom is using the default settings.";
+    if (kept) note += " The old file was saved as " + name(broken) + ".";
+    return note;
 }
 
 void ResetSettings(Model& m) {

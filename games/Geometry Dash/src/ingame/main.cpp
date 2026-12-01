@@ -32,6 +32,7 @@ std::mutex backupMutex;
 std::atomic<bool> unloadRequested{false};
 std::atomic<bool> started{false};
 bool greeted = false;
+std::string settingsNote;
 
 fs::file_time_type FileTime(const std::wstring& path) {
     std::error_code ec;
@@ -134,6 +135,13 @@ std::string BackupSaves() {
     }
 }
 
+void LoadSettingsFile() {
+    std::string note = core::LoadSettingsChecked(model);
+    if (note.empty()) return;
+    settingsNote = note;
+    LOG("%s", note.c_str());
+}
+
 void Frame() {
     std::lock_guard<std::mutex> g(modelLock);
     if (!greeted) {
@@ -141,6 +149,10 @@ void Frame() {
         menu->Notify(std::string("Fathom loaded. Press ") + core::KeyName(model.keyOpen) + " to open", ICON_CROSSHAIR);
     }
     for (const std::string& n : gd::TakeNotes()) menu->Notify(n, ICON_INFO);
+    if (menu->open && !settingsNote.empty()) {
+        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        settingsNote.clear();
+    }
     game::BeforeMenu(*menu);
     menu->Frame();
     model.menuOpen = menu->open;
@@ -314,7 +326,7 @@ DWORD WINAPI MainThread(void*) {
         model.inWorld = true;
         game::Wire(model, modelLock);
         try {
-            core::LoadSettings(model);
+            LoadSettingsFile();
         } catch (...) {
             LOG("settings.json could not be read, using the defaults");
         }
@@ -375,7 +387,7 @@ DWORD WINAPI MainThread(void*) {
         } else if (t != knownTime && t != fs::file_time_type::min()) {
             std::lock_guard<std::mutex> g(modelLock);
             try {
-                core::LoadSettings(model);
+                LoadSettingsFile();
             } catch (...) {
                 LOG("settings.json could not be read");
             }

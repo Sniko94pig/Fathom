@@ -39,6 +39,7 @@ std::mutex modelLock;
 std::unique_ptr<ui::Menu> menu;
 std::atomic<bool> unloadRequested{false};
 bool greeted = false;
+std::string settingsNote;
 
 std::string Narrow(const std::wstring& w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -194,6 +195,13 @@ void DrawEsp() {
     DrawDots(model.esp, false);
     DrawDots(model.itemEsp, true);
 }
+void LoadSettingsFile() {
+    std::string note = core::LoadSettingsChecked(model);
+    if (note.empty()) return;
+    settingsNote = note;
+    LOG("%s", note.c_str());
+}
+
 void Frame() {
     std::lock_guard<std::mutex> g(modelLock);
     if (!greeted) {
@@ -201,6 +209,10 @@ void Frame() {
         menu->Notify(std::string("Fathom loaded. Press ") + core::KeyName(model.keyOpen) + " to open", ICON_WAVES);
     }
     for (const std::string& n : game::TakeNotes()) menu->Notify(n, ICON_INFO);
+    if (menu->open && !settingsNote.empty()) {
+        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        settingsNote.clear();
+    }
     DrawEsp();
     menu->Frame();
     model.menuOpen = menu->open;
@@ -281,7 +293,7 @@ DWORD WINAPI MainThread(void*) {
     };
     game::SetFolder(dir);
     game::Wire(model, modelLock, api.gameThread);
-    core::LoadSettings(model);
+    LoadSettingsFile();
     menu = std::make_unique<ui::Menu>(model);
     menu->SyncFromModel();
     menu->open = false;
@@ -350,7 +362,7 @@ DWORD WINAPI MainThread(void*) {
             lastText = text;
             knownTime = FileTime(settingsFile);
         } else if (t != knownTime && t != fs::file_time_type::min()) {
-            core::LoadSettings(model);
+            LoadSettingsFile();
             menu->SyncFromModel();
             lastText = core::SettingsText(model);
             knownTime = t;

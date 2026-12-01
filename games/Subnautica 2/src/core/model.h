@@ -272,6 +272,7 @@ bool LoadItems(std::vector<Item>& items, const std::string& path);
 std::string SettingsText(const Model& m);
 bool SaveSettings(const Model& m);
 bool LoadSettings(Model& m);
+std::string LoadSettingsChecked(Model& m);
 void ResetSettings(Model& m);
 const char* KeyName(int key);
 
