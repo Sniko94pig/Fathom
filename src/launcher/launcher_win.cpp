@@ -212,7 +212,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     model.backupSaves = [] { return inject::BackupSaves(); };
-    core::LoadSettings(model);
+    std::string settingsNotes;
+    auto loadChecked = [&settingsNotes](core::Model& m, const char* game) {
+        std::string note = core::LoadSettingsChecked(m);
+        if (!note.empty()) settingsNotes += (settingsNotes.empty() ? "" : "\n\n") + std::string(game) + ": " + note;
+    };
+    loadChecked(model, "Subnautica 2");
     std::string lastText = core::SettingsText(model);
     auto knownTime = FileTime(settingsPath);
     for (core::Feature& f : sn1Model.features)
@@ -221,7 +226,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     sn1Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSubnautica, home.sn1Paths); };
-    core::LoadSettings(sn1Model);
+    loadChecked(sn1Model, "Subnautica");
     std::string sn1LastText = core::SettingsText(sn1Model);
     auto sn1KnownTime = FileTime(sn1SettingsPath);
     core::Model sotfModel;
@@ -236,13 +241,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     sotfModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSonsOfTheForest, home.sotfPaths); };
-    core::LoadSettings(sotfModel);
+    loadChecked(sotfModel, "Sons of the Forest");
     std::string sotfLastText = core::SettingsText(sotfModel);
     auto sotfKnownTime = FileTime(sotfSettingsPath);
     core::Model mcModel;
     mc::BuildFeatures(mcModel);
     mcModel.settingsPath = Narrow((std::filesystem::path(ExeDir()) / L"minecraft-settings.json").wstring());
-    core::LoadSettings(mcModel);
+    loadChecked(mcModel, "Minecraft");
     std::string mcLastText = core::SettingsText(mcModel);
     std::unordered_map<std::string, std::pair<long long, ULONGLONG>> mcPending;
     std::unordered_map<std::string, ULONGLONG> mcSliders;
@@ -279,7 +284,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     ukModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kUltrakill, home.ukPaths); };
-    core::LoadSettings(ukModel);
+    loadChecked(ukModel, "ULTRAKILL");
     std::string ukLastText = core::SettingsText(ukModel);
     auto ukKnownTime = FileTime(ukSettingsPath);
     core::Model gdModel;
@@ -294,7 +299,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     gdModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGeometryDash, home.gdPaths); };
-    core::LoadSettings(gdModel);
+    loadChecked(gdModel, "Geometry Dash");
     std::string gdLastText = core::SettingsText(gdModel);
     auto gdKnownTime = FileTime(gdSettingsPath);
     core::Model bl3Model;
@@ -309,7 +314,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     bl3Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths); };
-    core::LoadSettings(bl3Model);
+    loadChecked(bl3Model, "Borderlands 3");
     std::string bl3LastText = core::SettingsText(bl3Model);
     auto bl3KnownTime = FileTime(bl3SettingsPath);
     core::Model gtavModel;
@@ -324,7 +329,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     gtavModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths); };
-    core::LoadSettings(gtavModel);
+    loadChecked(gtavModel, "Grand Theft Auto V");
     std::string gtavLastText = core::SettingsText(gtavModel);
     auto gtavKnownTime = FileTime(gtavSettingsPath);
     core::Model cpModel;
@@ -339,7 +344,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     cpModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths); };
-    core::LoadSettings(cpModel);
+    loadChecked(cpModel, "Cyberpunk 2077");
     std::string cpLastText = core::SettingsText(cpModel);
     auto cpKnownTime = FileTime(cpSettingsPath);
 
@@ -783,6 +788,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             home.openKey = core::KeyName(keyModel.keyOpen);
             home.showSoon = loader.s.showSoon;
             ui::T().accent = ui::AccentColor(loader.s.accent);
+            if (!settingsNotes.empty())
+            {
+                menu.Inform("Settings reset", settingsNotes);
+                settingsNotes.clear();
+            }
             launcher::update::Status us = launcher::update::Get();
             if (us.checked && us.newer && !updateAsked && !downloading)
             {

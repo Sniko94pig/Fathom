@@ -70,6 +70,16 @@ int Manifest(const fs::path& keyFile, const std::string& version, const fs::path
         std::fprintf(stderr, "could not read the signing key\n");
         return 1;
     }
+    std::vector<std::wstring> needed(std::begin(fathomsign::kInstallFiles), std::end(fathomsign::kInstallFiles));
+    needed.push_back(fathomsign::kSetupFile);
+    for (const std::wstring& n : needed) {
+        bool have = false;
+        for (const fs::path& f : files) have = have || _wcsicmp(f.filename().c_str(), n.c_str()) == 0;
+        if (!have) {
+            std::fprintf(stderr, "%s is missing, every release needs it in the list\n", Narrow(n).c_str());
+            return 1;
+        }
+    }
     std::string body = "fathom-release 1\nversion " + version + "\n";
     for (const fs::path& f : files) {
         std::string sha;

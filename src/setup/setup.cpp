@@ -7,6 +7,7 @@
 #include <urlmon.h>
 #include <wininet.h>
 #include "../common/release_sign.h"
+#include <nlohmann/json.hpp>
 #include <algorithm>
 namespace Gdiplus {
 using std::max;
@@ -30,7 +31,7 @@ namespace {
 const wchar_t* kLatest = L"https://github.com/Sniko94pig/Fathom/releases/latest/download/";
 const wchar_t* kTagged = L"https://github.com/Sniko94pig/Fathom/releases/download/v";
 const wchar_t* kManifest = L"fathom-release.txt";
-const wchar_t* kFiles[] = {L"Fathom.exe", L"fathom.dll", L"fathom_sn1.dll", L"fathom_sotf.dll", L"fathom_ultrakill.dll", L"fathom_gd.dll", L"fathom_bl3.dll", L"fathom_gtav.dll", L"fathom_cyberpunk.dll", L"fathom_mc.jar"};
+const auto& kFiles = fathomsign::kInstallFiles;
 const wchar_t* kKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Fathom";
 const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
 const wchar_t* kSetup = L"FathomSetup.exe";
@@ -389,9 +390,31 @@ bool FetchText(const std::wstring& url, const fs::path& part, std::string& text)
 std::wstring NewestSigned(const fs::path& dir) {
     std::string body;
     if (!FetchText(L"https://api.github.com/repos/Sniko94pig/Fathom/releases?per_page=30", dir / L"releases.json.download", body)) return {};
-    std::smatch m;
-    if (!std::regex_search(body, m, std::regex("releases/download/v([0-9.]+)/fathom-release\\.txt"))) return {};
-    return Wide(m[1].str());
+    nlohmann::json j = nlohmann::json::parse(body, nullptr, false);
+    if (!j.is_array()) return {};
+    auto flag = [](const nlohmann::json& r, const char* key) {
+        auto it = r.find(key);
+        return it != r.end() && it->is_boolean() && it->get<bool>();
+    };
+    for (const nlohmann::json& r : j) {
+        if (!r.is_object() || flag(r, "prerelease") || flag(r, "draft")) continue;
+        auto tag = r.find("tag_name");
+        auto assets = r.find("assets");
+        if (tag == r.end() || !tag->is_string() || assets == r.end() || !assets->is_array()) continue;
+        std::string t = tag->get<std::string>();
+        if (t.size() < 2 || t[0] != 'v' || t.find_first_not_of("0123456789.", 1) != std::string::npos) continue;
+        for (const nlohmann::json& a : *assets) {
+            auto name = a.is_object() ? a.find("name") : a.end();
+            if (a.is_object() && name != a.end() && name->is_string() && name->get<std::string>() == "fathom-release.txt") return Wide(t.substr(1));
+        }
+    }
+    return {};
+}
+
+bool ReadRelease(const std::wstring& version, const fs::path& dir, fathomsign::Release& release) {
+    std::wstring url = version.empty() ? std::wstring(kLatest) + kManifest : std::wstring(kTagged) + version + L"/" + kManifest;
+    std::string text;
+    return FetchText(url, dir / (std::wstring(kManifest) + L".download"), text) && fathomsign::Verify(text, release);
 }
 
 bool Install() {
@@ -407,40 +430,39 @@ bool Install() {
         return false;
     }
     fathomsign::Release release;
-    {
-        std::wstring url = opt.version.empty() ? std::wstring(kLatest) + kManifest : std::wstring(kTagged) + opt.version + L"/" + kManifest;
-        fs::path part = dir / (std::wstring(kManifest) + L".download");
-        Show(Working, L"Downloading Fathom...", L"Getting the list of Fathom files from GitHub");
-        std::string text;
-        bool got = FetchText(url, part, text);
-        if (!got && opt.version.empty()) {
-            std::wstring signedVersion = NewestSigned(dir);
-            if (!signedVersion.empty()) {
-                Log(L"the newest release has no signed file list, using " + signedVersion);
-                got = FetchText(std::wstring(kTagged) + signedVersion + L"/" + kManifest, part, text);
-            }
+    Show(Working, L"Downloading Fathom...", L"Getting the list of Fathom files from GitHub");
+    bool listed = ReadRelease(opt.version, dir, release);
+    bool older = false;
+    if (!listed && opt.version.empty()) {
+        std::wstring signedVersion = NewestSigned(dir);
+        if (!signedVersion.empty()) {
+            listed = ReadRelease(signedVersion, dir, release);
+            older = listed;
+            if (listed) Log(L"the newest release has no valid signed file list, using " + signedVersion);
         }
-        if (!got) {
-            Show(Failed, L"The download did not work",
-                 L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
-            return false;
-        }
-        if (!fathomsign::Verify(text, release)) {
-            Show(Failed, L"Fathom's files could not be checked",
-                 L"The file list on GitHub is not signed by Fathom, so nothing was installed. Try again later or ask on the Fathom Discord.");
-            return false;
-        }
-        Log(L"installing version " + Wide(release.version));
     }
+    if (!listed) {
+        Show(Failed, L"Fathom's files could not be checked",
+             L"Either the download did not work or the files on GitHub are not signed by Fathom, so nothing was installed. Check your internet connection and press Try again. If it keeps failing, ask on the Fathom Discord.");
+        return false;
+    }
+    Log(L"installing version " + Wide(release.version));
+    for (const wchar_t* f : kFiles)
+        if (!release.files.count(Narrow(f))) {
+            Show(Failed, L"Fathom's files could not be checked", std::wstring(f) + L" is missing from the signed file list, so nothing was installed.");
+            return false;
+        }
+    auto dropParts = [&] {
+        for (const wchar_t* f : kFiles) {
+            std::error_code de;
+            fs::remove(dir / (std::wstring(f) + L".download"), de);
+        }
+    };
     std::wstring base = std::wstring(kTagged) + Wide(release.version) + L"/";
     Callback cb;
     cb.count = (int)(sizeof(kFiles) / sizeof(kFiles[0]));
     for (int i = 0; i < cb.count; ++i) {
-        auto entry = release.files.find(Narrow(kFiles[i]));
-        if (entry == release.files.end()) {
-            Show(Failed, L"Fathom's files could not be checked", std::wstring(kFiles[i]) + L" is missing from the signed file list, so nothing was installed.");
-            return false;
-        }
+        const fathomsign::Entry& entry = release.files[Narrow(kFiles[i])];
         std::wstring url = base + kFiles[i];
         fs::path part = dir / (std::wstring(kFiles[i]) + L".download");
         Show(Working, L"Downloading Fathom...", std::wstring(L"Getting ") + kFiles[i] + L" from GitHub");
@@ -448,13 +470,13 @@ bool Install() {
         cb.index = i;
         HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), part.c_str(), 0, &cb);
         if (FAILED(hr) || !LooksRight(part, kFiles[i])) {
-            fs::remove(part, ec);
+            dropParts();
             Show(Failed, L"The download did not work",
                  L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
             return false;
         }
-        if (!fathomsign::FileMatches(part, entry->second)) {
-            fs::remove(part, ec);
+        if (!fathomsign::FileMatches(part, entry)) {
+            dropParts();
             Log(std::wstring(L"checksum mismatch: ") + kFiles[i]);
             Show(Failed, L"A download did not match", std::wstring(kFiles[i]) + L" is not the file Fathom signed, so nothing was installed. Press Try again.");
             return false;
@@ -491,8 +513,9 @@ bool Install() {
     }
     if (opt.registry) Register(dir);
     RefreshIcons(dir, link);
-    Show(Done, L"Fathom is installed",
-         L"Open it with the Fathom shortcut on your desktop. To remove it later, use Uninstall Fathom in the Fathom folder or in Windows Settings > Apps.");
+    Show(Done, L"Fathom " + Wide(release.version) + L" is installed",
+         std::wstring(older ? L"The newest version on GitHub isn't ready yet, so you got the one before it. " : L"") +
+             L"Open it with the Fathom shortcut on your desktop. To remove it later, use Uninstall Fathom in the Fathom folder or in Windows Settings > Apps.");
     return true;
 }
 
