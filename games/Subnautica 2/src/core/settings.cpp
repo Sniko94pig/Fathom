@@ -188,6 +188,7 @@ std::string LoadSettingsChecked(Model& m) {
             kept = out.good();
         }
     }
+    if (kept) SaveSettings(m);
     auto name = [](const std::string& path) { return path.substr(path.find_last_of("\\/") + 1); };
     std::string note = "Your " + name(m.settingsPath) + " was damaged, so Fathom is using the default settings.";
     if (kept) note += " The old file was saved as " + name(broken) + ".";

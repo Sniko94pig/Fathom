@@ -15,6 +15,7 @@ public:
     void Frame();
     void Notify(const std::string& text, const char* icon = nullptr);
     void Ask(const std::string& title, const std::string& body, const std::string& yes, std::function<void()> fn);
+    void Inform(const std::string& title, const std::string& body);
     void SyncFromModel();
     bool Capturing() const { return capture != nullptr; }
 
@@ -125,6 +126,7 @@ private:
     std::vector<ToastMsg> toasts;
 
     bool confirmOpen = false;
+    bool confirmNotice = false;
     float confirmAnim = 0.0f;
     std::string confirmTitle, confirmBody, confirmYes;
     std::function<void()> confirmFn;

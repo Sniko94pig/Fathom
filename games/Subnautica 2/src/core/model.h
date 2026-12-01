@@ -223,7 +223,6 @@ struct Model {
     std::function<void(const std::string&)> saveBase;
     std::function<void(const BaseInfo&)> previewBase, placeBase, deleteBase, downloadBase;
     std::function<void()> confirmGhost, cancelGhost, refreshShared;
-    std::function<void(const std::string&)> openUrl;
 
     std::vector<ProgressStat> progressStats;
     std::vector<ProgressEntry> progress[4];

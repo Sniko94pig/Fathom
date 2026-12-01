@@ -212,10 +212,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     model.backupSaves = [] { return inject::BackupSaves(); };
-    model.openUrl = [](const std::string& url) {
-        std::wstring w(url.begin(), url.end());
-        ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    };
     core::LoadSettings(model);
     std::string lastText = core::SettingsText(model);
     auto knownTime = FileTime(settingsPath);
@@ -225,7 +221,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     sn1Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSubnautica, home.sn1Paths); };
-    sn1Model.openUrl = model.openUrl;
     core::LoadSettings(sn1Model);
     std::string sn1LastText = core::SettingsText(sn1Model);
     auto sn1KnownTime = FileTime(sn1SettingsPath);
@@ -241,14 +236,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     sotfModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSonsOfTheForest, home.sotfPaths); };
-    sotfModel.openUrl = model.openUrl;
     core::LoadSettings(sotfModel);
     std::string sotfLastText = core::SettingsText(sotfModel);
     auto sotfKnownTime = FileTime(sotfSettingsPath);
     core::Model mcModel;
     mc::BuildFeatures(mcModel);
     mcModel.settingsPath = Narrow((std::filesystem::path(ExeDir()) / L"minecraft-settings.json").wstring());
-    mcModel.openUrl = model.openUrl;
     core::LoadSettings(mcModel);
     std::string mcLastText = core::SettingsText(mcModel);
     std::unordered_map<std::string, std::pair<long long, ULONGLONG>> mcPending;
@@ -286,7 +279,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     ukModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kUltrakill, home.ukPaths); };
-    ukModel.openUrl = model.openUrl;
     core::LoadSettings(ukModel);
     std::string ukLastText = core::SettingsText(ukModel);
     auto ukKnownTime = FileTime(ukSettingsPath);
@@ -302,7 +294,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     gdModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGeometryDash, home.gdPaths); };
-    gdModel.openUrl = model.openUrl;
     core::LoadSettings(gdModel);
     std::string gdLastText = core::SettingsText(gdModel);
     auto gdKnownTime = FileTime(gdSettingsPath);
@@ -318,7 +309,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     bl3Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths); };
-    bl3Model.openUrl = model.openUrl;
     core::LoadSettings(bl3Model);
     std::string bl3LastText = core::SettingsText(bl3Model);
     auto bl3KnownTime = FileTime(bl3SettingsPath);
@@ -334,7 +324,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     gtavModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths); };
-    gtavModel.openUrl = model.openUrl;
     core::LoadSettings(gtavModel);
     std::string gtavLastText = core::SettingsText(gtavModel);
     auto gtavKnownTime = FileTime(gtavSettingsPath);
@@ -350,7 +339,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
     cpModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths); };
-    cpModel.openUrl = model.openUrl;
     core::LoadSettings(cpModel);
     std::string cpLastText = core::SettingsText(cpModel);
     auto cpKnownTime = FileTime(cpSettingsPath);

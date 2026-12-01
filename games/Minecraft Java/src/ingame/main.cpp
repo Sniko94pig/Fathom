@@ -118,7 +118,7 @@ void Frame() {
         menu->Notify(std::string("Fathom loaded. Press ") + core::KeyName(model.keyOpen) + " while playing to open it", ICON_HEART_PULSE);
     }
     if (menu->open && !settingsNote.empty()) {
-        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        menu->Inform("Settings reset", settingsNote);
         settingsNote.clear();
     }
     if (now - lastState >= 250) {
@@ -203,10 +203,6 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
     mc::BuildFeatures(model);
     model.settingsPath = Narrow(dir + L"\\menu-settings.json");
     model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
-    model.openUrl = [](const std::string& url) {
-        std::wstring w(url.begin(), url.end());
-        ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    };
     for (core::Feature& f : model.features) {
         f.available = false;
         f.apply = [](core::Feature& f) {

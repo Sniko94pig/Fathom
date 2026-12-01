@@ -150,7 +150,7 @@ void Frame() {
     }
     for (const std::string& n : gd::TakeNotes()) menu->Notify(n, ICON_INFO);
     if (menu->open && !settingsNote.empty()) {
-        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        menu->Inform("Settings reset", settingsNote);
         settingsNote.clear();
     }
     game::BeforeMenu(*menu);
@@ -322,7 +322,6 @@ DWORD WINAPI MainThread(void*) {
         model.settingsPath = gd::Narrow(dir + L"\\settings.json");
         model.backupSaves = [] { return BackupSaves(); };
         model.openFolder = [] { OpenInShell(dir); };
-        model.openUrl = [](const std::string& url) { OpenInShell(gd::Widen(url)); };
         model.inWorld = true;
         game::Wire(model, modelLock);
         try {

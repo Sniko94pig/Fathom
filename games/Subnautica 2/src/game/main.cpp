@@ -209,7 +209,7 @@ void Frame() {
     }
     for (const std::string& n : game::TakeNotes()) menu->Notify(n, ICON_INFO);
     if (menu->open && !settingsNote.empty()) {
-        menu->Notify(settingsNote, ICON_TRIANGLE_ALERT);
+        menu->Inform("Settings reset", settingsNote);
         settingsNote.clear();
     }
     DrawEsp();
@@ -286,10 +286,6 @@ DWORD WINAPI MainThread(void*) {
     model.settingsPath = Narrow(dir + L"\\settings.json");
     model.backupSaves = [] { return BackupSaves(); };
     model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
-    model.openUrl = [](const std::string& url) {
-        std::wstring w(url.begin(), url.end());
-        ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    };
     game::SetFolder(dir);
     game::Wire(model, modelLock, api.gameThread);
     LoadSettingsFile();

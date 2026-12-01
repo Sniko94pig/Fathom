@@ -87,7 +87,13 @@ void Menu::Ask(const std::string& title, const std::string& body, const std::str
     confirmBody = body;
     confirmYes = yes;
     confirmFn = std::move(fn);
+    confirmNotice = false;
     confirmOpen = true;
+}
+
+void Menu::Inform(const std::string& title, const std::string& body) {
+    Ask(title, body, "OK", nullptr);
+    confirmNotice = true;
 }
 
 void Menu::HandleKeys() {
@@ -764,7 +770,7 @@ void Menu::Confirm() {
     for (char& ch : yesCaps) ch = (char)std::toupper((unsigned char)ch);
     float bw = std::clamp(Measure(T().semibold, 13, yesCaps.c_str()).x + S(36), S(112), w - S(48) - S(100)), by = c.y + h - S(24) - S(36);
     bool yes = Button("yes", confirmYes.c_str(), ImVec2(c.x + w - S(24) - bw, by), ImVec2(bw, S(36)), Btn::Primary);
-    bool no = Button("no", "Cancel", ImVec2(c.x + w - S(24) - bw - S(8) - S(92), by), ImVec2(S(92), S(36)), Btn::Ghost);
+    bool no = !confirmNotice && Button("no", "Cancel", ImVec2(c.x + w - S(24) - bw - S(8) - S(92), by), ImVec2(S(92), S(36)), Btn::Ghost);
     if (confirmOpen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) no = true;
     if (confirmOpen && (yes || no)) {
         confirmOpen = false;
