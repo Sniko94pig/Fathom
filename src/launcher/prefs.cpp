@@ -189,7 +189,7 @@ void CheckJob() {
     status.checked = !tag.empty();
     status.failed = tag.empty();
     status.latest = tag;
-    status.newer = !tag.empty() && Newer(tag, FATHOM_VERSION);
+    status.newer = !tag.empty() && Newer(tag, FATHOM_VERSION) && body.find("\"fathom-release.txt\"") != std::string::npos;
 }
 
 void DownloadJob() {

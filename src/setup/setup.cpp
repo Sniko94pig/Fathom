@@ -373,6 +373,27 @@ bool Register(const fs::path& dir) {
     return true;
 }
 
+bool FetchText(const std::wstring& url, const fs::path& part, std::string& text) {
+    std::error_code ec;
+    text.clear();
+    DeleteUrlCacheEntryW(url.c_str());
+    HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), part.c_str(), 0, nullptr);
+    if (SUCCEEDED(hr)) {
+        std::ifstream in(part, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    fs::remove(part, ec);
+    return SUCCEEDED(hr) && !text.empty();
+}
+
+std::wstring NewestSigned(const fs::path& dir) {
+    std::string body;
+    if (!FetchText(L"https://api.github.com/repos/Sniko94pig/Fathom/releases?per_page=30", dir / L"releases.json.download", body)) return {};
+    std::smatch m;
+    if (!std::regex_search(body, m, std::regex("releases/download/v([0-9.]+)/fathom-release\\.txt"))) return {};
+    return Wide(m[1].str());
+}
+
 bool Install() {
     fs::path dir = opt.dir;
     std::error_code ec;
@@ -390,15 +411,16 @@ bool Install() {
         std::wstring url = opt.version.empty() ? std::wstring(kLatest) + kManifest : std::wstring(kTagged) + opt.version + L"/" + kManifest;
         fs::path part = dir / (std::wstring(kManifest) + L".download");
         Show(Working, L"Downloading Fathom...", L"Getting the list of Fathom files from GitHub");
-        DeleteUrlCacheEntryW(url.c_str());
-        HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), part.c_str(), 0, nullptr);
         std::string text;
-        if (SUCCEEDED(hr)) {
-            std::ifstream in(part, std::ios::binary);
-            text.assign(std::istreambuf_iterator<char>(in), {});
+        bool got = FetchText(url, part, text);
+        if (!got && opt.version.empty()) {
+            std::wstring signedVersion = NewestSigned(dir);
+            if (!signedVersion.empty()) {
+                Log(L"the newest release has no signed file list, using " + signedVersion);
+                got = FetchText(std::wstring(kTagged) + signedVersion + L"/" + kManifest, part, text);
+            }
         }
-        fs::remove(part, ec);
-        if (FAILED(hr) || text.empty()) {
+        if (!got) {
             Show(Failed, L"The download did not work",
                  L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
             return false;
