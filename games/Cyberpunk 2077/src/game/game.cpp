@@ -465,7 +465,7 @@ bool KnownBuild(std::string& why) {
         why = "the game's address file cyberpunk2077_addresses.json is missing";
         return false;
     }
-    return true;
+    return red::BuildMatches(why);
 }
 
 void Wire(core::Model& m, std::mutex& lock) {

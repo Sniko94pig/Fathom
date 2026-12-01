@@ -7,6 +7,8 @@ namespace {
 
 Classifier classifier;
 const Node kNull;
+const std::string kNoName;
+constexpr int kMaxDepth = 64;
 
 template <typename T>
 bool Rd(const uint8_t* d, size_t size, size_t o, T& v) {
@@ -114,6 +116,19 @@ bool ReadLpString(const uint8_t* d, size_t size, size_t& o, std::string& s) {
 
 bool StartsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
+size_t MinBytes(const std::string& t) {
+    int bytes = 0;
+    bool fl = false, sg = false;
+    if (Prim(t, bytes, fl, sg)) return (size_t)bytes;
+    if (t == "CGUID") return 16;
+    if (t == "LocalizationString") return 9;
+    if (t == "DataBuffer" || t == "SharedDataBuffer" || StartsWith(t, "array:") || StartsWith(t, "static:") || StartsWith(t, "handle:") ||
+        StartsWith(t, "whandle:"))
+        return 4;
+    if (t == "CName" || t == "serializationDeferredDataBuffer" || StartsWith(t, "rRef:") || StartsWith(t, "raRef:")) return 2;
+    return 1;
+}
+
 TypeKind Classify(const std::string& t) {
     static const char* structs[] = {"Vector2", "Vector3", "Vector4", "Quaternion", "WorldTransform", "WorldPosition", "FixedPoint",
                                     "Transform", "Box", "EulerAngles", "Color", "HDRColor"};
@@ -161,6 +176,8 @@ std::string Node::Str(const char* key) const {
     const Node* n = Get(key);
     return n ? n->s : std::string();
 }
+
+const std::string& CR2W::NameAt(size_t i) const { return i < names.size() ? names[i] : kNoName; }
 
 std::string CR2W::CStr(size_t off) const {
     if (off >= strings.size()) return {};
@@ -318,6 +335,8 @@ bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out) {
         if (!Rd(data, size, o, n)) return false;
         o += 4;
         if (n > 50000000u) return false;
+        size_t left = o < end ? end - o : 0;
+        if ((size_t)n * MinBytes(et) > left) return false;
         out.t = Node::T::List;
         out.list.reserve(n);
         for (uint32_t i = 0; i < n; ++i) {
@@ -331,6 +350,7 @@ bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out) {
         size_t close = t.find(']');
         if (close == std::string::npos) return false;
         int n = std::atoi(t.c_str() + 1);
+        if (n <= 0) return false;
         std::string et = t.substr(close + 1);
         out.t = Node::T::List;
         for (int i = 0; i < n; ++i) {
@@ -450,13 +470,14 @@ const Node& Package::Chunk(size_t i) {
     if (!cache[i]) {
         cache[i] = std::make_unique<Node>();
         size_t end = 0;
-        if (!ReadObj(chunks[i].second, *cache[i], end)) cache[i]->t = Node::T::Map;
+        if (!ReadObj(chunks[i].second, *cache[i], end, 0)) cache[i]->t = Node::T::Map;
     }
     return *cache[i];
 }
 
-bool Package::ReadObj(size_t o, Node& out, size_t& end) {
+bool Package::ReadObj(size_t o, Node& out, size_t& end, int depth) {
     out.t = Node::T::Map;
+    if (depth > kMaxDepth) return false;
     uint16_t n = 0;
     if (!Rd(data, size, o, n)) return false;
     end = o + 2 + (size_t)n * 8;
@@ -465,10 +486,10 @@ bool Package::ReadObj(size_t o, Node& out, size_t& end) {
         uint32_t vo = 0;
         size_t b = o + 2 + (size_t)k * 8;
         if (!Rd(data, size, b, ni) || !Rd(data, size, b + 2, ti) || !Rd(data, size, b + 4, vo)) return false;
-        if (ni >= names.size() || ti >= names.size()) return false;
+        if (ni >= names.size() || ti >= names.size() || vo < 2 + (size_t)n * 8) return false;
         size_t p = o + vo;
         Node v;
-        if (!ReadValue(names[ti], p, v)) {
+        if (!ReadValue(names[ti], p, v, depth)) {
             v = Node();
         }
         if (p > end) end = p;
@@ -477,7 +498,7 @@ bool Package::ReadObj(size_t o, Node& out, size_t& end) {
     return true;
 }
 
-bool Package::ReadValue(const std::string& t, size_t& o, Node& out) {
+bool Package::ReadValue(const std::string& t, size_t& o, Node& out, int depth) {
     int bytes = 0;
     bool fl = false, sg = false;
     if (t == "TweakDBID" && version < 4) {
@@ -523,7 +544,7 @@ bool Package::ReadValue(const std::string& t, size_t& o, Node& out) {
         out.t = Node::T::List;
         for (uint32_t i = 0; i < n; ++i) {
             Node v;
-            if (!ReadValue(et, o, v)) return false;
+            if (!ReadValue(et, o, v, depth)) return false;
             out.list.push_back(std::move(v));
         }
         return true;
@@ -555,7 +576,7 @@ bool Package::ReadValue(const std::string& t, size_t& o, Node& out) {
     TypeKind k = Classify(t);
     if (k == TypeKind::Struct) {
         size_t end = 0;
-        if (!ReadObj(o, out, end)) return false;
+        if (!ReadObj(o, out, end, depth + 1)) return false;
         o = end;
         return true;
     }

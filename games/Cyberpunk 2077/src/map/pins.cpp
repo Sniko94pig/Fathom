@@ -160,7 +160,7 @@ int Terminals(Archives& ar, std::vector<RawPin>& out, const std::atomic<bool>* c
         std::memcpy(&nd, d + o + 8, 4);
         o += 12;
         int64_t nn = 0;
-        if (!Vlq(d, end, o, nn) || nn < 0 || o + (size_t)nn * 4 > end) continue;
+        if (!Vlq(d, end, o, nn) || nn < 0 || (size_t)nn > (end - o) / 4) continue;
         std::vector<int32_t> nodes((size_t)nn);
         for (int64_t k = 0; k < nn; ++k) {
             int32_t v = 0;

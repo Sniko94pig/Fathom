@@ -330,7 +330,7 @@ std::map<std::string, std::map<std::string, Node>> MaterialParams(const Resource
     const std::vector<uint8_t>& buf = soupRes.buffers[(size_t)raw->i];
     for (size_t k = 0; k < heads->list.size() && k < entries->list.size(); ++k) {
         size_t off = (size_t)heads->list[k].Int("offset", 0), sz = (size_t)heads->list[k].Int("size", 0);
-        if (off + sz > buf.size() || sz < 40) continue;
+        if (off > buf.size() || sz > buf.size() - off || sz < 40) continue;
         std::string name = entries->list[k].Str("name");
         CR2W sub;
         if (!sub.Parse(buf.data() + off, sz)) continue;
@@ -352,7 +352,8 @@ std::map<std::string, std::map<std::string, Node>> MaterialParams(const Resource
             if (psz < 8 || p + psz > t1) break;
             Node v;
             size_t vo = p + 8;
-            if (sub.ReadValue(sub.NameAt(ti), vo, p + psz, v)) params[sub.NameAt(ni)] = std::move(v);
+            if (ni < sub.NameCount() && ti < sub.NameCount() && sub.ReadValue(sub.NameAt(ti), vo, p + psz, v))
+                params[sub.NameAt(ni)] = std::move(v);
             p += psz;
         }
         out[name] = std::move(params);
@@ -383,7 +384,8 @@ bool BuildingBoxes(Archives& ar, MapEntity& ent, std::vector<Box>& boxes, std::s
         auto& prm = mit->second;
         auto tex = prm.find("WorldPosTex");
         if (tex == prm.end() || tex->second.s.empty()) continue;
-        int H = prm.count("PointCloudTextureHeight") ? (int)prm["PointCloudTextureHeight"].Num(0.0) : 0;
+        double hv = prm.count("PointCloudTextureHeight") ? prm["PointCloudTextureHeight"].Num(0.0) : 0.0;
+        int H = hv >= 1.0 && hv < 2147483648.0 ? (int)hv : 0;
         double cube = prm.count("CubeSize") ? prm["CubeSize"].Num(1.0) : 1.0;
         const Node& tmin = prm["TransMin"];
         const Node& tmax = prm["TransMax"];
@@ -395,7 +397,7 @@ bool BuildingBoxes(Archives& ar, MapEntity& ent, std::vector<Box>& boxes, std::s
         if (!tf.Parse(tr.main.data(), tr.main.size())) continue;
         const Node& troot = tf.Chunk(0);
         int w = (int)troot.Int("width", 0), h = (int)troot.Int("height", 0);
-        if (w <= 0 || h <= 0 || H <= 0 || H * 3 > w || tr.buffers[0].size() < (size_t)w * h * 8) continue;
+        if (w <= 0 || h <= 0 || H <= 0 || H > w / 3 || tr.buffers[0].size() / 8 / (size_t)w < (size_t)h) continue;
         const uint16_t* px = (const uint16_t*)tr.buffers[0].data();
         M4 M = ent.World(name);
         for (int y = 0; y < h; ++y)

@@ -394,13 +394,17 @@ void PublishPlaces() {
     });
 }
 
-void LoadMain() {
+void Failed(const std::string& why) {
+    LOG("map: could not read the game's map: %s", why.c_str());
+    loadState = 3;
+    WithModel([&](core::Model& m) { m.mapWords.empty = "The game's map could not be read: " + why; });
+}
+
+void LoadBody() {
     std::string why;
     double t0 = Now();
     if (!cpmap::LoadWorld(world, why, &cancelAll)) {
-        LOG("map: could not read the game's map: %s", why.c_str());
-        loadState = 3;
-        WithModel([&](core::Model& m) { m.mapWords.empty = "The game's map could not be read: " + why; });
+        Failed(why);
         return;
     }
     LOG("map: %s in %.1f s", world.summary.c_str(), Now() - t0);
@@ -423,7 +427,17 @@ void LoadMain() {
     LOG("map: ready in %.1f s", Now() - t0);
 }
 
-void DetailMain() {
+void LoadMain() {
+    try {
+        LoadBody();
+    } catch (const std::exception& e) {
+        Failed(std::string("error while drawing it (") + e.what() + ")");
+    } catch (...) {
+        Failed("unknown error while drawing it");
+    }
+}
+
+void DetailBody() {
     for (;;) {
         View v;
         uint64_t tag = 0;
@@ -447,6 +461,18 @@ void DetailMain() {
             detailViews[tag] = v;
         }
         overlay::SetDetail(std::move(img), v.w, v.h, tag);
+    }
+}
+
+void DetailMain() {
+    try {
+        DetailBody();
+    } catch (const std::exception& e) {
+        detailRendering = false;
+        Failed(std::string("error while drawing a close-up (") + e.what() + ")");
+    } catch (...) {
+        detailRendering = false;
+        Failed("unknown error while drawing a close-up");
     }
 }
 

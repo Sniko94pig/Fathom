@@ -47,6 +47,7 @@ uint64_t AddName(const char* s);
 std::string NameText(uint64_t name);
 uint64_t Tweak(std::string_view s);
 
+bool BuildMatches(std::string& why);
 bool Start(std::string& why);
 bool Ready();
 uintptr_t Base();

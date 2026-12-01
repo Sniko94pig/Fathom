@@ -138,13 +138,18 @@ std::wstring ExeFolder() {
     return p.substr(0, p.find_last_of(L"\\/"));
 }
 
-std::vector<uint32_t> SectionStarts(uintptr_t module, uint32_t& stamp) {
-    std::vector<uint32_t> out;
+struct Section {
+    uint32_t start;
+    uint32_t size;
+};
+
+std::vector<Section> Sections(uintptr_t module, uint32_t& stamp) {
+    std::vector<Section> out;
     auto dos = (IMAGE_DOS_HEADER*)module;
     auto nt = (IMAGE_NT_HEADERS64*)(module + dos->e_lfanew);
     stamp = nt->FileHeader.TimeDateStamp;
     auto sec = IMAGE_FIRST_SECTION(nt);
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) out.push_back(sec[i].VirtualAddress);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) out.push_back({sec[i].VirtualAddress, sec[i].Misc.VirtualSize});
     return out;
 }
 
@@ -179,6 +184,25 @@ const char* Find(const char* hay, const char* end, const char* needle) {
     return nullptr;
 }
 
+bool StampMatches(const char* b, const char* end, uint32_t stamp, std::string& why) {
+    const char* key = "\"Linker map timestamp\": \"";
+    const char* ts = Find(b, end, key);
+    uint64_t v = 0;
+    if (!ts || !ParseNumber(ts + std::strlen(key), end, v, 16)) {
+        why = "the game's address file cyberpunk2077_addresses.json has no build stamp";
+        return false;
+    }
+    if ((uint32_t)v != stamp) {
+        char text[160];
+        std::snprintf(text, sizeof(text),
+                      "the game's address file cyberpunk2077_addresses.json is for build %08x but the game exe is build %08x", (uint32_t)v,
+                      stamp);
+        why = text;
+        return false;
+    }
+    return true;
+}
+
 bool LoadAddresses(const std::vector<uint32_t>& wanted, std::string& why) {
     std::wstring path = ExeFolder() + L"\\cyberpunk2077_addresses.json";
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
@@ -188,7 +212,7 @@ bool LoadAddresses(const std::vector<uint32_t>& wanted, std::string& why) {
         return false;
     }
     uint32_t stamp = 0;
-    std::vector<uint32_t> sections = SectionStarts(base, stamp);
+    std::vector<Section> sections = Sections(base, stamp);
     std::unordered_map<uint32_t, bool> want;
     for (uint32_t h : wanted) want[h] = true;
     const size_t chunk = 4 << 20, keep = 4096;
@@ -206,14 +230,11 @@ bool LoadAddresses(const std::vector<uint32_t>& wanted, std::string& why) {
         const char* end = b + total;
         if (first) {
             first = false;
-            const char* ts = Find(b, end, "\"Linker map timestamp\": \"");
-            if (ts) {
-                uint64_t v = 0;
-                ts += std::strlen("\"Linker map timestamp\": \"");
-                ParseNumber(ts, end, v, 16);
-                if ((uint32_t)v != stamp) LOG("address file is for build %08x, the game exe is %08x", (uint32_t)v, stamp);
-                else LOG("address file matches the game exe (%08x)", stamp);
+            if (!StampMatches(b, end, stamp, why)) {
+                CloseHandle(f);
+                return false;
             }
+            LOG("address file matches the game exe (%08x)", stamp);
         }
         const char* limit = eof ? end : end - keep;
         const char* p = b;
@@ -232,9 +253,12 @@ bool LoadAddresses(const std::vector<uint32_t>& wanted, std::string& why) {
                     ParseNumber(o, close, seg, 16);
                     const char* colon = (const char*)std::memchr(o, ':', (size_t)(close - o));
                     if (colon) ParseNumber(colon + 1, close, off, 16);
-                    if (seg >= 1 && seg <= sections.size()) {
+                    if (seg >= 1 && seg <= sections.size() && off < sections[(size_t)seg - 1].size) {
                         if (!addrs.count((uint32_t)hash)) ++found;
-                        addrs[(uint32_t)hash] = (void*)(base + sections[(size_t)seg - 1] + off);
+                        addrs[(uint32_t)hash] = (void*)(base + sections[(size_t)seg - 1].start + off);
+                    } else {
+                        LOG("address file: %u points outside the game exe (%llx:%llx), skipped", (uint32_t)hash, (unsigned long long)seg,
+                            (unsigned long long)off);
                     }
                 }
             }
@@ -493,6 +517,23 @@ std::string NameText(uint64_t name) {
 uint64_t Tweak(std::string_view s) {
     uint64_t crc = Crc32(s.data(), s.size());
     return crc | ((uint64_t)(s.size() & 0xFF) << 32);
+}
+
+bool BuildMatches(std::string& why) {
+    uint32_t stamp = 0;
+    Sections((uintptr_t)GetModuleHandleW(nullptr), stamp);
+    std::wstring path = ExeFolder() + L"\\cyberpunk2077_addresses.json";
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        why = "the game's address file cyberpunk2077_addresses.json was not found";
+        return false;
+    }
+    char head[4096];
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, head, sizeof(head), &got, nullptr);
+    CloseHandle(f);
+    if (!ok) got = 0;
+    return StampMatches(head, head + got, stamp, why);
 }
 
 bool Start(std::string& why) {

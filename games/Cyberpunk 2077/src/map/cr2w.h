@@ -40,7 +40,8 @@ public:
     std::pair<size_t, size_t> ChunkTail(size_t i);
     const std::string& Import(size_t i) const { return imports[i]; }
     size_t ImportCount() const { return imports.size(); }
-    const std::string& NameAt(size_t i) const { return names[i]; }
+    const std::string& NameAt(size_t i) const;
+    size_t NameCount() const { return names.size(); }
     bool ReadValue(const std::string& type, size_t& o, size_t end, Node& out);
     const uint8_t* Data() const { return data; }
 
@@ -77,8 +78,8 @@ private:
     std::vector<std::string> names;
     std::vector<std::pair<std::string, size_t>> chunks;
     std::vector<std::unique_ptr<Node>> cache;
-    bool ReadObj(size_t o, Node& out, size_t& end);
-    bool ReadValue(const std::string& type, size_t& o, Node& out);
+    bool ReadObj(size_t o, Node& out, size_t& end, int depth);
+    bool ReadValue(const std::string& type, size_t& o, Node& out, int depth);
 };
 
 }
