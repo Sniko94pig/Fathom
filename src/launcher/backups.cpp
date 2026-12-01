@@ -167,7 +167,9 @@ int Recycle(const std::vector<Root>& roots, const std::vector<std::wstring>& pat
     op.wFunc = FO_DELETE;
     op.pFrom = list.c_str();
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT;
+    HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     int r = SHFileOperationW(&op);
+    if (SUCCEEDED(com)) CoUninitialize();
     if (r != 0 || op.fAnyOperationsAborted) return -1;
     return n;
 }

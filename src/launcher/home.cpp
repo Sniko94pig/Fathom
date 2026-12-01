@@ -917,11 +917,15 @@ void Home::DrawLibrary() {
     std::vector<int> shown;
     for (int i = 0; i < (int)games.size(); ++i)
         if ((showSoon || games[i].ready || games[i].building) && (q.empty() || Lower(games[i].name).find(q) != std::string::npos)) shown.push_back(i);
-    if (installedFirst)
-        std::stable_partition(shown.begin(), shown.end(), [&](int i) { return i < (int)installed.size() && installed[i]; });
+    auto rank = [&](int i) {
+        bool inst = i < (int)installed.size() && installed[i];
+        return (installedFirst && !inst ? 2 : 0) + (games[i].ready || games[i].building ? 0 : 1);
+    };
+    std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return rank(a) < rank(b); });
 
-    std::vector<int> feat, rest;
-    for (int i : shown) (games[i].ready ? feat : rest).push_back(i);
+    std::vector<int> feat, rest = shown;
+    for (int i : shown)
+        if (games[i].ready) feat.push_back(i);
     float gap = S(16), top = o.y + S(54);
     if (mine) {
         std::vector<int> own;

@@ -1,6 +1,8 @@
 #pragma once
 #include "imgui.h"
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,16 @@ struct BackupEntry {
     bool picked = false;
 };
 
+struct LoaderJob {
+    std::mutex lock;
+    bool busy = false;
+    bool done = false;
+    int result = 0;
+    int gen = 0;
+    std::string text;
+    std::vector<BackupEntry> list;
+};
+
 struct Loader {
     LoaderSettings s;
     std::string version;
@@ -50,11 +62,17 @@ struct Loader {
     double backupsTime = -100.0;
     std::function<std::vector<BackupEntry>()> listBackups;
     std::function<int(const std::vector<std::wstring>&)> recycleBackups;
+    std::shared_ptr<LoaderJob> listJob = std::make_shared<LoaderJob>();
+    std::shared_ptr<LoaderJob> recycleJob = std::make_shared<LoaderJob>();
+    std::vector<std::wstring> recycling;
+    int recycleGen = 0;
     int oldBuilds = 0;
     std::string oldBuildsSize;
     double oldBuildsTime = -100.0;
     std::function<int(std::string&)> scanOldBuilds;
     std::function<int()> deleteOldBuilds;
+    std::shared_ptr<LoaderJob> oldScanJob = std::make_shared<LoaderJob>();
+    std::shared_ptr<LoaderJob> oldDeleteJob = std::make_shared<LoaderJob>();
 };
 
 int AccentCount();

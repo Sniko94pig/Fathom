@@ -2,6 +2,7 @@
 #include "ui/loader.h"
 #include "ui/menu.h"
 #include <algorithm>
+#include <thread>
 #include <cmath>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -131,9 +132,42 @@ void Menu::LoaderPage() {
     }
     {
         double now = ImGui::GetTime();
-        if (l.scanOldBuilds && now - l.oldBuildsTime > 10.0) {
-            l.oldBuilds = l.scanOldBuilds(l.oldBuildsSize);
-            l.oldBuildsTime = now;
+        {
+            std::shared_ptr<LoaderJob> job = l.oldDeleteJob;
+            std::lock_guard<std::mutex> hold(job->lock);
+            if (job->done) {
+                job->done = false;
+                l.oldBuildsTime = -100.0;
+                if (job->result) Notify("Some old builds could not be deleted", ICON_TRIANGLE_ALERT);
+                else Notify("Old builds deleted", ICON_TRASH_2);
+            }
+        }
+        bool oldBusy = false;
+        {
+            std::lock_guard<std::mutex> hold(l.oldDeleteJob->lock);
+            oldBusy = l.oldDeleteJob->busy;
+        }
+        {
+            std::shared_ptr<LoaderJob> job = l.oldScanJob;
+            std::lock_guard<std::mutex> hold(job->lock);
+            if (job->done) {
+                job->done = false;
+                l.oldBuilds = job->result;
+                l.oldBuildsSize = job->text;
+            }
+            if (l.scanOldBuilds && !job->busy && !oldBusy && now - l.oldBuildsTime > 10.0) {
+                l.oldBuildsTime = now;
+                job->busy = true;
+                std::thread([job, scan = l.scanOldBuilds] {
+                    std::string size;
+                    int n = scan(size);
+                    std::lock_guard<std::mutex> done(job->lock);
+                    job->result = n;
+                    job->text = std::move(size);
+                    job->busy = false;
+                    job->done = true;
+                }).detach();
+            }
         }
         float h = S(38) + S(44) + S(8) + bh + S(16);
         ImVec2 p = ms.Place(h);
@@ -145,18 +179,25 @@ void Menu::LoaderPage() {
         TextFit(dl, T().regular, 12, ImVec2(p.x + S(16), y + S(24)), w - S(32), White(0.45f),
                 "Fathom keeps a copy of the older version every time it updates.");
         y += S(44) + S(8);
-        if (Button("deleteold", "Delete old builds", ImVec2(p.x + S(16), y), ImVec2(w - S(32), bh), Btn::Danger, ICON_TRASH_2,
-                   l.oldBuilds > 0 && (bool)l.deleteOldBuilds)) {
+        if (Button("deleteold", oldBusy ? "Deleting\xe2\x80\xa6" : "Delete old builds", ImVec2(p.x + S(16), y), ImVec2(w - S(32), bh), Btn::Danger,
+                   ICON_TRASH_2, !oldBusy && l.oldBuilds > 0 && (bool)l.deleteOldBuilds)) {
             std::string title = l.oldBuilds == 1 ? "Delete 1 old build?" : "Delete " + std::to_string(l.oldBuilds) + " old builds?";
             std::string body = "This frees " + l.oldBuildsSize +
                                ". Old builds are deleted for good: they don't go to the Recycle Bin, and you can't go back to those versions from "
                                "this PC anymore. Every older version can still be downloaded from Fathom's GitHub releases page. Your saves "
                                "and backups are not touched.";
             Ask(title, body, "Delete", [this] {
-                int failed = loader->deleteOldBuilds();
-                loader->oldBuildsTime = -100.0;
-                if (failed) Notify("Some old builds could not be deleted", ICON_TRIANGLE_ALERT);
-                else Notify("Old builds deleted", ICON_TRASH_2);
+                std::shared_ptr<LoaderJob> job = loader->oldDeleteJob;
+                std::lock_guard<std::mutex> hold(job->lock);
+                if (job->busy) return;
+                job->busy = true;
+                std::thread([job, del = loader->deleteOldBuilds] {
+                    int failed = del();
+                    std::lock_guard<std::mutex> done(job->lock);
+                    job->result = failed;
+                    job->busy = false;
+                    job->done = true;
+                }).detach();
             });
         }
     }
@@ -189,14 +230,52 @@ void Menu::LoaderPage() {
     }
     {
         double now = ImGui::GetTime();
-        if (l.listBackups && now - l.backupsTime > 5.0) {
-            std::vector<BackupEntry> fresh = l.listBackups();
-            for (BackupEntry& e : fresh)
-                for (const BackupEntry& o : l.backups)
-                    if (o.path == e.path) e.picked = o.picked;
-            l.backups = std::move(fresh);
-            l.backupsTime = now;
+        {
+            std::shared_ptr<LoaderJob> job = l.recycleJob;
+            std::lock_guard<std::mutex> hold(job->lock);
+            if (job->done) {
+                job->done = false;
+                int n = job->result;
+                l.recycling.clear();
+                ++l.recycleGen;
+                l.backupsTime = -100.0;
+                if (n < 0) Notify("Some backups could not be deleted", ICON_TRIANGLE_ALERT);
+                else Notify(n == 1 ? "1 backup moved to the Recycle Bin" : std::to_string(n) + " backups moved to the Recycle Bin", ICON_TRASH_2);
+            }
         }
+        {
+            std::shared_ptr<LoaderJob> job = l.listJob;
+            std::lock_guard<std::mutex> hold(job->lock);
+            if (job->done) {
+                job->done = false;
+                if (job->gen != l.recycleGen) {
+                    l.backupsTime = -100.0;
+                } else {
+                    std::vector<BackupEntry> fresh;
+                    for (BackupEntry& e : job->list) {
+                        if (std::find(l.recycling.begin(), l.recycling.end(), e.path) != l.recycling.end()) continue;
+                        for (const BackupEntry& o : l.backups)
+                            if (o.path == e.path) e.picked = o.picked;
+                        fresh.push_back(std::move(e));
+                    }
+                    l.backups = std::move(fresh);
+                }
+                job->list.clear();
+            }
+            if (l.listBackups && !job->busy && now - l.backupsTime > 5.0) {
+                l.backupsTime = now;
+                job->busy = true;
+                job->gen = l.recycleGen;
+                std::thread([job, list = l.listBackups] {
+                    std::vector<BackupEntry> fresh = list();
+                    std::lock_guard<std::mutex> done(job->lock);
+                    job->list = std::move(fresh);
+                    job->busy = false;
+                    job->done = true;
+                }).detach();
+            }
+        }
+        bool recycleBusy = !l.recycling.empty();
         std::vector<BackupEntry>& list = l.backups;
         int picked = 0, groups = 0;
         for (size_t i = 0; i < list.size(); ++i) {
@@ -278,20 +357,34 @@ void Menu::LoaderPage() {
                    !list.empty()))
             for (BackupEntry& e : list) e.picked = !allPicked;
         std::string del = picked ? "Delete (" + std::to_string(picked) + ")" : "Delete";
+        if (recycleBusy) del = "Deleting\xe2\x80\xa6";
         if (Button("delbackups", del.c_str(), ImVec2(p.x + S(24) + bw, y), ImVec2(bw, bh), Btn::Danger, ICON_TRASH_2,
-                   picked > 0 && (bool)l.recycleBackups)) {
+                   !recycleBusy && picked > 0 && (bool)l.recycleBackups)) {
             std::string title = picked == 1 ? "Delete 1 backup?" : "Delete " + std::to_string(picked) + " backups?";
             Ask(title.c_str(),
                 "The backups you picked go to the Recycle Bin. Once you empty the Recycle Bin they are gone for good, and those saves can't "
                 "be brought back.",
                 "Delete", [this] {
+                    std::shared_ptr<LoaderJob> job = loader->recycleJob;
+                    std::lock_guard<std::mutex> hold(job->lock);
+                    if (job->busy || !loader->recycling.empty()) return;
                     std::vector<std::wstring> paths;
-                    for (const BackupEntry& e : loader->backups)
+                    std::vector<BackupEntry> keep;
+                    for (BackupEntry& e : loader->backups) {
                         if (e.picked) paths.push_back(e.path);
-                    int n = loader->recycleBackups(paths);
-                    loader->backupsTime = -100.0;
-                    if (n < 0) Notify("Some backups could not be deleted", ICON_TRIANGLE_ALERT);
-                    else Notify(n == 1 ? "1 backup moved to the Recycle Bin" : std::to_string(n) + " backups moved to the Recycle Bin", ICON_TRASH_2);
+                        else keep.push_back(std::move(e));
+                    }
+                    if (paths.empty()) return;
+                    loader->backups = std::move(keep);
+                    loader->recycling = paths;
+                    job->busy = true;
+                    std::thread([job, paths, recycle = loader->recycleBackups] {
+                        int n = recycle(paths);
+                        std::lock_guard<std::mutex> done(job->lock);
+                        job->result = n;
+                        job->busy = false;
+                        job->done = true;
+                    }).detach();
                 });
         }
     }
