@@ -419,6 +419,8 @@ void LoadBody() {
     }
     if (cancelAll) return;
     BuildPlaces();
+    std::unordered_map<uint64_t, std::string>().swap(world.text);
+    std::unordered_map<std::string, std::string>().swap(world.textKeys);
     placesReady = true;
     PublishPlaces();
     BuildBase();

@@ -643,6 +643,12 @@ void LoadText(Archives& ar, World& w) {
             if (!name.empty()) w.textKeys.emplace(name, t);
         }
         if (w.text.empty() && w.textKeys.empty()) continue;
+        auto probe = w.textKeys.find("UI-MappinTypes-FastTravel");
+        if (loc != "en-us" && (probe == w.textKeys.end() || !CanDraw(probe->second))) {
+            w.text.clear();
+            w.textKeys.clear();
+            continue;
+        }
         w.locale = loc;
         return;
     }
