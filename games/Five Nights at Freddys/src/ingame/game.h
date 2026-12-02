@@ -17,5 +17,6 @@ void Shutdown();
 std::vector<std::string> TakeNotes();
 void SetMenu(bool open, bool focused);
 void Draw(float scale);
+void DeviceLost();
 
 }

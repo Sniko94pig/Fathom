@@ -30,6 +30,9 @@ std::atomic<bool> unloadRequested{false};
 std::atomic<bool> started{false};
 bool greeted = false;
 std::string settingsNote;
+std::wstring settingsFile;
+std::string lastText;
+fs::file_time_type knownTime = fs::file_time_type::min();
 
 std::string Narrow(const std::wstring& w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -150,15 +153,20 @@ bool Unload() {
     if (!safe) LOG("the menu file stays loaded but does nothing until the game closes");
     {
         std::lock_guard<std::mutex> g(modelLock);
-        core::SaveSettings(model);
+        auto t = FileTime(settingsFile);
+        bool appChanged = t != knownTime && t != fs::file_time_type::min();
+        if (!appChanged && core::SettingsText(model) != lastText) core::SaveSettings(model);
     }
-    if (!overlay::Stop()) safe = false;
+    bool overlayOk = overlay::Stop();
+    if (!overlayOk) safe = false;
     fnaf1game::Shutdown();
     MH_DisableHook(MH_ALL_HOOKS);
     Sleep(150);
     if (safe) MH_Uninitialize();
-    menu.reset();
-    if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
+    if (overlayOk) {
+        menu.reset();
+        if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
+    }
     LOG("unloaded");
     slog::Close();
     return safe;
@@ -205,6 +213,13 @@ DWORD WINAPI MainThread(void*) {
         std::lock_guard<std::mutex> g(modelLock);
         model.logoTexture = tex;
     };
+    cb.lost = [] {
+        {
+            std::lock_guard<std::mutex> g(modelLock);
+            model.logoTexture = 0;
+        }
+        fnaf1game::DeviceLost();
+    };
     bool overlayOk = overlay::Start(cb);
     if (!overlayOk) {
         LOG("overlay failed to start");
@@ -220,13 +235,12 @@ DWORD WINAPI MainThread(void*) {
         }
     }
 
-    std::wstring settingsFile = dir + L"\\settings.json";
-    std::string lastText;
+    settingsFile = dir + L"\\settings.json";
     {
         std::lock_guard<std::mutex> g(modelLock);
         lastText = core::SettingsText(model);
     }
-    auto knownTime = FileTime(settingsFile);
+    knownTime = FileTime(settingsFile);
     ULONGLONG lastSync = 0;
     while (!unloadRequested) {
         Sleep(50);
@@ -237,9 +251,10 @@ DWORD WINAPI MainThread(void*) {
         std::string text = core::SettingsText(model);
         auto t = FileTime(settingsFile);
         if (text != lastText) {
-            core::SaveSettings(model);
-            lastText = text;
-            knownTime = FileTime(settingsFile);
+            if (core::SaveSettings(model)) {
+                lastText = text;
+                knownTime = FileTime(settingsFile);
+            }
         } else if (t != knownTime && t != fs::file_time_type::min()) {
             LoadSettingsFile();
             menu->SyncFromModel();

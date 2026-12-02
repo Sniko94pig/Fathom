@@ -9,6 +9,7 @@ struct Callbacks {
     std::function<bool()> wantsInput;
     std::function<void(uint64_t)> logoReady;
     std::function<void(void*)> window;
+    std::function<void()> lost;
 };
 
 bool Start(Callbacks cb);

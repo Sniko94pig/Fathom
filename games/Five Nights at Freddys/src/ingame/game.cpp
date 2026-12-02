@@ -38,6 +38,7 @@ enum Oi {
     OiFlipDown = 73,
     OiCam1B = 76,
     OiCam4A = 85,
+    OiCam4B = 86,
     OiPowerLeft = 104,
     OiUsage = 108,
     OiBonnie = 111,
@@ -127,6 +128,7 @@ struct Room {
 struct DoorSave {
     bool leftOpen = true, rightOpen = true;
     int lightLeft = 0, lightRight = 0;
+    int knocks = 0;
 };
 
 struct Scare {
@@ -163,6 +165,7 @@ bool on[TCount] = {};
 bool wasOffice = false;
 int availState = -1;
 bool doorsHeld = false;
+bool knockPending = false;
 DoorSave doorSave;
 Scare scare;
 bool espShown = false;
@@ -303,7 +306,7 @@ void TakeSnap(bool office, bool out) {
         } else if (state == 2 && f->id == "add_power") {
             f->available = false;
             f->missing = "The power is out for the rest of this night";
-        } else if (state == 2 && f->id != "skip_night") {
+        } else if (state == 2 && f->id != "skip_night" && f->id != "scare_golden") {
             f->available = false;
             f->missing = "Can't play while the power is out";
         } else {
@@ -360,14 +363,16 @@ int DoorCost(uint8_t* door) {
 }
 
 void RestoreDoors(Room& r) {
-    ReleaseDoor(r.leftDoor, r.buttonLeft, doorSave.leftOpen);
-    ReleaseDoor(r.rightDoor, r.buttonRight, doorSave.rightOpen);
-    SetAltIf(r.lightLeft, 0, doorSave.lightLeft);
-    SetAltIf(r.lightRight, 0, doorSave.lightRight);
+    int lightLeft = r.out ? 0 : doorSave.lightLeft;
+    int lightRight = r.out ? 0 : doorSave.lightRight;
+    ReleaseDoor(r.leftDoor, r.buttonLeft, doorSave.leftOpen || r.out);
+    ReleaseDoor(r.rightDoor, r.buttonRight, doorSave.rightOpen || r.out);
+    SetAltIf(r.lightLeft, 0, lightLeft);
+    SetAltIf(r.lightRight, 0, lightRight);
     SetAltIf(r.follow, 1, DoorCost(r.leftDoor));
     SetAltIf(r.follow, 2, DoorCost(r.rightDoor));
-    SetAltIf(r.follow, 3, doorSave.lightLeft);
-    SetAltIf(r.follow, 4, doorSave.lightRight);
+    SetAltIf(r.follow, 3, lightLeft);
+    SetAltIf(r.follow, 4, lightRight);
 }
 
 void Doors(Room& r) {
@@ -377,6 +382,7 @@ void Doors(Room& r) {
         doorSave.rightOpen = DoorOpen(r.rightDoor);
         doorSave.lightLeft = fusion::Alt(r.lightLeft, 0) != 0 ? 1 : 0;
         doorSave.lightRight = fusion::Alt(r.lightRight, 0) != 0 ? 1 : 0;
+        doorSave.knocks = fusion::Alt(r.chica, 15);
         doorsHeld = true;
     }
     if (!want) {
@@ -391,6 +397,7 @@ void Doors(Room& r) {
     SetAltIf(r.lightLeft, 0, 1);
     SetAltIf(r.lightRight, 0, 1);
     for (int i = 1; i <= 4; ++i) SetAltIf(r.follow, i, 0);
+    SetAltIf(r.chica, 15, doorSave.knocks);
 }
 
 bool SendTo(uint8_t* obj, int marker, int dx) {
@@ -449,6 +456,15 @@ void God(Room& r) {
         SetAnim(r.active3, 0);
         cleaned = true;
     }
+    if (r.out) {
+        SetAltIf(r.active2, 6, 0);
+        SetAltIf(r.active2, 5, 2);
+        SetAltIf(r.active2, 8, 0);
+        if (!powerOutNoted) {
+            powerOutNoted = true;
+            Note("The power ran out. God mode keeps you safe in the dark until 6 AM");
+        }
+    }
     if (cleaned && r.view == 0) ShowDoors(r);
     FixFlip(r);
 }
@@ -471,6 +487,18 @@ void EndScare(Room* r) {
     scare = Scare{};
 }
 
+void AbortScare() {
+    PlaySoundW(nullptr, nullptr, 0);
+    scare = Scare{};
+}
+
+bool Danger(Room& r) {
+    int crv = fusion::Counter(r.crv);
+    return fusion::Counter(r.fox) >= 4 || crv == 2 || crv == 4 || fusion::Alt(r.active2, 2) > 0 || fusion::Alt(r.active2, 3) > 0 ||
+           OnMarker(r.freddy, OiFreddyIn) || fusion::Alt(r.freddy, 6) != 0 || fusion::Alt(r.chica, 14) != 0 ||
+           ScareAnim(fusion::Anim(r.active3));
+}
+
 void StartScare(Room& r) {
     ULONGLONG now = GetTickCount64();
     if (scare.who == Who::Golden) {
@@ -491,18 +519,32 @@ void StartScare(Room& r) {
 
 void ScareStep(Room& r) {
     if (scare.who == Who::None) return;
+    bool golden = scare.who == Who::Golden;
     if (!scare.playing) {
+        if (!golden && r.out) {
+            Note(std::string(NameOf(scare.who)) + "'s jumpscare was cancelled because the power ran out");
+            scare = Scare{};
+            return;
+        }
         if (menuOpen.load()) return;
-        if (scare.who != Who::Golden && (r.view != 0 || r.out || fusion::Counter(r.flipIt) != 0)) return;
+        if (!golden && (r.view != 0 || fusion::Counter(r.flipIt) != 0 || Danger(r))) return;
         StartScare(r);
         return;
     }
-    ULONGLONG length = scare.who == Who::Golden ? 1600 : 2000;
-    if (scare.who != Who::Golden) {
+    if (!golden) {
+        if (r.view != 0) {
+            AbortScare();
+            return;
+        }
+        if (r.out) {
+            EndScare(&r);
+            return;
+        }
         int want = AnimFor(scare.who);
         if (fusion::Anim(r.active3) != want) SetAnim(r.active3, want);
         FixFlip(r);
     }
+    ULONGLONG length = golden ? 1600 : 2000;
     if (GetTickCount64() - scare.started >= length) EndScare(&r);
 }
 
@@ -555,6 +597,7 @@ void RunQueue(Room* r) {
 
 void EnterOffice() {
     doorsHeld = false;
+    knockPending = false;
     scare = Scare{};
     goldenUntil = 0;
     powerOutNoted = false;
@@ -564,6 +607,7 @@ void EnterOffice() {
 void LeaveOffice() {
     if (scare.who != Who::None) PlaySoundW(nullptr, nullptr, 0);
     doorsHeld = false;
+    knockPending = false;
     scare = Scare{};
     goldenUntil = 0;
     if (espShown) esp::Clear();
@@ -593,6 +637,7 @@ void Cleanup() {
     }
     PlaySoundW(nullptr, nullptr, 0);
     doorsHeld = false;
+    knockPending = false;
     scare = Scare{};
     goldenUntil = 0;
     esp::Clear();
@@ -614,6 +659,7 @@ void Pre() {
         LOG("cheats switched off");
         return;
     }
+    knockPending = false;
     bool office = InOffice();
     Room r;
     bool ok = office && Gather(r);
@@ -656,7 +702,7 @@ std::string FoxyPlace(int progress, int& level, std::string& warn) {
     }
 }
 
-void AddRow(esp::Panel& p, std::vector<std::string>& warns, const char* name, uint8_t* obj) {
+void AddRow(esp::Panel& p, std::vector<std::string>& warns, const char* name, uint8_t* obj, bool freddy = false) {
     const RoomInfo* best = nullptr;
     long long bestD = 0;
     for (const RoomInfo& ri : kRooms) {
@@ -676,7 +722,11 @@ void AddRow(esp::Panel& p, std::vector<std::string>& warns, const char* name, ui
     } else {
         row.place = best->name;
         row.level = best->level;
-        if (best->level >= 2) {
+        if (freddy && best->oi == OiCam4B) {
+            row.place = "East Hall Corner, CAM 4B, outside your right door";
+            row.level = 2;
+            warns.push_back("Freddy is outside the right door");
+        } else if (best->level >= 2) {
             std::string where = best->oi == OiReadyLeft ? "at the left door" : best->oi == OiReadyRight ? "at the right door" : "in the office";
             warns.push_back(std::string(name) + " is " + where);
         }
@@ -697,7 +747,7 @@ void Post() {
     esp::Panel p;
     p.on = true;
     std::vector<std::string> warns;
-    AddRow(p, warns, "Freddy", r.freddy);
+    AddRow(p, warns, "Freddy", r.freddy, true);
     AddRow(p, warns, "Bonnie", r.bonnie);
     AddRow(p, warns, "Chica", r.chica);
     esp::Row fox;
@@ -734,8 +784,15 @@ void Post() {
     espShown = true;
 }
 
+struct Ticking {
+    Ticking() { ticking.fetch_add(1); }
+    ~Ticking() { ticking.fetch_sub(1); }
+    Ticking(const Ticking&) = delete;
+    Ticking& operator=(const Ticking&) = delete;
+};
+
 int __cdecl HookLoop() {
-    ticking.fetch_add(1);
+    Ticking tick;
     int before = fusion::Loops();
     try {
         Pre();
@@ -750,24 +807,33 @@ int __cdecl HookLoop() {
             Pause("after");
         }
     }
-    ticking.fetch_sub(1);
     return r;
 }
 
 int CounterRule(uint8_t* obj, Value* v, int& value) {
     if (!Active() || !obj || !v) return 0;
     int oi = fusion::OiOf(obj);
-    if (oi == OiPowerLeft && on[TPower] && InOffice()) {
-        double next = v->type == 2 ? v->d : (double)v->i;
-        return next < (double)fusion::Counter(obj) ? 1 : 0;
+    if (oi != OiPowerLeft && oi != OiUsage && oi != OiFox) return 0;
+    if (!InOffice()) return 0;
+    double next = v->type == 2 ? v->d : (double)v->i;
+    bool held = on[TDoors] && doorsHeld;
+    if (oi == OiPowerLeft) {
+        if (next >= (double)fusion::Counter(obj)) return 0;
+        if (on[TPower]) return 1;
+        if (held && knockPending) {
+            knockPending = false;
+            return 1;
+        }
+        return 0;
     }
-    if (oi == OiUsage && on[TDoors] && doorsHeld && InOffice()) {
+    if (oi == OiUsage) {
+        if (!held) return 0;
         uint8_t* follow = fusion::First(OiFollow);
         value = 1 + (follow ? fusion::Alt(follow, 0) : 0);
         return 2;
     }
-    if (oi == OiFox && on[TGod] && InOffice()) {
-        double next = v->type == 2 ? v->d : (double)v->i;
+    if (held && fusion::Counter(obj) == 5 && next < 5) knockPending = true;
+    if (on[TGod]) {
         uint8_t* door = fusion::First(OiLeftDoor);
         if (next >= 5 && door && fusion::Alt(door, 0) != 2) {
             NoteEvery(3, "God mode sent Foxy back to Pirate Cove");
@@ -796,9 +862,15 @@ void __fastcall HookCounter(uint8_t* obj, Value* v) {
     origCounter(obj, v);
 }
 
-bool Blocking() { return (on[TGod] || scare.playing) && InOffice(); }
+bool GodHere() { return on[TGod] && InOffice(); }
 
-bool NextFrameRule() { return Active() && Blocking(); }
+bool OurAnimShowing() {
+    if (!OurAnim() || !InOffice()) return false;
+    uint8_t* a3 = fusion::First(OiActive3);
+    return a3 && fusion::Anim(a3) == AnimFor(scare.who);
+}
+
+bool NextFrameRule() { return Active() && GodHere(); }
 
 void __cdecl HookNextFrame(uint8_t* act) {
     bool block = false;
@@ -814,12 +886,8 @@ bool JumpRule(uint8_t* act) {
     if (!Active() || !act || *(uint16_t*)(act + 0x10) != 0x1A) return false;
     int handle = *(int16_t*)(act + 0x12);
     if (handle != 1 && handle != 2 && handle != 14) return false;
-    if (!Blocking()) return false;
-    if (handle == 2 && on[TGod] && !powerOutNoted) {
-        powerOutNoted = true;
-        Note("God mode stopped the power-out jumpscare. The night goes on in the dark");
-    }
-    return true;
+    if (GodHere()) return true;
+    return handle == 1 && OurAnimShowing();
 }
 
 void __cdecl HookJump(uint8_t* act) {
@@ -843,12 +911,17 @@ int AnimRule(uint8_t* act) {
     int index = *(int16_t*)(act + 8);
     if (index < 0 || fusion::OiAt(index) != OiActive3 || !InOffice()) return -1;
     int anim = *(int16_t*)(act + 0x12);
-    if (OurAnim()) return -2;
     if (on[TGod] && ScareAnim(anim)) return -2;
-    if (!on[TDoors] || !doorsHeld || !LitAnim(anim)) return -1;
     uint8_t* viewing = fusion::First(OiViewing);
-    uint8_t* down = fusion::First(OiPowerDown);
-    if (!viewing || !down || fusion::Counter(viewing) != 0 || fusion::Counter(down) != 0) return -1;
+    bool tabletDown = viewing && fusion::Counter(viewing) == 0;
+    if (OurAnim()) {
+        if (tabletDown && !ScareAnim(anim)) return -2;
+        AbortScare();
+        return -1;
+    }
+    if (!on[TDoors] || !doorsHeld || !LitAnim(anim) || !tabletDown) return -1;
+    uint8_t* out = fusion::First(OiPowerDown);
+    if (!out || fusion::Counter(out) != 0) return -1;
     int want = SideAnim();
     return want != anim ? want : -1;
 }
@@ -871,7 +944,10 @@ void __cdecl HookForceAnim(uint8_t* act) {
     origForceAnim(act);
 }
 
-bool SampleRule(uint8_t* act) { return Active() && act && *(int16_t*)(act + 0x12) == 15 && Blocking(); }
+bool SampleRule(uint8_t* act) {
+    if (!Active() || !act || *(int16_t*)(act + 0x12) != 15) return false;
+    return GodHere() || OurAnimShowing();
+}
 
 void __cdecl HookPlaySample(uint8_t* act) {
     bool block = false;
@@ -1039,6 +1115,11 @@ std::vector<std::string> TakeNotes() {
 void SetMenu(bool open, bool focused) {
     (void)focused;
     menuOpen = open;
+}
+
+void DeviceLost() {
+    faceTex = 0;
+    faceTried = false;
 }
 
 void Draw(float scale) {

@@ -38,6 +38,8 @@ std::atomic<bool> drawn{false};
 std::atomic<bool> capture{false};
 std::atomic<bool> cleanupWanted{false};
 std::atomic<bool> cleaned{false};
+std::atomic<bool> ready{false};
+std::atomic<ULONGLONG> frameAt{0};
 thread_local int depth = 0;
 
 struct Guard {
@@ -49,7 +51,7 @@ struct Sub {
     HWND hwnd = nullptr;
     WNDPROC proc = nullptr;
 };
-Sub subs[3];
+Sub subs[8];
 
 struct Slot {
     const char* name;
@@ -60,8 +62,11 @@ struct Slot {
 
 IDirect3DDevice9* device = nullptr;
 HWND hwnd = nullptr;
-bool ready = false;
 bool failed = false;
+bool patched = false;
+bool captured = false;
+bool capturing = false;
+bool masked[256] = {};
 LARGE_INTEGER freq{}, last{};
 IDirect3DTexture9* logoTex = nullptr;
 bool logoTried = false;
@@ -73,12 +78,13 @@ UINT bufW = 0, bufH = 0;
 POINT lastSeen{};
 bool seen = false;
 
-enum class EvType { Key, Char, Button, Wheel };
+enum class EvType { Key, Char, Button, Wheel, Focus };
 struct Ev {
     EvType type;
     int a;
     bool down;
     float f;
+    int mods;
 };
 std::mutex evLock;
 std::vector<Ev> events;
@@ -132,7 +138,40 @@ void Push(const Ev& e) {
     if (events.size() < 512) events.push_back(e);
 }
 
-bool WantsInput() { return cbs.wantsInput && cbs.wantsInput(); }
+bool Down(int vk) { return (GetKeyState(vk) & 0x8000) != 0; }
+
+int Mods() { return (Down(VK_CONTROL) ? 1 : 0) | (Down(VK_SHIFT) ? 2 : 0) | (Down(VK_MENU) ? 4 : 0); }
+
+bool Fresh() {
+    ULONGLONG at = frameAt.load();
+    return at != 0 && GetTickCount64() - at < 250;
+}
+
+bool WantsInput() { return !stopping.load() && Fresh() && cbs.wantsInput && cbs.wantsInput(); }
+
+bool Capturing() { return capture.load() && !stopping.load() && Fresh(); }
+
+void Track() {
+    if (Capturing()) {
+        capturing = true;
+        return;
+    }
+    if (!capturing) return;
+    capturing = false;
+    BYTE ks[256] = {};
+    if (!GetKeyboardState(ks)) return;
+    for (int vk = 1; vk < 256; ++vk)
+        if (ks[vk] & 0x80) masked[vk] = true;
+}
+
+bool IsMasked(int vk) { return vk > 0 && vk < 256 && masked[vk]; }
+
+bool ButtonDown(UINT msg) {
+    return msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDOWN ||
+           msg == WM_MBUTTONDBLCLK;
+}
+
+bool ButtonUp(UINT msg) { return msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP; }
 
 WNDPROC Original(HWND h) {
     for (const Sub& s : subs)
@@ -143,9 +182,11 @@ WNDPROC Original(HWND h) {
 LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     Guard guard;
     WNDPROC orig = Original(h);
-    bool want = !stopping && WantsInput();
+    bool want = WantsInput();
     capture = want;
+    Track();
     bool input = false;
+    bool swallow = false;
     switch (msg) {
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
@@ -153,46 +194,53 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_SYSKEYUP: {
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         int vk = Resolve(w, l);
-        Push({EvType::Key, vk, down, 0});
+        Push({EvType::Key, vk, down, 0, Mods()});
         input = down;
         if (vk == VK_F4 && msg == WM_SYSKEYDOWN) input = false;
+        if (!want && down && !stopping && (IsMasked(vk) || IsMasked((int)w))) swallow = true;
         break;
     }
     case WM_CHAR:
     case WM_SYSCHAR:
-        if (msg == WM_CHAR) Push({EvType::Char, (int)w, true, 0});
+        if (msg == WM_CHAR) Push({EvType::Char, (int)w, true, 0, 0});
         input = true;
         break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
-        Push({EvType::Button, 0, true, 0});
+        Push({EvType::Button, 0, true, 0, 0});
         input = true;
         break;
     case WM_RBUTTONDOWN:
     case WM_RBUTTONDBLCLK:
-        Push({EvType::Button, 1, true, 0});
+        Push({EvType::Button, 1, true, 0, 0});
         input = true;
         break;
     case WM_MBUTTONDOWN:
     case WM_MBUTTONDBLCLK:
-        Push({EvType::Button, 2, true, 0});
+        Push({EvType::Button, 2, true, 0, 0});
         input = true;
         break;
     case WM_LBUTTONUP:
-        Push({EvType::Button, 0, false, 0});
+        Push({EvType::Button, 0, false, 0, 0});
         break;
     case WM_RBUTTONUP:
-        Push({EvType::Button, 1, false, 0});
+        Push({EvType::Button, 1, false, 0, 0});
         break;
     case WM_MBUTTONUP:
-        Push({EvType::Button, 2, false, 0});
+        Push({EvType::Button, 2, false, 0, 0});
         break;
     case WM_MOUSEWHEEL:
-        Push({EvType::Wheel, 0, true, (float)GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA});
+        Push({EvType::Wheel, 0, true, (float)GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA, 0});
         input = true;
         break;
     case WM_MOUSEMOVE:
         input = true;
+        break;
+    case WM_SETFOCUS:
+        Push({EvType::Focus, 1, true, 0, 0});
+        break;
+    case WM_KILLFOCUS:
+        Push({EvType::Focus, 0, false, 0, 0});
         break;
     case WM_SETCURSOR:
         if (want && LOWORD(l) == HTCLIENT) input = true;
@@ -203,8 +251,18 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             SetCursor(LoadCursor(nullptr, IDC_ARROW));
             return TRUE;
         }
+        if (ButtonDown(msg) && !captured) {
+            SetCapture(h);
+            captured = true;
+        }
         return 0;
     }
+    if (captured && (ButtonUp(msg) || msg == WM_KILLFOCUS || stopping) && !Down(VK_LBUTTON) && !Down(VK_RBUTTON) &&
+        !Down(VK_MBUTTON)) {
+        captured = false;
+        if (GetCapture() == h) ReleaseCapture();
+    }
+    if (swallow) return 0;
     if (!orig) return DefWindowProcW(h, msg, w, l);
     return CallWindowProcW(orig, h, msg, w, l);
 }
@@ -220,7 +278,7 @@ BOOL WINAPI HookCursor(LPPOINT p) {
     Guard guard;
     BOOL r = ((CursorFn)slots[0].real)(p);
     if (!r || !p) return r;
-    if (capture && seen) *p = lastSeen;
+    if (Capturing() && seen) *p = lastSeen;
     else {
         lastSeen = *p;
         seen = true;
@@ -228,22 +286,41 @@ BOOL WINAPI HookCursor(LPPOINT p) {
     return r;
 }
 
+SHORT Filter(int vk, SHORT r) {
+    if (stopping.load()) return r;
+    Track();
+    if (Capturing()) return 0;
+    if (!IsMasked(vk)) return r;
+    if (!(r & 0x8000)) masked[vk] = false;
+    return 0;
+}
+
 SHORT WINAPI HookKeyState(int vk) {
     Guard guard;
     SHORT r = ((KeyStateFn)slots[1].real)(vk);
-    return capture ? (SHORT)0 : r;
+    return Filter(vk, r);
 }
 
 SHORT WINAPI HookAsyncKeyState(int vk) {
     Guard guard;
     SHORT r = ((KeyStateFn)slots[2].real)(vk);
-    return capture ? (SHORT)0 : r;
+    return Filter(vk, r);
 }
 
 BOOL WINAPI HookKeyboard(PBYTE keys) {
     Guard guard;
     BOOL r = ((KeyboardFn)slots[3].real)(keys);
-    if (r && keys && capture) std::memset(keys, 0, 256);
+    if (!r || !keys || stopping.load()) return r;
+    Track();
+    if (Capturing()) {
+        std::memset(keys, 0, 256);
+        return r;
+    }
+    for (int vk = 1; vk < 256; ++vk) {
+        if (!masked[vk]) continue;
+        if (keys[vk] & 0x80) keys[vk] &= 0x7F;
+        else masked[vk] = false;
+    }
     return r;
 }
 
@@ -275,6 +352,8 @@ bool Write(void** at, void* value) {
 }
 
 void PatchInput() {
+    if (patched) return;
+    patched = true;
     slots[0].hook = (void*)&HookCursor;
     slots[1].hook = (void*)&HookKeyState;
     slots[2].hook = (void*)&HookAsyncKeyState;
@@ -290,13 +369,19 @@ void PatchInput() {
     LOG("game input hooks: %d of 4", done);
 }
 
-void UnpatchInput() {
+bool UnpatchInput() {
+    bool clean = true;
     for (Slot& s : slots) {
         if (!s.at) continue;
-        if (*s.at == s.hook) Write(s.at, s.real);
-        else LOG("%s was changed by another program, left as it is", s.name);
+        if (*s.at == s.hook) {
+            Write(s.at, s.real);
+        } else {
+            LOG("%s was changed by another program after Fathom", s.name);
+            clean = false;
+        }
         s.at = nullptr;
     }
+    return clean;
 }
 
 void Subclass(HWND w) {
@@ -332,13 +417,16 @@ void FeedInput() {
     for (const Ev& e : evs) {
         switch (e.type) {
         case EvType::Key: {
+            io.AddKeyEvent(ImGuiMod_Ctrl, (e.mods & 1) != 0);
+            io.AddKeyEvent(ImGuiMod_Shift, (e.mods & 2) != 0);
+            io.AddKeyEvent(ImGuiMod_Alt, (e.mods & 4) != 0);
             ImGuiKey k = ToKey(e.a);
             if (k != ImGuiKey_None) io.AddKeyEvent(k, e.down);
-            io.AddKeyEvent(ImGuiMod_Ctrl, (GetKeyState(VK_CONTROL) & 0x8000) != 0);
-            io.AddKeyEvent(ImGuiMod_Shift, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
-            io.AddKeyEvent(ImGuiMod_Alt, (GetKeyState(VK_MENU) & 0x8000) != 0);
             break;
         }
+        case EvType::Focus:
+            io.AddFocusEvent(e.down);
+            break;
         case EvType::Char:
             if (e.a > 0 && e.a < 0x10000) io.AddInputCharacterUTF16((unsigned short)e.a);
             break;
@@ -350,9 +438,13 @@ void FeedInput() {
             break;
         }
     }
+    if (ImGui::IsKeyDown(ImGuiKey_LeftShift) && !Down(VK_LSHIFT)) io.AddKeyEvent(ImGuiKey_LeftShift, false);
+    if (ImGui::IsKeyDown(ImGuiKey_RightShift) && !Down(VK_RSHIFT)) io.AddKeyEvent(ImGuiKey_RightShift, false);
+    if (ImGui::IsKeyDown(ImGuiKey_LeftSuper) && !Down(VK_LWIN)) io.AddKeyEvent(ImGuiKey_LeftSuper, false);
+    if (ImGui::IsKeyDown(ImGuiKey_RightSuper) && !Down(VK_RWIN)) io.AddKeyEvent(ImGuiKey_RightSuper, false);
 
     bool want = WantsInput();
-    capture = want && !stopping;
+    capture = want;
     float mx = -FLT_MAX, my = -FLT_MAX;
     HWND target = dstWnd ? dstWnd : hwnd;
     POINT p;
@@ -398,6 +490,7 @@ void Cleanup() {
     ImGui_ImplDX9_Shutdown();
     if (logoTex) logoTex->Release();
     logoTex = nullptr;
+    logoTried = false;
     for (IDirect3DTexture9* t : made)
         if (t) t->Release();
     made.clear();
@@ -436,7 +529,8 @@ bool Init(IDirect3DDevice9* dev) {
     Subclass(cp.hFocusWindow);
     PatchInput();
     if (cbs.window) cbs.window(hwnd);
-    LOG("overlay ready: window %p, root %p, focus %p", hwnd, GetAncestor(hwnd, GA_ROOT), cp.hFocusWindow);
+    LOG("overlay ready: window %p, root %p, focus %p, device flags %lx", hwnd, GetAncestor(hwnd, GA_ROOT), cp.hFocusWindow,
+        (unsigned long)cp.BehaviorFlags);
     ready = true;
     return true;
 }
@@ -450,8 +544,17 @@ void Render(IDirect3DDevice9* dev, IDirect3DSurface9* bb, const RECT* src, const
         return;
     }
     if (failed || stopping || !dev || !bb) return;
+    if (ready && dev != device) {
+        LOG("the game made a new display device, the menu starts again on it");
+        Cleanup();
+        if (cbs.lost) {
+            try {
+                cbs.lost();
+            } catch (...) {
+            }
+        }
+    }
     if (!ready && !Init(dev)) return;
-    if (dev != device) return;
     if (dev->TestCooperativeLevel() != D3D_OK) return;
     hasSrc = src != nullptr;
     if (src) srcRect = *src;
@@ -478,6 +581,7 @@ void Render(IDirect3DDevice9* dev, IDirect3DSurface9* bb, const RECT* src, const
         static int reported = 0;
         if (reported++ < 5) LOG("error while drawing the menu");
     }
+    frameAt = GetTickCount64();
     ImGui::Render();
     ImDrawData* dd = ImGui::GetDrawData();
     if (dd && dd->TotalVtxCount > 0) {
@@ -489,12 +593,23 @@ void Render(IDirect3DDevice9* dev, IDirect3DSurface9* bb, const RECT* src, const
         bool gotVp = SUCCEEDED(dev->GetViewport(&vp));
         DWORD srgb = FALSE;
         bool gotSrgb = SUCCEEDED(dev->GetRenderState(D3DRS_SRGBWRITEENABLE, &srgb));
+        IDirect3DStateBlock9* saved = nullptr;
+        if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &saved))) saved = nullptr;
         dev->SetRenderTarget(0, bb);
         dev->SetDepthStencilSurface(nullptr);
         dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+        dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE |
+                                                        D3DCOLORWRITEENABLE_ALPHA);
+        dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+        dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+        dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
         if (SUCCEEDED(dev->BeginScene())) {
             ImGui_ImplDX9_RenderDrawData(dd);
             dev->EndScene();
+        }
+        if (saved) {
+            saved->Apply();
+            saved->Release();
         }
         if (gotSrgb) dev->SetRenderState(D3DRS_SRGBWRITEENABLE, srgb);
         if (oldRt) dev->SetRenderTarget(0, oldRt);
@@ -543,7 +658,12 @@ HRESULT __stdcall HookChainPresent(IDirect3DSwapChain9* sc, const RECT* src, con
 
 HRESULT __stdcall HookReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
     Guard guard;
-    bool mine = ready && dev == device && !cleanupWanted;
+    if (ready && dev == device && cleanupWanted && !cleaned) {
+        Cleanup();
+        cleaned = true;
+        return oReset(dev, pp);
+    }
+    bool mine = ready && dev == device;
     if (mine) ImGui_ImplDX9_InvalidateDeviceObjects();
     HRESULT hr = oReset(dev, pp);
     if (mine && SUCCEEDED(hr)) ImGui_ImplDX9_CreateDeviceObjects();
@@ -620,23 +740,29 @@ bool Stop() {
         if (GetWindowLongPtrW(s.hwnd, GWLP_WNDPROC) == (LONG_PTR)&WndProc) SetWindowLongPtrW(s.hwnd, GWLP_WNDPROC, (LONG_PTR)s.proc);
         else if (IsWindow(s.hwnd)) stuck = true;
     }
-    UnpatchInput();
+    bool inputClean = UnpatchInput();
     cleanupWanted = true;
-    for (int i = 0; i < 100 && ready && !cleaned; ++i) Sleep(20);
+    ULONGLONG start = GetTickCount64(), told = 0;
+    while (ready && !cleaned) {
+        Sleep(20);
+        ULONGLONG waited = GetTickCount64() - start;
+        if (waited >= 3000 && waited - told >= 10000) {
+            told = waited;
+            LOG("waiting for the game to draw a frame so the menu can be removed");
+        }
+    }
     if (tPresent) MH_DisableHook(tPresent);
     if (tChainPresent) MH_DisableHook(tChainPresent);
     if (tReset) MH_DisableHook(tReset);
     for (int i = 0; i < 200 && inflight.load() > 0; ++i) Sleep(10);
     bool busy = inflight.load() > 0;
     Sleep(100);
-    if (ready && !cleaned) {
-        LOG("the game stopped drawing, cleaning up the menu from the loader");
-        Cleanup();
-        cleaned = true;
-    }
+    bool leftover = ready && !cleaned;
     if (stuck) LOG("another program changed the game window after Fathom, so the menu file stays loaded but does nothing until the game closes");
+    else if (!inputClean) LOG("another program changed the game's input after Fathom, so the menu file stays loaded but does nothing until the game closes");
     else if (busy) LOG("the game is still running Fathom's overlay code, so the menu file stays loaded but does nothing until the game closes");
-    return !stuck && !busy;
+    else if (leftover) LOG("the menu could not be removed from the game's display, so the menu file stays loaded but does nothing until the game closes");
+    return !stuck && inputClean && !busy && !leftover;
 }
 
 bool Rendering() { return drawn.load(); }
