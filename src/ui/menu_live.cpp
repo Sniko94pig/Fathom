@@ -748,8 +748,8 @@ void Menu::RemoteCommand(const std::string& line) {
         } else {
             core::ProgressEntry copy = *e;
             m.progressAction((int)k, copy);
-            Notify(std::string(k == 1 ? "Teleporting to " : k == 3 ? "Added " : "Unlocking ") + copy.name,
-                   k == 1 ? ICON_MAP_PIN : k == 3 ? ICON_CHECK : ICON_REFRESH_CW);
+            const core::ProgressWords& pw = m.progressWords;
+            Notify(pw.doing[(size_t)k] + copy.name, pw.away[(size_t)k] ? ICON_MAP_PIN : k == 3 ? ICON_CHECK : ICON_REFRESH_CW);
         }
     } else if (op == "adapt") {
         std::string id = text("id");

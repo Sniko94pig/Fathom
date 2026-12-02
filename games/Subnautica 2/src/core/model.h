@@ -102,6 +102,22 @@ struct ProgressStat {
     int done = 0, total = 0;
 };
 
+struct ProgressWords {
+    std::string title = "YOUR PROGRESS";
+    std::string sub = "of everything found so far";
+    std::string noSave = "Load a save to see it";
+    std::string offline = "Start the game and press Inject to see your progress here";
+    std::array<std::string, 4> tabs{"Blueprints", "Locations", "Scans", "Items"};
+    std::array<std::string, 4> empty{"Blueprints show up once you are in a save", "Locations show up once you are in a save",
+                                     "Scans show up once you are in a save", "Items show up once you are in a save"};
+    std::array<std::string, 4> actions{"Unlock", "Teleport", "Unlock", "Get"};
+    std::array<std::string, 4> doing{"Unlocking ", "Teleporting to ", "Unlocking ", "Added "};
+    std::array<const char*, 4> icons{};
+    std::array<bool, 4> away{false, true, false, false};
+    std::array<bool, 4> showDone{true, false, true, false};
+    bool counts = false;
+};
+
 struct Location {
     std::string name;
     float x = 0, y = 0, z = 0;
@@ -225,6 +241,7 @@ struct Model {
     std::function<void()> confirmGhost, cancelGhost;
 
     std::vector<ProgressStat> progressStats;
+    ProgressWords progressWords;
     std::vector<ProgressEntry> progress[4];
     std::function<void(int, const ProgressEntry&)> progressAction;
     bool progressLoaded = false;

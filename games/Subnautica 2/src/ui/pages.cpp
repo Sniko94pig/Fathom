@@ -1380,6 +1380,7 @@ void Menu::LegitPage() {
     float W = av.x;
     float y = o.y;
     bool allowed = m.cheatsAllowed() && (bool)m.progressAction && m.inWorld;
+    const core::ProgressWords& pw = m.progressWords;
     char buf[160];
 
     float oh = S(104);
@@ -1390,10 +1391,11 @@ void Menu::LegitPage() {
         total += s.total;
     }
     float overall = total ? (float)done / (float)total : 0.0f;
-    std::snprintf(buf, sizeof(buf), "%d%%", (int)std::round(overall * 100));
-    Text(dl, T().semibold, 10.5f, ImVec2(o.x + S(16), y + S(16)), White(0.42f), "YOUR PROGRESS");
+    if (pw.counts) std::snprintf(buf, sizeof(buf), "%d", done);
+    else std::snprintf(buf, sizeof(buf), "%d%%", (int)std::round(overall * 100));
+    Text(dl, T().semibold, 10.5f, ImVec2(o.x + S(16), y + S(16)), White(0.42f), pw.title.c_str());
     Text(dl, T().semibold, 26, ImVec2(o.x + S(16), y + S(36)), m.progressStats.empty() ? White(0.3f) : Accent(), m.progressStats.empty() ? "--" : buf);
-    Text(dl, T().regular, 11.5f, ImVec2(o.x + S(16), y + S(74)), White(0.42f), m.inWorld ? "of everything found so far" : "Load a save to see it");
+    Text(dl, T().regular, 11.5f, ImVec2(o.x + S(16), y + S(74)), White(0.42f), m.inWorld ? pw.sub.c_str() : pw.noSave.c_str());
     if (m.inWorld && !m.progressStage.empty()) {
         std::string stage = "Showing what fits " + m.progressStage + " and the next step";
         TextRight(dl, T().regular, 11.5f, ImVec2(o.x + W - S(16), y + S(74)), Accent(0.75f), stage.c_str());
@@ -1406,7 +1408,8 @@ void Menu::LegitPage() {
             const core::ProgressStat& s = m.progressStats[i];
             float px = sx + i * (cw + S(12));
             Text(dl, T().medium, 12.5f, ImVec2(px, y + S(30)), White(0.85f), s.name.c_str());
-            std::snprintf(buf, sizeof(buf), "%d / %d", s.done, s.total);
+            if (pw.counts) std::snprintf(buf, sizeof(buf), "%d", s.done);
+            else std::snprintf(buf, sizeof(buf), "%d / %d", s.done, s.total);
             TextRight(dl, T().regular, 11.5f, ImVec2(px + cw, y + S(31)), White(0.45f), buf);
             float f = s.total ? (float)s.done / (float)s.total : 0.0f;
             ImGui::PushID(i);
@@ -1418,7 +1421,7 @@ void Menu::LegitPage() {
     }
     y += oh + S(16);
 
-    static const char* seg[] = {"Blueprints", "Locations", "Scans", "Items"};
+    const char* seg[4] = {pw.tabs[0].c_str(), pw.tabs[1].c_str(), pw.tabs[2].c_str(), pw.tabs[3].c_str()};
     if (Segmented("progseg", seg, 4, &progSub, ImVec2(o.x, y), S(380))) {
         SetAnim(ImGui::GetID("progfade"), 0.0f);
         progSearch.clear();
@@ -1442,15 +1445,14 @@ void Menu::LegitPage() {
 
     ImVec2 lp(o.x, y), ls(W, o.y + av.y - y);
     Panel(dl, lp, ls);
-    static const char* emptyText[] = {"Blueprints show up once you are in a save", "Locations show up once you are in a save",
-                                      "Scans show up once you are in a save", "Items show up once you are in a save"};
-    static const char* kindIcon[] = {ICON_HAMMER, ICON_MAP_PIN, ICON_SEARCH, ICON_PACKAGE};
-    static const char* action[] = {"Unlock", "Teleport", "Unlock", "Get"};
+    static const char* defaultIcon[] = {ICON_HAMMER, ICON_MAP_PIN, ICON_SEARCH, ICON_PACKAGE};
+    const char* kindIcon[4];
+    for (int i = 0; i < 4; ++i) kindIcon[i] = pw.icons[i] ? pw.icons[i] : defaultIcon[i];
     if (rows.empty()) {
         Empty(dl, lp, ls, kindIcon[progSub],
               !list.empty()          ? "Nothing matches"
-              : embedded && !remote ? "Start the game and press Inject to see your progress here"
-                                    : emptyText[progSub]);
+              : embedded && !remote ? pw.offline.c_str()
+                                    : pw.empty[progSub].c_str());
     } else {
         float fade = Ease(ImGui::GetID("progfade"), 1.0f, 14.0f, 1.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
@@ -1483,23 +1485,21 @@ void Menu::LegitPage() {
                 float tw = rw - S(52) - S(210);
                 TextFit(cl, T().medium, 13.5f, ImVec2(rp.x + S(52), rp.y + S(7)), tw, White(0.95f * dim), e.name.c_str());
                 std::string detail = e.detail;
-                if (progSub == 1 && e.hasPos && me) {
+                if (pw.away[progSub] && e.hasPos && me) {
                     std::snprintf(buf, sizeof(buf), "%.0f m away", std::hypot(e.x - me->x, e.y - me->y));
                     detail = detail.empty() ? std::string(buf) : detail + "  \xc2\xb7  " + buf;
                 }
                 TextFit(cl, T().regular, 11.5f, ImVec2(rp.x + S(52), rp.y + S(26)), tw, White(0.45f * dim), detail.c_str());
                 float bx = rp.x + rw - S(8);
-                if (e.done && progSub != 1 && progSub != 3) {
+                if (e.done && pw.showDone[progSub]) {
                     ImVec2 ts = Measure(T().medium, 12, "Done");
                     Icon(cl, ImVec2(bx - ts.x - S(14), rp.y + S(22)), S(13), Accent(0.8f), ICON_CHECK);
                     Text(cl, T().medium, 12, ImVec2(bx - ts.x, rp.y + S(22) - ts.y * 0.5f), Accent(0.8f), "Done");
-                } else if (Button("act", action[progSub], ImVec2(bx - S(100), rp.y + S(6)), ImVec2(S(100), S(32)), Btn::Tint, nullptr,
-                                  allowed)) {
+                } else if (Button("act", pw.actions[progSub].c_str(), ImVec2(bx - S(100), rp.y + S(6)), ImVec2(S(100), S(32)), Btn::Tint,
+                                  nullptr, allowed)) {
                     core::ProgressEntry copy = e;
                     m.progressAction(progSub, copy);
-                    if (!remote)
-                        Notify(std::string(progSub == 1 ? "Teleporting to " : progSub == 3 ? "Added " : "Unlocking ") + copy.name,
-                               progSub == 1 ? ICON_MAP_PIN : progSub == 3 ? ICON_CHECK : ICON_REFRESH_CW);
+                    if (!remote) Notify(pw.doing[progSub] + copy.name, pw.away[progSub] ? ICON_MAP_PIN : progSub == 3 ? ICON_CHECK : ICON_REFRESH_CW);
                 }
                 ImGui::PopID();
             }
