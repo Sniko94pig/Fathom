@@ -204,6 +204,13 @@ void Game::DropPages() {
         m.sheetKinds = std::move(orig.sheetKinds);
         m.sheetSpots = std::move(orig.sheetSpots);
         m.adaptations = std::move(orig.adaptations);
+        m.localBases = std::move(orig.localBases);
+        m.progressStats = std::move(orig.progressStats);
+        for (int k = 0; k < 4; ++k) m.progress[k] = std::move(orig.progress[k]);
+        m.progressStage = std::move(orig.progressStage);
+        m.progressLoaded = orig.progressLoaded;
+        m.ghostActive = orig.ghostActive;
+        m.ghostName = std::move(orig.ghostName);
         m.iconTexture = orig.iconTexture;
         m.icons = std::move(orig.icons);
         orig = Saved();
@@ -219,6 +226,13 @@ void Game::DropPages() {
     m.undoTeleport = nullptr;
     m.mapScan = nullptr;
     m.setAdaptation = nullptr;
+    m.saveBase = nullptr;
+    m.previewBase = nullptr;
+    m.placeBase = nullptr;
+    m.deleteBase = nullptr;
+    m.confirmGhost = nullptr;
+    m.cancelGhost = nullptr;
+    m.progressAction = nullptr;
     m.markers.clear();
     m.mapTexture = 0;
     m.mapImageTexture = 0;
@@ -234,9 +248,9 @@ void Game::DropPages() {
     sheetsOk = false;
     pages = false;
     dir.clear();
-    catGen = mkGen = 0;
-    catRetry = mkRetry = picRetry = 0;
-    viewMap = viewAdapt = false;
+    catGen = mkGen = prGen = 0;
+    catRetry = mkRetry = prRetry = picRetry = 0;
+    viewMap = viewAdapt = viewLegit = false;
     viewSheet = -1;
     viewSent = 0;
 }
@@ -278,6 +292,13 @@ void Game::Save() {
     orig.sheetKinds = m.sheetKinds;
     orig.sheetSpots = m.sheetSpots;
     orig.adaptations = m.adaptations;
+    orig.localBases = m.localBases;
+    orig.progressStats = m.progressStats;
+    for (int k = 0; k < 4; ++k) orig.progress[k] = m.progress[k];
+    orig.progressStage = m.progressStage;
+    orig.progressLoaded = m.progressLoaded;
+    orig.ghostActive = m.ghostActive;
+    orig.ghostName = m.ghostName;
     orig.iconTexture = m.iconTexture;
     orig.icons = m.icons;
     saved = true;
@@ -312,10 +333,10 @@ void Game::Catalog(const json& c) {
     strings("wc", m.worldCategories);
     items("ci", m.creatureItems);
     strings("cc", m.creatureCategories);
-    bool has[11] = {};
+    bool has[18] = {};
     auto hs = c.find("has");
     if (hs != c.end() && hs->is_array())
-        for (size_t i = 0; i < 11 && i < hs->size(); ++i) has[i] = (*hs)[i].is_boolean() && (*hs)[i].get<bool>();
+        for (size_t i = 0; i < 18 && i < hs->size(); ++i) has[i] = (*hs)[i].is_boolean() && (*hs)[i].get<bool>();
     m.itemMax = (int)std::clamp<long long>(Whole(c, "max", 0), 0, 999);
     m.itemIds = Flag(c, "ids", true);
     m.duplicateButton = Flag(c, "dup", true);
@@ -354,6 +375,30 @@ void Game::Catalog(const json& c) {
     })
                              : nullptr;
     sheetsOk = has[10];
+    auto base = [this](const char* what) {
+        return std::function<void(const core::BaseInfo&)>([this, what](const core::BaseInfo& b) {
+            Send({{"op", "base"}, {"do", what}, {"f", b.file}});
+        });
+    };
+    m.saveBase = has[11] ? std::function<void(const std::string&)>([this](const std::string& name) {
+        Send({{"op", "base"}, {"do", "save"}, {"name", name}});
+    })
+                         : nullptr;
+    m.previewBase = has[12] ? base("preview") : nullptr;
+    m.placeBase = has[13] ? base("place") : nullptr;
+    m.deleteBase = has[14] ? base("delete") : nullptr;
+    m.confirmGhost = has[15] ? std::function<void()>([this] { Send({{"op", "base"}, {"do", "confirm"}}); }) : nullptr;
+    m.cancelGhost = has[16] ? std::function<void()>([this] { Send({{"op", "base"}, {"do", "cancel"}}); }) : nullptr;
+    m.progressAction = has[17] ? std::function<void(int, const core::ProgressEntry&)>([this](int kind, const core::ProgressEntry& e) {
+        json c = {{"op", "prog"}, {"k", kind}, {"id", e.id}, {"name", e.name}};
+        if (e.hasPos) {
+            c["x"] = e.x;
+            c["y"] = e.y;
+            c["z"] = e.z;
+        }
+        Send(std::move(c));
+    })
+                               : nullptr;
 
     m.places.clear();
     auto pl = c.find("pl");
@@ -483,6 +528,45 @@ void Game::Markers(const json& a) {
         k.yaw = Num(e[5], 0);
         k.icon = Glyph(e[6]);
         m.markers.push_back(std::move(k));
+    }
+}
+
+void Game::Progress(const json& p) {
+    m.progressLoaded = Flag(p, "ld", false);
+    m.progressStage = Str(p.value("sg", json()), 256);
+    m.progressStats.clear();
+    auto st = p.find("st");
+    if (st != p.end() && st->is_array())
+        for (const json& e : *st) {
+            if (m.progressStats.size() >= 16) break;
+            if (!e.is_array() || e.size() < 3 || !e[1].is_number_integer() || !e[2].is_number_integer()) continue;
+            core::ProgressStat s;
+            s.name = Str(e[0], 128);
+            s.done = (int)std::clamp<long long>(e[1].get<long long>(), 0, 1 << 24);
+            s.total = (int)std::clamp<long long>(e[2].get<long long>(), 0, 1 << 24);
+            m.progressStats.push_back(std::move(s));
+        }
+    auto ls = p.find("l");
+    for (int k = 0; k < 4; ++k) {
+        std::vector<core::ProgressEntry>& out = m.progress[k];
+        out.clear();
+        if (ls == p.end() || !ls->is_array() || (size_t)k >= ls->size() || !(*ls)[k].is_array()) continue;
+        for (const json& e : (*ls)[k]) {
+            if (out.size() >= 20000) break;
+            if (!e.is_array() || e.size() < 10) continue;
+            core::ProgressEntry x;
+            x.id = Str(e[0], 256);
+            x.name = Str(e[1], 256);
+            x.detail = Str(e[2], 512);
+            x.icon = Str(e[3], 256);
+            x.done = e[4].is_boolean() && e[4].get<bool>();
+            x.hasPos = e[5].is_boolean() && e[5].get<bool>();
+            x.x = Num(e[6], 0);
+            x.y = Num(e[7], 0);
+            x.z = Num(e[8], 0);
+            x.order = e[9].is_number_integer() ? (int)std::clamp<long long>(e[9].get<long long>(), -(1LL << 30), 1LL << 30) : 0;
+            out.push_back(std::move(x));
+        }
     }
 }
 
@@ -624,7 +708,62 @@ void Game::Pages(const json& j, uint64_t now) {
                 break;
             }
         }
+    auto hub = j.find("hub");
+    if (hub != j.end() && hub->is_object()) {
+        auto bl = hub->find("b");
+        if (bl != hub->end() && bl->is_array()) {
+            m.localBases.clear();
+            for (const json& e : *bl) {
+                if (m.localBases.size() >= 500) break;
+                if (!e.is_array() || e.size() < 4 || !e[0].is_string() || !e[3].is_string()) continue;
+                core::BaseInfo b;
+                b.name = Str(e[0], 256);
+                b.date = Str(e[1], 64);
+                b.pieces = e[2].is_number_integer() ? (int)std::clamp<long long>(e[2].get<long long>(), 0, 1 << 24) : 0;
+                b.file = Str(e[3], 512);
+                m.localBases.push_back(std::move(b));
+            }
+        }
+        auto g = hub->find("g");
+        if (g != hub->end() && g->is_array() && g->size() >= 2) {
+            m.ghostActive = (*g)[0].is_boolean() && (*g)[0].get<bool>();
+            m.ghostName = Str((*g)[1], 256);
+        }
+    }
     auto mp = j.find("mp");
+    auto pr = j.find("pr");
+    auto me = j.find("me");
+    auto meIt = std::find_if(m.markers.begin(), m.markers.end(), [](const core::Marker& k) { return k.type == core::MarkerType::Player; });
+    if (me != j.end() && me->is_array() && me->size() >= 4 && (*me)[0].is_number() && (*me)[1].is_number()) {
+        if (meIt == m.markers.end()) {
+            core::Marker k;
+            k.type = core::MarkerType::Player;
+            k.name = "You";
+            m.markers.insert(m.markers.begin(), k);
+            meIt = m.markers.begin();
+        }
+        meIt->x = Num((*me)[0], 0);
+        meIt->y = Num((*me)[1], 0);
+        meIt->z = Num((*me)[2], 0);
+        meIt->yaw = Num((*me)[3], 0);
+    } else if (meIt != m.markers.end() && ((mp != j.end() && mp->is_object()) || pr != j.end())) {
+        m.markers.erase(meIt);
+    }
+    if (pr != j.end() && pr->is_number_integer()) {
+        uint32_t gen = (uint32_t)pr->get<long long>();
+        if (gen != prGen && now >= prRetry) {
+            std::vector<uint8_t> raw;
+            uint32_t w = 0, h = 0;
+            if (flink::ReadBlob(pid, 'p', gen, raw, w, h, kJsonMax)) {
+                prGen = gen;
+                json p = Parse(raw);
+                raw.clear();
+                if (p.is_object()) Progress(p);
+            } else {
+                prRetry = now + 300;
+            }
+        }
+    }
     if (mp == j.end() || !mp->is_object()) return;
     m.mapDrawn = Flag(*mp, "d", m.mapDrawn);
     m.mapPhotos = (int)std::clamp<long long>(Whole(*mp, "ph", 0), 0, 1 << 30);
@@ -661,23 +800,6 @@ void Game::Pages(const json& j, uint64_t now) {
     } else {
         m.mapImageTexture = 0;
         m.mapImageW = m.mapImageH = 0;
-    }
-    auto meIt = std::find_if(m.markers.begin(), m.markers.end(), [](const core::Marker& k) { return k.type == core::MarkerType::Player; });
-    auto me = j.find("me");
-    if (me != j.end() && me->is_array() && me->size() >= 4 && (*me)[0].is_number() && (*me)[1].is_number()) {
-        if (meIt == m.markers.end()) {
-            core::Marker k;
-            k.type = core::MarkerType::Player;
-            k.name = "You";
-            m.markers.insert(m.markers.begin(), k);
-            meIt = m.markers.begin();
-        }
-        meIt->x = Num((*me)[0], 0);
-        meIt->y = Num((*me)[1], 0);
-        meIt->z = Num((*me)[2], 0);
-        meIt->yaw = Num((*me)[3], 0);
-    } else if (meIt != m.markers.end()) {
-        m.markers.erase(meIt);
     }
     auto mk = j.find("mk");
     if (mk != j.end() && mk->is_number_integer()) {
@@ -844,18 +966,20 @@ void Game::Step(bool injected, ui::Menu& own, ui::Menu& shown, bool visible) {
             bool page = visible && &shown == &own && !own.onHome;
             bool map = page && m.mapVisible;
             bool adapt = page && own.tab == core::Tab::Biomods && (bool)m.setAdaptation;
+            bool legit = page && own.tab == core::Tab::Legit && (bool)m.progressAction;
             int sheet = map ? m.mapSheetShown : -1;
-            bool want = map || adapt;
-            bool changed = map != viewMap || adapt != viewAdapt || sheet != viewSheet;
+            bool want = map || adapt || legit;
+            bool changed = map != viewMap || adapt != viewAdapt || legit != viewLegit || sheet != viewSheet;
             if (changed || (want && now >= viewSent + 1000)) {
-                if (want || viewMap || viewAdapt) {
+                if (want || viewMap || viewAdapt || viewLegit) {
                     outbox.erase(std::remove_if(outbox.begin(), outbox.end(),
                                                 [](const std::string& s) { return s.find("\"op\":\"view\"") != std::string::npos; }),
                                  outbox.end());
-                    Send({{"op", "view"}, {"map", map}, {"adapt", adapt}, {"sheet", sheet}});
+                    Send({{"op", "view"}, {"map", map}, {"adapt", adapt}, {"legit", legit}, {"sheet", sheet}});
                 }
                 viewMap = map;
                 viewAdapt = adapt;
+                viewLegit = legit;
                 viewSheet = sheet;
                 viewSent = now;
             }

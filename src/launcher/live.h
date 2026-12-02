@@ -64,6 +64,11 @@ private:
         std::vector<core::SheetKind> sheetKinds;
         std::vector<core::SheetSpot> sheetSpots;
         std::vector<core::Adaptation> adaptations;
+        std::vector<core::BaseInfo> localBases;
+        std::vector<core::ProgressStat> progressStats;
+        std::vector<core::ProgressEntry> progress[4];
+        std::string progressStage, ghostName;
+        bool progressLoaded = false, ghostActive = false;
         uint64_t iconTexture = 0;
         std::unordered_map<std::string, std::array<float, 4>> icons;
     };
@@ -74,6 +79,7 @@ private:
     void Pages(const nlohmann::json& j, uint64_t now);
     void Catalog(const nlohmann::json& c);
     void Markers(const nlohmann::json& a);
+    void Progress(const nlohmann::json& p);
     bool Picture(char kind, uint32_t gen, int w, int h, Pic& pic);
     void Step(bool injected, ui::Menu& own, ui::Menu& shown, bool visible);
     void PumpJobs(uint64_t now);
@@ -96,8 +102,8 @@ private:
 
     bool pages = false, saved = false, sheetsOk = false;
     Saved orig;
-    uint32_t catGen = 0, mkGen = 0;
-    uint64_t catRetry = 0, mkRetry = 0, picRetry = 0;
+    uint32_t catGen = 0, mkGen = 0, prGen = 0;
+    uint64_t catRetry = 0, mkRetry = 0, prRetry = 0, picRetry = 0;
     Pic mapPic, sheetPic;
     int sheetIndex = -1;
     Bounds bounds;
@@ -111,7 +117,7 @@ private:
     uint64_t iconTex = 0, iconRetry = 0;
     std::future<ui::Atlas> iconJob;
     uint32_t epoch = 0, imgEpoch = 0, iconEpoch = 0;
-    bool viewMap = false, viewAdapt = false;
+    bool viewMap = false, viewAdapt = false, viewLegit = false;
     int viewSheet = -1;
     uint64_t viewSent = 0;
 };

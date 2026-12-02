@@ -133,6 +133,11 @@ std::string Utf8(const std::wstring& w) {
     }
 }
 
+std::string BaseKey(const core::BaseInfo& b) {
+    size_t cut = b.file.find_last_of("\\/");
+    return cut == std::string::npos ? b.file : b.file.substr(cut + 1);
+}
+
 bool PageExists(const core::Model& m, const char* page) {
     for (const Feature& f : m.features)
         if (f.page == page) return true;
@@ -198,7 +203,11 @@ struct Menu::LiveHost {
     unsigned long long viewUntil = 0;
     bool viewMap = false;
     bool viewAdapt = false;
+    bool viewLegit = false;
     int viewSheet = -1;
+    uint32_t prGen = 0;
+    uint64_t prHash = 0;
+    unsigned long long nextPr = 0;
     uint64_t imgSeen = 0;
     uint32_t imgGen = 0;
     std::future<SheetJob> sheetJob;
@@ -221,11 +230,13 @@ bool Menu::InGameAllowed() {
 bool Menu::AppWatching() const {
     if (!live || !live->host.Ready()) return false;
     unsigned long long now = flink::Now();
-    return (live->viewMap || live->viewAdapt) && now < live->viewUntil && now < live->host.AppBeat() + kWatch;
+    return (live->viewMap || live->viewAdapt || live->viewLegit) && now < live->viewUntil && now < live->host.AppBeat() + kWatch;
 }
 
 void Menu::LiveWatch() {
-    if (AppWatching() && live->viewMap) m.mapVisible = true;
+    if (!AppWatching()) return;
+    if (live->viewMap) m.mapVisible = true;
+    if (live->viewLegit) m.legitVisible = true;
 }
 
 void Menu::Echo(const std::string& text, const char* icon) {
@@ -255,9 +266,20 @@ std::string Menu::LiveState(long long ack) const {
         for (const core::Adaptation& a : m.adaptations) ad.push_back(json::array({a.id, a.on}));
         j["ad"] = ad;
     }
-    if (L && L->viewMap && AppWatching()) {
-        if (L->mkGen) j["mk"] = L->mkGen;
+    if (m.saveBase || !m.localBases.empty() || m.ghostActive) {
+        json bl = json::array();
+        for (const core::BaseInfo& b : m.localBases) {
+            if (bl.size() >= 500) break;
+            bl.push_back(json::array({b.name, b.date, b.pieces, BaseKey(b)}));
+        }
+        j["hub"] = {{"b", bl}, {"g", json::array({m.ghostActive, m.ghostName})}};
+    }
+    bool watching = L && AppWatching();
+    if (watching && (L->viewMap || L->viewLegit))
         if (const core::Marker* me = m.player()) j["me"] = json::array({Finite(me->x), Finite(me->y), Finite(me->z), Finite(me->yaw)});
+    if (watching && L->viewLegit && L->prGen) j["pr"] = L->prGen;
+    if (watching && L->viewMap) {
+        if (L->mkGen) j["mk"] = L->mkGen;
         json mp = {{"d", m.mapDrawn},
                    {"ph", m.mapPhotos},
                    {"u", m.canUndoTeleport},
@@ -292,9 +314,10 @@ void Menu::LiveExtras(unsigned long long now) {
         std::wstring iconFolder;
         uint32_t iconGen = 0;
         bool icons = m.iconTexture && AtlasSource(iconFolder, iconGen);
-        bool has[] = {(bool)m.spawn,         (bool)m.spawnWorld, (bool)m.spawnCreature, (bool)m.addAllResources, (bool)m.duplicateHeld,
-                      (bool)m.giveLoadout,   (bool)m.teleport,   (bool)m.undoTeleport,  (bool)m.mapScan,         (bool)m.setAdaptation,
-                      (bool)m.sheetPixels};
+        bool has[] = {(bool)m.spawn,         (bool)m.spawnWorld,  (bool)m.spawnCreature, (bool)m.addAllResources, (bool)m.duplicateHeld,
+                      (bool)m.giveLoadout,   (bool)m.teleport,    (bool)m.undoTeleport,  (bool)m.mapScan,         (bool)m.setAdaptation,
+                      (bool)m.sheetPixels,   (bool)m.saveBase,    (bool)m.previewBase,   (bool)m.placeBase,       (bool)m.deleteBase,
+                      (bool)m.confirmGhost,  (bool)m.cancelGhost, (bool)m.progressAction};
         Hash h;
         HashItems(h, m.items, m.categories);
         HashItems(h, m.worldItems, m.worldCategories);
@@ -420,6 +443,51 @@ void Menu::LiveExtras(unsigned long long now) {
             }
         }
     }
+    if (watching && L.viewLegit && now >= L.nextPr) {
+        L.nextPr = now + 1000;
+        Hash h;
+        h.Int(m.progressLoaded ? 1 : 0);
+        h.Str(m.progressStage);
+        h.Int((long long)m.progressStats.size());
+        for (const core::ProgressStat& s : m.progressStats) {
+            h.Str(s.name);
+            h.Int(s.done);
+            h.Int(s.total);
+        }
+        for (const std::vector<core::ProgressEntry>& list : m.progress) {
+            h.Int((long long)list.size());
+            for (const core::ProgressEntry& e : list) {
+                h.Str(e.id);
+                h.Str(e.name);
+                h.Str(e.detail);
+                h.Str(e.icon);
+                h.Int((e.done ? 1 : 0) | (e.hasPos ? 2 : 0));
+                h.Num(e.x, 0.5f);
+                h.Num(e.y, 0.5f);
+                h.Num(e.z, 0.5f);
+                h.Int(e.order);
+            }
+        }
+        if (h.v != L.prHash || !L.prGen) {
+            json st = json::array();
+            for (const core::ProgressStat& s : m.progressStats) st.push_back(json::array({s.name, s.done, s.total}));
+            json lists = json::array();
+            for (const std::vector<core::ProgressEntry>& list : m.progress) {
+                json a = json::array();
+                for (const core::ProgressEntry& e : list)
+                    a.push_back(json::array({e.id, e.name, e.detail, e.icon, e.done, e.hasPos, Finite(e.x), Finite(e.y), Finite(e.z), e.order}));
+                lists.push_back(std::move(a));
+            }
+            json p = {{"ld", m.progressLoaded}, {"sg", m.progressStage}, {"st", st}, {"l", lists}};
+            std::string text = p.dump(-1, ' ', false, json::error_handler_t::replace);
+            uint32_t gen = NextGen();
+            if (L.blobs.Put('p', gen, text.data(), text.size())) {
+                L.prGen = gen;
+                L.prHash = h.v;
+                L.dirty = true;
+            }
+        }
+    }
     if (L.sheetJob.valid() && L.sheetJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         LiveHost::SheetJob r = L.sheetJob.get();
         int idx = L.sheetJobIndex;
@@ -486,6 +554,7 @@ void Menu::RemoteCommand(const std::string& line) {
         live->viewUntil = flink::Now() + kWatch;
         live->viewMap = flag("map", false);
         live->viewAdapt = flag("adapt", false);
+        live->viewLegit = flag("legit", false);
         live->viewSheet = (int)std::clamp<long long>(whole("sheet", -1), -1, 4096);
         return;
     }
@@ -594,6 +663,93 @@ void Menu::RemoteCommand(const std::string& line) {
         } else if (!m.mapScanning) {
             m.mapScan(true);
             Notify("Map scan started", ICON_MAP);
+        }
+    } else if (op == "base") {
+        std::string what = text("do");
+        if (what == "save") {
+            std::string name = Cut(text("name"), 80);
+            if (!m.saveBase) {
+                Notify("Saving bases is not available", ICON_LOCK);
+            } else if (!m.inWorld) {
+                Notify("Load a save first", ICON_INFO);
+            } else {
+                if (name.empty()) name = "Base " + std::to_string(m.localBases.size() + 1);
+                m.saveBase(name);
+                Notify("Saved " + name, ICON_SAVE);
+            }
+        } else if (what == "confirm") {
+            if (m.confirmGhost && m.ghostActive) {
+                std::string name = m.ghostName;
+                m.confirmGhost();
+                Notify("Placed " + name, ICON_HOUSE);
+            }
+        } else if (what == "cancel") {
+            if (m.cancelGhost && m.ghostActive) m.cancelGhost();
+        } else if (what == "delete" || what == "place" || what == "preview") {
+            std::string key = text("f");
+            const core::BaseInfo* found = nullptr;
+            for (const core::BaseInfo& b : m.localBases)
+                if (!key.empty() && BaseKey(b) == key) {
+                    found = &b;
+                    break;
+                }
+            if (!found) {
+                Notify("That base file is not there any more", ICON_HOUSE);
+            } else {
+                core::BaseInfo copy = *found;
+                if (what == "delete") {
+                    if (m.deleteBase) {
+                        m.deleteBase(copy);
+                        Notify("Deleted " + copy.name, ICON_TRASH_2);
+                    }
+                } else if (what == "preview") {
+                    if (!m.previewBase) {
+                    } else if (!m.cheatsAllowed()) {
+                        Notify("Cheats are off: you are not the host", ICON_USERS);
+                    } else {
+                        m.previewBase(copy);
+                        Notify("Ghost preview of " + copy.name, ICON_EYE);
+                    }
+                } else if (!m.placeBase) {
+                } else if (!m.cheatsAllowed()) {
+                    Notify("Cheats are off: you are not the host", ICON_USERS);
+                } else if (!m.inWorld) {
+                    Notify("Load a save first", ICON_INFO);
+                } else {
+                    WithBackup([this, copy] {
+                        if (m.placeBase) m.placeBase(copy);
+                        Notify("Placing " + copy.name + "\xe2\x80\xa6", ICON_HOUSE);
+                    });
+                }
+            }
+        }
+    } else if (op == "prog") {
+        long long k = whole("k", -1);
+        std::string id = text("id"), name = text("name");
+        double px = num("x", NAN), py = num("y", NAN), pz = num("z", NAN);
+        const core::ProgressEntry* e = nullptr;
+        if (k >= 0 && k < 4)
+            for (const core::ProgressEntry& x : m.progress[k]) {
+                bool same = !id.empty() ? x.id == id
+                                        : !x.id.empty() || x.name != name ? false
+                                        : !x.hasPos || (std::fabs(x.x - px) < 2.0 && std::fabs(x.y - py) < 2.0 && std::fabs(x.z - pz) < 2.0);
+                if (same) {
+                    e = &x;
+                    break;
+                }
+            }
+        if (!m.progressAction) {
+        } else if (!e) {
+            Notify("That entry is not in the list right now", ICON_INFO);
+        } else if (!m.cheatsAllowed()) {
+            Notify("Cheats are off: you are not the host", ICON_USERS);
+        } else if (!m.inWorld) {
+            Notify("Load a save first", ICON_INFO);
+        } else {
+            core::ProgressEntry copy = *e;
+            m.progressAction((int)k, copy);
+            Notify(std::string(k == 1 ? "Teleporting to " : k == 3 ? "Added " : "Unlocking ") + copy.name,
+                   k == 1 ? ICON_MAP_PIN : k == 3 ? ICON_CHECK : ICON_REFRESH_CW);
         }
     } else if (op == "adapt") {
         std::string id = text("id");

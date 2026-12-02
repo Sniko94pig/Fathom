@@ -1296,7 +1296,7 @@ void Menu::HubPage() {
             Ask("Delete this base file?", "\"" + bi.name + "\" is removed from your saved bases. Bases already placed in the game stay.",
                 "Delete", [this, copy] {
                     if (m.deleteBase) m.deleteBase(copy);
-                    Notify("Deleted " + copy.name, ICON_TRASH_2);
+                    if (!remote) Notify("Deleted " + copy.name, ICON_TRASH_2);
                 });
         }
         if (Button("place", "Place copy", ImVec2(bx - S(40) - S(96), byy), ImVec2(S(96), S(32)), Btn::Tint, nullptr,
@@ -1305,7 +1305,7 @@ void Menu::HubPage() {
             Ask("Place a copy of \"" + bi.name + "\"?",
                 "Experimental: the copy appears 30 m in front of you. Your save files are backed up first. Try it in a test save.",
                 "Place", [this, copy] {
-                    if (m.backupSaves) {
+                    if (m.backupSaves && !embedded) {
                         std::string path = m.backupSaves();
                         if (path.empty()) {
                             Notify("Backup failed, nothing was placed", ICON_TRIANGLE_ALERT);
@@ -1313,14 +1313,14 @@ void Menu::HubPage() {
                         }
                         m.lastBackup = path;
                     }
-                    m.placeBase(copy);
-                    Notify("Placing " + copy.name + "\xe2\x80\xa6", ICON_HOUSE);
+                    if (m.placeBase) m.placeBase(copy);
+                    if (!remote) Notify("Placing " + copy.name + "\xe2\x80\xa6", ICON_HOUSE);
                 });
         }
         if (Button("prev", "Preview", ImVec2(bx - S(40) - S(96) - S(8) - S(88), byy), ImVec2(S(88), S(32)), Btn::Ghost, nullptr,
                    m.previewBase && allowed)) {
             m.previewBase(bi);
-            Notify("Ghost preview of " + bi.name, ICON_EYE);
+            if (!remote) Notify("Ghost preview of " + bi.name, ICON_EYE);
         }
         ImGui::PopID();
         y += h + S(8);
@@ -1333,7 +1333,7 @@ void Menu::HubPage() {
         std::string name = baseName.empty() ? "Base " + std::to_string(m.localBases.size() + 1) : baseName;
         m.saveBase(name);
         baseName.clear();
-        Notify("Saved " + name, ICON_SAVE);
+        if (!remote) Notify("Saved " + name, ICON_SAVE);
     }
     y += S(44);
     Text(dl, T().regular, 12, ImVec2(o.x + S(2), y), White(0.42f), "Saves the base you are in, or the closest one within 150 m (rooms and corridors).");
@@ -1354,8 +1354,9 @@ void Menu::HubPage() {
         TextFit(dl, T().medium, 13, ImVec2(p.x + S(44), p.y + S(17)), W - S(260), Accent(), t.c_str());
         if (Button("gplace", "Place here", ImVec2(p.x + W - S(10) - S(100), p.y + S(10)), ImVec2(S(100), S(32)), Btn::Primary, nullptr,
                    (bool)m.confirmGhost)) {
+            std::string placed = m.ghostName;
             m.confirmGhost();
-            Notify("Placed " + m.ghostName, ICON_HOUSE);
+            if (!remote) Notify("Placed " + placed, ICON_HOUSE);
         }
         if (Button("gcancel", "Cancel", ImVec2(p.x + W - S(10) - S(100) - S(8) - S(76), p.y + S(10)), ImVec2(S(76), S(32)), Btn::Ghost,
                    nullptr, (bool)m.cancelGhost))
@@ -1446,7 +1447,10 @@ void Menu::LegitPage() {
     static const char* kindIcon[] = {ICON_HAMMER, ICON_MAP_PIN, ICON_SEARCH, ICON_PACKAGE};
     static const char* action[] = {"Unlock", "Teleport", "Unlock", "Get"};
     if (rows.empty()) {
-        Empty(dl, lp, ls, kindIcon[progSub], list.empty() ? emptyText[progSub] : "Nothing matches");
+        Empty(dl, lp, ls, kindIcon[progSub],
+              !list.empty()          ? "Nothing matches"
+              : embedded && !remote ? "Start the game and press Inject to see your progress here"
+                                    : emptyText[progSub]);
     } else {
         float fade = Ease(ImGui::GetID("progfade"), 1.0f, 14.0f, 1.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
@@ -1493,8 +1497,9 @@ void Menu::LegitPage() {
                                   allowed)) {
                     core::ProgressEntry copy = e;
                     m.progressAction(progSub, copy);
-                    Notify(std::string(progSub == 1 ? "Teleporting to " : progSub == 3 ? "Added " : "Unlocking ") + e.name,
-                           progSub == 1 ? ICON_MAP_PIN : progSub == 3 ? ICON_CHECK : ICON_REFRESH_CW);
+                    if (!remote)
+                        Notify(std::string(progSub == 1 ? "Teleporting to " : progSub == 3 ? "Added " : "Unlocking ") + copy.name,
+                               progSub == 1 ? ICON_MAP_PIN : progSub == 3 ? ICON_CHECK : ICON_REFRESH_CW);
                 }
                 ImGui::PopID();
             }

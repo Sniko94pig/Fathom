@@ -1038,6 +1038,56 @@ int main(int argc, char** argv) {
              u.status = "Game not running";
              u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
+        {"84-launcher-sn2-live-hub", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             Live(m, {}, {});
+             m.previewBase = nullptr;
+             m.ghostActive = false;
+             home.game = 0;
+             home.state = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Subnautica 2";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::BaseHub;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"85-launcher-sn2-live-legit", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             Live(m, {}, {});
+             m.progressStats = {{"Blueprints", 34, 120}, {"Locations", 6, 18}, {"Scans", 51, 140}};
+             m.progressStage = "Tier 1";
+             m.progressLoaded = true;
+             m.progress[0] = {{"bp_knife", "Survival knife", "Fabricator", "", true, false, 0, 0, 0, 1},
+                              {"bp_seaglide", "Seaglide", "Needs 2 more fragments", "", false, false, 0, 0, 0, 2},
+                              {"bp_habitat", "Habitat builder", "Fabricator", "", false, false, 0, 0, 0, 3},
+                              {"bp_tank", "High capacity tank", "Needs 1 more fragment", "", false, false, 0, 0, 0, 4},
+                              {"bp_fins", "Ultra glide fins", "Modification station", "", false, false, 0, 0, 0, 5},
+                              {"bp_battery", "Battery", "Fabricator", "", true, false, 0, 0, 0, 6}};
+             m.progressAction = [](int, const core::ProgressEntry&) {};
+             home.game = 0;
+             home.state = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Subnautica 2";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Legit;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
