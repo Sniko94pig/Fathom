@@ -21,6 +21,8 @@ const float kTouchDown = 0.3f;
 const float kCarryOnFoot = 10.0f;
 const float kCarryInCar = 40.0f;
 const double kFallLimit = 120.0;
+const float kRad = 3.14159265f / 180.0f;
+const float kGravity = 9.81f;
 
 enum class Let { Stop, Fall, Settle };
 
@@ -42,6 +44,19 @@ struct Flight {
 } fly;
 
 bool g_flyWasOn = false;
+bool g_carFlyWasOn = false;
+
+struct Wall {
+    bool active = false;
+    int vehicle = 0;
+    V3 gravity{0, 0, -1};
+    double grip = 0;
+    double flipped = 0;
+    int flips = 0;
+    bool conjugate = false;
+    bool checked = false;
+    bool climbBroken = false;
+} wall;
 
 struct Clip {
     bool active = false;
@@ -119,20 +134,37 @@ V3 MoveDir(const Input& in, float& yawOut) {
     return Len(dir) > 1e-4f ? Norm(dir) : V3{0, 0, 0};
 }
 
-int Target(bool& vehicle) {
+int FlyTarget(bool& vehicle) {
     vehicle = false;
     if (!st.ped || !st.alive) return 0;
     if (st.vehicle) {
-        if (!st.driver) return 0;
+        if (!st.driver || !On("veh_fly") || On("veh_noclip")) return 0;
         vehicle = true;
         return st.vehicle;
     }
-    return st.ped;
+    return On("fly") && !On("noclip") ? st.ped : 0;
 }
 
-Hit Probe(const V3& a, const V3& b, int ignore) {
+int ClipTarget(bool& vehicle) {
+    vehicle = false;
+    if (!st.ped || !st.alive) return 0;
+    if (st.vehicle) {
+        if (!st.driver || !On("veh_noclip")) return 0;
+        vehicle = true;
+        return st.vehicle;
+    }
+    return On("noclip") ? st.ped : 0;
+}
+
+void Level(int e, float pitch, float roll, float yaw, float dt, float rate) {
+    V3 r = n::GET_ENTITY_ROTATION(e, 2);
+    float k = 1.0f - std::exp(-dt * rate);
+    n::SET_ENTITY_ROTATION(e, r.x + (pitch - r.x) * k, r.y + (roll - r.y) * k, r.z + std::remainder(yaw - r.z, 360.0f) * k, 2, 1);
+}
+
+Hit Probe(const V3& a, const V3& b, int ignore, int flags = kProbeWorld) {
     Hit h;
-    int handle = n::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, kProbeWorld, ignore, 7);
+    int handle = n::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, flags, ignore, 7);
     int hit = 0, entity = 0;
     shv::NVec3 end{}, normal{};
     if (n::GET_SHAPE_TEST_RESULT(handle, &hit, &end, &normal, &entity) == 2 && hit) {
@@ -384,15 +416,17 @@ void FlyRelease(Let how) {
 
 void FlyTick() {
     bool justOn = On("fly") && !g_flyWasOn;
+    bool carJustOn = On("veh_fly") && !g_carFlyWasOn;
     g_flyWasOn = On("fly");
+    g_carFlyWasOn = On("veh_fly");
     bool vehicle = false;
-    int e = On("fly") && !On("noclip") ? Target(vehicle) : 0;
+    int e = FlyTarget(vehicle);
     if (e && (st.cutscene || st.switching || !n::IS_PLAYER_CONTROL_ON(st.player))) {
         FlyRelease(Let::Fall);
         return;
     }
     if (!e) {
-        FlyRelease(On("noclip") ? Let::Stop : Let::Fall);
+        FlyRelease(clip.active && clip.entity == fly.entity ? Let::Stop : Let::Fall);
         return;
     }
     if (fly.active && fly.entity != e) FlyRelease(Let::Fall);
@@ -404,20 +438,22 @@ void FlyTick() {
         if (vehicle) fly.ragdoll = true;
         else if (cushion.on && cushion.ped == e) fly.ragdoll = cushion.ragdoll;
         else fly.ragdoll = n::CAN_PED_RAGDOLL(e) != 0;
-        fresh = justOn && !vehicle && !clip.active;
+        fresh = vehicle ? carJustOn : justOn && !clip.active;
         LOG("fly on for %s %d", vehicle ? "vehicle" : "ped", e);
     }
     Input in = ReadInput();
     float yaw = 0;
     V3 dir = MoveDir(in, yaw);
-    float speed = (vehicle ? 20.0f : 12.0f) * std::clamp(Value("fly_speed"), 1.0f, 10.0f) * (in.fast ? 2.5f : 1.0f);
+    float speed = vehicle ? 20.0f * std::clamp(Value("veh_fly_speed"), 1.0f, 10.0f) : 12.0f * std::clamp(Value("fly_speed"), 1.0f, 10.0f);
+    speed *= in.fast ? 2.5f : 1.0f;
     bool airborne = n::IS_ENTITY_IN_AIR(e) != 0;
     if (vehicle) {
         float dt = std::min(st.dt, 0.05f);
         if (!fly.flying) {
-            if (!(in.up > 0)) return;
+            if (!(in.up > 0) && !(fresh && airborne)) return;
             fly.flying = true;
             fly.vel = n::GET_ENTITY_VELOCITY(e);
+            if (cushion.on && Cushioned(e)) CushionEnd();
         } else if (!airborne && !in.any()) {
             fly.flying = false;
             n::SET_VEHICLE_GRAVITY(e, 1);
@@ -428,7 +464,13 @@ void FlyTick() {
         V3 want = Mul(dir, speed);
         fly.vel = Add(fly.vel, Mul(Sub(want, fly.vel), 1.0f - std::exp(-dt * 5.0f)));
         n::SET_ENTITY_VELOCITY(e, fly.vel.x, fly.vel.y, fly.vel.z);
-        if (in.any()) {
+        if (!Aircraft(e)) {
+            float flat = std::sqrt(fly.vel.x * fly.vel.x + fly.vel.y * fly.vel.y);
+            float climb = std::atan2(fly.vel.z, std::max(flat, 4.0f)) / kRad;
+            float face = in.any() ? yaw : n::GET_ENTITY_HEADING(e);
+            Level(e, std::clamp(climb * 0.6f, -30.0f, 30.0f), 0.0f, face, dt, in.any() ? 6.0f : 3.0f);
+            n::SET_ENTITY_ANGULAR_VELOCITY(e, 0.0f, 0.0f, 0.0f);
+        } else if (in.any()) {
             float h = n::GET_ENTITY_HEADING(e);
             n::SET_ENTITY_HEADING(e, h + std::remainder(yaw - h, 360.0f) * (1.0f - std::exp(-dt * 6.0f)));
         }
@@ -462,7 +504,7 @@ void ClipRelease(Let how) {
 
 void ClipTick() {
     bool vehicle = false;
-    int e = On("noclip") ? Target(vehicle) : 0;
+    int e = ClipTarget(vehicle);
     if (!e) {
         ClipRelease(Let::Fall);
         return;
@@ -486,7 +528,7 @@ void ClipTick() {
     Input in = ReadInput();
     float yaw = 0;
     V3 dir = MoveDir(in, yaw);
-    float speed = 8.0f * std::clamp(Value("noclip_speed"), 1.0f, 10.0f) * (in.fast ? 3.0f : 1.0f);
+    float speed = 8.0f * std::clamp(Value(vehicle ? "veh_noclip_speed" : "noclip_speed"), 1.0f, 10.0f) * (in.fast ? 3.0f : 1.0f);
     float dt = std::min(st.dt, 0.05f);
     clip.vel = Add(clip.vel, Mul(Sub(Mul(dir, speed), clip.vel), 1.0f - std::exp(-dt * 10.0f)));
     if (!in.any() && Len(clip.vel) < 0.2f) clip.vel = {0, 0, 0};
@@ -495,8 +537,182 @@ void ClipTick() {
         V3 q = Add(p, Mul(clip.vel, dt));
         MoveKeepingTasks(e, q.x, q.y, q.z);
     }
-    if (vehicle) n::SET_ENTITY_HEADING(e, yaw);
+    if (vehicle) Level(e, 0.0f, 0.0f, yaw, dt, 8.0f);
     else FaceTo(e, yaw);
+}
+
+struct Quat {
+    float x = 0, y = 0, z = 0, w = 1;
+};
+
+V3 Cross(const V3& a, const V3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+Quat FromBasis(const V3& r, const V3& f, const V3& u) {
+    float m00 = r.x, m01 = f.x, m02 = u.x;
+    float m10 = r.y, m11 = f.y, m12 = u.y;
+    float m20 = r.z, m21 = f.z, m22 = u.z;
+    float tr = m00 + m11 + m22;
+    Quat q;
+    if (tr > 0.0f) {
+        float s = std::sqrt(tr + 1.0f) * 2.0f;
+        q.w = 0.25f * s;
+        q.x = (m21 - m12) / s;
+        q.y = (m02 - m20) / s;
+        q.z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        q.w = (m21 - m12) / s;
+        q.x = 0.25f * s;
+        q.y = (m01 + m10) / s;
+        q.z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        q.w = (m02 - m20) / s;
+        q.x = (m01 + m10) / s;
+        q.y = 0.25f * s;
+        q.z = (m12 + m21) / s;
+    } else {
+        float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        q.w = (m10 - m01) / s;
+        q.x = (m02 + m20) / s;
+        q.y = (m12 + m21) / s;
+        q.z = 0.25f * s;
+    }
+    return q;
+}
+
+float Lined(int v, const V3& fwd, const V3& up) {
+    shv::NVec3 f{}, r{}, u{}, p{};
+    n::GET_ENTITY_MATRIX(v, &f, &r, &u, &p);
+    return Dot(V3{f.x, f.y, f.z}, fwd) + Dot(V3{u.x, u.y, u.z}, up);
+}
+
+bool Orient(int v, const V3& right, const V3& fwd, const V3& up) {
+    Quat q = FromBasis(right, fwd, up);
+    bool telling = std::fabs(q.w) > 0.3f;
+    float sign = wall.conjugate ? -1.0f : 1.0f;
+    n::SET_ENTITY_QUATERNION(v, q.x * sign, q.y * sign, q.z * sign, q.w);
+    if (wall.checked) return true;
+    if (Lined(v, fwd, up) > 1.8f) {
+        if (telling) {
+            wall.checked = true;
+            LOG("drive on walls: turning the car lines up");
+        }
+        return true;
+    }
+    wall.conjugate = !wall.conjugate;
+    sign = -sign;
+    n::SET_ENTITY_QUATERNION(v, q.x * sign, q.y * sign, q.z * sign, q.w);
+    bool ok = Lined(v, fwd, up) > 1.8f;
+    if (ok && telling) wall.checked = true;
+    LOG("drive on walls: turning the car %s with the other rotation order", ok ? "lines up" : "does not line up");
+    return ok;
+}
+
+bool WallCapable(int v) {
+    uint32_t m = (uint32_t)n::GET_ENTITY_MODEL(v);
+    return !n::IS_THIS_MODEL_A_HELI(m) && !n::IS_THIS_MODEL_A_PLANE(m) && !n::IS_THIS_MODEL_A_BOAT(m) && !n::IS_THIS_MODEL_A_TRAIN(m);
+}
+
+void Climb(int v, const V3& up, const V3& fwd, const Hit& face, float speed, float below, float rear) {
+    V3 nu = face.normal;
+    V3 nf = Sub(up, Mul(nu, Dot(up, nu)));
+    if (Len(nf) < 0.2f) nf = Sub(fwd, Mul(nu, Dot(fwd, nu)));
+    nf = Norm(nf);
+    if (Len(nf) < 0.5f) return;
+    V3 nr = Cross(nf, nu);
+    V3 at = Add(Add(face.pos, Mul(nu, below + 0.15f)), Mul(nf, std::max(0.0f, rear - below) + 0.4f));
+    n::SET_ENTITY_COORDS_NO_OFFSET(v, at.x, at.y, at.z, 1, 1, 0);
+    if (!Orient(v, nr, nf, nu)) {
+        wall.climbBroken = true;
+        Note("Drive on walls could not turn this car onto the wall, it still sticks to slopes and loops");
+        return;
+    }
+    V3 vel = Mul(nf, std::max(speed, 6.0f));
+    n::SET_ENTITY_VELOCITY(v, vel.x, vel.y, vel.z);
+    n::SET_ENTITY_ANGULAR_VELOCITY(v, 0.0f, 0.0f, 0.0f);
+}
+
+void WallRelease(Let how) {
+    if (!wall.active) return;
+    int v = wall.vehicle;
+    if (v && n::DOES_ENTITY_EXIST(v)) {
+        bool flown = fly.active && fly.entity == v && fly.flying;
+        if (!flown) n::SET_VEHICLE_GRAVITY(v, 1);
+        shv::NVec3 f{}, r{}, u{}, p{};
+        n::GET_ENTITY_MATRIX(v, &f, &r, &u, &p);
+        if (how == Let::Settle) {
+            if (u.z < 0.7f) {
+                V3 rot = n::GET_ENTITY_ROTATION(v, 2);
+                n::SET_ENTITY_ROTATION(v, 0.0f, 0.0f, rot.z, 2, 1);
+            }
+            SettleOnGround(v, false);
+            n::SET_VEHICLE_ON_GROUND_PROPERLY(v, 5.0f);
+        } else if (how == Let::Fall && !flown && st.ped && HighUp(v) && (st.vehicle == v || Dist(st.pos, V3{p.x, p.y, p.z}) < 8.0f)) {
+            CushionStart(st.ped, st.vehicle == v ? v : 0, n::CAN_PED_RAGDOLL(st.ped) != 0, kFallLimit);
+        }
+    }
+    bool conjugate = wall.conjugate, checked = wall.checked, broken = wall.climbBroken;
+    wall = Wall{};
+    wall.conjugate = conjugate;
+    wall.checked = checked;
+    wall.climbBroken = broken;
+}
+
+void WallTick() {
+    int v = On("wall_drive") && st.alive && st.driver ? st.vehicle : 0;
+    if (v && (st.cutscene || st.switching || !n::IS_PLAYER_CONTROL_ON(st.player))) v = 0;
+    if (v && (!WallCapable(v) || (fly.active && fly.entity == v && fly.flying) || (clip.active && clip.entity == v))) v = 0;
+    if (wall.active && wall.vehicle != v) WallRelease(Let::Fall);
+    if (!v) return;
+    if (!wall.active) {
+        wall.active = true;
+        wall.vehicle = v;
+        wall.gravity = {0, 0, -1};
+        wall.grip = st.time;
+        LOG("drive on walls on for vehicle %d", v);
+    }
+    n::SET_VEHICLE_GRAVITY(v, 0);
+    float dt = n::IS_PAUSE_MENU_ACTIVE() ? 0.0f : std::clamp(n::GET_FRAME_TIME(), 0.0f, 0.05f);
+    if (dt <= 0.0f) return;
+    shv::NVec3 f{}, r{}, u{}, p{};
+    n::GET_ENTITY_MATRIX(v, &f, &r, &u, &p);
+    V3 fwd{f.x, f.y, f.z}, up{u.x, u.y, u.z}, pos{p.x, p.y, p.z};
+    shv::NVec3 lo{}, hi{};
+    n::GET_MODEL_DIMENSIONS(n::GET_ENTITY_MODEL(v), &lo, &hi);
+    float below = std::clamp(-lo.z, 0.3f, 3.0f), front = std::clamp(hi.y, 0.5f, 8.0f), rear = std::clamp(-lo.y, 0.5f, 8.0f);
+    Hit g = Probe(pos, Sub(pos, Mul(up, below + 0.9f)), v, 1 | 16);
+    bool grounded = g.hit && Dot(g.normal, up) > 0.5f;
+    if (grounded) {
+        wall.gravity = Mul(g.normal, -1.0f);
+        wall.grip = st.time;
+    } else if (st.time - wall.grip > 0.5) {
+        float k = 1.0f - std::exp(-dt * 2.0f);
+        wall.gravity = Norm(Add(wall.gravity, Mul(Sub(V3{0, 0, -1}, wall.gravity), k)));
+    }
+    V3 vel = n::GET_ENTITY_VELOCITY(v);
+    float speed = Dot(vel, fwd);
+    if (grounded && !wall.climbBroken && speed > 2.5f && st.time - wall.flipped > 0.5) {
+        V3 nose = Add(pos, Mul(fwd, front * 0.6f));
+        float reach = front * 0.4f + 1.2f + speed * 0.06f;
+        Hit a = Probe(nose, Add(nose, Mul(fwd, reach)), v, 1);
+        bool tall = false;
+        if (a.hit && Dot(a.normal, up) < 0.45f && Dot(a.normal, fwd) < -0.55f) {
+            V3 high = Add(nose, Mul(up, 2.2f));
+            tall = Probe(high, Add(high, Mul(fwd, reach + 0.8f)), v, 1).hit;
+        }
+        if (tall) {
+            wall.flipped = st.time;
+            wall.grip = st.time;
+            wall.gravity = Mul(a.normal, -1.0f);
+            Climb(v, up, fwd, a, speed, below, rear);
+            if (++wall.flips <= 3) LOG("drive on walls: drove onto a surface facing %.2f %.2f %.2f", a.normal.x, a.normal.y, a.normal.z);
+            return;
+        }
+    }
+    float pull = grounded && wall.gravity.z > -0.9f ? 1.3f : 1.0f;
+    vel = Add(vel, Mul(wall.gravity, kGravity * pull * dt));
+    n::SET_ENTITY_VELOCITY(v, vel.x, vel.y, vel.z);
 }
 
 void WalkRelease() {
@@ -567,11 +783,15 @@ void MovementInit() {
     Ready("noclip", true);
     Ready("walk_speed", true);
     Ready("jump_height", true);
+    Ready("veh_fly", true);
+    Ready("veh_noclip", true);
+    Ready("wall_drive", true);
 }
 
 void MovementTick() {
     ClipTick();
     FlyTick();
+    WallTick();
     CushionTick();
     WalkTick();
     JumpTick();
@@ -581,6 +801,7 @@ void MovementOff() {
     WalkRelease();
     ClipRelease(Let::Settle);
     FlyRelease(Let::Settle);
+    WallRelease(Let::Settle);
     if (cushion.on) SettleOnGround(cushion.vehicle ? cushion.vehicle : cushion.ped, false);
     CushionEnd();
     JumpDone();

@@ -126,6 +126,8 @@ bool mapTried = false;
 std::mutex atlasLock;
 std::wstring atlasRequest;
 std::future<ui::Atlas> atlasJob;
+ui::Atlas atlasReady;
+bool atlasWaiting = false;
 std::mutex mapLock;
 std::vector<uint8_t> mapPending;
 int mapW = 0, mapH = 0;
@@ -573,16 +575,25 @@ void LoadStatic() {
 }
 
 void PumpAtlas() {
+    ui::Atlas a;
+    bool given = false;
     {
         std::lock_guard<std::mutex> g(atlasLock);
-        if (!atlasRequest.empty() && !atlasJob.valid()) {
+        if (atlasWaiting) {
+            a = std::move(atlasReady);
+            atlasReady = ui::Atlas{};
+            atlasWaiting = false;
+            given = true;
+        } else if (!atlasRequest.empty() && !atlasJob.valid()) {
             std::wstring folder = atlasRequest;
             atlasRequest.clear();
             atlasJob = std::async(std::launch::async, [folder] { return ui::BuildAtlas(folder, 64); });
         }
     }
-    if (!atlasJob.valid() || atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    ui::Atlas a = atlasJob.get();
+    if (!given) {
+        if (!atlasJob.valid() || atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        a = atlasJob.get();
+    }
     if (a.width <= 0 || a.height <= 0 || a.rects.empty() || a.rgba.size() < (size_t)a.width * (size_t)a.height * 4) return;
     Tex t;
     if (!MakeTex(a.rgba.data(), a.width, a.height, t)) {
@@ -1179,6 +1190,12 @@ void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
 void LoadAtlas(const std::wstring& folder) {
     std::lock_guard<std::mutex> g(atlasLock);
     atlasRequest = folder;
+}
+
+void SetAtlas(ui::Atlas&& atlas) {
+    std::lock_guard<std::mutex> g(atlasLock);
+    atlasReady = std::move(atlas);
+    atlasWaiting = true;
 }
 
 uint64_t FrameCount() { return presents.load(); }

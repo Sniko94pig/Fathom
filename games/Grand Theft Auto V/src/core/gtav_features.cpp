@@ -15,7 +15,8 @@ const Tab Player = Tab::Survival;
 const Tab Weapons = Tab::Crafting;
 const Tab Vehicles = Tab::BaseHub;
 const Tab World = Tab::World;
-const Tab Troll = Tab::Legit;
+const Tab Missions = Tab::Legit;
+const Tab Troll = Tab::Biomods;
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -30,6 +31,13 @@ Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* l
 
 Feature& Toggle(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     return Add(m, tab, group, id, label, hint);
+}
+
+Feature& Option(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.counts = false;
+    f.on = true;
+    return f;
 }
 
 Feature& Slider(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, float mn, float mx,
@@ -76,13 +84,14 @@ Feature& Number(Model& m, Tab tab, const char* group, const char* id, const char
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(64);
-    m.tabs = {Player, Weapons, Vehicles, World, Troll, Tab::Settings};
+    m.features.reserve(96);
+    m.tabs = {Player, Weapons, Vehicles, World, Missions, Troll, Tab::Settings};
     m.plainTabs = {Vehicles, Troll};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE},
                    {Weapons, "Weapons", ICON_CROSSHAIR},
                    {Vehicles, "Vehicles", ICON_GAUGE},
                    {World, "World", ICON_GLOBE},
+                   {Missions, "Missions", ICON_STAR},
                    {Troll, "Troll", ICON_SKULL}};
     m.categories = {"Pistols", "SMGs", "Shotguns", "Assault rifles", "Machine guns", "Sniper rifles", "Heavy weapons", "Throwables",
                     "Melee", "Ammo", "Armor and items", "Snacks"};
@@ -98,10 +107,13 @@ void BuildFeatures(Model& m) {
     Number(m, Player, "Money", "give_money", "Give money", "Type an amount, then press Add. Your saves are backed up first", "Amount", "Add");
     Toggle(m, Player, "Money", "unlimited_money", "Unlimited money", "Your Story Mode money never goes down when you buy things");
     Toggle(m, Player, "Movement", "fly", "Fly",
-           "You float standing up and can still aim and shoot. Space takes off and goes up, Ctrl goes down, WASD steers and Shift is faster. "
-           "Hold Ctrl down to the ground to land, or turn Fly off in the air to fall and land without getting hurt. You still bump into walls");
+           "On foot: you float standing up and can still aim and shoot. Space takes off and goes up, Ctrl goes down, WASD steers and Shift is "
+           "faster. Hold Ctrl down to the ground to land, or turn Fly off in the air to fall and land without getting hurt. For cars use "
+           "Vehicle fly in Vehicles");
     Slider(m, Player, "Movement", "fly_speed", "Fly speed", "How fast Fly moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
-    Toggle(m, Player, "Movement", "noclip", "Noclip", "Fly through walls and the ground with WASD, Space and Ctrl. Turn it off in the air to fall and land without getting hurt");
+    Toggle(m, Player, "Movement", "noclip", "Noclip",
+           "On foot: fly through walls and the ground with WASD, Space and Ctrl. Turn it off in the air to fall and land without getting hurt. "
+           "For cars use Vehicle noclip in Vehicles");
     Slider(m, Player, "Movement", "noclip_speed", "Noclip speed", "How fast Noclip moves you", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
     Slider(m, Player, "Movement", "walk_speed", "Walk speed", "How fast you walk, run and sprint", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
     Slider(m, Player, "Movement", "jump_height", "Jump height", "How high you jump. Landing from a high jump doesn't hurt you", 1.0f, 10.0f,
@@ -111,12 +123,15 @@ void BuildFeatures(Model& m) {
     Action(m, Weapons, "Ammo", "restore_ammo", "Restore ammo", "Refills the ammo of every weapon you have", "Apply");
     Toggle(m, Weapons, "Ammo", "unlimited_ammo", "Unlimited ammo", "Your ammo never runs out");
     Toggle(m, Weapons, "Ammo", "no_reload", "No reload", "You never have to reload, but shots still use ammo");
-    Slider(m, Weapons, "Handling", "fire_rate", "Fire rate", "How fast your guns shoot", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
+    Slider(m, Weapons, "Handling", "fire_rate", "Fire rate",
+           "How fast every gun shoots. Above 1x, guns that shoot once per click, like pistols, pump shotguns and snipers, keep shooting "
+           "while you hold the trigger",
+           1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
     Toggle(m, Weapons, "Handling", "no_recoil", "No recoil", "Your aim doesn't kick up when you shoot");
     Toggle(m, Weapons, "Handling", "no_spread", "No spread", "Every bullet goes exactly where you aim");
     Toggle(m, Weapons, "Aim", "silent_aim", "Silent aim",
-           "Every shot hits the head of the person closest to your crosshair, even when your aim is off. Only people you can see, unless "
-           "Shoot through walls is on");
+           "Every shot hits the head of the person closest to your crosshair, even when your aim is off, also through cars they sit in or "
+           "hide behind. Only people you can see, unless Shoot through walls is on");
     Toggle(m, Weapons, "Aim", "aim_walls", "Shoot through walls", "Silent aim also hits people behind walls, as far away as Through walls range");
     Slider(m, Weapons, "Aim", "aim_wall_range", "Through walls range", "How far away Silent aim reaches people behind walls", 10.0f, 500.0f,
            100.0f, 10.0f, "%.0f m", false);
@@ -126,14 +141,36 @@ void BuildFeatures(Model& m) {
            "Spare");
     Action(m, Weapons, "Aim", "aim_spare_clear", "Clear spared people", "Silent aim can shoot everyone you spared again", "Clear");
     Toggle(m, Weapons, "ESP", "esp", "ESP",
-           "A box, the distance and a health bar on every person near you, even through walls. Red is fighting you, blue is police, green is "
-           "spared or in your group");
-    Slider(m, Weapons, "ESP", "esp_range", "ESP range", "How far away ESP shows people", 10.0f, 300.0f, 100.0f, 10.0f, "%.0f m", false);
+           "Boxes stuck to people and vehicles near you, even through walls. Red is fighting you, blue is police, green is spared or in your "
+           "group, white is everyone else, yellow is animals and purple is vehicles");
+    Slider(m, Weapons, "ESP", "esp_range", "ESP range", "How far away ESP shows people and vehicles", 10.0f, 300.0f, 100.0f, 10.0f, "%.0f m",
+           false);
+    Option(m, Weapons, "ESP", "esp_people", "Show people", "Everyone who is not police and not fighting you, including people in your group");
+    Option(m, Weapons, "ESP", "esp_enemies", "Show enemies", "People who are fighting you or hate you");
+    Option(m, Weapons, "ESP", "esp_police", "Show police", "Cops, sheriffs, SWAT and the army");
+    Option(m, Weapons, "ESP", "esp_animals", "Show animals", "Dogs, deer, birds and other animals");
+    Option(m, Weapons, "ESP", "esp_vehicles", "Show vehicles", "Cars, bikes, boats and aircraft with their name. Police vehicles are blue");
+    Option(m, Weapons, "ESP", "esp_health", "Health bars", "A bar next to each box that shows how much health is left");
+    Option(m, Weapons, "ESP", "esp_distance", "Distance", "How far away each one is, under the box");
 
     Page(m, Vehicles, "Spawn", "spawn_cars", "Spawn cars", "Pick a vehicle from a list and it appears in front of you, with you in the driver's seat", "spawner");
     Toggle(m, Vehicles, "Vehicle", "vehicle_god_mode", "God mode vehicle", "The vehicle you are in can't be damaged");
     Action(m, Vehicles, "Vehicle", "car_repair", "Instant car repair", "Fixes and cleans the vehicle you are in right away", "Apply");
     Action(m, Vehicles, "Vehicle", "steal_car", "Steal nearest car", "Throws the driver of the nearest car out and puts you in the driver's seat", "Apply");
+    Slider(m, Vehicles, "Driving", "veh_speed", "Vehicle speed", "How fast the vehicle you drive speeds up and how fast it can go", 1.0f, 10.0f,
+           1.0f, 0.5f, "%.1fx");
+    Toggle(m, Vehicles, "Driving", "wall_drive", "Drive on walls",
+           "Your car sticks to whatever its wheels touch. Drive straight at a wall to drive up it, keep going onto ceilings and drive upside "
+           "down. Leave the ground for a moment and normal gravity comes back");
+    Toggle(m, Vehicles, "Flying", "veh_fly", "Vehicle fly",
+           "The vehicle you drive flies. Space takes off and goes up, Ctrl goes down, WASD steers where the camera looks and Shift is faster. "
+           "Touch the ground without pressing anything to drive normally again. Turn it off in the air to fall and land without getting hurt");
+    Slider(m, Vehicles, "Flying", "veh_fly_speed", "Vehicle fly speed", "How fast Vehicle fly moves", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx", false);
+    Toggle(m, Vehicles, "Flying", "veh_noclip", "Vehicle noclip",
+           "The vehicle you drive flies through walls and the ground with WASD, Space and Ctrl. Turn it off in the air to fall and land without "
+           "getting hurt");
+    Slider(m, Vehicles, "Flying", "veh_noclip_speed", "Vehicle noclip speed", "How fast Vehicle noclip moves", 1.0f, 10.0f, 3.0f, 0.5f, "%.1fx",
+           false);
 
     Page(m, World, "Map", "map", "Map",
          "Click any spot or icon on the map to teleport there, with your vehicle if you are in one. Click one of your cars to get in it. Type "
@@ -156,6 +193,21 @@ void BuildFeatures(Model& m) {
     Toggle(m, Troll, "Cars", "invisible_car", "Invisible car", "The vehicle you are in turns invisible");
     Toggle(m, Troll, "People", "angry_mob", "Angry pedestrian mob", "People near you grab weapons and fight each other and you. Turning it off calms them down");
     Toggle(m, Troll, "Touch", "ragdoll_touch", "Ragdoll touch", "Any person or car that touches you or your vehicle goes full ragdoll");
+
+    core::ProgressWords& w = m.progressWords;
+    w.title = "ON YOUR MAP NOW";
+    w.sub = "missions and activities you can start";
+    w.noSave = "Load your save to see them";
+    w.offline = "Start the game and press Inject to see the missions here";
+    w.tabs = {"Story", "Strangers", "Heists", "Activities"};
+    w.empty = {"No story missions on your map right now", "No Strangers and Freaks on your map right now", "No heists on your map right now",
+               "No activities on your map right now"};
+    w.actions = {"Teleport", "Teleport", "Teleport", "Teleport"};
+    w.doing = {"Teleporting to ", "Teleporting to ", "Teleporting to ", "Teleporting to "};
+    w.icons = {ICON_STAR, ICON_CIRCLE_HELP, ICON_LANDMARK, ICON_MAP_PIN};
+    w.away = {true, true, true, true};
+    w.showDone = {false, false, false, false};
+    w.counts = true;
 
     m.gameName = "Grand Theft Auto V";
     m.keyOpen = ImGuiKey_RightShift;

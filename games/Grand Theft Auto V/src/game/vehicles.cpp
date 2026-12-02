@@ -36,6 +36,12 @@ struct Armor {
     int proofs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 } armor;
 
+struct Boost {
+    bool active = false;
+    int vehicle = 0;
+    float top = 0;
+} boost;
+
 std::string Text(const char* label) {
     if (!label || !*label) return {};
     if (!n::DOES_TEXT_LABEL_EXIST(label)) return {};
@@ -257,6 +263,35 @@ void ArmorTick() {
     ArmorApply(v);
 }
 
+void BoostRelease() {
+    if (!boost.active) return;
+    int v = boost.vehicle;
+    if (v && n::DOES_ENTITY_EXIST(v)) {
+        n::MODIFY_VEHICLE_TOP_SPEED(v, 1.0f);
+        n::MODIFY_VEHICLE_TOP_SPEED(v, 0.0f);
+        n::SET_VEHICLE_CHEAT_POWER_INCREASE(v, 1.0f);
+    }
+    boost = Boost{};
+}
+
+void BoostTick() {
+    float mult = std::clamp(Value("veh_speed"), 1.0f, 10.0f);
+    int v = mult > 1.001f && st.alive && st.driver ? st.vehicle : 0;
+    if (boost.active && boost.vehicle != v) BoostRelease();
+    if (!v) return;
+    if (!boost.active) {
+        boost.active = true;
+        boost.vehicle = v;
+        LOG("vehicle speed %.1fx on vehicle %d", mult, v);
+    }
+    float top = (mult - 1.0f) * 100.0f;
+    if (std::fabs(top - boost.top) > 0.01f) {
+        n::MODIFY_VEHICLE_TOP_SPEED(v, top);
+        boost.top = top;
+    }
+    n::SET_VEHICLE_CHEAT_POWER_INCREASE(v, mult);
+}
+
 void Repair() {
     int v = st.vehicle;
     if (!v) {
@@ -344,17 +379,20 @@ void VehiclesInit(core::Model& m) {
     Ready("vehicle_god_mode", true);
     Ready("car_repair", true);
     Ready("steal_car", true);
+    Ready("veh_speed", true);
 }
 
 void VehiclesTick() {
     JobsTick();
     ArmorTick();
+    BoostTick();
     if (Pressed("car_repair")) Repair();
     if (Pressed("steal_car")) Steal();
 }
 
 void VehiclesOff() {
     ArmorRelease();
+    BoostRelease();
     for (const SpawnJob& j : jobs) n::SET_MODEL_AS_NO_LONGER_NEEDED(j.model);
     jobs.clear();
     spawned.clear();

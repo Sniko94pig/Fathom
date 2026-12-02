@@ -3,6 +3,7 @@
 #include "game/game.h"
 #include "game/shv.h"
 #include "ingame/guard.h"
+#include "ingame/icons.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
 #include "ui/icons.h"
@@ -245,6 +246,10 @@ DWORD WINAPI MainThread(void*) {
     if (!overlay::Start(cb)) {
         LOG("overlay failed to start");
         unloadRequested = true;
+    } else {
+        ui::Atlas pictures = icons::Load(self);
+        if (pictures.rects.empty()) LOG("item icons are missing from the menu file");
+        else overlay::SetAtlas(std::move(pictures));
     }
 
     std::wstring settingsFile = dir + L"\\settings.json";

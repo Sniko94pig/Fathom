@@ -3,6 +3,7 @@
 #include "ingame/log.h"
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -14,6 +15,102 @@ namespace {
 std::vector<uint32_t> known;
 std::unordered_map<uint32_t, bool> gunCache;
 std::unordered_map<uint32_t, std::string> weaponNames;
+std::vector<std::pair<std::string, std::string>> iconLinks;
+double nextIconCheck = 0;
+
+struct Picture {
+    const char* weapon;
+    const char* icon;
+};
+
+const Picture kPictures[] = {
+    {"WEAPON_PISTOL", "pistol"}, {"WEAPON_COMBATPISTOL", "pistol"}, {"WEAPON_APPISTOL", "ap_pistol"}, {"WEAPON_PISTOL50", "heavy_pistol"},
+    {"WEAPON_STUNGUN", "stun_gun"}, {"WEAPON_SNSPISTOL", "pistol"}, {"WEAPON_HEAVYPISTOL", "heavy_pistol"}, {"WEAPON_VINTAGEPISTOL", "pistol"},
+    {"WEAPON_MARKSMANPISTOL", "marksman_pistol"}, {"WEAPON_REVOLVER", "revolver"}, {"WEAPON_DOUBLEACTION", "revolver"},
+    {"WEAPON_NAVYREVOLVER", "revolver"}, {"WEAPON_FLAREGUN", "flare_gun"}, {"WEAPON_MACHINEPISTOL", "ap_pistol"},
+    {"WEAPON_CERAMICPISTOL", "pistol"}, {"WEAPON_GADGETPISTOL", "pistol"}, {"WEAPON_PISTOL_MK2", "pistol"}, {"WEAPON_SNSPISTOL_MK2", "pistol"},
+    {"WEAPON_REVOLVER_MK2", "revolver"}, {"WEAPON_RAYPISTOL", "stun_gun"}, {"WEAPON_PISTOLXM3", "pistol"},
+    {"WEAPON_MICROSMG", "micro_smg"}, {"WEAPON_SMG", "smg"}, {"WEAPON_ASSAULTSMG", "assault_smg"}, {"WEAPON_COMBATPDW", "smg"},
+    {"WEAPON_MINISMG", "micro_smg"}, {"WEAPON_GUSENBERG", "tommy_gun"}, {"WEAPON_SMG_MK2", "smg"}, {"WEAPON_RAYCARBINE", "railgun"},
+    {"WEAPON_PUMPSHOTGUN", "pump_shotgun"}, {"WEAPON_SAWNOFFSHOTGUN", "sawnoff"}, {"WEAPON_ASSAULTSHOTGUN", "assault_shotgun"},
+    {"WEAPON_BULLPUPSHOTGUN", "pump_shotgun"}, {"WEAPON_HEAVYSHOTGUN", "assault_shotgun"}, {"WEAPON_DBSHOTGUN", "double_barrel"},
+    {"WEAPON_AUTOSHOTGUN", "assault_shotgun"}, {"WEAPON_MUSKET", "musket"}, {"WEAPON_COMBATSHOTGUN", "pump_shotgun"},
+    {"WEAPON_PUMPSHOTGUN_MK2", "pump_shotgun"},
+    {"WEAPON_ASSAULTRIFLE", "assault_rifle"}, {"WEAPON_CARBINERIFLE", "carbine"}, {"WEAPON_ADVANCEDRIFLE", "bullpup"},
+    {"WEAPON_SPECIALCARBINE", "carbine"}, {"WEAPON_BULLPUPRIFLE", "bullpup"}, {"WEAPON_COMPACTRIFLE", "assault_rifle"},
+    {"WEAPON_MILITARYRIFLE", "carbine"}, {"WEAPON_HEAVYRIFLE", "carbine"}, {"WEAPON_TACTICALRIFLE", "carbine"},
+    {"WEAPON_ASSAULTRIFLE_MK2", "assault_rifle"}, {"WEAPON_CARBINERIFLE_MK2", "carbine"}, {"WEAPON_SPECIALCARBINE_MK2", "carbine"},
+    {"WEAPON_BULLPUPRIFLE_MK2", "bullpup"},
+    {"WEAPON_MG", "machine_gun"}, {"WEAPON_COMBATMG", "machine_gun"}, {"WEAPON_COMBATMG_MK2", "machine_gun"},
+    {"WEAPON_SNIPERRIFLE", "sniper"}, {"WEAPON_HEAVYSNIPER", "heavy_sniper"}, {"WEAPON_MARKSMANRIFLE", "sniper"},
+    {"WEAPON_PRECISIONRIFLE", "sniper"}, {"WEAPON_HEAVYSNIPER_MK2", "heavy_sniper"}, {"WEAPON_MARKSMANRIFLE_MK2", "sniper"},
+    {"WEAPON_GRENADELAUNCHER", "grenade_launcher"}, {"WEAPON_GRENADELAUNCHER_SMOKE", "grenade_launcher"}, {"WEAPON_RPG", "rpg"},
+    {"WEAPON_MINIGUN", "minigun"}, {"WEAPON_FIREWORK", "firework_launcher"}, {"WEAPON_RAILGUN", "railgun"},
+    {"WEAPON_HOMINGLAUNCHER", "homing_launcher"}, {"WEAPON_COMPACTLAUNCHER", "compact_launcher"}, {"WEAPON_RAYMINIGUN", "minigun"},
+    {"WEAPON_GRENADE", "grenade"}, {"WEAPON_STICKYBOMB", "sticky_bomb"}, {"WEAPON_SMOKEGRENADE", "gas_canister"},
+    {"WEAPON_BZGAS", "gas_canister"}, {"WEAPON_MOLOTOV", "molotov"}, {"WEAPON_PROXMINE", "proximity_mine"}, {"WEAPON_SNOWBALL", "snowball"},
+    {"WEAPON_PIPEBOMB", "pipe_bomb"}, {"WEAPON_BALL", "ball"}, {"WEAPON_FLARE", "flare"},
+    {"WEAPON_KNIFE", "knife"}, {"WEAPON_NIGHTSTICK", "nightstick"}, {"WEAPON_HAMMER", "hammer"}, {"WEAPON_BAT", "bat"},
+    {"WEAPON_CROWBAR", "crowbar"}, {"WEAPON_GOLFCLUB", "golf_club"}, {"WEAPON_BOTTLE", "bottle"}, {"WEAPON_DAGGER", "dagger"},
+    {"WEAPON_HATCHET", "hatchet"}, {"WEAPON_KNUCKLE", "knuckle"}, {"WEAPON_MACHETE", "machete"}, {"WEAPON_FLASHLIGHT", "flashlight"},
+    {"WEAPON_SWITCHBLADE", "switchblade"}, {"WEAPON_POOLCUE", "pool_cue"}, {"WEAPON_WRENCH", "wrench"}, {"WEAPON_BATTLEAXE", "battle_axe"},
+    {"WEAPON_STONE_HATCHET", "hatchet"},
+    {"WEAPON_PETROLCAN", "jerry_can"}, {"WEAPON_HAZARDCAN", "jerry_can"}, {"WEAPON_FIREEXTINGUISHER", "fire_extinguisher"},
+    {"GADGET_PARACHUTE", "parachute"},
+};
+
+const char* CategoryPicture(const std::string& category) {
+    if (category == "Pistols") return "pistol";
+    if (category == "SMGs") return "smg";
+    if (category == "Shotguns") return "pump_shotgun";
+    if (category == "Assault rifles") return "carbine";
+    if (category == "Machine guns") return "machine_gun";
+    if (category == "Sniper rifles") return "sniper";
+    if (category == "Heavy weapons") return "rpg";
+    if (category == "Throwables") return "grenade";
+    if (category == "Melee") return "knife";
+    if (category == "Ammo") return "bullets";
+    if (category == "Snacks") return "candy";
+    return "parachute";
+}
+
+const char* WeaponPicture(uint32_t h, const std::string& category) {
+    static std::unordered_map<uint32_t, const char*> byHash;
+    if (byHash.empty())
+        for (const Picture& p : kPictures) byHash[Joaat(p.weapon)] = p.icon;
+    auto it = byHash.find(h);
+    return it != byHash.end() ? it->second : CategoryPicture(category);
+}
+
+const char* AmmoPicture(const std::string& type) {
+    if (type == "AMMO_SHOTGUN") return "shells";
+    if (type == "AMMO_SNIPER") return "sniper_round";
+    if (type == "AMMO_GRENADELAUNCHER") return "launcher_round";
+    if (type == "AMMO_RPG") return "rocket";
+    return "bullets";
+}
+
+const char* SnackPicture(size_t i) {
+    static const char* const pics[] = {"candy", "candy", "candy", "soda", "soda", "first_aid"};
+    return i < std::size(pics) ? pics[i] : "candy";
+}
+
+void LinkIcons() {
+    if (iconLinks.empty() || st.time < nextIconCheck) return;
+    nextIconCheck = st.time + 2.0;
+    WithModel([](core::Model& m) {
+        if (!m.iconTexture || m.icons.empty()) return;
+        if (m.icons.count(iconLinks.front().first)) return;
+        int linked = 0;
+        for (const auto& [item, icon] : iconLinks) {
+            auto it = m.icons.find(icon);
+            if (it == m.icons.end()) continue;
+            m.icons[item] = it->second;
+            ++linked;
+        }
+        LOG("item icons: %d items got a picture", linked);
+    });
+}
 
 std::string Text(const char* label) {
     if (!label || !*label) return {};
@@ -75,6 +172,15 @@ void BuildList() {
     for (size_t i = 0; i < lists::kArmorCount; ++i)
         items.push_back({"armor:" + std::to_string(lists::kArmor[i].amount), lists::kArmor[i].name, "Armor and items"});
     for (size_t i = 0; i < lists::kSnackCount; ++i) items.push_back({"snack:" + std::to_string(i), lists::kSnacks[i].name, "Snacks"});
+    iconLinks.clear();
+    for (const core::Item& it : items) {
+        const char* pic = nullptr;
+        if (it.id.rfind("w:", 0) == 0) pic = WeaponPicture((uint32_t)std::stoul(it.id.substr(2)), it.category);
+        else if (it.id.rfind("ammo:", 0) == 0) pic = AmmoPicture(it.id.substr(5));
+        else if (it.id.rfind("armor:", 0) == 0) pic = "armor";
+        else if (it.id.rfind("snack:", 0) == 0) pic = SnackPicture((size_t)std::stoul(it.id.substr(6)));
+        if (pic) iconLinks.push_back({it.id, pic});
+    }
     LOG("item list: %zu items, %d weapons from add-on packs", items.size(), added);
     WithModel([&](core::Model& m) {
         m.items = std::move(items);
@@ -171,7 +277,7 @@ void GiverInit(core::Model&) {
     Ready("item_giver", true);
 }
 
-void GiverTick() {}
+void GiverTick() { LinkIcons(); }
 
 void GiverOff() {}
 

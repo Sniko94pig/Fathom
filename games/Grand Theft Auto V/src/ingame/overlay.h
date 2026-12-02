@@ -21,6 +21,7 @@ struct Callbacks {
 
 bool Start(Callbacks cb);
 void LoadAtlas(const std::wstring& folder);
+void SetAtlas(ui::Atlas&& atlas);
 void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height);
 bool Stop();
 bool Running();

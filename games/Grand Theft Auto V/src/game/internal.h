@@ -103,5 +103,10 @@ void MapInit(core::Model& m);
 void MapTick();
 void MapOff();
 bool MapWorking();
+void MissionsInit();
+void MissionsTick();
+void MissionsOff();
+std::vector<core::Marker> MissionMarkers();
+void TeleportTo(float x, float y, float z);
 
 }

@@ -48,6 +48,25 @@ struct Seen {
 
 double lastShot = -10.0;
 
+struct Hold {
+    uint32_t weapon = 0;
+    bool held = false;
+    double last = 0;
+    double lastReal = 0;
+    int real = 0;
+} hold;
+
+std::unordered_map<uint32_t, int> fireMode;
+std::unordered_map<uint32_t, float> baseGap;
+uint32_t noise = 0x9E3779B9u;
+
+float Random() {
+    noise ^= noise << 13;
+    noise ^= noise >> 17;
+    noise ^= noise << 5;
+    return (float)(noise & 0xFFFFFF) / (float)0xFFFFFF * 2.0f - 1.0f;
+}
+
 uint32_t Selected() { return st.ped ? (uint32_t)n::GET_SELECTED_PED_WEAPON(st.ped) : 0; }
 
 uintptr_t Deref(uintptr_t p) {
@@ -232,6 +251,138 @@ void TuneTick(uint32_t w) {
     }
 }
 
+bool TriggerDown() {
+    if (st.menuOpen && st.menuFocused) return false;
+    if (st.cutscene || st.switching || n::IS_PAUSE_MENU_ACTIVE() || !n::IS_PLAYER_CONTROL_ON(st.player)) return false;
+    if (!n::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(st.ped, 0)) return false;
+    if (st.vehicle) {
+        if (!n::IS_PLAYER_FREE_AIMING(st.player)) return false;
+        return n::IS_CONTROL_PRESSED(0, 69) || n::IS_CONTROL_PRESSED(0, 92);
+    }
+    return n::IS_CONTROL_PRESSED(0, 24) != 0;
+}
+
+float BaseGap(uint32_t w) {
+    auto it = baseGap.find(w);
+    if (it != baseGap.end()) return it->second;
+    float t = 0;
+    for (auto& [info, o] : touched)
+        if (o.weapon == w && o.tbsSet) t = o.tbs;
+    if (!(t > 0.0f)) t = n::GET_WEAPON_TIME_BETWEEN_SHOTS(w);
+    if (!(t > 0.0f) || t > 5.0f) t = 0.25f;
+    baseGap[w] = t;
+    return t;
+}
+
+bool Scaled(uint32_t w) {
+    if (!lay.found || lay.rateBroken || !activeInfo) return false;
+    auto it = touched.find(activeInfo);
+    return it != touched.end() && it->second.weapon == w && it->second.tbsSet;
+}
+
+void Batch(uint32_t w, int& pellets, float& spread) {
+    static const uint32_t shotgun = Joaat("GROUP_SHOTGUN");
+    bool scatter = n::GET_WEAPONTYPE_GROUP(w) == shotgun;
+    pellets = scatter ? 8 : 1;
+    spread = scatter ? 0.06f : 0.0f;
+    if (!lay.found || !lay.shaped) return;
+    uintptr_t info = InfoFor(w);
+    int32_t count = 0;
+    float bs = 0;
+    if (info && mem::Read(info + lay.tbsOff - 0x1C, count) && count >= 1 && count <= 16) pellets = count;
+    if (info && mem::Read(info + lay.tbsOff - 0x18, bs) && bs >= 0.0f && bs <= 0.5f) spread = bs * 0.5f;
+}
+
+V3 Muzzle() {
+    int gun = n::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(st.ped, 0);
+    if (gun && n::DOES_ENTITY_EXIST(gun)) {
+        int bone = n::GET_ENTITY_BONE_INDEX_BY_NAME(gun, "gun_muzzle");
+        if (bone >= 0) return n::GET_WORLD_POSITION_OF_ENTITY_BONE(gun, bone);
+        return n::GET_ENTITY_COORDS(gun, false);
+    }
+    return n::GET_PED_BONE_COORDS(st.ped, 57005, 0, 0, 0);
+}
+
+V3 AimPoint() {
+    V3 cam = n::GET_FINAL_RENDERED_CAM_COORD();
+    V3 dir = RotToDir(n::GET_FINAL_RENDERED_CAM_ROT(2));
+    float skip = st.vehicle ? Dist(cam, st.pos) + 2.0f : 0.5f;
+    V3 a = Add(cam, Mul(dir, skip)), b = Add(cam, Mul(dir, 1000.0f));
+    int handle = n::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, 1 | 2 | 4 | 8 | 16, st.vehicle ? st.vehicle : st.ped, 7);
+    int hit = 0, entity = 0;
+    shv::NVec3 end{}, normal{};
+    if (n::GET_SHAPE_TEST_RESULT(handle, &hit, &end, &normal, &entity) == 2 && hit) return {end.x, end.y, end.z};
+    return b;
+}
+
+void ExtraShot(uint32_t w) {
+    V3 target = AimPoint();
+    V3 from = Muzzle();
+    V3 d = Norm(Sub(target, from));
+    if (Len(d) < 0.5f) return;
+    float len = std::max(Dist(from, target) + 1.0f, 5.0f);
+    V3 side = Norm(V3{d.y, -d.x, 0.0f});
+    if (Len(side) < 0.5f) side = {1, 0, 0};
+    V3 up{side.y * d.z - side.z * d.y, side.z * d.x - side.x * d.z, side.x * d.y - side.y * d.x};
+    int pellets = 1;
+    float spread = 0;
+    Batch(w, pellets, spread);
+    int damage = std::max(1, (int)std::lround(n::GET_WEAPON_DAMAGE(w, 0)));
+    int ignore = st.vehicle ? st.vehicle : st.ped;
+    for (int i = 0; i < pellets; ++i) {
+        V3 dir = d;
+        if (pellets > 1 || spread > 0.0f) dir = Norm(Add(dir, Add(Mul(side, Random() * spread), Mul(up, Random() * spread))));
+        V3 to = Add(from, Mul(dir, len));
+        n::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(from.x, from.y, from.z, to.x, to.y, to.z, damage, 1, w, st.ped, 1, 0, -1.0f, ignore, 0);
+    }
+    SilentShots(w, 1);
+}
+
+void RapidTick(uint32_t w, int& clip, int& total, int shots) {
+    float rate = std::clamp(Value("fire_rate"), 1.0f, 10.0f);
+    bool down = rate > 1.001f && st.alive && w && IsGun(w) && TriggerDown() && !n::IS_PED_RELOADING(st.ped);
+    if (!down || hold.weapon != w) {
+        hold = Hold{};
+        hold.weapon = w;
+        if (!down) return;
+    }
+    if (!hold.held) {
+        hold.held = true;
+        hold.last = st.time;
+    }
+    if (shots > 0) {
+        hold.real += shots;
+        hold.last = st.time;
+        hold.lastReal = st.time;
+    }
+    float base = BaseGap(w);
+    int& mode = fireMode[w];
+    if (hold.real >= 2 && mode != 1) {
+        mode = 1;
+        LOG("fire rate: weapon %u keeps shooting by itself while the trigger is held", w);
+    } else if (mode == 0 && hold.real == 1 && clip > 0 && st.time - hold.lastReal > std::max((double)base * 2.5, 0.4)) {
+        mode = 2;
+        LOG("fire rate: weapon %u shoots once per click, holding the trigger now keeps it shooting", w);
+    }
+    if (clip <= 0 || !(mode == 2 || (mode == 1 && !Scaled(w)))) return;
+    double gap = std::max((double)std::max(base, 0.12f) / rate, 0.03);
+    double since = st.time - hold.last;
+    if (since < gap) return;
+    int count = std::min(3, (int)(since / gap));
+    for (int i = 0; i < count && clip > 0; ++i) {
+        ExtraShot(w);
+        --clip;
+    }
+    n::SET_AMMO_IN_CLIP(st.ped, w, clip);
+    total = n::GET_AMMO_IN_PED_WEAPON(st.ped, w);
+    hold.last = st.time;
+    static int told = 0;
+    if (told < 3) {
+        ++told;
+        LOG("fire rate: %d extra shots from weapon %u, %d left in the magazine", count, w, clip);
+    }
+}
+
 void RecoilTick(uint32_t w, int shots) {
     if (!On("no_recoil") || !st.alive || !IsGun(w)) return;
     if (shots > 0 || n::IS_PED_SHOOTING(st.ped)) lastShot = st.time;
@@ -242,12 +393,13 @@ void RecoilTick(uint32_t w, int shots) {
     }
 }
 
-int CountShots(uint32_t w, int clip, int total) {
+int CountShots(uint32_t w, int clip, int total, int& byAmmo) {
     int shots = 0;
     if (seen.weapon == w) {
         if (seen.total >= 0 && total >= 0 && total < seen.total) shots = seen.total - total;
         else if (seen.clip >= 0 && clip >= 0 && clip < seen.clip) shots = seen.clip - clip;
     }
+    byAmmo = std::min(shots, 6);
     if (shots == 0 && n::IS_PED_SHOOTING(st.ped)) shots = 1;
     return std::min(shots, 6);
 }
@@ -316,13 +468,14 @@ void WeaponsInit() {
 void WeaponsTick() {
     static const uint32_t unarmed = Joaat("WEAPON_UNARMED");
     uint32_t w = st.alive ? Selected() : 0;
-    int clip = -1, total = -1, shots = 0;
+    int clip = -1, total = -1, shots = 0, fired = 0;
     if (w && w != unarmed) total = n::GET_AMMO_IN_PED_WEAPON(st.ped, w);
     if (w && IsGun(w)) {
         if (!n::GET_AMMO_IN_CLIP(st.ped, w, &clip)) clip = -1;
-        shots = CountShots(w, clip, total);
+        shots = CountShots(w, clip, total, fired);
         if (shots > 0) SilentShots(w, shots);
     }
+    RapidTick(w, clip, total, fired);
     AmmoTick(w, clip, total);
     TuneTick(w);
     RecoilTick(w, shots);
@@ -346,6 +499,7 @@ void WeaponsTick() {
 void WeaponsOff() {
     RestoreAll();
     seen = Seen{};
+    hold = Hold{};
 }
 
 }

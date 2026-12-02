@@ -465,6 +465,8 @@ void MarkersTick() {
             if (carMarks.size() < 12) AddCar(marks, v, ", spawned");
     }
     marks.insert(marks.end(), placeMarks.begin(), placeMarks.end());
+    std::vector<core::Marker> missions = MissionMarkers();
+    marks.insert(marks.end(), missions.begin(), missions.end());
     bool undo = canUndo;
     WithModel([&](core::Model& m) {
         m.markers = std::move(marks);
@@ -547,6 +549,8 @@ void WorldInit(core::Model& m) {
     Ready("game_speed", true);
     Ready("stop_time", true);
 }
+
+void TeleportTo(float x, float y, float z) { StartTeleport(x, y, z, z != 0.0f ? Land::Near : Land::Top); }
 
 void WorldTick() {
     TeleportTick();

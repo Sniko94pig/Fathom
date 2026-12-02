@@ -115,6 +115,7 @@ void SafeOff(const char* name, F fn) {
 
 void OffAll() {
     SafeOff("map", MapOff);
+    SafeOff("missions", MissionsOff);
     SafeOff("strip club", ClubOff);
     SafeOff("camera", CameraOff);
     SafeOff("movement", MovementOff);
@@ -139,6 +140,7 @@ void InitModules() {
     TrollInit();
     ClubInit();
     MapInit(*model);
+    MissionsInit();
     std::lock_guard<std::mutex> g(*modelLock);
     for (core::Feature& f : model->features) {
         if (!f.counts) {
@@ -193,6 +195,7 @@ void Tick() {
     TrollTick();
     ClubTick();
     MapTick();
+    MissionsTick();
     pressedNow.clear();
     submitNow.clear();
 }
