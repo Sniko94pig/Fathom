@@ -65,9 +65,9 @@ bool FromSteam(int appId, int kind, const fs::path& to) {
     return false;
 }
 
-bool FromGrid(int appId, int kind, const fs::path& to) {
+fs::path GridFile(int appId, int kind) {
     std::wstring steam = SteamPath();
-    if (steam.empty() || appId <= 0) return false;
+    if (steam.empty() || appId <= 0) return {};
     std::wstring base = std::to_wstring(appId) + (kind == Hero ? L"_hero" : L"p");
     std::error_code ec;
     fs::path best;
@@ -84,7 +84,21 @@ bool FromGrid(int appId, int kind, const fs::path& to) {
             when = t;
         }
     }
+    return best;
+}
+
+bool FromGrid(int appId, int kind, const fs::path& to) {
+    fs::path best = GridFile(appId, kind);
+    std::error_code ec;
     return !best.empty() && fs::copy_file(best, to, fs::copy_options::overwrite_existing, ec) && !ec;
+}
+
+void ForgetGridCopy(int appId, int kind, const fs::path& file) {
+    fs::path grid = GridFile(appId, kind);
+    std::error_code ec, fe;
+    if (grid.empty() || !fs::exists(file, ec)) return;
+    uintmax_t a = fs::file_size(grid, ec), b = fs::file_size(file, fe);
+    if (!ec && !fe && a == b) fs::remove(file, ec);
 }
 
 bool FromLocal(int appId, const fs::path& to) {
@@ -301,7 +315,8 @@ void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool we
             }
             have = mcHave;
         } else {
-            have = FromGrid(appId, kind, file) || (kind == Hero && FromSteam(appId, kind, file));
+            if (kind == Capsule) ForgetGridCopy(appId, kind, file);
+            have = kind == Hero && (FromGrid(appId, kind, file) || FromSteam(appId, kind, file));
             if (!have) have = fs::exists(file, ec);
             if (!have) have = (!shot && FromSteam(appId, kind, file)) || (web && FromWeb(appId, kind, file));
         }
