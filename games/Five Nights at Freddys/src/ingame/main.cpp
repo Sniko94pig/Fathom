@@ -109,7 +109,9 @@ void Frame() {
         settingsNote.clear();
     }
     fnaf1game::Draw(model.menuScale);
+    bool idle = menu->open && !menu->focused;
     menu->Frame();
+    if (idle && menu->open && !menu->focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) menu->open = false;
     model.menuOpen = menu->open;
     fnaf1game::SetMenu(menu->open, menu->focused);
     if (model.requestUnload) {
@@ -209,6 +211,7 @@ DWORD WINAPI MainThread(void*) {
     overlay::Callbacks cb;
     cb.frame = [] { Frame(); };
     cb.wantsInput = [] { return menu && menu->open && menu->focused; };
+    cb.menuShown = [] { return menu && menu->open; };
     cb.logoReady = [](uint64_t tex) {
         std::lock_guard<std::mutex> g(modelLock);
         model.logoTexture = tex;

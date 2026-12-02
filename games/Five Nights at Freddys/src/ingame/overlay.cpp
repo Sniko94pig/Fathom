@@ -88,6 +88,7 @@ struct Ev {
 };
 std::mutex evLock;
 std::vector<Ev> events;
+std::mutex lifeLock;
 
 struct KeyMap {
     int vk;
@@ -151,6 +152,8 @@ bool WantsInput() { return !stopping.load() && Fresh() && cbs.wantsInput && cbs.
 
 bool Capturing() { return capture.load() && !stopping.load() && Fresh(); }
 
+bool Shown() { return !stopping.load() && Fresh() && cbs.menuShown && cbs.menuShown(); }
+
 void Track() {
     if (Capturing()) {
         capturing = true;
@@ -165,6 +168,10 @@ void Track() {
 }
 
 bool IsMasked(int vk) { return vk > 0 && vk < 256 && masked[vk]; }
+
+void Unmask(int vk) {
+    if (vk > 0 && vk < 256) masked[vk] = false;
+}
 
 bool ButtonDown(UINT msg) {
     return msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDOWN ||
@@ -197,13 +204,24 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         Push({EvType::Key, vk, down, 0, Mods()});
         input = down;
         if (vk == VK_F4 && msg == WM_SYSKEYDOWN) input = false;
-        if (!want && down && !stopping && (IsMasked(vk) || IsMasked((int)w))) swallow = true;
+        if (down && !want && !stopping) {
+            if ((vk == VK_ESCAPE || (int)w == VK_ESCAPE) && Shown()) {
+                masked[VK_ESCAPE] = true;
+                swallow = true;
+            } else if (!(l & 0x40000000)) {
+                Unmask(vk);
+                Unmask((int)w);
+            } else if (IsMasked(vk) || IsMasked((int)w)) {
+                swallow = true;
+            }
+        }
         break;
     }
     case WM_CHAR:
     case WM_SYSCHAR:
         if (msg == WM_CHAR) Push({EvType::Char, (int)w, true, 0, 0});
         input = true;
+        if (!want && !stopping && (int)w == VK_ESCAPE && IsMasked(VK_ESCAPE)) swallow = true;
         break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
@@ -241,6 +259,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_KILLFOCUS:
         Push({EvType::Focus, 0, false, 0, 0});
+        break;
+    case WM_CAPTURECHANGED:
+        captured = false;
         break;
     case WM_SETCURSOR:
         if (want && LOWORD(l) == HTCLIENT) input = true;
@@ -291,7 +312,7 @@ SHORT Filter(int vk, SHORT r) {
     Track();
     if (Capturing()) return 0;
     if (!IsMasked(vk)) return r;
-    if (!(r & 0x8000)) masked[vk] = false;
+    if (!(r & 0x8000) && !Down(vk)) masked[vk] = false;
     return 0;
 }
 
@@ -487,6 +508,11 @@ IDirect3DTexture9* Texture(const uint8_t* rgba, int w, int h) {
 
 void Cleanup() {
     if (!ready) return;
+    if (captured) {
+        captured = false;
+        HWND c = GetCapture();
+        if (c && Original(c)) ReleaseCapture();
+    }
     ImGui_ImplDX9_Shutdown();
     if (logoTex) logoTex->Release();
     logoTex = nullptr;
@@ -543,18 +569,21 @@ void Render(IDirect3DDevice9* dev, IDirect3DSurface9* bb, const RECT* src, const
         }
         return;
     }
-    if (failed || stopping || !dev || !bb) return;
-    if (ready && dev != device) {
-        LOG("the game made a new display device, the menu starts again on it");
-        Cleanup();
-        if (cbs.lost) {
-            try {
-                cbs.lost();
-            } catch (...) {
+    {
+        std::lock_guard<std::mutex> g(lifeLock);
+        if (failed || stopping || !dev || !bb) return;
+        if (ready && dev != device) {
+            LOG("the game made a new display device, the menu starts again on it");
+            Cleanup();
+            if (cbs.lost) {
+                try {
+                    cbs.lost();
+                } catch (...) {
+                }
             }
         }
+        if (!ready && !Init(dev)) return;
     }
-    if (!ready && !Init(dev)) return;
     if (dev->TestCooperativeLevel() != D3D_OK) return;
     hasSrc = src != nullptr;
     if (src) srcRect = *src;
@@ -584,17 +613,15 @@ void Render(IDirect3DDevice9* dev, IDirect3DSurface9* bb, const RECT* src, const
     frameAt = GetTickCount64();
     ImGui::Render();
     ImDrawData* dd = ImGui::GetDrawData();
-    if (dd && dd->TotalVtxCount > 0) {
+    IDirect3DStateBlock9* saved = nullptr;
+    if (dd && dd->TotalVtxCount > 0 && SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL, &saved)) && saved) {
+        saved->Capture();
         IDirect3DSurface9* oldRt = nullptr;
         IDirect3DSurface9* oldDs = nullptr;
         dev->GetRenderTarget(0, &oldRt);
         dev->GetDepthStencilSurface(&oldDs);
         D3DVIEWPORT9 vp{};
         bool gotVp = SUCCEEDED(dev->GetViewport(&vp));
-        DWORD srgb = FALSE;
-        bool gotSrgb = SUCCEEDED(dev->GetRenderState(D3DRS_SRGBWRITEENABLE, &srgb));
-        IDirect3DStateBlock9* saved = nullptr;
-        if (FAILED(dev->CreateStateBlock(D3DSBT_ALL, &saved))) saved = nullptr;
         dev->SetRenderTarget(0, bb);
         dev->SetDepthStencilSurface(nullptr);
         dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
@@ -607,13 +634,10 @@ void Render(IDirect3DDevice9* dev, IDirect3DSurface9* bb, const RECT* src, const
             ImGui_ImplDX9_RenderDrawData(dd);
             dev->EndScene();
         }
-        if (saved) {
-            saved->Apply();
-            saved->Release();
-        }
-        if (gotSrgb) dev->SetRenderState(D3DRS_SRGBWRITEENABLE, srgb);
         if (oldRt) dev->SetRenderTarget(0, oldRt);
         dev->SetDepthStencilSurface(oldDs);
+        saved->Apply();
+        saved->Release();
         if (gotVp) dev->SetViewport(&vp);
         if (oldRt) oldRt->Release();
         if (oldDs) oldDs->Release();
@@ -732,7 +756,10 @@ bool Start(Callbacks cb) {
 }
 
 bool Stop() {
-    stopping = true;
+    {
+        std::lock_guard<std::mutex> g(lifeLock);
+        stopping = true;
+    }
     capture = false;
     bool stuck = false;
     for (Sub& s : subs) {
