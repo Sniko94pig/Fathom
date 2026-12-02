@@ -65,6 +65,28 @@ bool FromSteam(int appId, int kind, const fs::path& to) {
     return false;
 }
 
+bool FromGrid(int appId, int kind, const fs::path& to) {
+    std::wstring steam = SteamPath();
+    if (steam.empty() || appId <= 0) return false;
+    std::wstring base = std::to_wstring(appId) + (kind == Hero ? L"_hero" : L"p");
+    std::error_code ec;
+    fs::path best;
+    fs::file_time_type when{};
+    for (auto it = fs::directory_iterator(fs::path(steam) / L"userdata", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        fs::path grid = it->path() / L"config" / L"grid";
+        for (const wchar_t* ext : {L".png", L".jpg", L".jpeg"}) {
+            std::error_code fe;
+            fs::path f = grid / (base + ext);
+            if (!fs::is_regular_file(f, fe) || fs::file_size(f, fe) < 1000 || fe) continue;
+            fs::file_time_type t = fs::last_write_time(f, fe);
+            if (fe || (!best.empty() && t <= when)) continue;
+            best = f;
+            when = t;
+        }
+    }
+    return !best.empty() && fs::copy_file(best, to, fs::copy_options::overwrite_existing, ec) && !ec;
+}
+
 bool FromLocal(int appId, const fs::path& to) {
     std::wstring file = LocalArt(appId);
     std::error_code ec;
@@ -279,7 +301,8 @@ void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool we
             }
             have = mcHave;
         } else {
-            have = fs::exists(file, ec);
+            have = FromGrid(appId, kind, file) || (kind == Hero && FromSteam(appId, kind, file));
+            if (!have) have = fs::exists(file, ec);
             if (!have) have = (!shot && FromSteam(appId, kind, file)) || (web && FromWeb(appId, kind, file));
         }
         if (!have) continue;
