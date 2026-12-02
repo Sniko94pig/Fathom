@@ -311,6 +311,10 @@ SHORT Filter(int vk, SHORT r) {
     if (stopping.load()) return r;
     Track();
     if (Capturing()) return 0;
+    if (vk == VK_ESCAPE && Shown()) {
+        if ((r & 0x8000) || Down(VK_ESCAPE)) masked[VK_ESCAPE] = true;
+        return 0;
+    }
     if (!IsMasked(vk)) return r;
     if (!(r & 0x8000) && !Down(vk)) masked[vk] = false;
     return 0;
@@ -341,6 +345,10 @@ BOOL WINAPI HookKeyboard(PBYTE keys) {
         if (!masked[vk]) continue;
         if (keys[vk] & 0x80) keys[vk] &= 0x7F;
         else masked[vk] = false;
+    }
+    if (Shown()) {
+        if (keys[VK_ESCAPE] & 0x80) masked[VK_ESCAPE] = true;
+        keys[VK_ESCAPE] &= 0x7F;
     }
     return r;
 }
