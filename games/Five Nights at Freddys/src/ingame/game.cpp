@@ -754,54 +754,82 @@ int __cdecl HookLoop() {
     return r;
 }
 
-void __fastcall HookCounter(uint8_t* obj, Value* v) {
-    if (Active() && obj && v) {
-        int oi = fusion::OiOf(obj);
-        if (oi == OiPowerLeft && on[TPower] && InOffice()) {
-            double next = v->type == 2 ? v->d : (double)v->i;
-            if (next < (double)fusion::Counter(obj)) return;
-        } else if (oi == OiUsage && on[TDoors] && doorsHeld && InOffice()) {
-            uint8_t* follow = fusion::First(OiFollow);
-            Value own{};
-            own.type = 0;
-            own.i = 1 + (follow ? fusion::Alt(follow, 0) : 0);
-            origCounter(obj, &own);
-            return;
-        } else if (oi == OiFox && on[TGod] && InOffice()) {
-            double next = v->type == 2 ? v->d : (double)v->i;
-            uint8_t* door = fusion::First(OiLeftDoor);
-            if (next >= 5 && door && fusion::Alt(door, 0) != 2) {
-                Value own{};
-                own.type = 0;
-                own.i = 0;
-                origCounter(obj, &own);
-                NoteEvery(3, "God mode sent Foxy back to Pirate Cove");
-                return;
-            }
+int CounterRule(uint8_t* obj, Value* v, int& value) {
+    if (!Active() || !obj || !v) return 0;
+    int oi = fusion::OiOf(obj);
+    if (oi == OiPowerLeft && on[TPower] && InOffice()) {
+        double next = v->type == 2 ? v->d : (double)v->i;
+        return next < (double)fusion::Counter(obj) ? 1 : 0;
+    }
+    if (oi == OiUsage && on[TDoors] && doorsHeld && InOffice()) {
+        uint8_t* follow = fusion::First(OiFollow);
+        value = 1 + (follow ? fusion::Alt(follow, 0) : 0);
+        return 2;
+    }
+    if (oi == OiFox && on[TGod] && InOffice()) {
+        double next = v->type == 2 ? v->d : (double)v->i;
+        uint8_t* door = fusion::First(OiLeftDoor);
+        if (next >= 5 && door && fusion::Alt(door, 0) != 2) {
+            NoteEvery(3, "God mode sent Foxy back to Pirate Cove");
+            value = 0;
+            return 2;
         }
+    }
+    return 0;
+}
+
+void __fastcall HookCounter(uint8_t* obj, Value* v) {
+    int rule = 0, value = 0;
+    try {
+        rule = CounterRule(obj, v, value);
+    } catch (...) {
+        rule = 0;
+    }
+    if (rule == 1) return;
+    if (rule == 2) {
+        Value own{};
+        own.type = 0;
+        own.i = value;
+        origCounter(obj, &own);
+        return;
     }
     origCounter(obj, v);
 }
 
 bool Blocking() { return (on[TGod] || scare.playing) && InOffice(); }
 
+bool NextFrameRule() { return Active() && Blocking(); }
+
 void __cdecl HookNextFrame(uint8_t* act) {
-    if (Active() && Blocking()) return;
-    origNextFrame(act);
+    bool block = false;
+    try {
+        block = NextFrameRule();
+    } catch (...) {
+        block = false;
+    }
+    if (!block) origNextFrame(act);
+}
+
+bool JumpRule(uint8_t* act) {
+    if (!Active() || !act || *(uint16_t*)(act + 0x10) != 0x1A) return false;
+    int handle = *(int16_t*)(act + 0x12);
+    if (handle != 1 && handle != 2 && handle != 14) return false;
+    if (!Blocking()) return false;
+    if (handle == 2 && on[TGod] && !powerOutNoted) {
+        powerOutNoted = true;
+        Note("God mode stopped the power-out jumpscare. The night goes on in the dark");
+    }
+    return true;
 }
 
 void __cdecl HookJump(uint8_t* act) {
-    if (Active() && act && *(uint16_t*)(act + 0x10) == 0x1A) {
-        int handle = *(int16_t*)(act + 0x12);
-        if ((handle == 1 || handle == 2 || handle == 14) && Blocking()) {
-            if (handle == 2 && on[TGod] && !powerOutNoted) {
-                powerOutNoted = true;
-                Note("God mode stopped the power-out jumpscare. The night goes on in the dark");
-            }
-            return;
-        }
+    bool block = false;
+    try {
+        block = JumpRule(act);
+    } catch (...) {
+        block = false;
     }
-    origJump(act);
+    if (!block) origJump(act);
 }
 
 int SideAnim() {
@@ -810,35 +838,49 @@ int SideAnim() {
     return OnMarker(fusion::First(OiChica), OiReadyRight) ? 43 : 19;
 }
 
+int AnimRule(uint8_t* act) {
+    if (!Active() || !act || *(uint16_t*)(act + 0x10) != 10) return -1;
+    int index = *(int16_t*)(act + 8);
+    if (index < 0 || fusion::OiAt(index) != OiActive3 || !InOffice()) return -1;
+    int anim = *(int16_t*)(act + 0x12);
+    if (OurAnim()) return -2;
+    if (on[TGod] && ScareAnim(anim)) return -2;
+    if (!on[TDoors] || !doorsHeld || !LitAnim(anim)) return -1;
+    uint8_t* viewing = fusion::First(OiViewing);
+    uint8_t* down = fusion::First(OiPowerDown);
+    if (!viewing || !down || fusion::Counter(viewing) != 0 || fusion::Counter(down) != 0) return -1;
+    int want = SideAnim();
+    return want != anim ? want : -1;
+}
+
 void __cdecl HookForceAnim(uint8_t* act) {
-    if (Active() && act && *(uint16_t*)(act + 0x10) == 10) {
-        int index = *(int16_t*)(act + 8);
-        if (index >= 0 && fusion::OiAt(index) == OiActive3 && InOffice()) {
-            int anim = *(int16_t*)(act + 0x12);
-            if (OurAnim()) return;
-            if (on[TGod] && ScareAnim(anim)) return;
-            if (on[TDoors] && doorsHeld && LitAnim(anim)) {
-                uint8_t* viewing = fusion::First(OiViewing);
-                uint8_t* down = fusion::First(OiPowerDown);
-                if (viewing && down && fusion::Counter(viewing) == 0 && fusion::Counter(down) == 0) {
-                    int want = SideAnim();
-                    if (want != anim) {
-                        int16_t saved = *(int16_t*)(act + 0x12);
-                        *(int16_t*)(act + 0x12) = (int16_t)want;
-                        origForceAnim(act);
-                        *(int16_t*)(act + 0x12) = saved;
-                        return;
-                    }
-                }
-            }
-        }
+    int rule = -1;
+    try {
+        rule = AnimRule(act);
+    } catch (...) {
+        rule = -1;
+    }
+    if (rule == -2) return;
+    if (rule >= 0) {
+        int16_t saved = *(int16_t*)(act + 0x12);
+        *(int16_t*)(act + 0x12) = (int16_t)rule;
+        origForceAnim(act);
+        *(int16_t*)(act + 0x12) = saved;
+        return;
     }
     origForceAnim(act);
 }
 
+bool SampleRule(uint8_t* act) { return Active() && act && *(int16_t*)(act + 0x12) == 15 && Blocking(); }
+
 void __cdecl HookPlaySample(uint8_t* act) {
-    if (Active() && act && *(int16_t*)(act + 0x12) == 15 && Blocking()) return;
-    origPlaySample(act);
+    bool block = false;
+    try {
+        block = SampleRule(act);
+    } catch (...) {
+        block = false;
+    }
+    if (!block) origPlaySample(act);
 }
 
 bool Hook(fusion::Fn fn, void* detour, void** original) {
