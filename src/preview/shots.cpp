@@ -1088,6 +1088,42 @@ int main(int argc, char** argv) {
              u.status = "Linked to the game";
              u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
+        {"86-launcher-gtav-live-missions", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             Live(m, {}, {});
+             m.progress[0] = {{"1", "Michael", "Rockford Hills", "", false, true, -812.0f, -176.0f, 37.0f, 420},
+                              {"2", "Franklin", "Strawberry", "", false, true, -14.0f, 1450.0f, 29.0f, 900},
+                              {"3", "Lester", "Murrieta Heights", "", false, true, 1273.0f, 1720.0f, 54.0f, 1700}};
+             m.progress[1] = {{"4", "Stranger", "Vinewood Hills", "", false, true, 140.0f, -580.0f, 90.0f, 650}};
+             m.progress[3] = {{"5", "Golf", "Richman", "", false, true, -1370.0f, -60.0f, 52.0f, 1200},
+                              {"6", "Tennis", "Vespucci Beach", "", false, true, -1250.0f, 1600.0f, 4.0f, 1900}};
+             m.progressStats = {{"Story", 3, 6}, {"Strangers and Freaks", 1, 6}, {"Heists", 0, 6}, {"Activities", 2, 6}};
+             m.progressLoaded = true;
+             m.progressAction = [](int, const core::ProgressEntry&) {};
+             core::Marker me;
+             me.type = core::MarkerType::Player;
+             me.name = "You";
+             me.x = 210.0f;
+             me.y = -820.0f;
+             m.markers.push_back(me);
+             home.game = launcher::FindGame("gtav");
+             home.gtavState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Grand Theft Auto V";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Legit;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
