@@ -6,6 +6,7 @@
 #include "launcher/inject.h"
 #include "launcher/game_inject.h"
 #include "launcher/mc_link.h"
+#include "launcher/live.h"
 #include "launcher/maps.h"
 #include "core/sn1_features.h"
 #include "core/sotf_features.h"
@@ -218,7 +219,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         if (!note.empty()) settingsNotes += (settingsNotes.empty() ? "" : "\n\n") + std::string(game) + ": " + note;
     };
     loadChecked(model, "Subnautica 2");
-    std::string lastText = core::SettingsText(model);
+    std::string lastText = core::SettingsText(model, false);
     auto knownTime = FileTime(settingsPath);
     for (core::Feature& f : sn1Model.features)
     {
@@ -227,7 +228,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     sn1Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSubnautica, home.sn1Paths); };
     loadChecked(sn1Model, "Subnautica");
-    std::string sn1LastText = core::SettingsText(sn1Model);
+    std::string sn1LastText = core::SettingsText(sn1Model, false);
     auto sn1KnownTime = FileTime(sn1SettingsPath);
     core::Model sotfModel;
     sotf::BuildFeatures(sotfModel);
@@ -242,7 +243,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     sotfModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSonsOfTheForest, home.sotfPaths); };
     loadChecked(sotfModel, "Sons of the Forest");
-    std::string sotfLastText = core::SettingsText(sotfModel);
+    std::string sotfLastText = core::SettingsText(sotfModel, false);
     auto sotfKnownTime = FileTime(sotfSettingsPath);
     core::Model mcModel;
     mc::BuildFeatures(mcModel);
@@ -285,7 +286,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     ukModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kUltrakill, home.ukPaths); };
     loadChecked(ukModel, "ULTRAKILL");
-    std::string ukLastText = core::SettingsText(ukModel);
+    std::string ukLastText = core::SettingsText(ukModel, false);
     auto ukKnownTime = FileTime(ukSettingsPath);
     core::Model gdModel;
     gd::BuildFeatures(gdModel);
@@ -300,7 +301,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     gdModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGeometryDash, home.gdPaths); };
     loadChecked(gdModel, "Geometry Dash");
-    std::string gdLastText = core::SettingsText(gdModel);
+    std::string gdLastText = core::SettingsText(gdModel, false);
     auto gdKnownTime = FileTime(gdSettingsPath);
     core::Model bl3Model;
     bl3::BuildFeatures(bl3Model);
@@ -315,7 +316,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     bl3Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths); };
     loadChecked(bl3Model, "Borderlands 3");
-    std::string bl3LastText = core::SettingsText(bl3Model);
+    std::string bl3LastText = core::SettingsText(bl3Model, false);
     auto bl3KnownTime = FileTime(bl3SettingsPath);
     core::Model gtavModel;
     gtav::BuildFeatures(gtavModel);
@@ -330,7 +331,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     gtavModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths); };
     loadChecked(gtavModel, "Grand Theft Auto V");
-    std::string gtavLastText = core::SettingsText(gtavModel);
+    std::string gtavLastText = core::SettingsText(gtavModel, false);
     auto gtavKnownTime = FileTime(gtavSettingsPath);
     core::Model cpModel;
     cyberpunk::BuildFeatures(cpModel);
@@ -345,8 +346,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     }
     cpModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths); };
     loadChecked(cpModel, "Cyberpunk 2077");
-    std::string cpLastText = core::SettingsText(cpModel);
+    std::string cpLastText = core::SettingsText(cpModel, false);
     auto cpKnownTime = FileTime(cpSettingsPath);
+
+    launcher::live::Game sn2Live(model, L"Subnautica2-Win64-Shipping.exe");
+    launcher::live::Game sn1Live(sn1Model, gameinject::kSubnautica.exe);
+    launcher::live::Game sotfLive(sotfModel, gameinject::kSonsOfTheForest.exe);
+    launcher::live::Game ukLive(ukModel, gameinject::kUltrakill.exe);
+    launcher::live::Game gdLive(gdModel, gameinject::kGeometryDash.exe);
+    launcher::live::Game bl3Live(bl3Model, gameinject::kBorderlands3.exe);
+    launcher::live::Game gtavLive(gtavModel, gameinject::kGtav.exe);
+    launcher::live::Game cpLive(cpModel, gameinject::kCyberpunk.exe);
 
     ui::Loader loader;
     loader.version = FATHOM_VERSION;
@@ -753,6 +763,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 }
             }
         }
+        {
+            launcher::live::Game* lives[8] = { &sn2Live, &sn1Live, &sotfLive, &ukLive, &gdLive, &bl3Live, &gtavLive, &cpLive };
+            ui::Menu* owners[8] = { &mainMenu, &sn1Menu, &sotfMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu };
+            core::Model* liveModels[8] = { &model, &sn1Model, &sotfModel, &ukModel, &gdModel, &bl3Model, &gtavModel, &cpModel };
+            inject::GameState liveStates[8] = { home.state, home.sn1State, home.sotfState, home.ukState, home.gdState, home.bl3State, home.gtavState, home.cpState };
+            for (int gi = 0; gi < 8; ++gi)
+            {
+                lives[gi]->Pump(liveStates[gi] == inject::GameState::Injected, *owners[gi], menu);
+                liveModels[gi]->inGameMenu = loader.s.inGameMenu;
+            }
+        }
         if (now - lastMc >= 250)
         {
             lastMc = now;
@@ -907,6 +928,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             {
                 menu.status = inGame ? "Coming soon" : "Pick a game";
                 menu.statusGood = false;
+            }
+            launcher::live::Game* shownLive = sn2 ? &sn2Live : sn1Open ? &sn1Live : sotfOpen ? &sotfLive : ukOpen ? &ukLive : gdOpen ? &gdLive : bl3Open ? &bl3Live : gtavOpen ? &gtavLive : cpOpen ? &cpLive : nullptr;
+            home.liveLinked = shownLive && shownLive->Linked();
+            home.inGameMenu = loader.s.inGameMenu;
+            if (home.liveLinked && !(gtavOpen && home.gtavBattlEye))
+            {
+                menu.status = shownLive->Waiting() ? "Game paused, changes wait" : "Linked to the game";
+                menu.statusGood = true;
             }
             launcher::art::Image img;
             for (int uploads = 0; uploads < 4 && launcher::art::Take(img); ++uploads)
@@ -1101,49 +1130,49 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             if (target == 1)
             {
                 core::SaveSettings(sn1Model);
-                sn1LastText = core::SettingsText(sn1Model);
+                sn1LastText = core::SettingsText(sn1Model, false);
                 sn1KnownTime = FileTime(sn1SettingsPath);
             }
             else if (target == 2)
             {
                 core::SaveSettings(sotfModel);
-                sotfLastText = core::SettingsText(sotfModel);
+                sotfLastText = core::SettingsText(sotfModel, false);
                 sotfKnownTime = FileTime(sotfSettingsPath);
             }
             else if (target == 3)
             {
                 core::SaveSettings(ukModel);
-                ukLastText = core::SettingsText(ukModel);
+                ukLastText = core::SettingsText(ukModel, false);
                 ukKnownTime = FileTime(ukSettingsPath);
             }
             else if (target == 4)
             {
                 core::SaveSettings(gdModel);
-                gdLastText = core::SettingsText(gdModel);
+                gdLastText = core::SettingsText(gdModel, false);
                 gdKnownTime = FileTime(gdSettingsPath);
             }
             else if (target == 5)
             {
                 core::SaveSettings(bl3Model);
-                bl3LastText = core::SettingsText(bl3Model);
+                bl3LastText = core::SettingsText(bl3Model, false);
                 bl3KnownTime = FileTime(bl3SettingsPath);
             }
             else if (target == 6)
             {
                 core::SaveSettings(gtavModel);
-                gtavLastText = core::SettingsText(gtavModel);
+                gtavLastText = core::SettingsText(gtavModel, false);
                 gtavKnownTime = FileTime(gtavSettingsPath);
             }
             else if (target == 7)
             {
                 core::SaveSettings(cpModel);
-                cpLastText = core::SettingsText(cpModel);
+                cpLastText = core::SettingsText(cpModel, false);
                 cpKnownTime = FileTime(cpSettingsPath);
             }
             else
             {
                 core::SaveSettings(model);
-                lastText = core::SettingsText(model);
+                lastText = core::SettingsText(model, false);
                 knownTime = FileTime(settingsPath);
             }
             workerDone = false;
@@ -1239,7 +1268,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             lastSync = now;
             auto sync = [](core::Model& m, ui::Menu& mm, const std::wstring& path, std::string& last, std::filesystem::file_time_type& known) {
-                std::string text = core::SettingsText(m);
+                std::string text = core::SettingsText(m, false);
                 auto t = FileTime(path);
                 if (text != last)
                 {
@@ -1251,7 +1280,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 {
                     core::LoadSettings(m);
                     mm.SyncFromModel();
-                    last = core::SettingsText(m);
+                    last = core::SettingsText(m, false);
                     known = t;
                 }
             };
@@ -1384,23 +1413,23 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         mcWorker.join();
     if (scanWorker.joinable())
         scanWorker.join();
-    if (core::SettingsText(model) != lastText)
+    if (core::SettingsText(model, false) != lastText)
         core::SaveSettings(model);
-    if (core::SettingsText(sn1Model) != sn1LastText)
+    if (core::SettingsText(sn1Model, false) != sn1LastText)
         core::SaveSettings(sn1Model);
-    if (core::SettingsText(sotfModel) != sotfLastText)
+    if (core::SettingsText(sotfModel, false) != sotfLastText)
         core::SaveSettings(sotfModel);
     if (core::SettingsText(mcModel) != mcLastText)
         core::SaveSettings(mcModel);
-    if (core::SettingsText(ukModel) != ukLastText)
+    if (core::SettingsText(ukModel, false) != ukLastText)
         core::SaveSettings(ukModel);
-    if (core::SettingsText(gdModel) != gdLastText)
+    if (core::SettingsText(gdModel, false) != gdLastText)
         core::SaveSettings(gdModel);
-    if (core::SettingsText(bl3Model) != bl3LastText)
+    if (core::SettingsText(bl3Model, false) != bl3LastText)
         core::SaveSettings(bl3Model);
-    if (core::SettingsText(gtavModel) != gtavLastText)
+    if (core::SettingsText(gtavModel, false) != gtavLastText)
         core::SaveSettings(gtavModel);
-    if (core::SettingsText(cpModel) != cpLastText)
+    if (core::SettingsText(cpModel, false) != cpLastText)
         core::SaveSettings(cpModel);
 
     launcher::art::Stop();

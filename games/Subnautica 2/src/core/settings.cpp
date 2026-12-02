@@ -42,19 +42,20 @@ bool LoadItems(std::vector<Item>& items, const std::string& path) {
     return true;
 }
 
-std::string SettingsText(const Model& m) {
+std::string SettingsText(const Model& m, bool live) {
     json j;
     j["version"] = 1;
     j["menu"] = {{"scale", m.menuScale},
                  {"opacity", m.menuOpacity},
                  {"blur", m.blur},
                  {"key_open", KeyName(m.keyOpen)},
-                 {"key_unload", KeyName(m.keyUnload)}};
+                 {"key_unload", KeyName(m.keyUnload)},
+                 {"in_game", m.inGameMenu}};
     json feats = json::object();
     for (const Feature& f : m.features) {
         json e;
-        if (f.kind == Kind::Toggle) e["on"] = f.on;
-        if (f.kind == Kind::Slider) e["value"] = f.value;
+        if (f.kind == Kind::Toggle && live) e["on"] = f.on;
+        if (f.kind == Kind::Slider && live) e["value"] = f.value;
         if (f.kind == Kind::Input && std::any_of(f.inputs.begin(), f.inputs.end(), [](const std::string& s) { return !s.empty(); }))
             e["inputs"] = f.inputs;
         if (f.key) e["key"] = KeyName(f.key);
@@ -65,14 +66,14 @@ std::string SettingsText(const Model& m) {
     for (const Location& l : m.locations) locs.push_back({{"name", l.name}, {"x", l.x}, {"y", l.y}, {"z", l.z}});
     j["locations"] = locs;
     j["hub"] = {{"legs_to_seabed", m.legsToSeabed}};
-    j["legit"] = {{"enabled", m.legit}};
+    if (live) j["legit"] = {{"enabled", m.legit}};
     j["map"] = {{"show_picture", m.mapShowImage}, {"points", m.calibPoints}, {"u", {m.calibU[0], m.calibU[1]}}, {"v", {m.calibV[0], m.calibV[1]}}, {"x", {m.calibX[0], m.calibX[1]}}, {"y", {m.calibY[0], m.calibY[1]}}};
     if (!m.loadout.empty() || m.loadoutKey) {
         json items = json::array();
         for (const auto& e : m.loadout) items.push_back({{"id", e.first}, {"amount", e.second}});
         j["loadout"] = {{"key", KeyName(m.loadoutKey)}, {"items", items}};
     }
-    return j.dump(2);
+    return j.dump(2, ' ', false, json::error_handler_t::replace);
 }
 
 bool SaveSettings(const Model& m) {
@@ -94,6 +95,7 @@ static void ApplySettings(Model& m, const json& j) {
         m.menuScale = std::clamp(u.value("scale", m.menuScale), 0.8f, 1.4f);
         m.menuOpacity = std::clamp(u.value("opacity", m.menuOpacity), 0.5f, 1.0f);
         m.blur = u.value("blur", m.blur) && m.blurAvailable;
+        m.inGameMenu = u.value("in_game", m.inGameMenu);
         int k = KeyFromName(u.value("key_open", std::string()));
         if (k) m.keyOpen = k;
         k = KeyFromName(u.value("key_unload", std::string()));

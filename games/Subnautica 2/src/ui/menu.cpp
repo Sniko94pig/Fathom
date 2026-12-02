@@ -1,4 +1,5 @@
 #include "ui/menu.h"
+#include "common/link.h"
 #include <chrono>
 #include "ui/icons.h"
 #include <algorithm>
@@ -78,7 +79,11 @@ void Menu::SyncFromModel() {
 }
 
 void Menu::Notify(const std::string& text, const char* icon) {
-    toasts.push_back({text, icon ? icon : ICON_INFO, 0.0f, 0.0f, false});
+    std::string shown = text;
+    if (!embedded && !m.inGameMenu && shown.rfind("Fathom loaded. Press ", 0) == 0 && flink::AppRunning())
+        shown = "Fathom loaded. Turn cheats on in the Fathom app";
+    if (echo) Echo(shown, icon);
+    toasts.push_back({shown, icon ? icon : ICON_INFO, 0.0f, 0.0f, false});
     if (toasts.size() > 5) toasts.erase(toasts.begin());
 }
 
@@ -116,7 +121,10 @@ void Menu::HandleKeys() {
     if (frame == skipKeysFrame || embedded) return;
     if (ImGui::GetIO().WantTextInput) return;
     if (m.keyOpen && ImGui::IsKeyPressed((ImGuiKey)m.keyOpen, false)) {
-        if (!open) {
+        if (!InGameAllowed()) {
+            open = false;
+            Notify("The in-game menu is off. Use the Fathom app", ICON_INFO);
+        } else if (!open) {
             open = true;
             focused = true;
         } else if (!focused) {
@@ -126,7 +134,10 @@ void Menu::HandleKeys() {
         }
     }
     if (open && focused && !confirmOpen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) Unfocus();
-    if (m.keyUnload && ImGui::IsKeyPressed((ImGuiKey)m.keyUnload, false)) m.requestUnload = true;
+    if (m.keyUnload && ImGui::IsKeyPressed((ImGuiKey)m.keyUnload, false)) {
+        m.requestUnload = true;
+        closing = true;
+    }
     if (m.loadoutKey && m.giveLoadout && ImGui::IsKeyPressed((ImGuiKey)m.loadoutKey, false)) {
         if (m.loadout.empty()) Notify("Your loadout is empty", ICON_INFO);
         else if (!m.cheatsAllowed()) Notify("Cheats are off: you are not the host", ICON_USERS);
@@ -161,6 +172,10 @@ void Menu::Unfocus() {
 
 void Menu::Frame() {
     PumpBackup();
+    if (!embedded) {
+        Live();
+        if (open && !InGameAllowed()) open = false;
+    }
     float scale = uiScale > 0.0f ? uiScale : m.menuScale;
     if (uiScale <= 0.0f && !embedded) {
         ImVec2 vs = ImGui::GetMainViewport()->Size;
@@ -526,15 +541,15 @@ bool Menu::SliderRow(const char* id, ImVec2 pos, float w, const char* label, flo
     float k = Ease(ImGui::GetID("k"), f, 26.0f, f);
     float hv = Ease(ImGui::GetID("h"), hov || act ? 1.0f : 0.0f, 18.0f);
     float kx = x0 + (x1 - x0) * k;
-    dl->AddRectFilled(ImVec2(x0 - kr, ty - S(3)), ImVec2(x1 + kr, ty + S(3)), White(0.09f * dim));
-    dl->AddRectFilled(ImVec2(x0 - kr, ty - S(3)), ImVec2(kx, ty + S(3)), Accent(dim));
+    dl->AddRectFilled(ImVec2(x0 - kr, ty - S(2)), ImVec2(x1 + kr, ty + S(2)), White(0.09f * dim));
+    dl->AddRectFilled(ImVec2(x0 - kr, ty - S(2)), ImVec2(kx, ty + S(2)), Accent(dim));
     if (cap > 0 && top < mx - 0.001f) {
         float cx = x0 + (x1 - x0) * (top - mn) / (mx - mn);
         dl->AddRectFilled(ImVec2(cx + kr + S(2), ty - S(5)), ImVec2(cx + kr + S(4), ty + S(5)), White(0.35f), S(1));
         if (hov) Tip("Capped by Legit Run");
     }
-    float kw = S(4) + S(1) * hv, kh = S(10) + S(1.5f) * hv;
-    Para(dl, ImVec2(kx - kw - S(2), ty - kh), ImVec2(kx + kw + S(2), ty + kh), White(dim));
+    float kw = S(3) + S(0.5f) * hv, kh = S(8) + S(1) * hv;
+    dl->AddRectFilled(ImVec2(kx - kw, ty - kh), ImVec2(kx + kw, ty + kh), White(dim), S(1.5f));
     ImGui::PopID();
     if (active) *active = act;
     return changed;
@@ -581,6 +596,7 @@ void Menu::WithBackup(std::function<void()> then) {
     }
     auto backup = m.backupSaves;
     backupJob = std::async(std::launch::async, [backup] { return backup(); });
+    backupEcho = echo;
     afterBackup = std::move(then);
     Notify("Backing up your saves first\xe2\x80\xa6", ICON_REFRESH_CW);
 }
@@ -590,12 +606,17 @@ void Menu::PumpBackup() {
     std::string path = backupJob.get();
     std::function<void()> then = std::move(afterBackup);
     afterBackup = nullptr;
+    bool was = echo;
+    echo = backupEcho;
+    backupEcho = false;
     if (path.empty()) {
         Notify("Backup failed, nothing was changed", ICON_TRIANGLE_ALERT);
+        echo = was;
         return;
     }
     m.lastBackup = path;
     if (then) then();
+    echo = was;
 }
 
 void Menu::Toggle(Feature& f, bool on) {
@@ -608,7 +629,7 @@ void Menu::Toggle(Feature& f, bool on) {
         return;
     }
     core::SetFeature(m, f, on);
-    if (f.counts) Notify(f.label + (f.on ? " on" : " off"), f.on ? ICON_CHECK : ICON_X);
+    if (f.counts && !remote) Notify(f.label + (f.on ? " on" : " off"), f.on ? ICON_CHECK : ICON_X);
     if (f.on && f.id == "free_camera" && !embedded) Unfocus();
 }
 
@@ -616,8 +637,12 @@ void Menu::RunPermanent(Feature& f) {
     Feature* pf = &f;
     Ask("Are you sure?", f.label + " cannot be undone. Your save files are backed up first.", "Yes, do it", [this, pf] {
         WithBackup([this, pf] {
+            if (!pf->available || pf->building) {
+                Notify(pf->label + " is not available", ICON_LOCK);
+                return;
+            }
             if (pf->apply) pf->apply(*pf);
-            Notify(pf->label + " done", ICON_CHECK);
+            if (!remote) Notify(pf->label + " done", ICON_CHECK);
         });
     });
 }
@@ -629,7 +654,7 @@ void Menu::RunAction(Feature& f) {
     }
     f.result.clear();
     if (f.apply) f.apply(f);
-    Notify(f.result.empty() ? f.label + " done" : f.result, f.result.empty() ? ICON_CHECK : ICON_INFO);
+    if (!remote) Notify(f.result.empty() ? f.label + " done" : f.result, f.result.empty() ? ICON_CHECK : ICON_INFO);
 }
 
 void Menu::FeatureRow(Feature& f, ImVec2 pos, float w) {
@@ -671,7 +696,7 @@ void Menu::FeatureRow(Feature& f, ImVec2 pos, float w) {
         if (Button(bid.c_str(), f.actionLabel.c_str(), ImVec2(pos.x + w - S(8) - bw, y), ImVec2(bw, S(36)), Btn::Tint, nullptr, enabled)) {
             f.result.clear();
             if (f.apply) f.apply(f);
-            Notify(f.result.empty() ? f.label + " sent" : f.result, f.result.empty() ? ICON_CHECK : ICON_INFO);
+            if (!remote) Notify(f.result.empty() ? f.label + " sent" : f.result, f.result.empty() ? ICON_CHECK : ICON_INFO);
         }
     } else {
         float h = FeatureRowHeight(f);

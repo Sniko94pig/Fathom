@@ -46,7 +46,7 @@ void Menu::LoaderPage() {
     float bh = S(36);
 
     {
-        float h = S(38) + S(52) * 4 + S(8);
+        float h = S(38) + S(52) * 5 + S(8);
         ImVec2 p = ms.Place(h);
         float y = CardBegin(p, w, h, "General");
         ToggleRow("startup", ImVec2(p.x + S(8), y), w - S(16), "Start Fathom with Windows", "Opens in the taskbar when you log in",
@@ -59,6 +59,9 @@ void Menu::LoaderPage() {
                   &s.closeAfterInject, true);
         y += S(52);
         ToggleRow("ontop", ImVec2(p.x + S(8), y), w - S(16), "Keep Fathom on top", "Stays above your other windows", &s.onTop, true);
+        y += S(52);
+        ToggleRow("ingame", ImVec2(p.x + S(8), y), w - S(16), "Menu in the game",
+                  "Right Shift, or your menu key, opens it in the game", &s.inGameMenu, true);
     }
     {
         float h = S(38) + S(60) + S(56) + S(8);

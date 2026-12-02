@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.30.6)
+set(FATHOM_VERSION 1.31.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,6 +73,8 @@ add_library(fathom_ui STATIC
   ${SN2}/ui/menu.cpp
   ${SN2}/ui/pages.cpp
   src/ui/loader_page.cpp
+  src/ui/menu_live.cpp
+  src/common/link.cpp
   src/ui/atlas.cpp)
 target_include_directories(fathom_ui PUBLIC
   ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/misc/cpp ${imgui_SOURCE_DIR}/backends
@@ -111,6 +113,7 @@ if(WIN32)
     src/launcher/map_places.cpp
     src/launcher/map_info.cpp
     src/launcher/prefs.cpp
+    src/launcher/live.cpp
     ${SN1}/core/sn1_features.cpp
     ${SOTF}/core/sotf_features.cpp
     ${MC}/core/mc_features.cpp

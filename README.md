@@ -78,13 +78,13 @@ The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of 
 1. Download `FathomSetup.exe` from the [latest release](https://github.com/Sniko94pig/Fathom/releases/latest).
 2. Run it and press **Install**. Fathom goes into `C:\Users\<you>\Fathom` with a `save-backups` and an `old-builds` folder, and you get a **Fathom** shortcut on your desktop.
 3. Open Fathom from the shortcut, pick your game, start it and press **Inject**.
-4. In the game, **Right Shift** opens the menu and **End** unloads it.
+4. Turn cheats on in the game's pages in Fathom, like in a trainer app, or press **Right Shift** in the game to open the menu there. **End** unloads it.
 
 Windows may say the installer is from an unknown publisher, because it isn't signed. Click **More info**, then **Run anyway**.
 
 Running the installer again updates Fathom to the newest version. The version you had before is kept in `old-builds`. A copy of `FathomSetup.exe` also stays in the Fathom folder, so you can run it from there. You can also update from **Settings > Updates** in Fathom.
 
-Fathom's own Settings page can start Fathom with Windows, inject the menu automatically, change the app size and accent color, and filter the games library. The in-game keys are set inside the game menu.
+Fathom's own Settings page can start Fathom with Windows, inject the menu automatically, turn the menu in the game off so cheats are only used from Fathom, change the app size and accent color, and filter the games library. The in-game keys are set inside the game menu.
 
 ## Uninstall
 

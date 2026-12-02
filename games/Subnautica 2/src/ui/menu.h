@@ -2,8 +2,10 @@
 #include "core/model.h"
 #include "ui/loader.h"
 #include "ui/ui.h"
+#include <deque>
 #include <functional>
 #include <future>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -12,12 +14,14 @@ namespace ui {
 class Menu {
 public:
     explicit Menu(core::Model& model);
+    ~Menu();
     void Frame();
     void Notify(const std::string& text, const char* icon = nullptr);
     void Ask(const std::string& title, const std::string& body, const std::string& yes, std::function<void()> fn);
     void Inform(const std::string& title, const std::string& body);
     void SyncFromModel();
     bool Capturing() const { return capture != nullptr; }
+    bool InGameAllowed();
 
     bool open = true;
     bool focused = true;
@@ -47,6 +51,7 @@ public:
     bool statusGood = false;
     Loader* loader = nullptr;
     float uiScale = 0.0f;
+    bool remote = false;
 
 private:
     struct ToastMsg {
@@ -77,6 +82,20 @@ private:
         bool addAll = false;
         bool duplicate = false;
     };
+
+    struct LiveHost;
+    struct LiveFree {
+        void operator()(LiveHost* p) const;
+    };
+    void Live();
+    void RemoteCommand(const std::string& line);
+    std::string LiveState(long long ack) const;
+    void Echo(const std::string& text, const char* icon);
+    std::unique_ptr<LiveHost, LiveFree> live;
+    bool liveOff = false;
+    bool echo = false;
+    bool backupEcho = false;
+    bool closing = false;
 
     void HandleKeys();
     void Unfocus();

@@ -1,0 +1,228 @@
+#include "common/link.h"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <tlhelp32.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <cwchar>
+
+namespace flink {
+
+namespace {
+
+const uint32_t kMagic = 0x4B4E4C46;
+const uint32_t kVersion = 1;
+const uint32_t kStateMax = 256 * 1024;
+const uint32_t kCmdMax = 32 * 1024;
+const uint32_t kEventMax = 16 * 1024;
+
+struct Shared {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t gamePid;
+    uint32_t appPid;
+    uint64_t gameBeat;
+    uint64_t appBeat;
+    uint32_t stateSeq;
+    uint32_t stateLen;
+    uint32_t cmdLen;
+    uint32_t eventLen;
+    char state[kStateMax];
+    char cmd[kCmdMax];
+    char events[kEventMax];
+};
+
+std::wstring MapName(unsigned long pid) { return L"Local\\FathomLink-" + std::to_wstring(pid); }
+std::wstring LockName(unsigned long pid) { return L"Local\\FathomLinkLock-" + std::to_wstring(pid); }
+
+bool Acquire(void* lock, DWORD wait) {
+    DWORD r = WaitForSingleObject((HANDLE)lock, wait);
+    return r == WAIT_OBJECT_0 || r == WAIT_ABANDONED;
+}
+
+void Release(void* lock) { ReleaseMutex((HANDLE)lock); }
+
+void Append(char* buf, uint32_t cap, uint32_t& len, std::deque<std::string>& lines) {
+    if (len > cap) len = 0;
+    while (!lines.empty()) {
+        const std::string& s = lines.front();
+        if (s.empty() || s.size() + 1 > cap) {
+            lines.pop_front();
+            continue;
+        }
+        if (len + s.size() + 1 > cap) break;
+        std::memcpy(buf + len, s.data(), s.size());
+        len += (uint32_t)s.size();
+        buf[len++] = '\n';
+        lines.pop_front();
+    }
+}
+
+}
+
+uint64_t Now() { return GetTickCount64(); }
+
+bool AppRunning() {
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, L"FathomLauncherSingleInstance");
+    if (!h) return false;
+    CloseHandle(h);
+    return true;
+}
+
+bool InsideDll() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&InsideDll, &self);
+    return self && self != GetModuleHandleW(nullptr);
+}
+
+unsigned long FindProcess(const wchar_t* exe) {
+    if (!exe || !*exe) return 0;
+    DWORD pid = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        if (_wcsicmp(pe.szExeFile, exe) == 0) {
+            pid = pe.th32ProcessID;
+            break;
+        }
+    CloseHandle(snap);
+    return pid;
+}
+
+Host::~Host() { Close(); }
+
+void Host::Close() {
+    if (view && lock && Acquire(lock, 20)) {
+        ((Shared*)view)->magic = 0;
+        Release(lock);
+    }
+    if (view) UnmapViewOfFile(view);
+    if (map) CloseHandle((HANDLE)map);
+    if (lock) CloseHandle((HANDLE)lock);
+    view = map = lock = nullptr;
+    appBeat = 0;
+}
+
+bool Host::Start() {
+    Close();
+    DWORD pid = GetCurrentProcessId();
+    lock = CreateMutexW(nullptr, FALSE, LockName(pid).c_str());
+    if (!lock) return false;
+    map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD)sizeof(Shared), MapName(pid).c_str());
+    if (!map) {
+        Close();
+        return false;
+    }
+    view = MapViewOfFile((HANDLE)map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared));
+    if (!view) {
+        Close();
+        return false;
+    }
+    if (!Acquire(lock, 50)) {
+        Close();
+        return false;
+    }
+    Shared* s = (Shared*)view;
+    uint32_t seq = s->magic == kMagic ? s->stateSeq + 1 : (uint32_t)Now();
+    std::memset(s, 0, offsetof(Shared, state));
+    s->stateSeq = seq;
+    s->gamePid = pid;
+    s->gameBeat = Now();
+    s->version = kVersion;
+    s->magic = kMagic;
+    Release(lock);
+    return true;
+}
+
+bool Host::Swap(std::string& commands, const std::string* state, std::deque<std::string>& events) {
+    commands.clear();
+    if (!view || !Acquire(lock, 0)) return false;
+    Shared* s = (Shared*)view;
+    s->gameBeat = Now();
+    appBeat = s->appBeat;
+    uint32_t n = std::min(s->cmdLen, kCmdMax);
+    if (n) commands.assign(s->cmd, n);
+    s->cmdLen = 0;
+    if (state && state->size() <= kStateMax) {
+        std::memcpy(s->state, state->data(), state->size());
+        s->stateLen = (uint32_t)state->size();
+        ++s->stateSeq;
+    }
+    Append(s->events, kEventMax, s->eventLen, events);
+    Release(lock);
+    return true;
+}
+
+Client::~Client() { Close(); }
+
+void Client::Close() {
+    if (view) UnmapViewOfFile(view);
+    if (map) CloseHandle((HANDLE)map);
+    if (lock) CloseHandle((HANDLE)lock);
+    view = map = lock = nullptr;
+    pid = 0;
+    seen = 0;
+}
+
+bool Client::Connect(unsigned long id) {
+    Close();
+    if (!id) return false;
+    lock = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, LockName(id).c_str());
+    map = lock ? OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, MapName(id).c_str()) : nullptr;
+    view = map ? MapViewOfFile((HANDLE)map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)) : nullptr;
+    if (!view) {
+        Close();
+        return false;
+    }
+    bool ok = false;
+    if (Acquire(lock, 20)) {
+        Shared* s = (Shared*)view;
+        ok = s->magic == kMagic && s->version == kVersion && s->gamePid == id;
+        if (ok) s->eventLen = 0;
+        Release(lock);
+    }
+    if (!ok) {
+        Close();
+        return false;
+    }
+    pid = id;
+    return true;
+}
+
+int Client::Swap(std::deque<std::string>& outbox, std::string& state, bool& fresh, std::vector<std::string>& events, uint64_t& beat) {
+    fresh = false;
+    if (!view) return -1;
+    if (!Acquire(lock, 2)) return 0;
+    Shared* s = (Shared*)view;
+    if (s->magic != kMagic || s->version != kVersion || s->gamePid != pid) {
+        Release(lock);
+        return -1;
+    }
+    s->appPid = GetCurrentProcessId();
+    s->appBeat = Now();
+    beat = s->gameBeat;
+    if (s->stateSeq != seen) {
+        seen = s->stateSeq;
+        uint32_t n = std::min(s->stateLen, kStateMax);
+        state.assign(s->state, n);
+        fresh = true;
+    }
+    uint32_t en = std::min(s->eventLen, kEventMax);
+    size_t at = 0;
+    while (at < en) {
+        const char* nl = (const char*)std::memchr(s->events + at, '\n', en - at);
+        size_t end = nl ? (size_t)(nl - s->events) : en;
+        if (end > at) events.emplace_back(s->events + at, end - at);
+        at = end + 1;
+    }
+    s->eventLen = 0;
+    Append(s->cmd, kCmdMax, s->cmdLen, outbox);
+    Release(lock);
+    return 1;
+}
+
+}

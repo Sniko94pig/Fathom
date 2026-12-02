@@ -1166,6 +1166,8 @@ void Home::DrawGame() {
     else if (g.building) line = "The menu for this game is being built. Look at the modules on the left.";
     else if (!g.ready) line = "Coming soon. Fathom does not support this game yet.";
     else if (gtavGame && gtavBattlEye) line = "BattlEye is on. Turn it off in the Rockstar Games Launcher settings, then start GTA V again.";
+    else if (injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, " + openKey + " opens the menu and " + unloadKey + " unloads it.";
+    else if (injected && liveLinked) line = "Cheats work right here in the pages on the left. Press " + unloadKey + " in the game to unload the menu.";
     else if (injected) line = "The menu is running. Press " + openKey + " in the game to open it, " + unloadKey + " to unload it.";
     else if (running) line = "The game is open. Press Inject to load the menu into it.";
     else line = "Start the game first, then press Inject.";
@@ -1279,7 +1281,7 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     Caption(dl, ImVec2(c1.x + S(16), y + S(15)), "How it works");
     Step(dl, ImVec2(c1.x + S(16), y + S(44)), colW - S(32), 1, "Check the cheats", "Every page on the left is a part of the menu.", false);
     Step(dl, ImVec2(c1.x + S(16), y + S(98)), colW - S(32), 2, "Start the game", gtav ? "Turn BattlEye off in the Rockstar Games Launcher, then load Story Mode." : "Wait for the main menu or load your save.", running);
-    std::string last = "Then press " + openKey + " in the game to open the menu.";
+    std::string last = inGameMenu ? "Then turn cheats on here, or press " + openKey + " in the game." : std::string("Then turn cheats on in the pages on the left.");
     Step(dl, ImVec2(c1.x + S(16), y + S(152)), colW - S(32), 3, "Press Inject", last.c_str(), injected);
 
     Card(dl, c2, ImVec2(c2.x + colW, y + ch));

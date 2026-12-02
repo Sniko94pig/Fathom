@@ -238,6 +238,7 @@ struct Model {
     bool blur = false;
     bool blurAvailable = false;
     int keyOpen = 0;
+    bool inGameMenu = true;
     int keyUnload = 0;
     std::function<std::string()> backupSaves;
     std::string lastBackup;
@@ -266,7 +267,7 @@ const char* NotYetReason(const std::string& id);
 bool SaveItems(const std::vector<Item>& items, const std::string& path);
 bool LoadItems(std::vector<Item>& items, const std::string& path);
 
-std::string SettingsText(const Model& m);
+std::string SettingsText(const Model& m, bool live = true);
 bool SaveSettings(const Model& m);
 bool LoadSettings(Model& m);
 std::string LoadSettingsChecked(Model& m);

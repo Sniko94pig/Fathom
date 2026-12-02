@@ -21,6 +21,7 @@ struct LoaderSettings {
     bool webArt = true;
     bool checkUpdates = true;
     bool backupOnInject = true;
+    bool inGameMenu = true;
 };
 
 struct BackupEntry {

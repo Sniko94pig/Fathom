@@ -51,6 +51,8 @@ struct Home {
     int game = -1;
     std::string search;
     std::string openKey = "Right Shift";
+    bool liveLinked = false;
+    bool inGameMenu = true;
     std::string unloadKey = "End";
     std::vector<bool> installed;
     std::vector<const char*> installedWith;
