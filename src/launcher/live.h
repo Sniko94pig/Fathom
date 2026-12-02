@@ -114,7 +114,10 @@ private:
     std::future<Image> imgJob;
     std::string iconKey, iconWant;
     std::wstring iconFolder;
-    uint64_t iconTex = 0, iconRetry = 0;
+    uint64_t iconTex = 0, iconRetry = 0, atlasRetry = 0;
+    uint32_t atlasWant = 0, atlasLoaded = 0;
+    int atlasW = 0, atlasH = 0;
+    std::unordered_map<std::string, std::array<float, 4>> atlasRects;
     std::future<ui::Atlas> iconJob;
     uint32_t epoch = 0, imgEpoch = 0, iconEpoch = 0;
     bool viewMap = false, viewAdapt = false, viewLegit = false;

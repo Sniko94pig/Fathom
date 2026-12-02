@@ -13,6 +13,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 namespace ui {
 
@@ -40,6 +41,9 @@ struct Board {
         int w = 0, h = 0;
     };
     std::map<char, Slot> slots;
+    uint32_t atlasGen = 0;
+    int atlasW = 0, atlasH = 0;
+    std::unordered_map<std::string, AtlasRect> atlasRects;
 };
 
 Board board;
@@ -156,6 +160,25 @@ void LivePicture(char slot, const uint8_t* rgba, size_t bytes, int width, int he
         std::lock_guard<std::mutex> g(board.lock);
         board.held.Keep(slot, gen, blob);
         board.slots[slot] = {gen, w, h};
+    } catch (...) {
+    }
+}
+
+void LiveAtlas(const Atlas& a) {
+    if (a.width <= 0 || a.height <= 0 || a.width > 4096 || a.height > 4096 || a.rects.empty() ||
+        a.rgba.size() < (size_t)a.width * (size_t)a.height * 4)
+        return;
+    try {
+        uint32_t gen = NextGen();
+        void* blob = flink::MakeBlob('a', gen, a.rgba.data(), (size_t)a.width * (size_t)a.height * 4, (uint32_t)a.width, (uint32_t)a.height);
+        if (!blob) return;
+        std::lock_guard<std::mutex> g(board.lock);
+        board.held.Drop('a');
+        board.held.Keep('a', gen, blob);
+        board.atlasGen = gen;
+        board.atlasW = a.width;
+        board.atlasH = a.height;
+        board.atlasRects = a.rects;
     } catch (...) {
     }
 }
@@ -330,6 +353,12 @@ void Menu::LiveExtras(unsigned long long now) {
         h.Int(icons ? iconGen : 0);
         if (icons) h.Bytes(iconFolder.data(), iconFolder.size() * sizeof(wchar_t));
         h.Str(m.settingsPath);
+        uint32_t atlasGen = 0;
+        {
+            std::lock_guard<std::mutex> g(board.lock);
+            atlasGen = board.atlasGen;
+        }
+        h.Int(atlasGen);
         h.Int((long long)m.places.size());
         for (const core::Location& p : m.places) {
             h.Str(p.name);
@@ -387,6 +416,12 @@ void Menu::LiveExtras(unsigned long long now) {
             if (icons) {
                 c["icons"] = Utf8(iconFolder);
                 c["ig"] = iconGen;
+            }
+            if (atlasGen) {
+                std::lock_guard<std::mutex> g(board.lock);
+                json r = json::object();
+                for (const auto& [id, u] : board.atlasRects) r[id] = json::array({u.u0, u.v0, u.u1, u.v1});
+                c["atlas"] = {{"g", board.atlasGen}, {"w", board.atlasW}, {"h", board.atlasH}, {"r", r}};
             }
             json pl = json::array();
             for (const core::Location& p : m.places) pl.push_back(json::array({p.name, Finite(p.x), Finite(p.y), Finite(p.z), p.icon ? p.icon : ""}));

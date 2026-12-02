@@ -183,6 +183,10 @@ void Game::DropPages() {
     imgWant.clear();
     FreeTex(iconTex);
     iconRetry = 0;
+    atlasRetry = 0;
+    atlasWant = atlasLoaded = 0;
+    atlasW = atlasH = 0;
+    atlasRects.clear();
     iconKey.clear();
     iconWant.clear();
     iconFolder.clear();
@@ -501,6 +505,27 @@ void Game::Catalog(const json& c) {
         iconFolder = Wide(Str(*ic, 1024));
         iconWant = Str(*ic, 1024) + "#" + std::to_string(Whole(c, "ig", 0));
     }
+    atlasWant = 0;
+    auto at = c.find("atlas");
+    if (at != c.end() && at->is_object()) {
+        long long g = Whole(*at, "g", 0), w = Whole(*at, "w", 0), h = Whole(*at, "h", 0);
+        auto r = at->find("r");
+        if (g > 0 && w > 0 && h > 0 && w <= kPicSide && h <= kPicSide && r != at->end() && r->is_object()) {
+            if ((uint32_t)g != atlasLoaded) {
+                atlasRects.clear();
+                for (const auto& [id, u] : r->items()) {
+                    if (atlasRects.size() >= kListMax) break;
+                    if (id.empty() || id.size() > 256 || !u.is_array() || u.size() < 4) continue;
+                    std::array<float, 4> q = {std::clamp(Num(u[0], 0), 0.0f, 1.0f), std::clamp(Num(u[1], 0), 0.0f, 1.0f),
+                                              std::clamp(Num(u[2], 0), 0.0f, 1.0f), std::clamp(Num(u[3], 0), 0.0f, 1.0f)};
+                    atlasRects[id] = q;
+                }
+                atlasW = (int)w;
+                atlasH = (int)h;
+            }
+            atlasWant = (uint32_t)g;
+        }
+    }
 }
 
 void Game::Markers(const json& a) {
@@ -615,7 +640,7 @@ void Game::PumpJobs(uint64_t now) {
     if (Done(iconJob)) {
         ui::Atlas a;
         bool got = Take(iconJob, a);
-        bool current = iconEpoch == epoch && pages && saved && iconKey == iconWant;
+        bool current = iconEpoch == epoch && pages && saved && iconKey == iconWant && !atlasWant;
         bool ok = false;
         if (got && current && !a.rects.empty() && a.width > 0 && a.height > 0 && a.width <= 16384 && a.height <= 16384 &&
             a.rgba.size() == (size_t)a.width * (size_t)a.height * 4) {
@@ -652,7 +677,7 @@ void Game::PumpJobs(uint64_t now) {
             return Image();
         });
     }
-    if (!iconJob.valid() && !iconWant.empty() && iconWant != iconKey && now >= iconRetry && !iconFolder.empty()) {
+    if (!iconJob.valid() && !atlasWant && !iconWant.empty() && iconWant != iconKey && now >= iconRetry && !iconFolder.empty()) {
         iconKey = iconWant;
         iconEpoch = epoch;
         std::wstring folder = iconFolder;
@@ -688,6 +713,23 @@ void Game::Pages(const json& j, uint64_t now) {
             } else {
                 catRetry = now + 400;
             }
+        }
+    }
+    if (atlasWant && atlasWant != atlasLoaded && now >= atlasRetry) {
+        std::vector<uint8_t> raw;
+        uint32_t bw = 0, bh = 0;
+        uint64_t t = 0;
+        if (flink::ReadBlob(pid, 'a', atlasWant, raw, bw, bh, (size_t)kPicSide * kPicSide * 4) && (int)bw == atlasW && (int)bh == atlasH &&
+            raw.size() == (size_t)atlasW * (size_t)atlasH * 4)
+            t = MakeTex(raw.data(), atlasW, atlasH, false);
+        if (t) {
+            FreeTex(iconTex);
+            iconTex = t;
+            m.iconTexture = t;
+            m.icons = atlasRects;
+            atlasLoaded = atlasWant;
+        } else {
+            atlasRetry = now + 2000;
         }
     }
     auto ad = j.find("ad");

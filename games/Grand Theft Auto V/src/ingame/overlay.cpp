@@ -1193,6 +1193,7 @@ void LoadAtlas(const std::wstring& folder) {
 }
 
 void SetAtlas(ui::Atlas&& atlas) {
+    ui::LiveAtlas(atlas);
     std::lock_guard<std::mutex> g(atlasLock);
     atlasReady = std::move(atlas);
     atlasWaiting = true;

@@ -910,20 +910,33 @@ int main(int argc, char** argv) {
              m = core::Model();
              gtav::BuildFeatures(m);
              Live(m, {}, {});
-             m.categories = {"Pistols", "Rifles", "Shotguns", "Throwables", "Gear", "Food"};
+             m.categories = {"Pistols", "SMGs", "Rifles", "Shotguns", "Throwables", "Gear", "Food"};
              m.items = {{"pistol", "Pistol", "Pistols"},
-                        {"combat_pistol", "Combat Pistol", "Pistols"},
                         {"heavy_pistol", "Heavy Pistol", "Pistols"},
+                        {"ap_pistol", "AP Pistol", "Pistols"},
+                        {"micro_smg", "Micro SMG", "SMGs"},
                         {"assault_rifle", "Assault Rifle", "Rifles"},
-                        {"carbine_rifle", "Carbine Rifle", "Rifles"},
-                        {"special_carbine", "Special Carbine", "Rifles"},
+                        {"carbine", "Carbine Rifle", "Rifles"},
                         {"pump_shotgun", "Pump Shotgun", "Shotguns"},
-                        {"sawed_off", "Sawed-Off Shotgun", "Shotguns"},
+                        {"sawnoff", "Sawed-Off Shotgun", "Shotguns"},
                         {"grenade", "Grenade", "Throwables"},
                         {"sticky_bomb", "Sticky Bomb", "Throwables"},
-                        {"body_armor", "Body Armor", "Gear"},
                         {"parachute", "Parachute", "Gear"},
-                        {"snack", "Snack", "Food"}};
+                        {"armor", "Body Armor", "Gear"},
+                        {"candy", "Candy bar", "Food"}};
+             static launcher::MapPic pics;
+             if (!pics.loaded) LoadShotPicture("games/Grand Theft Auto V/src/map/icons.png", pics, "", false);
+             if (pics.tex && pics.w > 0 && pics.h > 0) {
+                 static const std::pair<const char*, int> cells[] = {{"pistol", 0},        {"heavy_pistol", 1}, {"ap_pistol", 2},    {"micro_smg", 7},
+                                                                     {"assault_rifle", 16}, {"carbine", 17},     {"pump_shotgun", 11}, {"sawnoff", 12},
+                                                                     {"grenade", 29},      {"sticky_bomb", 30}, {"parachute", 56},   {"armor", 62},
+                                                                     {"candy", 63}};
+                 m.iconTexture = (uint64_t)pics.tex;
+                 for (const auto& [id, i] : cells) {
+                     float x = (float)((i % 10) * 64), y = (float)((i / 10) * 64);
+                     m.icons[id] = {(x + 0.5f) / pics.w, (y + 0.5f) / pics.h, (x + 63.5f) / pics.w, (y + 63.5f) / pics.h};
+                 }
+             }
              m.spawn = [](const core::Item&, int) {};
              home.game = launcher::FindGame("gtav");
              home.gtavState = inject::GameState::Injected;
