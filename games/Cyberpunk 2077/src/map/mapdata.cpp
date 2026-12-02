@@ -5,7 +5,10 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <unordered_map>
 
@@ -97,7 +100,7 @@ std::vector<std::wstring> ArchiveNames(const std::wstring& dir) {
         std::wstring low = n;
         std::transform(low.begin(), low.end(), low.begin(), ::towlower);
         if (low.find(L"audio") == 0 || low.find(L"_voice") != std::wstring::npos || low.find(L"video") != std::wstring::npos) continue;
-        if (low.find(L"lang_") == 0 && low != L"lang_en_text.archive") continue;
+        if (low.find(L"lang_") == 0 && low.find(L"_text.archive") == std::wstring::npos) continue;
         out.push_back(n);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -597,6 +600,54 @@ bool HeightGrid::Sample(float wx, float wy, float& groundZ, float& topZ) const {
     return true;
 }
 
+std::string OnScreenLocale() {
+    std::string out = "en-us";
+    wchar_t* local = nullptr;
+    size_t len = 0;
+    if (_wdupenv_s(&local, &len, L"LOCALAPPDATA") != 0 || !local) return out;
+    std::wstring path = std::wstring(local) + L"\\CD Projekt Red\\Cyberpunk 2077\\UserSettings.json";
+    free(local);
+    std::ifstream f(path, std::ios::binary);
+    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    size_t k = s.find("\"OnScreen\"");
+    size_t v = k == std::string::npos ? std::string::npos : s.find("\"value\"", k);
+    if (v == std::string::npos || v - k > 400) return out;
+    size_t colon = s.find(':', v);
+    size_t q1 = colon == std::string::npos ? std::string::npos : s.find('"', colon);
+    size_t q2 = q1 == std::string::npos ? std::string::npos : s.find('"', q1 + 1);
+    if (q2 == std::string::npos || q2 - q1 < 3 || q2 - q1 > 12) return out;
+    std::string code = s.substr(q1 + 1, q2 - q1 - 1);
+    for (char c : code)
+        if (!((c >= 'a' && c <= 'z') || c == '-')) return out;
+    return code;
+}
+
+void LoadText(Archives& ar, World& w) {
+    std::string wanted = OnScreenLocale();
+    for (const std::string& loc : {wanted, std::string("en-us")}) {
+        Resource r;
+        if (!ar.Read("base\\localization\\" + loc + "\\onscreens\\onscreens.json", r)) continue;
+        CR2W f;
+        if (!f.Parse(r.main.data(), r.main.size()) || f.ChunkCount() == 0) continue;
+        const Node* root = f.Chunk(0).Get("root");
+        if (!root || root->t != Node::T::Handle || root->i < 0 || (size_t)root->i >= f.ChunkCount()) continue;
+        const Node* entries = f.Chunk((size_t)root->i).Get("entries");
+        if (!entries) continue;
+        for (const Node& e : entries->list) {
+            std::string t = e.Str("femaleVariant");
+            if (t.empty()) t = e.Str("maleVariant");
+            if (t.empty()) continue;
+            uint64_t key = (uint64_t)e.Int("primaryKey", 0);
+            if (key) w.text.emplace(key, t);
+            std::string name = e.Str("secondaryKey");
+            if (!name.empty()) w.textKeys.emplace(name, t);
+        }
+        if (w.text.empty() && w.textKeys.empty()) continue;
+        w.locale = loc;
+        return;
+    }
+}
+
 bool LoadWorld(World& w, std::string& why, const std::atomic<bool>* cancel) {
     std::wstring dir = ContentDir();
     Archives ar;
@@ -809,7 +860,9 @@ bool LoadWorld(World& w, std::string& why, const std::atomic<bool>* cancel) {
     std::string pinNote;
     w.pins.clear();
     LoadPins(ar, w.pins, pinNote, cancel);
+    LoadText(ar, w);
     w.places = std::move(places);
+    pinNote += ", " + std::to_string(w.text.size()) + " texts in " + (w.locale.empty() ? std::string("no language") : w.locale);
     w.summary = std::to_string(meshes) + " map meshes, " + std::to_string(sc.tris.size()) + " triangles, " + boxNote + ", " +
                 std::to_string(districtIndex) + " districts, " + pinNote;
     return true;

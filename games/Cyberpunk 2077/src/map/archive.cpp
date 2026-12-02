@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 namespace cpmap {
 
 namespace {
 
 using OodleFn = int64_t (*)(const void*, int64_t, void*, int64_t, int, int, int, void*, int64_t, void*, void*, void*, int64_t, int);
+using OodleSizeFn = int64_t (*)(int, int64_t);
 OodleFn oodle = nullptr;
+int64_t decoderSize = 0;
 std::once_flag oodleOnce;
 
 void LoadOodle() {
@@ -21,7 +24,11 @@ void LoadOodle() {
         p = p.substr(0, p.find_last_of(L"\\/")) + L"\\oo2ext_7_win64.dll";
         m = LoadLibraryW(p.c_str());
     }
-    if (m) oodle = (OodleFn)GetProcAddress(m, "OodleLZ_Decompress");
+    if (!m) return;
+    auto need = (OodleSizeFn)GetProcAddress(m, "OodleLZDecoder_MemorySizeNeeded");
+    decoderSize = need ? need(-1, -1) : 0;
+    if (decoderSize <= 0 || decoderSize > (64ll << 20)) decoderSize = 8ll << 20;
+    oodle = (OodleFn)GetProcAddress(m, "OodleLZ_Decompress");
 }
 
 bool ReadAt(HANDLE f, uint64_t offset, void* dst, uint32_t size) {
@@ -56,7 +63,9 @@ bool Decompress(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstSize
         body = src + 8;
         bodySize = srcSize - 8;
     }
-    int64_t n = oodle(body, (int64_t)bodySize, dst, (int64_t)dstSize, 1, 0, 0, nullptr, 0, nullptr, nullptr, nullptr, 0, 3);
+    thread_local std::vector<uint8_t> scratch;
+    if ((int64_t)scratch.size() < decoderSize) scratch.assign((size_t)decoderSize, 0);
+    int64_t n = oodle(body, (int64_t)bodySize, dst, (int64_t)dstSize, 1, 0, 0, nullptr, 0, nullptr, nullptr, scratch.data(), (int64_t)scratch.size(), 3);
     return n == (int64_t)dstSize;
 }
 

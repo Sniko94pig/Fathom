@@ -1083,31 +1083,6 @@ std::string StringText(const void* cstring) {
     return std::string(s, n);
 }
 
-std::string Localize(const std::string& key) {
-    if (key.empty()) return {};
-    void* fn = Global("GetLocalizedText", 1);
-    void* pt = fn ? ParamType(fn, 0) : nullptr;
-    if (!pt || KindOf(pt) != Kind::ScriptRef || SizeOf(pt) != 0x28) return {};
-    Value text = MakeString(key.c_str());
-    if (!text.valid()) return {};
-    alignas(16) uint8_t ref[0x28]{};
-    void* inner = Inner(pt);
-    *(void**)(ref + 0x10) = inner ? inner : stringType;
-    *(void**)(ref + 0x18) = text.data();
-    Value out;
-    if (!Call(fn, nullptr, {R(ref, 0x28)}, &out) || !out.valid()) return {};
-    return StringText(out.data());
-}
-
-std::string LocalizeKey(const char* key) {
-    void* fn = Global("GetLocalizedTextByKey", 1);
-    if (!fn || !key) return {};
-    uint64_t n = AddName(key);
-    Value out;
-    if (!Call(fn, nullptr, {A(n)}, &out) || !out.valid()) return {};
-    return StringText(out.data());
-}
-
 void* FieldPtr(void* object, void* prop) {
     if (!object || !prop) return nullptr;
     uint64_t flags = *(uint64_t*)((uint8_t*)prop + 0x28);

@@ -93,7 +93,6 @@ struct Anchor {
 struct Names {
     std::unordered_map<std::string, std::string> districts;
     std::unordered_map<uint64_t, std::string> ft;
-    std::string ripperdoc, gun, clothing, apartment, rent, fastTravel;
 };
 
 struct LandmarkSpot {
@@ -190,47 +189,44 @@ void BuildBase() {
     LOG("map: base picture %dx%d covering %.0f..%.0f, %.0f..%.0f", w, h, bx0, bx1, by0, by1);
 }
 
-std::string Good(const std::string& text, const std::string& key) {
-    if (text.empty() || text == key || text.rfind("LocKey#", 0) == 0) return {};
-    return text;
-}
-
-std::string RecordText(void* getter, uint64_t id, const char* field) {
+std::string RecordKey(void* getter, uint64_t id, const char* field) {
     if (!getter || !id) return {};
     red::Value rec = red::CallV(getter, nullptr, {red::A(id)});
     void* r = rec.Object();
     void* fn = r ? red::MethodOf(r, field, 0) : nullptr;
     if (!fn) return {};
     red::Value s = red::CallV(fn, r, {});
-    std::string key = s.valid() ? red::StringText(s.data()) : std::string();
-    return Good(red::Localize(key), key);
+    return s.valid() ? red::StringText(s.data()) : std::string();
+}
+
+std::string Text(const std::string& key) {
+    if (key.empty()) return {};
+    if (key.rfind("LocKey#", 0) == 0) {
+        uint64_t n = std::strtoull(key.c_str() + 7, nullptr, 10);
+        auto it = world.text.find(n);
+        return it != world.text.end() ? it->second : std::string();
+    }
+    auto it = world.textKeys.find(key);
+    return it != world.textKeys.end() ? it->second : key;
+}
+
+std::string TextOr(const char* key, const char* fallback) {
+    auto it = world.textKeys.find(key);
+    return it != world.textKeys.end() && !it->second.empty() ? it->second : std::string(fallback);
 }
 
 void ResolveNames(const NameJob& job) {
     Names n;
     void* districtFn = M("TweakDBInterface", "GetDistrictRecord", 1);
     void* ftFn = M("TweakDBInterface", "GetFastTravelPointRecord", 1);
-    for (const auto& [pretty, key] : job.districts) {
-        if (n.districts.count(pretty)) continue;
-        std::string text = RecordText(districtFn, red::Tweak("Districts." + key), "LocalizedName");
-        n.districts[pretty] = text.empty() ? pretty : text;
-    }
+    for (const auto& [pretty, key] : job.districts)
+        if (!n.districts.count(pretty)) n.districts[pretty] = RecordKey(districtFn, red::Tweak("Districts." + key), "LocalizedName");
     for (uint64_t id : job.ft)
-        if (id && !n.ft.count(id)) n.ft[id] = RecordText(ftFn, id, "DisplayName");
-    auto key = [](const char* k, const char* fallback) {
-        std::string text = Good(red::LocalizeKey(k), k);
-        return text.empty() ? std::string(fallback) : text;
-    };
-    n.ripperdoc = key("UI-MappinTypes-RipperdocServicePoint", "Ripperdoc");
-    n.gun = key("UI-MappinTypes-GunServicePoint", "Gun shop");
-    n.clothing = key("UI-MappinTypes-ClothingServicePoint", "Clothing shop");
-    n.apartment = key("UI-MappinTypes-Apartment", "Apartment");
-    n.rent = key("UI-MappinTypes-ApartmentToPurchase", "Apartment for rent");
-    n.fastTravel = key("UI-MappinTypes-FastTravel", "Fast travel");
-    size_t named = 0;
-    for (auto& [id, text] : n.ft)
-        if (!text.empty()) ++named;
-    LOG("map: names from the game for %zu districts and %zu of %zu fast travel points", n.districts.size(), named, n.ft.size());
+        if (id && !n.ft.count(id)) n.ft[id] = RecordKey(ftFn, id, "DisplayName");
+    size_t keyed = 0;
+    for (auto& [id, key] : n.ft)
+        if (!key.empty()) ++keyed;
+    LOG("map: text keys from the game for %zu districts and %zu of %zu fast travel points", n.districts.size(), keyed, n.ft.size());
     {
         std::lock_guard<std::mutex> g(namesLock);
         names = std::move(n);
@@ -260,7 +256,8 @@ void BuildPlaces() {
     }
     auto district = [&](const std::string& pretty) {
         auto it = n.districts.find(pretty);
-        return it != n.districts.end() && !it->second.empty() ? it->second : pretty;
+        std::string t = it != n.districts.end() ? Text(it->second) : std::string();
+        return t.empty() ? pretty : t;
     };
     for (cpmap::Label& l : world.labels) {
         std::string text = district(l.text);
@@ -292,9 +289,12 @@ void BuildPlaces() {
         }
     }
     for (cpmap::DistrictArea& d : world.districts) d.name = district(d.name);
-    auto fallback = [](const std::string& s, const char* f) { return s.empty() ? std::string(f) : s; };
-    std::string ripperdoc = fallback(n.ripperdoc, "Ripperdoc"), gun = fallback(n.gun, "Gun shop"), clothing = fallback(n.clothing, "Clothing shop");
-    std::string apartment = fallback(n.apartment, "Apartment"), rent = fallback(n.rent, "Apartment for rent"), ft = fallback(n.fastTravel, "Fast travel");
+    std::string ripperdoc = TextOr("UI-MappinTypes-RipperdocServicePoint", "Ripperdoc");
+    std::string gun = TextOr("UI-MappinTypes-GunServicePoint", "Gun shop");
+    std::string clothing = TextOr("UI-MappinTypes-ClothingServicePoint", "Clothing shop");
+    std::string apartment = TextOr("UI-MappinTypes-Apartment", "Apartment");
+    std::string rent = TextOr("UI-MappinTypes-ApartmentToPurchase", "Apartment for rent");
+    std::string ft = TextOr("UI-MappinTypes-FastTravel", "Fast travel");
     std::vector<std::pair<int, cpmap::Place>> out;
     for (cpmap::Place p : world.places) {
         if (p.kind != cpmap::PlaceKind::District) continue;
@@ -325,7 +325,7 @@ void BuildPlaces() {
         switch (p.kind) {
         case cpmap::PlaceKind::FastTravel: {
             auto it = n.ft.find(p.record);
-            std::string name = it != n.ft.end() ? it->second : std::string();
+            std::string name = it != n.ft.end() ? Text(it->second) : std::string();
             if (name.empty()) name = area.empty() ? ft : ft + " - " + area;
             pl.name = name;
             bool landmark = IsLandmark(p.x, p.y);

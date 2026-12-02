@@ -179,8 +179,6 @@ bool CallRaw(void* func, void* self, const std::vector<Arg>& args, Value* out);
 Value New(std::string_view cls);
 Value MakeString(const char* text);
 std::string StringText(const void* cstring);
-std::string Localize(const std::string& key);
-std::string LocalizeKey(const char* key);
 Value Wrap(void* object, void* handleType = nullptr);
 Value Weak(void* object);
 

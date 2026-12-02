@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace cpmap {
@@ -52,6 +53,9 @@ struct World {
     HeightGrid heights;
     float minX = 0, minY = 0, maxX = 0, maxY = 0;
     std::string summary;
+    std::unordered_map<uint64_t, std::string> text;
+    std::unordered_map<std::string, std::string> textKeys;
+    std::string locale;
 };
 
 bool LoadWorld(World& w, std::string& why, const std::atomic<bool>* cancel);
