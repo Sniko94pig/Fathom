@@ -206,6 +206,7 @@ bool PlayerObject(void* o) { return o && o == gPlayer.load(); }
 
 void HkRemoveItem(void* ctx, void* frame, void* result, void* rtype) {
     hooks::Scope scope;
+    red::ContextScope callers(ctx);
     void* caller = frame ? *(void**)((uint8_t*)frame + 0x08) : nullptr;
     if (!gItems.load() || !caller || caller != gConsumeCaller.load()) {
         removeHook.original(ctx, frame, result, rtype);
@@ -275,6 +276,7 @@ bool KillAllowed(void* target) {
 
 void HkDamage(void* ctx, void* frame, void* result, void* rtype) {
     hooks::Scope scope;
+    red::ContextScope callers(ctx);
     bool dmg = gDamage.load(), kill = gKill.load();
     if (!dmg && !kill) {
         damageHook.original(ctx, frame, result, rtype);

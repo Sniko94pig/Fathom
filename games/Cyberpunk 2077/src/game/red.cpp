@@ -99,6 +99,7 @@ InitPropsFn initProps = nullptr;
 InitPropsFn assignDefaults = nullptr;
 void** enginePtr = nullptr;
 void* iscriptable = nullptr;
+thread_local void* callerContext = nullptr;
 void* stringType = nullptr;
 void* genericHandle = nullptr;
 std::mutex cacheLock;
@@ -938,6 +939,12 @@ Value Value::Copy() const {
 
 bool CallRaw(void* func, void* self, const std::vector<Arg>& args, Value* out) {
     if (!ready || !func) return false;
+    if (!self && IsNative(func) && !IsStatic(func)) {
+        static int skipped = 0;
+        if (skipped++ < 20) LOG("call %s needs an object and was skipped", FuncName(func).c_str());
+        return false;
+    }
+    if (!self && !IsNative(func) && IsStatic(func)) self = callerContext;
     int n = ParamCount(func);
     if ((int)args.size() != n) {
         LOG("call %s: %zu arguments given, %d expected", FuncName(func).c_str(), args.size(), n);
@@ -1017,6 +1024,12 @@ bool CallRaw(void* func, void* self, const std::vector<Arg>& args, Value* out) {
 bool Call(void* func, void* self, std::initializer_list<Arg> args, Value* out) {
     return CallRaw(func, self, std::vector<Arg>(args), out);
 }
+
+ContextScope::ContextScope(void* object) : prev(callerContext) {
+    if (object) callerContext = object;
+}
+
+ContextScope::~ContextScope() { callerContext = prev; }
 
 Value CallV(void* func, void* self, std::initializer_list<Arg> args) {
     Value v;

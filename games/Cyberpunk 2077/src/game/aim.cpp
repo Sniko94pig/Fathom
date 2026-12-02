@@ -166,6 +166,7 @@ void Redirect(const red::Value& ctx) {
 
 void HkGetInstigator(void* ctx, void* frame, void* result, void* rtype) {
     hooks::Scope scope;
+    red::ContextScope callers(ctx);
     if (!gOn.load() || !instHook.func) {
         instHook.original(ctx, frame, result, rtype);
         return;

@@ -352,6 +352,7 @@ bool SameTweak(uint64_t a, uint64_t b) { return (a & 0xFFFFFFFFFFull) == (b & 0x
 
 void HkRemoveTdb(void* ctx, void* frame, void* result, void* rtype) {
     hooks::Scope scope;
+    red::ContextScope callers(ctx);
     if (!gComp.load()) {
         removeTdbHook.original(ctx, frame, result, rtype);
         return;
@@ -375,6 +376,7 @@ void HkRemoveTdb(void* ctx, void* frame, void* result, void* rtype) {
 
 void HkQueue(void* ctx, void* frame, void* result, void* rtype) {
     hooks::Scope scope;
+    red::ContextScope callers(ctx);
     if (gXp.load()) {
         native::Snapshot snap = native::Save(frame);
         std::vector<red::Value> args;

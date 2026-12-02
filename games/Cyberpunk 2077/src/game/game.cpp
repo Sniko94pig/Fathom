@@ -181,6 +181,7 @@ void TickBody() {
         LOG("modules ready");
     }
     Refresh();
+    red::ContextScope callers(GameSystem("GetPlayerSystem"));
     Snapshot();
     if (stopping) {
         OffAll();
@@ -213,6 +214,7 @@ void Fault() {
     if (faults.size() < 3) return;
     LOG("repeated errors in the game update, switching everything off");
     try {
+        red::ContextScope callers(GameSystem("GetPlayerSystem"));
         OffAll();
     } catch (...) {
         LOG("error while switching off");

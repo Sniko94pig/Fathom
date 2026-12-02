@@ -176,6 +176,14 @@ bool Call(void* func, void* self, std::initializer_list<Arg> args, Value* out = 
 Value CallV(void* func, void* self, std::initializer_list<Arg> args);
 bool CallRaw(void* func, void* self, const std::vector<Arg>& args, Value* out);
 
+struct ContextScope {
+    explicit ContextScope(void* object);
+    ~ContextScope();
+    ContextScope(const ContextScope&) = delete;
+    ContextScope& operator=(const ContextScope&) = delete;
+    void* prev;
+};
+
 Value New(std::string_view cls);
 Value MakeString(const char* text);
 std::string StringText(const void* cstring);

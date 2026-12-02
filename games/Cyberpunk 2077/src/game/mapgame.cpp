@@ -189,9 +189,9 @@ void BuildBase() {
     LOG("map: base picture %dx%d covering %.0f..%.0f, %.0f..%.0f", w, h, bx0, bx1, by0, by1);
 }
 
-std::string RecordKey(void* getter, uint64_t id, const char* field) {
-    if (!getter || !id) return {};
-    red::Value rec = red::CallV(getter, nullptr, {red::A(id)});
+std::string RecordKey(void* getter, void* ctx, uint64_t id, const char* field) {
+    if (!getter || !ctx || !id) return {};
+    red::Value rec = red::CallV(getter, ctx, {red::A(id)});
     void* r = rec.Object();
     void* fn = r ? red::MethodOf(r, field, 0) : nullptr;
     if (!fn) return {};
@@ -217,12 +217,13 @@ std::string TextOr(const char* key, const char* fallback) {
 
 void ResolveNames(const NameJob& job) {
     Names n;
+    void* ctx = GameSystem("GetPlayerSystem");
     void* districtFn = M("TweakDBInterface", "GetDistrictRecord", 1);
     void* ftFn = M("TweakDBInterface", "GetFastTravelPointRecord", 1);
     for (const auto& [pretty, key] : job.districts)
-        if (!n.districts.count(pretty)) n.districts[pretty] = RecordKey(districtFn, red::Tweak("Districts." + key), "LocalizedName");
+        if (!n.districts.count(pretty)) n.districts[pretty] = RecordKey(districtFn, ctx, red::Tweak("Districts." + key), "LocalizedName");
     for (uint64_t id : job.ft)
-        if (id && !n.ft.count(id)) n.ft[id] = RecordKey(ftFn, id, "DisplayName");
+        if (id && !n.ft.count(id)) n.ft[id] = RecordKey(ftFn, ctx, id, "DisplayName");
     size_t keyed = 0;
     for (auto& [id, key] : n.ft)
         if (!key.empty()) ++keyed;
