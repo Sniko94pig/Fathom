@@ -30,6 +30,13 @@ const Kind kBl3Kinds[] = {
     {bl3map::kKinds[4].name, ICON_SPARKLES, bl3map::kKinds[4].r, bl3map::kKinds[4].g, bl3map::kKinds[4].b},
 };
 
+const Kind kGtavKinds[] = {
+    {"Homes", ICON_HOUSE, 120, 220, 140},          {"Ammu-Nation", ICON_CROSSHAIR, 255, 104, 124},
+    {"Car shops", ICON_WRENCH, 242, 200, 90},       {"Clothes, barbers and tattoos", ICON_SHIRT, 190, 140, 255},
+    {"Hospitals and police", ICON_SHIELD, 90, 196, 255}, {"Airports and docks", ICON_PLANE, 236, 236, 240},
+    {"Landmarks", ICON_LANDMARK, 255, 152, 64},     {"Countryside", ICON_MOUNTAIN, 140, 210, 110},
+};
+
 const Sheet kBl3Sheets[] = {
     {"pandora.png", "Pandora", "", false},
     {"sanctuary.png", "Sanctuary III", "", false},
@@ -55,10 +62,10 @@ const Sheet* Sheets(int game, int& count) {
     return nullptr;
 }
 
-const char* Axis(int game) { return game == Subnautica2 ? "Y" : "Z"; }
+const char* Axis(int game) { return game == Subnautica2 || game == GrandTheftAutoV ? "Y" : "Z"; }
 
 const char* Title(int game) {
-    static const char* names[Count] = {"Subnautica", "Subnautica 2", "Sons of the Forest", "Borderlands 3"};
+    static const char* names[Count] = {"Subnautica", "Subnautica 2", "Sons of the Forest", "Borderlands 3", "Grand Theft Auto V"};
     return game >= 0 && game < Count ? names[game] : "";
 }
 
@@ -79,6 +86,10 @@ const Kind* Kinds(int game, int& count) {
         count = (int)(sizeof(kBl3Kinds) / sizeof(kBl3Kinds[0]));
         return kBl3Kinds;
     }
+    if (game == GrandTheftAutoV) {
+        count = (int)(sizeof(kGtavKinds) / sizeof(kGtavKinds[0]));
+        return kGtavKinds;
+    }
     count = 0;
     return nullptr;
 }
@@ -89,6 +100,13 @@ bool World(int game, float& x0, float& z0, float& x1, float& z1) {
         x1 = -800.6f;
         z0 = 5124.3f;
         z1 = 3621.2f;
+        return true;
+    }
+    if (game == GrandTheftAutoV) {
+        x0 = -4839.6f;
+        x1 = 5409.6f;
+        z0 = -5027.0f;
+        z1 = 8263.0f;
         return true;
     }
     float e = game == Subnautica ? 2048.0f : game == SonsOfTheForest ? 2000.0f : 0.0f;

@@ -25,6 +25,7 @@ const int kSubnauticaPicture = 201;
 const int kSonsPicture = 202;
 const int kSubnautica2Picture = 203;
 const int kBorderlands3Pictures = 211;
+const int kGtavPicture = 204;
 
 std::thread worker;
 std::atomic<bool> stopping{false};
@@ -238,6 +239,9 @@ void Run(Request r) {
             } else {
                 img.note = "The map could not be opened.";
             }
+        } else if (g == GrandTheftAutoV) {
+            if (LoadBundled(kGtavPicture, img)) img.note = "The whole map of Los Santos and Blaine County, for Story Mode.";
+            else img.note = "The map could not be opened.";
         } else if (g == SonsOfTheForest) {
             if (LoadBundled(kSonsPicture, img)) img.note = "The whole island, drawn from the game's terrain.";
             else img.note = "The map could not be opened.";

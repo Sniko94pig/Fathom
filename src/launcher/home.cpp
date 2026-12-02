@@ -220,7 +220,7 @@ void Home::DrawHelp() {
         ImVec2 bp(a.x + S(16), b.y - S(50));
         float bw = cw - S(32) - (i == 1 ? S(42) : 0.0f);
         if (ready) {
-            if (Button(c.id, c.button, bp, ImVec2(bw, S(34)), i == 1 ? Btn::Primary : Btn::Tint, c.icon, true)) {
+            if (Button(c.id, c.button, bp, ImVec2(bw, S(34)), i <= 1 ? Btn::Primary : Btn::Tint, c.icon, true)) {
                 std::wstring url(c.url, c.url + std::strlen(c.url));
                 ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }

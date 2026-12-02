@@ -5,7 +5,7 @@
 
 namespace launcher::maps {
 
-enum Game { Subnautica = 0, Subnautica2 = 1, SonsOfTheForest = 2, Borderlands3 = 3, Count = 4 };
+enum Game { Subnautica = 0, Subnautica2 = 1, SonsOfTheForest = 2, Borderlands3 = 3, GrandTheftAutoV = 4, Count = 5 };
 
 struct Kind {
     const char* name;
