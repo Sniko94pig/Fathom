@@ -2,6 +2,7 @@
 #include "launcher/art.h"
 #include "launcher/games.h"
 #include "launcher/home.h"
+#include "launcher/soon.h"
 #include "launcher/logview.h"
 #include "stb_image.h"
 #include <cstdlib>
@@ -1136,6 +1137,41 @@ int main(int argc, char** argv) {
              u.tab = core::Tab::Legit;
              u.status = "Linked to the game";
              u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"87-launcher-doom-building", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             for (const launcher::SoonMenu& s : launcher::SoonMenus())
+                 if (std::strcmp(s.id, "doom") == 0) s.build(m);
+             home.game = launcher::FindGame("doom");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "DOOM + DOOM II";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Survival;
+             u.status = "Being built";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
+        {"88-launcher-schedule1-home", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             for (const launcher::SoonMenu& s : launcher::SoonMenus())
+                 if (std::strcmp(s.id, "schedule1") == 0) s.build(m);
+             home.game = launcher::FindGame("schedule1");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Schedule I";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = true;
+             u.status = "Being built";
+             u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

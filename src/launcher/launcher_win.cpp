@@ -7,6 +7,7 @@
 #include "launcher/game_inject.h"
 #include "launcher/mc_link.h"
 #include "launcher/live.h"
+#include "launcher/soon.h"
 #include "launcher/maps.h"
 #include "core/sn1_features.h"
 #include "core/sotf_features.h"
@@ -434,7 +435,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     ui::Menu bl3Menu(bl3Model);
     ui::Menu gtavMenu(gtavModel);
     ui::Menu cpMenu(cpModel);
-    for (ui::Menu* mm : { &mainMenu, &sn1Menu, &sotfMenu, &mcMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu })
+    std::vector<std::string> soonIds;
+    std::vector<std::unique_ptr<core::Model>> soonModels;
+    std::vector<std::unique_ptr<ui::Menu>> soonMenus;
+    for (const launcher::SoonMenu& s : launcher::SoonMenus())
+    {
+        auto sm = std::make_unique<core::Model>();
+        s.build(*sm);
+        soonIds.push_back(s.id);
+        soonMenus.push_back(std::make_unique<ui::Menu>(*sm));
+        soonModels.push_back(std::move(sm));
+    }
+    std::vector<ui::Menu*> allMenus = { &mainMenu, &sn1Menu, &sotfMenu, &mcMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu };
+    for (auto& sm : soonMenus)
+        allMenus.push_back(sm.get());
+    for (ui::Menu* mm : allMenus)
     {
         mm->embedded = true;
         mm->homePage = [&home, mm] {
@@ -447,7 +462,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         mm->homeIcon = ICON_LAYERS;
         mm->onHome = true;
         mm->showGameTabs = false;
-        mm->onBack = [&] { home.game = -1; mainMenu.onHome = true; sn1Menu.onHome = true; sotfMenu.onHome = true; mcMenu.onHome = true; ukMenu.onHome = true; gdMenu.onHome = true; bl3Menu.onHome = true; gtavMenu.onHome = true; cpMenu.onHome = true; };
+        mm->onBack = [&] { home.game = -1; mainMenu.onHome = true; sn1Menu.onHome = true; sotfMenu.onHome = true; mcMenu.onHome = true; ukMenu.onHome = true; gdMenu.onHome = true; bl3Menu.onHome = true; gtavMenu.onHome = true; cpMenu.onHome = true; for (auto& sm : soonMenus) sm->onHome = true; };
         mm->loader = &loader;
         mm->uiScale = loader.s.scale * g_dpi;
     }
@@ -629,6 +644,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     bl3Model.logoTexture = model.logoTexture;
     gtavModel.logoTexture = model.logoTexture;
     cpModel.logoTexture = model.logoTexture;
+    for (auto& sm : soonModels)
+        sm->logoTexture = model.logoTexture;
 
     std::thread worker;
     std::atomic<bool> workerDone{ false };
@@ -720,7 +737,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         bool bl3Open = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "borderlands3") == 0;
         bool gtavOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "gtav") == 0;
         bool cpOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "cyberpunk2077") == 0;
-        ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : cpOpen ? cpMenu : mainMenu;
+        int soonOpen = -1;
+        if (home.game >= 0 && home.game < (int)games.size())
+            for (size_t si = 0; si < soonIds.size(); ++si)
+                if (soonIds[si] == games[home.game].id)
+                    soonOpen = (int)si;
+        ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : cpOpen ? cpMenu : soonOpen >= 0 ? *soonMenus[soonOpen] : mainMenu;
         ULONGLONG now = GetTickCount64();
         bool front = GetForegroundWindow() == hwnd;
         if (front && !scanWorker.joinable() && (now - lastScan >= 5000 || !wasFront))
@@ -859,7 +881,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             bool inGame = home.game >= 0 && home.game < (int)games.size();
             bool sn2 = inGame && strcmp(games[home.game].id, "subnautica2") == 0;
-            menu.showGameTabs = sn2 || sn1Open || sotfOpen || mcOpen || ukOpen || gdOpen || bl3Open || gtavOpen || cpOpen;
+            menu.showGameTabs = sn2 || sn1Open || sotfOpen || mcOpen || ukOpen || gdOpen || bl3Open || gtavOpen || cpOpen || soonOpen >= 0;
             menu.homeName = inGame ? games[home.game].name : "Games";
             menu.homeIcon = inGame ? ICON_PLAY : ICON_LAYERS;
             menu.backName = inGame ? (mainMenu.homeIndex == 1 ? "My games" : "All games") : nullptr;
@@ -871,7 +893,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 mainMenu.homeTabs.push_back({ "Maps", ICON_MAP });
                 mainMenu.homeTabs.push_back({ "Help", ICON_CIRCLE_HELP });
             }
-            const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : cpOpen ? cpModel : model;
+            const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : cpOpen ? cpModel : soonOpen >= 0 ? *soonModels[soonOpen] : model;
             home.openKey = core::KeyName(keyModel.keyOpen);
             home.showSoon = loader.s.showSoon;
             ui::T().accent = ui::AccentColor(loader.s.accent);
@@ -952,6 +974,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             {
                 menu.status = home.cpState == inject::GameState::Injected ? "Menu active in game" : home.cpState == inject::GameState::Running ? "Game running" : "Game not running";
                 menu.statusGood = home.cpState != inject::GameState::NotRunning;
+            }
+            else if (soonOpen >= 0)
+            {
+                menu.status = "Being built";
+                menu.statusGood = false;
             }
             else
             {
@@ -1398,6 +1425,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         bl3Model.requestUnload = false;
         gtavModel.requestUnload = false;
         cpModel.requestUnload = false;
+        for (auto& sm : soonModels)
+            sm->requestUnload = false;
         ImGui::Render();
 
         FrameContext* frameCtx = WaitForNextFrameContext();
