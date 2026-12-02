@@ -532,11 +532,7 @@ void ScareStep(Room& r) {
         return;
     }
     if (!golden) {
-        if (r.view != 0) {
-            AbortScare();
-            return;
-        }
-        if (r.out) {
+        if (r.view != 0 || r.out) {
             EndScare(&r);
             return;
         }
