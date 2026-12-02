@@ -904,6 +904,140 @@ int main(int argc, char** argv) {
              u.status = "Linked to the game";
              u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
+        {"81-launcher-gtav-live-giver", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             Live(m, {}, {});
+             m.categories = {"Pistols", "Rifles", "Shotguns", "Throwables", "Gear", "Food"};
+             m.items = {{"pistol", "Pistol", "Pistols"},
+                        {"combat_pistol", "Combat Pistol", "Pistols"},
+                        {"heavy_pistol", "Heavy Pistol", "Pistols"},
+                        {"assault_rifle", "Assault Rifle", "Rifles"},
+                        {"carbine_rifle", "Carbine Rifle", "Rifles"},
+                        {"special_carbine", "Special Carbine", "Rifles"},
+                        {"pump_shotgun", "Pump Shotgun", "Shotguns"},
+                        {"sawed_off", "Sawed-Off Shotgun", "Shotguns"},
+                        {"grenade", "Grenade", "Throwables"},
+                        {"sticky_bomb", "Sticky Bomb", "Throwables"},
+                        {"body_armor", "Body Armor", "Gear"},
+                        {"parachute", "Parachute", "Gear"},
+                        {"snack", "Snack", "Food"}};
+             m.spawn = [](const core::Item&, int) {};
+             home.game = launcher::FindGame("gtav");
+             home.gtavState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Grand Theft Auto V";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Crafting;
+             u.page = "add_items";
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"82-launcher-gtav-live-map", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             LoadShotMaps(home);
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             Live(m, {}, {});
+             const launcher::MapPic& pic = home.mapPics[launcher::maps::GrandTheftAutoV];
+             m.mapDrawn = true;
+             m.mapTexture = (uint64_t)pic.tex;
+             m.mapMinX = -4839.6f;
+             m.mapMaxX = 5409.6f;
+             m.mapMinY = -8263.0f;
+             m.mapMaxY = 5027.0f;
+             m.mapWords.chips = {"Vehicles", "Houses", "Waypoint", "Places"};
+             m.mapWords.empty = "Click anywhere to teleport";
+             m.mapWords.search = "Search places";
+             m.mapWords.photos = "";
+             m.mapWords.photosMore = "";
+             struct P {
+                 const char* name;
+                 const char* icon;
+                 float x, y, z;
+                 bool home;
+             };
+             static const P places[] = {{"Franklin's house", ICON_HOUSE, 10.9f, 545.7f, 175.4f, true},
+                                        {"Los Santos airport", ICON_PLANE, -1034.6f, -2733.6f, 13.8f, false},
+                                        {"Sandy Shores airfield", ICON_PLANE, 1747.0f, 3273.7f, 41.1f, false},
+                                        {"Fort Zancudo", ICON_TRIANGLE_ALERT, -2047.4f, 3132.1f, 32.8f, false},
+                                        {"Del Perro Pier", ICON_ANCHOR, -1850.1f, -1231.7f, 13.0f, false},
+                                        {"Paleto Bay pier", ICON_ANCHOR, -275.5f, 6635.8f, 7.4f, false},
+                                        {"Bolingbroke Penitentiary", ICON_LOCK, 1845.9f, 2585.9f, 45.7f, false},
+                                        {"Legion Square", ICON_LANDMARK, 195.2f, -933.8f, 0.0f, false},
+                                        {"Police station, Mission Row", ICON_SHIELD, 425.1f, -979.5f, 30.7f, false}};
+             m.places.clear();
+             m.markers.clear();
+             core::Marker me;
+             me.type = core::MarkerType::Player;
+             me.name = "You";
+             me.x = 210.0f;
+             me.y = -820.0f;
+             me.yaw = -0.6f;
+             m.markers.push_back(me);
+             core::Marker car;
+             car.type = core::MarkerType::Vehicle;
+             car.name = "Your car";
+             car.x = 340.0f;
+             car.y = -320.0f;
+             m.markers.push_back(car);
+             for (const P& p : places) {
+                 m.places.push_back({p.name, p.x, -p.y, p.z, p.icon});
+                 core::Marker k;
+                 k.type = p.home ? core::MarkerType::Base : core::MarkerType::Place;
+                 k.name = p.name;
+                 k.x = p.x;
+                 k.y = -p.y;
+                 k.z = p.z;
+                 k.icon = p.icon;
+                 m.markers.push_back(k);
+             }
+             m.teleport = [](float, float, float, bool) {};
+             m.undoTeleport = [] {};
+             m.canUndoTeleport = true;
+             home.game = launcher::FindGame("gtav");
+             home.gtavState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Grand Theft Auto V";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::World;
+             u.page = "map";
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"83-launcher-gtav-giver-offline", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             gtav::BuildFeatures(m);
+             home.game = launcher::FindGame("gtav");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Grand Theft Auto V";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Crafting;
+             u.page = "add_items";
+             u.status = "Game not running";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);

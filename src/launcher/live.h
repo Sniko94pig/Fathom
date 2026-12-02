@@ -1,10 +1,15 @@
 #pragma once
 #include "common/link.h"
 #include "core/model.h"
+#include "ui/atlas.h"
+#include <nlohmann/json.hpp>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <future>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ui {
 class Menu;
@@ -12,13 +17,20 @@ class Menu;
 
 namespace launcher::live {
 
+struct Textures {
+    std::function<uint64_t(const uint8_t* rgba, int w, int h, bool mips)> make;
+    std::function<void(uint64_t tex)> free;
+};
+
+void SetTextures(Textures t);
+
 class Game {
 public:
     Game(core::Model& model, const wchar_t* exe);
     Game(const Game&) = delete;
     Game& operator=(const Game&) = delete;
 
-    void Pump(bool injected, ui::Menu& own, ui::Menu& shown);
+    void Pump(bool injected, ui::Menu& own, ui::Menu& shown, bool visible);
     bool Linked() const { return linked; }
     bool Waiting() const;
 
@@ -28,9 +40,45 @@ private:
         uint64_t at = 0;
         bool on = false;
     };
+    struct Pic {
+        uint64_t tex = 0;
+        uint32_t gen = 0;
+        int w = 0, h = 0;
+    };
+    struct Bounds {
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        bool ok = false;
+    };
+    struct Image {
+        std::vector<uint8_t> rgba;
+        int w = 0, h = 0;
+    };
+    struct Saved {
+        std::vector<core::Item> items, worldItems, creatureItems;
+        std::vector<std::string> categories, worldCategories, creatureCategories;
+        int itemMax = 0;
+        bool itemIds = true, duplicateButton = true, itemNote = true, mapDrawn = false;
+        std::vector<core::Location> places;
+        core::MapWords mapWords;
+        std::vector<core::MapSheet> mapSheets;
+        std::vector<core::SheetKind> sheetKinds;
+        std::vector<core::SheetSpot> sheetSpots;
+        std::vector<core::Adaptation> adaptations;
+        uint64_t iconTexture = 0;
+        std::unordered_map<std::string, std::array<float, 4>> icons;
+    };
 
     void Queue(core::Feature& f, const char* op, uint64_t now);
+    long long Send(nlohmann::json c);
     void Mirror(uint64_t now);
+    void Pages(const nlohmann::json& j, uint64_t now);
+    void Catalog(const nlohmann::json& c);
+    void Markers(const nlohmann::json& a);
+    bool Picture(char kind, uint32_t gen, int w, int h, Pic& pic);
+    void Step(bool injected, ui::Menu& own, ui::Menu& shown, bool visible);
+    void PumpJobs(uint64_t now);
+    void Save();
+    void DropPages();
     void Offline(int mode);
     void Drop();
 
@@ -45,6 +93,27 @@ private:
     uint64_t retry = 0, beat = 0, since = 0, seen = 0, mirrored = 0;
     bool linked = false, fresh = false;
     int mode = -1;
+
+    bool pages = false, saved = false, sheetsOk = false;
+    Saved orig;
+    uint32_t catGen = 0, mkGen = 0;
+    uint64_t catRetry = 0, mkRetry = 0, picRetry = 0;
+    Pic mapPic, sheetPic;
+    int sheetIndex = -1;
+    Bounds bounds;
+    std::string dir;
+    std::string imgKey, imgWant;
+    uint64_t imgTex = 0, imgRetry = 0;
+    int imgW = 0, imgH = 0;
+    std::future<Image> imgJob;
+    std::string iconKey, iconWant;
+    std::wstring iconFolder;
+    uint64_t iconTex = 0, iconRetry = 0;
+    std::future<ui::Atlas> iconJob;
+    uint32_t epoch = 0, imgEpoch = 0, iconEpoch = 0;
+    bool viewMap = false, viewAdapt = false;
+    int viewSheet = -1;
+    uint64_t viewSent = 0;
 };
 
 }

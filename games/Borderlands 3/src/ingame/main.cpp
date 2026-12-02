@@ -242,6 +242,7 @@ DWORD WINAPI MainThread(void*) {
         std::lock_guard<std::mutex> g(modelLock);
         bl3::BuildFeatures(model);
         FillSheets(model);
+        model.sheetPixels = SheetPixels;
         model.settingsPath = ue::Utf8(dir + L"\\settings.json");
         model.backupSaves = [] { return BackupSaves(); };
         model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };

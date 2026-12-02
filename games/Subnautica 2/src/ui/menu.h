@@ -22,6 +22,7 @@ public:
     void SyncFromModel();
     bool Capturing() const { return capture != nullptr; }
     bool InGameAllowed();
+    bool AppWatching() const;
 
     bool open = true;
     bool focused = true;
@@ -88,6 +89,8 @@ private:
         void operator()(LiveHost* p) const;
     };
     void Live();
+    void LiveExtras(unsigned long long now);
+    void LiveWatch();
     void RemoteCommand(const std::string& line);
     std::string LiveState(long long ack) const;
     void Echo(const std::string& text, const char* icon);
@@ -96,6 +99,7 @@ private:
     bool echo = false;
     bool backupEcho = false;
     bool closing = false;
+    unsigned long long echoUntil = 0;
 
     void HandleKeys();
     void Unfocus();

@@ -109,8 +109,9 @@ void Menu::Teleport(float x, float y, float z, bool useZ, const std::string& nam
         Notify("Teleport is not available", ICON_LOCK);
         return;
     }
+    m.teleportName = name;
     m.teleport(x, y, z, useZ);
-    Notify("Teleported to " + name, ICON_MAP_PIN);
+    if (!remote) Notify("Teleported to " + name, ICON_MAP_PIN);
 }
 
 void Menu::SpawnerPage() {
@@ -172,7 +173,8 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
         core::Item copy = it;
         std::string msg = std::string(sp.doneVerb) + " " + std::to_string(n) + " x " + it.name;
         const char* icon = sp.actionIcon ? sp.actionIcon : ICON_PACKAGE;
-        bool note = m.itemNote || std::string(sp.key) == "loadout";
+        bool loadout = std::string(sp.key) == "loadout";
+        bool note = (m.itemNote || loadout) && (!remote || loadout);
         auto run = [this, fn, copy, n, msg, icon, note] {
             if (fn) fn(copy, n);
             if (note) Notify(msg, icon);
@@ -227,7 +229,10 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
     ImVec2 ls(lw, b.y + H - lp.y);
     Panel(dl, lp, ls);
     if (rows.empty()) {
-        Empty(dl, lp, ls, ICON_PACKAGE, items.empty() ? "The item list loads once you are in a save" : "No items match");
+        Empty(dl, lp, ls, ICON_PACKAGE,
+              !items.empty()          ? "No items match"
+              : embedded && !remote ? "Start the game and press Inject to see the items here"
+                                    : "The item list loads once you are in a save");
     } else {
         ImGui::SetCursorScreenPos(ImVec2(lp.x + S(6), lp.y + S(6)));
         ImGui::BeginChild("items", ImVec2(ls.x - S(12), ls.y - S(12)), 0, ImGuiWindowFlags_NoBackground);
@@ -323,7 +328,7 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
         if (Button("allres", "Add all resources", ImVec2(x, by), ImVec2(iw, S(36)), Btn::Ghost, ICON_LAYERS, m.addAllResources && allowed)) {
             auto run = [this] {
                 if (m.addAllResources) m.addAllResources();
-                Notify("Added all resources", ICON_LAYERS);
+                if (!remote) Notify("Added all resources", ICON_LAYERS);
             };
             if (sp.guarded) GuardedSpawn(run);
             else run();
@@ -334,7 +339,7 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
         Button("dupe", "Duplicate held item", ImVec2(x, by), ImVec2(iw, S(36)), Btn::Ghost, ICON_COPY, m.duplicateHeld && allowed)) {
         auto run = [this] {
             if (m.duplicateHeld) m.duplicateHeld();
-            Notify("Duplicated held item", ICON_COPY);
+            if (!remote) Notify("Duplicated held item", ICON_COPY);
         };
         if (sp.guarded) GuardedSpawn(run);
         else run();
@@ -496,7 +501,7 @@ void Menu::LoadoutView(ImVec2 b, float W, float H) {
                !m.loadout.empty() && m.giveLoadout && allowed))
         GuardedSpawn([this] {
             if (m.giveLoadout) m.giveLoadout();
-            Notify("Loadout given", ICON_PACKAGE);
+            if (!remote) Notify("Loadout given", ICON_PACKAGE);
         });
     ImGui::PopStyleVar();
 }
@@ -636,7 +641,7 @@ void Menu::MapView(ImVec2 b, float W, float H) {
     } else if (m.mapTexture && m.mapMaxX > m.mapMinX) {
         dl->AddImage((ImTextureID)m.mapTexture, toScreen(m.mapMinX, m.mapMinY), toScreen(m.mapMaxX, m.mapMaxY));
     } else {
-        const char* empty = m.mapWords.empty.c_str();
+        const char* empty = embedded && !remote ? "Start the game and press Inject to see the map here" : m.mapWords.empty.c_str();
         ImVec2 ts = Measure(T().regular, 12, empty);
         Text(dl, T().regular, 12, ImVec2(c.x - ts.x * 0.5f, a.y + S(18)), White(0.4f), empty);
     }
@@ -853,7 +858,7 @@ void Menu::MapView(ImVec2 b, float W, float H) {
     if (Button("undo", "Undo teleport", ImVec2(x, undoY), ImVec2(iw, S(36)), Btn::Ghost, ICON_UNDO_2,
                m.undoTeleport && m.canUndoTeleport && !scanning)) {
         m.undoTeleport();
-        Notify("Back where you were", ICON_UNDO_2);
+        if (!remote) Notify("Back where you were", ICON_UNDO_2);
     }
     if (lineUp) {
         if (Button("lineup", calibPick ? "Click where you are" : "Line up picture", ImVec2(x, bottom - S(36)), ImVec2(iw, S(36)),
@@ -873,13 +878,13 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         if (fill > 0.5f) dl->AddRectFilled(ImVec2(x, py), ImVec2(x + fill, py + S(4)), Accent());
         if (Button("scanstop", "Stop scan", ImVec2(x, bottom - S(36)), ImVec2(iw, S(36)), Btn::Danger, ICON_X, (bool)m.mapScan)) {
             m.mapScan(false);
-            Notify("Stopping the map scan", ICON_X);
+            if (!remote) Notify("Stopping the map scan", ICON_X);
         }
     } else if (Button("scan", m.mapWords.scanButton.c_str(), ImVec2(x, bottom - S(36)), ImVec2(iw, S(36)), Btn::Tint, ICON_MAP,
                       m.mapScan && m.cheatsAllowed() && m.inWorld)) {
         Ask(m.mapWords.scanTitle, m.mapWords.scanBody, "Start scan", [this] {
                 if (m.mapScan) m.mapScan(true);
-                Notify("Map scan started", ICON_MAP);
+                if (!remote) Notify("Map scan started", ICON_MAP);
             });
     }
 }

@@ -11,6 +11,31 @@ bool AppRunning();
 bool InsideDll();
 unsigned long FindProcess(const wchar_t* exe);
 
+void* MakeBlob(char kind, uint32_t gen, const void* data, size_t size, uint32_t w = 0, uint32_t h = 0);
+void FreeBlob(void* blob);
+bool ReadBlob(unsigned long pid, char kind, uint32_t gen, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h, size_t maxSize);
+
+class Blobs {
+public:
+    Blobs() = default;
+    ~Blobs() { Clear(); }
+    Blobs(const Blobs&) = delete;
+    Blobs& operator=(const Blobs&) = delete;
+
+    bool Put(char kind, uint32_t gen, const void* data, size_t size, uint32_t w = 0, uint32_t h = 0);
+    void Keep(char kind, uint32_t gen, void* blob);
+    void Drop(char kind);
+    void Clear();
+
+private:
+    struct Held {
+        char kind;
+        uint32_t gen;
+        void* blob;
+    };
+    std::vector<Held> held;
+};
+
 class Host {
 public:
     Host() = default;

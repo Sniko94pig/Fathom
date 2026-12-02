@@ -206,6 +206,7 @@ struct Model {
     std::vector<Location> places;
     bool mapDrawn = false;
     std::function<void(float, float, float, bool)> teleport;
+    std::string teleportName;
     std::function<void()> undoTeleport;
     bool canUndoTeleport = false;
     std::vector<MapSheet> mapSheets;
@@ -213,6 +214,7 @@ struct Model {
     std::vector<SheetSpot> sheetSpots;
     int mapSheetShown = -1;
     int mapSheetHere = -1, mapSpotHere = -1;
+    std::function<bool(int, std::vector<uint8_t>&, int&, int&)> sheetPixels;
 
     std::vector<BaseInfo> localBases;
     bool legsToSeabed = true;

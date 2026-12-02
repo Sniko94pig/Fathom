@@ -18,6 +18,7 @@ struct Atlas {
 };
 
 Atlas BuildAtlas(const std::wstring& folder, int cell);
+bool AtlasSource(std::wstring& folder, uint32_t& gen);
 bool LogoPixels(std::vector<uint8_t>& rgba, int& width, int& height);
 bool LoadImageFile(const std::wstring& path, std::vector<uint8_t>& rgba, int& width, int& height);
 

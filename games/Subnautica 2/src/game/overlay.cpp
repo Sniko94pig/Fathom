@@ -1,4 +1,5 @@
 #include "game/overlay.h"
+#include "ui/live_pictures.h"
 #include "common/dx12_texture.h"
 #include "game/log.h"
 #include <future>
@@ -715,6 +716,7 @@ bool Stop() {
 bool Running() { return running; }
 
 void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
+    ui::LivePicture('m', rgba.data(), rgba.size(), width, height);
     std::lock_guard<std::mutex> g(mapLock);
     mapPending = std::move(rgba);
     mapW = width;

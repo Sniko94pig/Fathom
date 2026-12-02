@@ -35,7 +35,20 @@ struct Shared {
     char events[kEventMax];
 };
 
+const uint32_t kBlobMagic = 0x424B4C46;
+
+struct BlobHead {
+    uint32_t magic;
+    uint32_t size;
+    uint32_t w;
+    uint32_t h;
+};
+
 std::wstring MapName(unsigned long pid) { return L"Local\\FathomLink-" + std::to_wstring(pid); }
+std::wstring BlobName(unsigned long pid, char kind, uint32_t gen) {
+    wchar_t k[2] = {(wchar_t)(unsigned char)kind, 0};
+    return L"Local\\FathomBlob-" + std::to_wstring(pid) + L"-" + k + L"-" + std::to_wstring(gen);
+}
 std::wstring LockName(unsigned long pid) { return L"Local\\FathomLinkLock-" + std::to_wstring(pid); }
 
 bool Acquire(void* lock, DWORD wait) {
@@ -91,6 +104,101 @@ unsigned long FindProcess(const wchar_t* exe) {
         }
     CloseHandle(snap);
     return pid;
+}
+
+void* MakeBlob(char kind, uint32_t gen, const void* data, size_t size, uint32_t w, uint32_t h) {
+    if (size > 0x7FFFFFF0u - sizeof(BlobHead) || (size && !data)) return nullptr;
+    uint64_t total = (uint64_t)sizeof(BlobHead) + size;
+    HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, (DWORD)(total >> 32), (DWORD)total,
+                                    BlobName(GetCurrentProcessId(), kind, gen).c_str());
+    if (!map) return nullptr;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(map);
+        return nullptr;
+    }
+    void* view = MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)total);
+    if (!view) {
+        CloseHandle(map);
+        return nullptr;
+    }
+    BlobHead* head = (BlobHead*)view;
+    if (size) std::memcpy(head + 1, data, size);
+    head->size = (uint32_t)size;
+    head->w = w;
+    head->h = h;
+    MemoryBarrier();
+    head->magic = kBlobMagic;
+    UnmapViewOfFile(view);
+    return map;
+}
+
+void FreeBlob(void* blob) {
+    if (blob) CloseHandle((HANDLE)blob);
+}
+
+bool ReadBlob(unsigned long pid, char kind, uint32_t gen, std::vector<uint8_t>& out, uint32_t& w, uint32_t& h, size_t maxSize) {
+    out.clear();
+    w = h = 0;
+    if (!pid) return false;
+    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, BlobName(pid, kind, gen).c_str());
+    if (!map) return false;
+    const uint8_t* view = (const uint8_t*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+    bool ok = false;
+    if (view) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        size_t room = VirtualQuery(view, &mbi, sizeof(mbi)) ? (size_t)mbi.RegionSize : 0;
+        BlobHead head{};
+        if (room >= sizeof(BlobHead)) std::memcpy(&head, view, sizeof(head));
+        if (head.magic == kBlobMagic && head.size <= room - sizeof(BlobHead) && head.size <= maxSize) {
+            try {
+                out.assign(view + sizeof(BlobHead), view + sizeof(BlobHead) + head.size);
+                w = head.w;
+                h = head.h;
+                ok = true;
+            } catch (...) {
+                out.clear();
+            }
+        }
+        UnmapViewOfFile(view);
+    }
+    CloseHandle(map);
+    return ok;
+}
+
+bool Blobs::Put(char kind, uint32_t gen, const void* data, size_t size, uint32_t w, uint32_t h) {
+    void* blob = MakeBlob(kind, gen, data, size, w, h);
+    if (!blob) return false;
+    Keep(kind, gen, blob);
+    return true;
+}
+
+void Blobs::Keep(char kind, uint32_t gen, void* blob) {
+    if (!blob) return;
+    int same = 0;
+    for (const Held& x : held) same += x.kind == kind ? 1 : 0;
+    while (same >= 2) {
+        auto old = std::find_if(held.begin(), held.end(), [&](const Held& x) { return x.kind == kind; });
+        FreeBlob(old->blob);
+        held.erase(old);
+        --same;
+    }
+    held.push_back({kind, gen, blob});
+}
+
+void Blobs::Drop(char kind) {
+    for (auto it = held.begin(); it != held.end();) {
+        if (it->kind != kind) {
+            ++it;
+            continue;
+        }
+        FreeBlob(it->blob);
+        it = held.erase(it);
+    }
+}
+
+void Blobs::Clear() {
+    for (const Held& x : held) FreeBlob(x.blob);
+    held.clear();
 }
 
 Host::~Host() { Close(); }

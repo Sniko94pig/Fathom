@@ -82,7 +82,7 @@ void Menu::Notify(const std::string& text, const char* icon) {
     std::string shown = text;
     if (!embedded && !m.inGameMenu && shown.rfind("Fathom loaded. Press ", 0) == 0 && flink::AppRunning())
         shown = "Fathom loaded. Turn cheats on in the Fathom app";
-    if (echo) Echo(shown, icon);
+    if (echo || (echoUntil && flink::Now() < echoUntil)) Echo(shown, icon);
     toasts.push_back({shown, icon ? icon : ICON_INFO, 0.0f, 0.0f, false});
     if (toasts.size() > 5) toasts.erase(toasts.begin());
 }
@@ -189,6 +189,7 @@ void Menu::Frame() {
     m.mapVisible = false;
     m.mapSheetShown = -1;
     m.legitVisible = false;
+    if (!embedded) LiveWatch();
     if (embedded) {
         open = true;
         focused = true;
@@ -745,7 +746,7 @@ void Menu::FeaturePage(Tab t) {
         float y = CardBegin(pos, ms.colW, h, "Adaptations");
         if (m.adaptations.empty()) {
             Text(ImGui::GetWindowDrawList(), T().regular, 12, ImVec2(pos.x + S(16), y + S(8)), White(0.45f),
-                 "The list appears once you are in a save", ms.colW - S(32));
+                 embedded && !remote ? "Start the game and press Inject to see them here" : "The list appears once you are in a save", ms.colW - S(32));
         }
         for (size_t i = 0; i < m.adaptations.size(); ++i) {
             core::Adaptation& a = m.adaptations[i];
@@ -755,7 +756,7 @@ void Menu::FeaturePage(Tab t) {
                           allowed ? nullptr : "Only works in game, as the host")) {
                 a.on = v;
                 m.setAdaptation((int)i, v);
-                Notify(a.name + (v ? " added" : " removed"), v ? ICON_CHECK : ICON_X);
+                if (!remote) Notify(a.name + (v ? " added" : " removed"), v ? ICON_CHECK : ICON_X);
             }
             y += rowH;
         }

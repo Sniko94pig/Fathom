@@ -1,4 +1,5 @@
 #include "ingame/overlay.h"
+#include "ui/live_pictures.h"
 #include "ingame/log.h"
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -1240,6 +1241,15 @@ void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
 }
 
 void SetMapLevels(std::vector<std::vector<uint8_t>>&& levels, int width, int height) {
+    int lw = width, lh = height;
+    size_t pick = 0;
+    while (pick + 1 < levels.size() && (lw > 2048 || lh > 2048)) {
+        lw = std::max(1, lw / 2);
+        lh = std::max(1, lh / 2);
+        ++pick;
+    }
+    if (pick < levels.size() && lw > 0 && lh > 0 && levels[pick].size() >= (size_t)lw * (size_t)lh * 4)
+        ui::LivePicture('m', levels[pick].data(), levels[pick].size(), lw, lh);
     std::lock_guard<std::mutex> g(mapLock);
     mapPending = std::move(levels);
     mapW = width;

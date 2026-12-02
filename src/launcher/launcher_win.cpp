@@ -550,6 +550,34 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     init_info.SrvDescriptorFreeFn = [](ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle, D3D12_GPU_DESCRIPTOR_HANDLE gpu_handle)            { return g_pd3dSrvDescHeapAlloc.Free(cpu_handle, gpu_handle); };
     ImGui_ImplDX12_Init(&init_info);
 
+    struct LiveTex { ID3D12Resource* tex; D3D12_CPU_DESCRIPTOR_HANDLE cpu; D3D12_GPU_DESCRIPTOR_HANDLE gpu; };
+    std::unordered_map<uint64_t, LiveTex> liveTex;
+    launcher::live::SetTextures({
+        [&](const uint8_t* rgba, int w, int h, bool mips) -> uint64_t {
+            if (g_pd3dSrvDescHeapAlloc.FreeIndices.Size < 8)
+                return 0;
+            D3D12_CPU_DESCRIPTOR_HANDLE cpu;
+            D3D12_GPU_DESCRIPTOR_HANDLE gpu;
+            g_pd3dSrvDescHeapAlloc.Alloc(&cpu, &gpu);
+            ID3D12Resource* tex = dx12::CreateTexture(g_pd3dDevice, g_pd3dCommandQueue, rgba, w, h, cpu, mips);
+            if (!tex)
+            {
+                g_pd3dSrvDescHeapAlloc.Free(cpu, gpu);
+                return 0;
+            }
+            liveTex[(uint64_t)gpu.ptr] = { tex, cpu, gpu };
+            return (uint64_t)gpu.ptr;
+        },
+        [&](uint64_t id) {
+            auto it = liveTex.find(id);
+            if (it == liveTex.end())
+                return;
+            WaitForPendingOperations();
+            it->second.tex->Release();
+            g_pd3dSrvDescHeapAlloc.Free(it->second.cpu, it->second.gpu);
+            liveTex.erase(it);
+        } });
+
     ID3D12Resource* iconTex = nullptr;
     ID3D12Resource* logoTex = nullptr;
     {
@@ -768,9 +796,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             ui::Menu* owners[8] = { &mainMenu, &sn1Menu, &sotfMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu };
             core::Model* liveModels[8] = { &model, &sn1Model, &sotfModel, &ukModel, &gdModel, &bl3Model, &gtavModel, &cpModel };
             inject::GameState liveStates[8] = { home.state, home.sn1State, home.sotfState, home.ukState, home.gdState, home.bl3State, home.gtavState, home.cpState };
+            bool appVisible = !::IsIconic(hwnd) && !g_SwapChainOccluded;
             for (int gi = 0; gi < 8; ++gi)
             {
-                lives[gi]->Pump(liveStates[gi] == inject::GameState::Injected, *owners[gi], menu);
+                lives[gi]->Pump(liveStates[gi] == inject::GameState::Injected, *owners[gi], menu, appVisible);
                 liveModels[gi]->inGameMenu = loader.s.inGameMenu;
             }
         }

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
@@ -16,6 +17,21 @@ extern const unsigned char logo_png[];
 extern const unsigned int logo_png_size;
 
 namespace ui {
+
+namespace {
+
+std::mutex sourceLock;
+std::wstring sourceFolder;
+uint32_t sourceGen = 0;
+
+}
+
+bool AtlasSource(std::wstring& folder, uint32_t& gen) {
+    std::lock_guard<std::mutex> g(sourceLock);
+    folder = sourceFolder;
+    gen = sourceGen;
+    return gen != 0 && !folder.empty();
+}
 
 Atlas BuildAtlas(const std::wstring& folder, int cell) {
     Atlas a;
@@ -50,6 +66,11 @@ Atlas BuildAtlas(const std::wstring& folder, int cell) {
         a.rects[f.stem().string()] = {(float)cx / a.width, (float)cy / a.height, (float)(cx + cell) / a.width,
                                       (float)(cy + cell) / a.height};
         ++slot;
+    }
+    if (!a.rects.empty()) {
+        std::lock_guard<std::mutex> g(sourceLock);
+        sourceFolder = folder;
+        ++sourceGen;
     }
     return a;
 }

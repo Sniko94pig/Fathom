@@ -215,7 +215,7 @@ void Frame() {
     DrawEsp();
     menu->Frame();
     model.menuOpen = menu->open;
-    game::SetMenuState(menu->open, model.mapVisible, model.legitVisible);
+    game::SetMenuState(menu->open || menu->AppWatching(), model.mapVisible, model.legitVisible);
     if (model.requestUnload) {
         model.requestUnload = false;
         unloadRequested = true;

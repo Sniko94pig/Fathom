@@ -1,4 +1,5 @@
 #include "ingame/overlay.h"
+#include "ui/live_pictures.h"
 #include "ingame/log.h"
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -1476,6 +1477,7 @@ bool Stop() {
 bool Running() { return running; }
 
 void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
+    ui::LivePicture('m', rgba.data(), rgba.size(), width, height);
     std::lock_guard<std::mutex> g(mapLock);
     mapPending = std::move(rgba);
     mapW = width;
@@ -1484,6 +1486,7 @@ void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
 }
 
 void ClearMapImage() {
+    ui::LivePictureClear('m');
     std::lock_guard<std::mutex> g(mapLock);
     mapPending.clear();
     ++mapGen;

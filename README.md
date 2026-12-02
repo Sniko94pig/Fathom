@@ -78,7 +78,7 @@ The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of 
 1. Download `FathomSetup.exe` from the [latest release](https://github.com/Sniko94pig/Fathom/releases/latest).
 2. Run it and press **Install**. Fathom goes into `C:\Users\<you>\Fathom` with a `save-backups` and an `old-builds` folder, and you get a **Fathom** shortcut on your desktop.
 3. Open Fathom from the shortcut, pick your game, start it and press **Inject**.
-4. Turn cheats on in the game's pages in Fathom, like in a trainer app, or press **Right Shift** in the game to open the menu there. **End** unloads it.
+4. Turn cheats on in the game's pages in Fathom, like in a trainer app, or press **Right Shift** in the game to open the menu there. The item giver, spawners, loadout and the map with teleport work from Fathom too. **End** unloads it.
 
 Windows may say the installer is from an unknown publisher, because it isn't signed. Click **More info**, then **Run anyway**.
 
