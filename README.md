@@ -12,7 +12,7 @@ Every game has its own folder in [games](games).
 
 | Game | Status |
 |---|---|
-| [Subnautica 2](<games/Subnautica 2>), [Subnautica](<games/Subnautica>), [Sons of the Forest](<games/Sons of the Forest>), [Minecraft: Java Edition](<games/Minecraft Java>), [ULTRAKILL](<games/ULTRAKILL>), [Geometry Dash](<games/Geometry Dash>), [Borderlands 3](<games/Borderlands 3>), [Cyberpunk 2077](<games/Cyberpunk 2077>) | Ready |
+| [Subnautica 2](<games/Subnautica 2>), [Subnautica](<games/Subnautica>), [Sons of the Forest](<games/Sons of the Forest>), [Minecraft: Java Edition](<games/Minecraft Java>), [ULTRAKILL](<games/ULTRAKILL>), [Geometry Dash](<games/Geometry Dash>), [Borderlands 3](<games/Borderlands 3>), [Cyberpunk 2077](<games/Cyberpunk 2077>), [Five Nights at Freddy's](<games/Five Nights at Freddys>) | Ready |
 | [Grand Theft Auto V](<games/Grand Theft Auto V>) | Ready, Story Mode only |
 | [Cookie Clicker](<games/Cookie Clicker>), [DOOM + DOOM II](<games/DOOM + DOOM II>), [Escape the Backrooms](<games/Escape the Backrooms>), [Schedule I](<games/Schedule I>), [Side Effects](<games/Side Effects>), [Terraria](<games/Terraria>), [The Forest](<games/The Forest>), [Waterpark Simulator](<games/Waterpark Simulator>) | Being built: the app lists their modules, none work yet |
 | [Borderlands](<games/Borderlands>), [Borderlands 2](<games/Borderlands 2>), [Borderlands 4](<games/Borderlands 4>) | Coming soon |
@@ -31,10 +31,12 @@ Every game has its own folder in [games](games).
 | [Red Dead Redemption](<games/Red Dead Redemption>), [Red Dead Redemption 2](<games/Red Dead Redemption 2>) | Coming soon |
 | [Fallout 3](<games/Fallout 3>), [No Man's Sky](<games/No Mans Sky>) | Coming soon |
 | [Green Hell](<games/Green Hell>), [RV There Yet?](<games/RV There Yet>) | Coming soon |
-| [Five Nights at Freddy's](<games/Five Nights at Freddys>), [Little Nightmares II](<games/Little Nightmares II>) | Coming soon |
+| [Little Nightmares II](<games/Little Nightmares II>) | Coming soon |
 | [Titanfall 2](<games/Titanfall 2>) | Coming soon |
 
 The Subnautica 2 menu has survival cheats, no-clip and fly, a free camera, creature and item ESP, an item spawner, a photo map of the seabed with teleport, base tools, and a Legit Run mode that unlocks things the normal way, step by step.
+
+The Five Nights at Freddy's menu has unlimited power, add power, doors and lights that stay shut and on, god mode, skip night, a jumpscare player for every animatronic and an animatronic ESP that works with the camera up or down. It works on the current Steam version; after a game update the menu waits for a Fathom update.
 
 The Geometry Dash menu has game speed, noclip, unlimited jumps, hitboxes, complete level, a macro recorder and player, an icon unlocker that only changes what you see, and a troll page with RGB colors. Runs with cheats on never count: they don't save progress or give stars, orbs or diamonds. It works on Geometry Dash 2.2091; on other versions every module waits for a Fathom update.
 

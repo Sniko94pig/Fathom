@@ -21,9 +21,11 @@ struct Spec {
     std::filesystem::path (*menuFolder)() = nullptr;
     bool battleye = false;
     const wchar_t* solo = nullptr;
+    bool x86 = false;
 };
 
 extern const Spec kSubnautica;
+extern const Spec kFnaf1;
 extern const Spec kSonsOfTheForest;
 extern const Spec kUltrakill;
 extern const Spec kGeometryDash;

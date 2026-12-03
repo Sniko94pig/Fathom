@@ -1149,9 +1149,10 @@ void Home::DrawGame() {
     bool bl3Game = std::strcmp(g.id, "borderlands3") == 0;
     bool gtavGame = std::strcmp(g.id, "gtav") == 0;
     bool cpGame = std::strcmp(g.id, "cyberpunk2077") == 0;
+    bool fnafGame = std::strcmp(g.id, "fnaf1") == 0;
     bool mc = std::strcmp(g.id, "minecraft") == 0;
-    const inject::Paths& gp = sn1 ? sn1Paths : sotf ? sotfPaths : ukGame ? ukPaths : gdGame ? gdPaths : bl3Game ? bl3Paths : gtavGame ? gtavPaths : cpGame ? cpPaths : paths;
-    inject::GameState gs = sn1 ? sn1State : sotf ? sotfState : ukGame ? ukState : gdGame ? gdState : bl3Game ? bl3State : gtavGame ? gtavState : cpGame ? cpState : state;
+    const inject::Paths& gp = sn1 ? sn1Paths : sotf ? sotfPaths : ukGame ? ukPaths : gdGame ? gdPaths : bl3Game ? bl3Paths : gtavGame ? gtavPaths : cpGame ? cpPaths : fnafGame ? fnafPaths : paths;
+    inject::GameState gs = sn1 ? sn1State : sotf ? sotfState : ukGame ? ukState : gdGame ? gdState : bl3Game ? bl3State : gtavGame ? gtavState : cpGame ? cpState : fnafGame ? fnafState : state;
     bool running = gs != inject::GameState::NotRunning;
     bool injected = gs == inject::GameState::Injected;
     std::string line;
@@ -1193,7 +1194,7 @@ void Home::DrawGame() {
     } else if (running) {
         if (Button("main", "Inject", bp, bs, Btn::Primary, ICON_ZAP, gp.found)) {
             injectNow = true;
-            injectGame = sn1 ? 1 : sotf ? 2 : ukGame ? 3 : gdGame ? 4 : bl3Game ? 5 : gtavGame ? 6 : cpGame ? 7 : 0;
+            injectGame = sn1 ? 1 : sotf ? 2 : ukGame ? 3 : gdGame ? 4 : bl3Game ? 5 : gtavGame ? 6 : cpGame ? 7 : fnafGame ? 8 : 0;
         }
     } else {
         if (Button("main", "Start game", bp, bs, Btn::Primary, ICON_PLAY, true)) startNow = true;
@@ -1204,10 +1205,10 @@ void Home::DrawGame() {
         DrawMinecraftCards(y, w, o);
         return;
     }
-    if ((sn2 || sn1 || sotf || ukGame || gdGame || bl3Game || gtavGame || cpGame) && g.ready) {
+    if ((sn2 || sn1 || sotf || ukGame || gdGame || bl3Game || gtavGame || cpGame || fnafGame) && g.ready) {
         DrawGameCards(y, w, o, gp, gs,
-                      sn1 ? "Subnautica (Steam)" : sotf ? "Sons Of The Forest (Steam)" : ukGame ? "ULTRAKILL (Steam)" : gdGame ? "Geometry Dash (Steam)" : bl3Game ? "Borderlands 3 (Steam)" : gtavGame ? "Grand Theft Auto V Enhanced" : cpGame ? "Cyberpunk 2077 (Steam)" : "Subnautica2 (Steam)",
-                      sn1 ? "fathom_sn1.dll" : sotf ? "fathom_sotf.dll" : ukGame ? "fathom_ultrakill.dll" : gdGame ? "fathom_gd.dll" : bl3Game ? "fathom_bl3.dll" : gtavGame ? "fathom_gtav.dll" : cpGame ? "fathom_cyberpunk.dll" : "fathom.dll", gtavGame);
+                      sn1 ? "Subnautica (Steam)" : sotf ? "Sons Of The Forest (Steam)" : ukGame ? "ULTRAKILL (Steam)" : gdGame ? "Geometry Dash (Steam)" : bl3Game ? "Borderlands 3 (Steam)" : gtavGame ? "Grand Theft Auto V Enhanced" : cpGame ? "Cyberpunk 2077 (Steam)" : fnafGame ? "Five Nights at Freddy's (Steam)" : "Subnautica2 (Steam)",
+                      sn1 ? "fathom_sn1.dll" : sotf ? "fathom_sotf.dll" : ukGame ? "fathom_ultrakill.dll" : gdGame ? "fathom_gd.dll" : bl3Game ? "fathom_bl3.dll" : gtavGame ? "fathom_gtav.dll" : cpGame ? "fathom_cyberpunk.dll" : fnafGame ? "fathom_fnaf1.dll" : "fathom.dll", gtavGame);
         return;
     }
     float ch = S(132);

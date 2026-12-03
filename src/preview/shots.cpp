@@ -22,6 +22,7 @@
 #include "core/bl3_features.h"
 #include "core/gtav_features.h"
 #include "core/cyberpunk_features.h"
+#include "core/fnaf1_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
 #include "ui/ui.h"
@@ -1172,6 +1173,43 @@ int main(int argc, char** argv) {
              u.onHome = true;
              u.status = "Being built";
              u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
+        {"89-launcher-fnaf1", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             fnaf1::BuildFeatures(m);
+             home.game = launcher::FindGame("fnaf1");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Five Nights at Freddy's";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = true;
+             u.status = "Game not running";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
+        {"90-launcher-fnaf1-office", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             fnaf1::BuildFeatures(m);
+             Live(m, {}, {});
+             home.game = launcher::FindGame("fnaf1");
+             home.fnafState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Five Nights at Freddy's";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Survival;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

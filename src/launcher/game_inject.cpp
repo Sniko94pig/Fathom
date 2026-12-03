@@ -120,6 +120,90 @@ bool Is64Bit(HANDLE proc) {
     return true;
 }
 
+uint32_t ExportRva(const fs::path& file, const char* name) {
+    std::vector<uint8_t> d;
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return 0;
+        d.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    auto u16 = [&](size_t at, uint32_t& v) {
+        if (at + 2 > d.size()) return false;
+        v = (uint32_t)d[at] | ((uint32_t)d[at + 1] << 8);
+        return true;
+    };
+    auto u32 = [&](size_t at, uint32_t& v) {
+        if (at + 4 > d.size()) return false;
+        v = (uint32_t)d[at] | ((uint32_t)d[at + 1] << 8) | ((uint32_t)d[at + 2] << 16) | ((uint32_t)d[at + 3] << 24);
+        return true;
+    };
+    uint32_t pe = 0, sig = 0, sections = 0, optSize = 0, magic = 0;
+    if (d.size() < 64 || d[0] != 'M' || d[1] != 'Z' || !u32(0x3c, pe) || !u32(pe, sig) || sig != 0x4550) return 0;
+    if (!u16(pe + 6, sections) || !u16(pe + 20, optSize) || !u16(pe + 24, magic)) return 0;
+    size_t opt = (size_t)pe + 24;
+    size_t dirs = opt + (magic == 0x10b ? 96 : magic == 0x20b ? 112 : 0);
+    if (dirs == opt || dirs + 8 > opt + optSize) return 0;
+    uint32_t expRva = 0, expSize = 0;
+    if (!u32(dirs, expRva) || !u32(dirs + 4, expSize) || !expRva) return 0;
+    size_t table = opt + optSize;
+    auto offset = [&](uint32_t rva, size_t& out) {
+        for (uint32_t i = 0; i < sections; ++i) {
+            size_t s = table + (size_t)i * 40;
+            uint32_t vsize = 0, va = 0, rawSize = 0, raw = 0;
+            if (!u32(s + 8, vsize) || !u32(s + 12, va) || !u32(s + 16, rawSize) || !u32(s + 20, raw)) return false;
+            uint32_t span = std::max(vsize, rawSize);
+            if (rva >= va && rva - va < span) {
+                out = (size_t)raw + (rva - va);
+                return out < d.size();
+            }
+        }
+        return false;
+    };
+    size_t exp = 0;
+    uint32_t count = 0, funcs = 0, names = 0, ords = 0, funcCount = 0;
+    if (!offset(expRva, exp) || !u32(exp + 20, funcCount) || !u32(exp + 24, count) || !u32(exp + 28, funcs) || !u32(exp + 32, names) ||
+        !u32(exp + 36, ords))
+        return 0;
+    size_t nameTable = 0, ordTable = 0, funcTable = 0;
+    if (!offset(names, nameTable) || !offset(ords, ordTable) || !offset(funcs, funcTable)) return 0;
+    size_t want = std::strlen(name);
+    for (uint32_t i = 0; i < count && i < 65536; ++i) {
+        uint32_t nameRva = 0, ord = 0, fn = 0;
+        size_t at = 0;
+        if (!u32(nameTable + (size_t)i * 4, nameRva) || !offset(nameRva, at)) return 0;
+        if (at + want + 1 > d.size() || std::memcmp(d.data() + at, name, want) != 0 || d[at + want] != 0) continue;
+        if (!u16(ordTable + (size_t)i * 2, ord) || ord >= funcCount || !u32(funcTable + (size_t)ord * 4, fn)) return 0;
+        if (fn >= expRva && fn - expRva < expSize) return 0;
+        return fn;
+    }
+    return 0;
+}
+
+fs::path Wow64Kernel32() {
+    wchar_t dir[MAX_PATH] = {};
+    UINT n = GetSystemWow64DirectoryW(dir, MAX_PATH);
+    if (!n || n >= MAX_PATH) return {};
+    return fs::path(dir) / L"kernel32.dll";
+}
+
+uintptr_t RemoteKernel32x86(DWORD pid) {
+    fs::path want = Wow64Kernel32();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    uintptr_t base = 0, any = 0;
+    MODULEENTRY32W me{sizeof(me)};
+    for (BOOL ok = Module32FirstW(snap, &me); ok; ok = Module32NextW(snap, &me)) {
+        if (_wcsicmp(me.szModule, L"kernel32.dll") != 0) continue;
+        if (!any) any = (uintptr_t)me.modBaseAddr;
+        if (!want.empty() && _wcsicmp(me.szExePath, want.c_str()) == 0) {
+            base = (uintptr_t)me.modBaseAddr;
+            break;
+        }
+    }
+    CloseHandle(snap);
+    return base ? base : any;
+}
+
 bool RunRemote(HANDLE proc, void* start, void* param, DWORD& code, DWORD wait) {
     HANDLE t = CreateRemoteThread(proc, nullptr, 0, (LPTHREAD_START_ROUTINE)start, param, 0, nullptr);
     if (!t) return false;
@@ -483,6 +567,15 @@ fs::path CyberpunkSaves(const inject::Paths&) {
     return out;
 }
 
+fs::path Fnaf1Saves(const inject::Paths&) {
+    PWSTR roaming = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)) && roaming)
+        out = fs::path(roaming) / L"MMFApplications" / L"freddy";
+    CoTaskMemFree(roaming);
+    return out;
+}
+
 fs::path GtavSaves(const inject::Paths&) {
     PWSTR docs = nullptr;
     fs::path out;
@@ -531,6 +624,8 @@ const Spec kGtav{L"GTA5_Enhanced.exe", L"Grand Theft Auto V Enhanced", L"fathom_
                  GtavSaves, nullptr, GtavInstall, GtavMenu, true};
 const Spec kCyberpunk{L"Cyberpunk2077.exe", L"Cyberpunk 2077\\bin\\x64", L"fathom_cyberpunk.dll", L"fathom_cyberpunk.run.dll", "Cyberpunk 2077", 1091500,
                       L"Cyberpunk2077", CyberpunkSaves};
+const Spec kFnaf1{L"FiveNightsatFreddys.exe", L"Five Nights at Freddy's", L"fathom_fnaf1.dll", L"fathom_fnaf1.run.dll", "Five Nights at Freddy's", 319510,
+                  L"FiveNightsAtFreddys", Fnaf1Saves, nullptr, nullptr, nullptr, false, nullptr, true};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -619,20 +714,36 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     fs::copy_file(p.dll, p.run, fs::copy_options::overwrite_existing, ec);
     if (ec) return "Could not prepare the menu file";
 
-    HMODULE local = LoadLibraryExW(p.run.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
-    if (!local) return "The menu file could not be read";
-    FARPROC entry = GetProcAddress(local, "FathomInject");
-    uintptr_t rva = entry ? (uintptr_t)entry - (uintptr_t)local : 0;
-    FreeLibrary(local);
-    if (!entry) return "The menu file is outdated";
+    uintptr_t rva = 0;
+    if (s.x86) {
+        rva = ExportRva(p.run, "FathomInject");
+        if (!rva) return "The menu file could not be read";
+    } else {
+        HMODULE local = LoadLibraryExW(p.run.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+        if (!local) return "The menu file could not be read";
+        FARPROC entry = GetProcAddress(local, "FathomInject");
+        rva = entry ? (uintptr_t)entry - (uintptr_t)local : 0;
+        FreeLibrary(local);
+        if (!entry) return "The menu file is outdated";
+    }
 
     HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                                   PROCESS_VM_READ,
                               FALSE, pid);
     if (!proc) return "No access to the game process";
-    if (!Is64Bit(proc)) {
+    if (Is64Bit(proc) == s.x86) {
         CloseHandle(proc);
-        return "Start the 64-bit " + std::string(s.name) + " from Steam";
+        return s.x86 ? "This is not " + std::string(s.name) + ". Start the game from Steam" : "Start the 64-bit " + std::string(s.name) + " from Steam";
+    }
+    void* loadLib = (void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
+    if (s.x86) {
+        uintptr_t k32 = RemoteKernel32x86(pid);
+        uint32_t at = ExportRva(Wow64Kernel32(), "LoadLibraryW");
+        loadLib = k32 && at ? (void*)(k32 + at) : nullptr;
+        if (!loadLib) {
+            CloseHandle(proc);
+            return "The game is not ready yet. Try again in a moment";
+        }
     }
     size_t bytes = (p.run.size() + 1) * sizeof(wchar_t);
     void* mem = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -641,7 +752,6 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     if (!mem || !WriteProcessMemory(proc, mem, p.run.c_str(), bytes, nullptr)) {
         result = "Could not write into the game";
     } else {
-        void* loadLib = (void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
         if (!RunRemote(proc, loadLib, mem, code, 15000)) {
             result = "The game did not respond";
         } else {
@@ -662,7 +772,7 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
                 result = "This " + std::string(s.name) + " version is newer than this Fathom. Wait for a Fathom update.";
             } else {
                 ok = true;
-                if (code == 2 && s.solo) {
+                if (code == 2 && s.solo && !s.x86) {
                     DWORD freed = 0;
                     RunRemote(proc, (void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "FreeLibrary"), (void*)base, freed, 5000);
                 }

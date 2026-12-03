@@ -5,6 +5,10 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace core {
 
@@ -85,8 +89,7 @@ bool SaveSettings(const Model& m) {
         out << text;
         if (!out.good()) return false;
     }
-    std::remove(m.settingsPath.c_str());
-    return std::rename(tmp.c_str(), m.settingsPath.c_str()) == 0;
+    return MoveFileExA(tmp.c_str(), m.settingsPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
 static void ApplySettings(Model& m, const json& j) {

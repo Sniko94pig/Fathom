@@ -31,7 +31,7 @@ const std::vector<GameDef>& Games() {
         {"fallout3", "Fallout 3", 22370, "FO3", false},
         {"fallout4", "Fallout 4", 377160, "FO4", false},
         {"falloutnv", "Fallout: New Vegas", 22380, "FNV", false},
-        {"fnaf1", "Five Nights at Freddy's", 319510, "FNAF", false},
+        {"fnaf1", "Five Nights at Freddy's", 319510, "FNAF", true},
         {"geometrydash", "Geometry Dash", 322170, "GD", true},
         {"gtav", "Grand Theft Auto V", 3240220, "GTA", true},
         {"greenhell", "Green Hell", 815370, "GH", false},
