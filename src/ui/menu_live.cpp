@@ -13,6 +13,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 
 namespace ui {
@@ -359,6 +360,7 @@ void Menu::LiveExtras(unsigned long long now) {
             atlasGen = board.atlasGen;
         }
         h.Int(atlasGen);
+        if (atlasGen) h.Int((long long)m.icons.size());
         h.Int((long long)m.places.size());
         for (const core::Location& p : m.places) {
             h.Str(p.name);
@@ -420,7 +422,13 @@ void Menu::LiveExtras(unsigned long long now) {
             if (atlasGen) {
                 std::lock_guard<std::mutex> g(board.lock);
                 json r = json::object();
-                for (const auto& [id, u] : board.atlasRects) r[id] = json::array({u.u0, u.v0, u.u1, u.v1});
+                std::set<std::array<float, 4>> cells;
+                for (const auto& [id, u] : board.atlasRects) {
+                    r[id] = json::array({u.u0, u.v0, u.u1, u.v1});
+                    cells.insert({u.u0, u.v0, u.u1, u.v1});
+                }
+                for (const auto& [id, u] : m.icons)
+                    if (!r.contains(id) && cells.count(u)) r[id] = json::array({u[0], u[1], u[2], u[3]});
                 c["atlas"] = {{"g", board.atlasGen}, {"w", board.atlasW}, {"h", board.atlasH}, {"r", r}};
             }
             json pl = json::array();
@@ -826,7 +834,7 @@ void Menu::RemoteCommand(const std::string& line) {
         if (on && f->building) Notify(f->label + " is still being built", ICON_HAMMER);
         else if (on && !f->available) Notify(f->label + " is not available", ICON_LOCK);
         else if (on && !m.cheatsAllowed()) Notify("Cheats are off: you are not the host", ICON_USERS);
-        else if (on != f->on) Toggle(*f, on);
+        else if (on != f->on || (!on && unlockPending == f)) Toggle(*f, on);
     } else if (op == "value" && f->kind == Kind::Slider && v != j.end() && v->is_number()) {
         float x = v->get<float>();
         if (std::isfinite(x)) core::SetValue(m, *f, x);

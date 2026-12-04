@@ -623,12 +623,26 @@ void Menu::PumpBackup() {
 void Menu::Toggle(Feature& f, bool on) {
     if (on && f.id.rfind("unlock_", 0) == 0 && !embedded) {
         Feature* pf = &f;
+        if (backupJob.valid() && unlockPending == pf && unlockCancel) {
+            unlockCancel = false;
+            return;
+        }
+        if (!backupJob.valid()) {
+            unlockPending = pf;
+            unlockCancel = false;
+        }
         WithBackup([this, pf] {
+            if (unlockPending != pf) return;
+            bool cancel = unlockCancel;
+            unlockPending = nullptr;
+            unlockCancel = false;
+            if (cancel) return;
             core::SetFeature(m, *pf, true);
             if (pf->on) Notify(pf->label + " on", ICON_CHECK);
         });
         return;
     }
+    if (!on && unlockPending == &f) unlockCancel = true;
     core::SetFeature(m, f, on);
     if (f.counts && !remote) Notify(f.label + (f.on ? " on" : " off"), f.on ? ICON_CHECK : ICON_X);
     if (f.on && f.id == "free_camera" && !embedded) Unfocus();

@@ -143,6 +143,8 @@ private:
     void Toggle(core::Feature& f, bool on);
     std::future<std::string> backupJob;
     std::function<void()> afterBackup;
+    core::Feature* unlockPending = nullptr;
+    bool unlockCancel = false;
 
     core::Model& m;
     std::vector<ToastMsg> toasts;

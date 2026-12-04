@@ -511,18 +511,17 @@ void Game::Catalog(const json& c) {
         long long g = Whole(*at, "g", 0), w = Whole(*at, "w", 0), h = Whole(*at, "h", 0);
         auto r = at->find("r");
         if (g > 0 && w > 0 && h > 0 && w <= kPicSide && h <= kPicSide && r != at->end() && r->is_object()) {
-            if ((uint32_t)g != atlasLoaded) {
-                atlasRects.clear();
-                for (const auto& [id, u] : r->items()) {
-                    if (atlasRects.size() >= kListMax) break;
-                    if (id.empty() || id.size() > 256 || !u.is_array() || u.size() < 4) continue;
-                    std::array<float, 4> q = {std::clamp(Num(u[0], 0), 0.0f, 1.0f), std::clamp(Num(u[1], 0), 0.0f, 1.0f),
-                                              std::clamp(Num(u[2], 0), 0.0f, 1.0f), std::clamp(Num(u[3], 0), 0.0f, 1.0f)};
-                    atlasRects[id] = q;
-                }
-                atlasW = (int)w;
-                atlasH = (int)h;
+            atlasRects.clear();
+            for (const auto& [id, u] : r->items()) {
+                if (atlasRects.size() >= kListMax) break;
+                if (id.empty() || id.size() > 256 || !u.is_array() || u.size() < 4) continue;
+                std::array<float, 4> q = {std::clamp(Num(u[0], 0), 0.0f, 1.0f), std::clamp(Num(u[1], 0), 0.0f, 1.0f),
+                                          std::clamp(Num(u[2], 0), 0.0f, 1.0f), std::clamp(Num(u[3], 0), 0.0f, 1.0f)};
+                atlasRects[id] = q;
             }
+            atlasW = (int)w;
+            atlasH = (int)h;
+            if ((uint32_t)g == atlasLoaded) m.icons = atlasRects;
             atlasWant = (uint32_t)g;
         }
     }
