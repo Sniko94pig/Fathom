@@ -458,6 +458,18 @@ bool Install() {
             fs::remove(dir / (std::wstring(f) + L".download"), de);
         }
     };
+    for (const wchar_t* f : kFiles) {
+        fs::path target = dir / f;
+        if (!fs::exists(target, ec)) continue;
+        HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            dropParts();
+            Show(Failed, L"Could not replace the old files",
+                 std::wstring(f) + L" can't be changed. Close Fathom and your games, check that the Fathom folder isn't read-only, then press Try again.");
+            return false;
+        }
+        CloseHandle(h);
+    }
     std::wstring base = std::wstring(kTagged) + Wide(release.version) + L"/";
     Callback cb;
     cb.count = (int)(sizeof(kFiles) / sizeof(kFiles[0]));
@@ -498,6 +510,7 @@ bool Install() {
     }
     for (const wchar_t* f : kFiles)
         if (!Replace(dir / (std::wstring(f) + L".download"), dir / f)) {
+            dropParts();
             Show(Failed, L"Could not replace the old files", L"Close Fathom and your games, then press Try again.");
             return false;
         }
