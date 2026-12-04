@@ -14,7 +14,7 @@ Every game has its own folder in [games](games).
 |---|---|
 | [Subnautica 2](<games/Subnautica 2>), [Subnautica](<games/Subnautica>), [Sons of the Forest](<games/Sons of the Forest>), [Minecraft: Java Edition](<games/Minecraft Java>), [ULTRAKILL](<games/ULTRAKILL>), [Geometry Dash](<games/Geometry Dash>), [Borderlands 3](<games/Borderlands 3>), [Cyberpunk 2077](<games/Cyberpunk 2077>), [Five Nights at Freddy's](<games/Five Nights at Freddys>) | Ready |
 | [Grand Theft Auto V](<games/Grand Theft Auto V>) | Ready, Story Mode only |
-| [Cookie Clicker](<games/Cookie Clicker>), [DOOM + DOOM II](<games/DOOM + DOOM II>), [Escape the Backrooms](<games/Escape the Backrooms>), [Schedule I](<games/Schedule I>), [Side Effects](<games/Side Effects>), [Terraria](<games/Terraria>), [The Forest](<games/The Forest>), [Waterpark Simulator](<games/Waterpark Simulator>) | Being built: the app lists their modules, none work yet |
+| [Cookie Clicker](<games/Cookie Clicker>), [DOOM + DOOM II](<games/DOOM + DOOM II>), [Escape the Backrooms](<games/Escape the Backrooms>), [Schedule I](<games/Schedule I>), [Side Effects](<games/Side Effects>), [Terraria](<games/Terraria>), [The Forest](<games/The Forest>), [Waterpark Simulator](<games/Waterpark Simulator>), [The Thrill of the Fight](<games/The Thrill of the Fight>), [Gorilla Tag](<games/Gorilla Tag>), [Blade and Sorcery](<games/Blade and Sorcery>) | Being built: the app lists their modules, none work yet |
 | [Borderlands](<games/Borderlands>), [Borderlands 2](<games/Borderlands 2>), [Borderlands 4](<games/Borderlands 4>) | Coming soon |
 | [Fallout 4](<games/Fallout 4>), [Fallout: New Vegas](<games/Fallout New Vegas>) | Coming soon |
 | [Outlast](<games/Outlast>) | Coming soon |

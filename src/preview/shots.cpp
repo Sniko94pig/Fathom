@@ -1211,6 +1211,24 @@ int main(int argc, char** argv) {
              u.status = "Linked to the game";
              u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
+        {"91-launcher-gorillatag-building", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             for (const launcher::SoonMenu& s : launcher::SoonMenus())
+                 if (std::strcmp(s.id, "gorillatag") == 0) s.build(m);
+             home.game = launcher::FindGame("gorillatag");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Gorilla Tag";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Survival;
+             u.status = "Being built";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);

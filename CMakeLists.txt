@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.36.1)
+set(FATHOM_VERSION 1.37.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,7 +53,10 @@ set(SOON_DIRS
   "${CMAKE_SOURCE_DIR}/games/Waterpark Simulator/src"
   "${CMAKE_SOURCE_DIR}/games/Terraria/src"
   "${CMAKE_SOURCE_DIR}/games/The Forest/src"
-  "${CMAKE_SOURCE_DIR}/games/Schedule I/src")
+  "${CMAKE_SOURCE_DIR}/games/Schedule I/src"
+  "${CMAKE_SOURCE_DIR}/games/The Thrill of the Fight/src"
+  "${CMAKE_SOURCE_DIR}/games/Gorilla Tag/src"
+  "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src")
 set(SOON_SOURCES
   src/launcher/soon.cpp
   "${CMAKE_SOURCE_DIR}/games/Cookie Clicker/src/core/cookieclicker_features.cpp"
@@ -63,7 +66,10 @@ set(SOON_SOURCES
   "${CMAKE_SOURCE_DIR}/games/Waterpark Simulator/src/core/waterpark_features.cpp"
   "${CMAKE_SOURCE_DIR}/games/Terraria/src/core/terraria_features.cpp"
   "${CMAKE_SOURCE_DIR}/games/The Forest/src/core/theforest_features.cpp"
-  "${CMAKE_SOURCE_DIR}/games/Schedule I/src/core/schedule1_features.cpp")
+  "${CMAKE_SOURCE_DIR}/games/Schedule I/src/core/schedule1_features.cpp"
+  "${CMAKE_SOURCE_DIR}/games/The Thrill of the Fight/src/core/thrillofthefight_features.cpp"
+  "${CMAKE_SOURCE_DIR}/games/Gorilla Tag/src/core/gorillatag_features.cpp"
+  "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src/core/bladeandsorcery_features.cpp")
 set(GEN ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GEN})
 function(fathom_embed out name file)
