@@ -342,8 +342,11 @@ void AddRelicPoints(int64_t n) {
     }
     if (!Backup("add_relic_points")) return;
     red::Value owner = red::Wrap(st.player, red::ParamType(set, 0));
-    red::Call(set, r, {red::A(owner), red::N(add), red::N(E("gamedataDevelopmentPointType", "Espionage"))});
-    red::Call(queue, sys, {red::A(req)});
+    if (!owner.valid() || !red::Call(set, r, {red::A(owner), red::N(add), red::N(E("gamedataDevelopmentPointType", "Espionage"))}) ||
+        !red::Call(queue, sys, {red::A(req)})) {
+        Result("add_relic_points", "The game did not accept the points");
+        return;
+    }
     Result("add_relic_points", "Added " + std::to_string(add) + " Relic points");
     LOG("relic points +%lld (level %d of %d)", (long long)add, cur, max);
 }

@@ -115,6 +115,7 @@ void FlatsTick() {
         else failed = true;
     }
     float kj = Value("jump_height") > 1.001f ? Value("jump_height") : 1.0f;
+    if (On("infinite_double_jump")) kj = std::max(kj, 20.0f);
     if (std::fabs(kj - jumpFlat) > 0.001f) {
         bool ok = JumpFlats(kj);
         jumpFlat = kj;
@@ -274,20 +275,22 @@ void DoubleJumpTick() {
     if (st.alive && !st.flags.scene && !st.flags.vehicle) PsmInt(st.player, "currentNumberOfJumps", 0);
 }
 
-void ClearHeat() {
+bool ClearHeat() {
     void* prevention = ScriptSystem("PreventionSystem");
-    if (!prevention) return;
+    if (!prevention) return false;
     void* stage = red::MethodOf(prevention, "GetHeatStage", 0);
-    if (!stage) return;
+    if (!stage) return false;
     int64_t heat = red::CallV(stage, prevention, {}).Get<uint8_t>();
     int64_t zero = E("EPreventionHeatStage", "Heat_0");
-    if (heat == zero || zero < 0) return;
+    if (heat == zero || zero < 0) return false;
     red::Value req = red::New("SetWantedLevel");
-    if (!req.Object()) return;
+    if (!req.Object()) return false;
     red::SetNum(req.Object(), "m_wantedLevel", zero);
     void* queue = M("ScriptGameInstance", "QueueScriptableSystemRequest", 3);
     uint64_t sysName = CN("PreventionSystem");
-    if (queue && red::Call(queue, nullptr, {red::A(st.game), red::A(sysName), red::A(req)})) LOG("stealth: police heat cleared");
+    if (!queue || !red::Call(queue, nullptr, {red::A(st.game), red::A(sysName), red::A(req)})) return false;
+    LOG("stealth: police heat cleared");
+    return true;
 }
 
 void StealthTick() {
@@ -302,21 +305,15 @@ void StealthTick() {
     if (!stealth.applied && Due(stealth)) {
         stealth.applied =
             AddAll(stealth, {{"Visibility", kMul, 0.0001f}, {"CanWalkSilently", kAdd, 1.0f}, {"CanRunSilently", kAdd, 1.0f}});
-        if (stealth.applied) {
-            Hide();
-            invisCheck = st.time;
-            heatCheck = 0;
-            LOG("stealth on");
-        }
+        if (stealth.applied) LOG("stealth on");
     }
-    if (!stealth.applied) return;
     if (st.time - invisCheck > 0.25) {
         invisCheck = st.time;
-        if (!IsInvisible(st.player)) Hide();
+        if (!hidden.valid() || !IsInvisible(st.player)) Hide();
     }
     if (st.time - heatCheck > 1.0) {
         heatCheck = st.time;
-        ClearHeat();
+        if (ClearHeat()) heatCheck = st.time + 4.0;
     }
 }
 

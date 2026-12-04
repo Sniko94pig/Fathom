@@ -170,6 +170,29 @@ void InitModules() {
     }
 }
 
+void CheckHelpers() {
+    struct Helper {
+        const char* cls;
+        const char* name;
+        int params;
+    };
+    const Helper list[] = {{"RPGManager", "CreateStatModifier", 3},      {"RPGManager", "GetItemType", 1},
+                           {"gameweaponObject", "GetMagazineAmmoCount", 1}, {"gameweaponObject", "GetMagazineCapacity", 1},
+                           {"ConsumablesChargesHelper", "HotkeyRefresh", 1}, {"ScriptedPuppet", "IsPlayerCompanion", 1},
+                           {"ScriptedPuppet", "IsDefeated", 1},             {"AIActionHelper", "GetTargetSlotPosition", 3},
+                           {"PlayerDevelopmentSystem", "GetData", 1}};
+    int found = 0, total = 0;
+    for (const Helper& h : list) {
+        ++total;
+        if (M(h.cls, h.name, h.params)) ++found;
+    }
+    for (const char* name : {"GetAmmoType", "IsDiscardable"}) {
+        ++total;
+        if (MO("gameweaponObject", name, {"WeaponObject"})) ++found;
+    }
+    LOG("game helpers: %d of %d found", found, total);
+}
+
 void TickBody() {
     double now = Now();
     st.dt = st.time > 0 ? (float)std::clamp(now - st.time, 0.0, 0.1) : 0.0f;
@@ -179,6 +202,7 @@ void TickBody() {
         InitModules();
         initDone = true;
         LOG("modules ready");
+        CheckHelpers();
     }
     Refresh();
     red::ContextScope callers(GameSystem("GetPlayerSystem"));
@@ -277,7 +301,7 @@ void* Fn::Get() {
     if (!tried) {
         tried = true;
         ptr = red::Method(cls, name, params);
-        if (!ptr) LOG("game function %s.%s (%d) not found", cls, name, params);
+        if (!ptr) LOG("game function %s.%s (%d) not found, %s", cls, name, params, red::Candidates(name).c_str());
     }
     return ptr;
 }

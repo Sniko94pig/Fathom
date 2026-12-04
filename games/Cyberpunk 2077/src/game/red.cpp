@@ -6,6 +6,7 @@
 #include <malloc.h>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace red {
 
@@ -106,6 +107,7 @@ std::mutex cacheLock;
 std::unordered_map<std::string, void*> typeCache;
 std::unordered_map<std::string, void*> classCache;
 std::unordered_map<std::string, std::vector<void*>> globals;
+std::unordered_set<void*> globalSet;
 bool globalsBuilt = false;
 std::unordered_map<std::string, void*> enumCache;
 
@@ -429,6 +431,7 @@ void BuildGlobals() {
             auto* node = (MapNode*)(map->nodes + (size_t)idx * map->stride);
             void* fn = node->value;
             if (fn) {
+                globalSet.insert(fn);
                 std::string shortName = NameText(*(uint64_t*)((uint8_t*)fn + 0x10));
                 std::string fullName = NameText(*(uint64_t*)((uint8_t*)fn + 0x08));
                 size_t semi = fullName.find(';');
@@ -440,6 +443,68 @@ void BuildGlobals() {
         }
     }
     LOG("global script functions indexed: %zu names", globals.size());
+}
+
+uint64_t ScriptNameGuarded(void* rtti, uint64_t native) {
+    uint64_t out = 0;
+    __try {
+        Virt<uint64_t*>(rtti, 35, &out, native);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out = 0;
+    }
+    return out;
+}
+
+uint64_t ScriptNameOf(uint64_t native) {
+    void* rtti = Rtti();
+    if (!rtti || !native) return native;
+    uint64_t s = ScriptNameGuarded(rtti, native);
+    return s ? s : native;
+}
+
+void* Owner(void* fn) { return *(void**)((uint8_t*)fn + 0xF0); }
+
+bool InGlobals(void* fn) {
+    std::lock_guard<std::mutex> g(cacheLock);
+    BuildGlobals();
+    return globalSet.count(fn) != 0;
+}
+
+template <typename Match>
+void* ScriptStatic(void* cls, std::string_view name, Match match) {
+    if (!cls) return nullptr;
+    std::vector<void*> chain;
+    for (void* c = cls; c && chain.size() < 64; c = *(void**)((uint8_t*)c + 0x10)) chain.push_back(c);
+    std::vector<void*> loose, named;
+    {
+        std::lock_guard<std::mutex> g(cacheLock);
+        BuildGlobals();
+        auto it = globals.find(std::string(name));
+        if (it != globals.end()) loose = it->second;
+        for (void* c : chain) {
+            uint64_t native = *(uint64_t*)((uint8_t*)c + 0x18);
+            uint64_t script = ScriptNameOf(native);
+            std::vector<uint64_t> owners{native};
+            if (script && script != native) owners.push_back(script);
+            for (uint64_t cn : owners) {
+                std::string owner = NameText(cn);
+                if (owner.empty() || owner[0] == '#') continue;
+                for (const char* sep : {"::", "."}) {
+                    auto q = globals.find(owner + sep + std::string(name));
+                    if (q != globals.end()) named.insert(named.end(), q->second.begin(), q->second.end());
+                }
+            }
+        }
+    }
+    for (void* c : chain) {
+        for (void* fn : loose)
+            if (Owner(fn) == c && match(fn)) return fn;
+        for (void* fn : named)
+            if (Owner(fn) == c && match(fn)) return fn;
+    }
+    for (void* fn : named)
+        if (match(fn)) return fn;
+    return nullptr;
 }
 
 void* Lookup(std::unordered_map<std::string, void*>& cache, std::string_view name, void* (*fn)(std::string_view)) {
@@ -458,7 +523,11 @@ void* Lookup(std::unordered_map<std::string, void*>& cache, std::string_view nam
 void* TypeRaw(std::string_view name) {
     void* rtti = Rtti();
     if (!rtti) return nullptr;
-    return Virt<void*>(rtti, 0, Name(name));
+    uint64_t n = Name(name);
+    void* t = Virt<void*>(rtti, 0, n);
+    if (!t) t = Virt<void*>(rtti, 33, n);
+    if (!t) t = Virt<void*>(rtti, 34, n);
+    return t;
 }
 
 void* ClassRaw(std::string_view name) {
@@ -657,7 +726,7 @@ void* Method(void* cls, std::string_view name, int params) {
             }
         }
     }
-    return nullptr;
+    return ScriptStatic(cls, name, [params](void* fn) { return params < 0 || ParamCount(fn) == params; });
 }
 
 void* Method(std::string_view cls, std::string_view name, int params) { return Method(Class(cls), name, params); }
@@ -696,6 +765,29 @@ void* Global(std::string_view name, int params) {
     return rtti ? Virt<void*>(rtti, 6, Name(name)) : nullptr;
 }
 
+std::string Candidates(std::string_view name) {
+    std::vector<void*> list;
+    {
+        std::lock_guard<std::mutex> g(cacheLock);
+        BuildGlobals();
+        auto it = globals.find(std::string(name));
+        if (it != globals.end()) list = it->second;
+    }
+    std::string out;
+    size_t shown = 0;
+    for (void* fn : list) {
+        if (shown++ == 4) {
+            out += ", and " + std::to_string(list.size() - 4) + " more";
+            break;
+        }
+        if (!out.empty()) out += ", ";
+        out += FuncName(fn) + " with " + std::to_string(ParamCount(fn)) + (IsStatic(fn) ? " static" : "") + (IsNative(fn) ? " native" : "");
+        void* owner = Owner(fn);
+        if (owner && Readable((uint8_t*)owner + 0x18, 8)) out += " of " + NameText(*(uint64_t*)((uint8_t*)owner + 0x18));
+    }
+    return out.empty() ? std::string("nothing with that name in the global list") : "global list has " + out;
+}
+
 namespace {
 
 bool TypeIs(void* t, std::string_view want) {
@@ -704,8 +796,13 @@ bool TypeIs(void* t, std::string_view want) {
     if (!w) w = Type(want);
     void* in = Inner(t);
     if (w && (t == w || in == w)) return true;
-    if (TypeName(t) == want) return true;
-    return in && TypeName(in) == want;
+    uint64_t wn = Name(want);
+    for (void* x : {t, in}) {
+        if (!x) continue;
+        uint64_t n = TypeNameHash(x);
+        if (n && (n == wn || ScriptNameOf(n) == wn)) return true;
+    }
+    return false;
 }
 
 bool Signature(void* fn, std::initializer_list<std::string_view> params, std::string_view ret) {
@@ -738,7 +835,7 @@ void* Overload(void* cls, std::string_view name, std::initializer_list<std::stri
             }
         }
     }
-    return nullptr;
+    return ScriptStatic(cls, name, [&](void* fn) { return Signature(fn, params, ret); });
 }
 
 void* Overload(std::string_view cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret) {
@@ -944,7 +1041,15 @@ bool CallRaw(void* func, void* self, const std::vector<Arg>& args, Value* out) {
         if (skipped++ < 20) LOG("call %s needs an object and was skipped", FuncName(func).c_str());
         return false;
     }
-    if (!self && !IsNative(func) && IsStatic(func)) self = callerContext;
+    if (!self && !IsNative(func)) {
+        bool member = !IsStatic(func) && !InGlobals(func);
+        if (member || !callerContext) {
+            static int skipped = 0;
+            if (skipped++ < 20) LOG("call %s needs %s and was skipped", FuncName(func).c_str(), member ? "an object" : "the game's context");
+            return false;
+        }
+        self = callerContext;
+    }
     int n = ParamCount(func);
     if ((int)args.size() != n) {
         LOG("call %s: %zu arguments given, %d expected", FuncName(func).c_str(), args.size(), n);

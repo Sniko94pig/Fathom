@@ -69,6 +69,7 @@ void* Global(std::string_view name, int params = -1);
 void* Overload(void* cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
 void* Overload(std::string_view cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
 void* GlobalOverload(std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
+std::string Candidates(std::string_view name);
 void* Prop(void* cls, std::string_view name);
 int ParamCount(void* func);
 void* ParamType(void* func, int index);

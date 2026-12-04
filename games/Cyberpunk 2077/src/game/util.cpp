@@ -44,7 +44,7 @@ std::string Join(std::initializer_list<std::string_view> params) {
 void* M(const char* cls, const char* name, int params) {
     return Cached(methods, std::string(cls) + "|" + name + "|" + std::to_string(params), [&] {
         void* f = red::Method(cls, name, params);
-        if (!f) LOG("game function %s.%s (%d) not found", cls, name, params);
+        if (!f) LOG("game function %s.%s (%d) not found, %s", cls, name, params, red::Candidates(name).c_str());
         return f;
     });
 }
@@ -61,7 +61,7 @@ void* MO(const char* cls, const char* name, std::initializer_list<std::string_vi
     std::string sig = Join(params);
     return Cached(methods, std::string(cls) + "|" + name + "(" + sig + ")" + ret, [&] {
         void* f = red::Overload(cls, name, params, ret);
-        if (!f) LOG("game function %s.%s(%s) not found", cls, name, sig.c_str());
+        if (!f) LOG("game function %s.%s(%s) not found, %s", cls, name, sig.c_str(), red::Candidates(name).c_str());
         return f;
     });
 }
@@ -145,7 +145,8 @@ bool ModSet::Add(void* entity, const char* stat, int type, float value) {
     if (!id.valid()) return false;
     red::Value ok;
     if (!red::Call(add, stats, {red::A(id), red::A(mod)}, &ok) || !ok.Get<bool>()) {
-        LOG("stat modifier %s could not be added", stat);
+        static int failed = 0;
+        if (failed++ < 20) LOG("stat modifier %s could not be added", stat);
         return false;
     }
     owner = entity;
@@ -261,6 +262,11 @@ bool Filter() {
     filterGame = st.game.instance;
     bool a = MakeFilter(filter, {"Static", "Dynamic", "Terrain", "Collider", "Destructible", "Vehicle"});
     bool b = MakeFilter(spaceFilter, {"Static", "Terrain", "Destructible", "Vehicle"});
+    static bool told = false;
+    if (!(a && b) && !told) {
+        told = true;
+        LOG("ground and wall checks could not start: the game's query filter was not found");
+    }
     return a && b;
 }
 

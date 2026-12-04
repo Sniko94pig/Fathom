@@ -21,7 +21,8 @@ const char* kSpreadStats[] = {"SpreadDefaultX",        "SpreadDefaultY",        
                              "SpreadAdsDefaultY",     "SpreadAdsMinX",           "SpreadAdsMinY",          "SpreadAdsMaxX",
                              "SpreadAdsMaxY",         "SpreadAdsChangePerShot",  "SpreadFastSpeedMin",     "SpreadFastSpeedMax",
                              "SpreadFastSpeedMinAdd", "SpreadFastSpeedMaxAdd",   "SpreadAdsFastSpeedMin",  "SpreadAdsFastSpeedMax",
-                             "SpreadAdsFastSpeedMinAdd", "SpreadAdsFastSpeedMaxAdd", "SpreadAnimation",     "SmartGunSpreadMultiplier"};
+                             "SpreadAdsFastSpeedMinAdd", "SpreadAdsFastSpeedMaxAdd", "SpreadAnimation",     "SmartGunSpreadMultiplier",
+                             "SpreadEvenDistributionJitterSize"};
 const char* kChargePools[] = {"HealingItemsCharges", "GrenadesCharges", "ProjectileLauncherCharges", "OpticalCamoCharges"};
 const char* kPermanentFood[] = {"Items.PermanentHealthFood", "Items.PermanentStaminaRegenFood", "Items.PermanentMemoryRegenFood"};
 
@@ -29,6 +30,8 @@ struct Hand {
     uint64_t hash = 0;
     void* obj = nullptr;
     ModSet fire, recoil, spread;
+    double retry[3]{};
+    bool warned[3]{};
     bool ranged = false;
     float fireK = 1.0f;
     uint64_t sentTick = 0;
@@ -81,16 +84,23 @@ bool IsRanged(void* w) {
     return fn && red::CallV(fn, w, {}).Get<bool>();
 }
 
-void ApplySet(void* w, ModSet& set, bool want, const char* const* stats, size_t n, float value) {
+bool ApplySet(void* w, ModSet& set, bool want, const char* const* stats, size_t n, float value, double& retry, bool& warned) {
     if (!want) {
+        bool had = !set.Empty();
         set.Clear();
-        return;
+        retry = 0;
+        return had;
     }
-    if (!set.Empty()) return;
+    if (!set.Empty() || st.time < retry) return false;
     size_t added = 0;
     for (size_t i = 0; i < n; ++i)
         if (set.Add(w, stats[i], kMul, value)) ++added;
-    if (added < n) LOG("weapon: %zu of %zu stat changes applied", added, n);
+    if (added == 0) retry = st.time + 2.0;
+    if (added < n && !warned) {
+        warned = true;
+        LOG("weapon: %zu of %zu stat changes applied (%s)", added, n, stats[0]);
+    }
+    return added > 0;
 }
 
 red::Value WeaponArg(void* fn, int index, void* w) { return red::Wrap(w, red::ParamType(fn, index)); }
@@ -386,16 +396,21 @@ void WeaponsTick() {
             h.spread.Clear();
             h.hash = hash;
             h.sentTick = 0;
+            for (int j = 0; j < 3; ++j) {
+                h.retry[j] = 0;
+                h.warned[j] = false;
+            }
         }
         h.obj = w;
         h.ranged = w && IsRanged(w);
         if (!h.ranged) continue;
         bool fire = k > 1.001f;
         if (fire && !h.fire.Empty() && std::fabs(h.fireK - k) > 0.001f) h.fire.Clear();
-        ApplySet(w, h.fire, fire, kFireStats, std::size(kFireStats), 1.0f / std::max(k, 1.0f));
+        if (ApplySet(w, h.fire, fire, kFireStats, std::size(kFireStats), 1.0f / std::max(k, 1.0f), h.retry[0], h.warned[0]))
+            QueueEvent(w, red::New("UpdateWeaponStatsEvent"));
         h.fireK = k;
-        ApplySet(w, h.recoil, On("no_recoil"), kRecoilStats, std::size(kRecoilStats), 0.0f);
-        ApplySet(w, h.spread, On("no_spread"), kSpreadStats, std::size(kSpreadStats), 0.0f);
+        ApplySet(w, h.recoil, On("no_recoil"), kRecoilStats, std::size(kRecoilStats), 0.0f, h.retry[1], h.warned[1]);
+        ApplySet(w, h.spread, On("no_spread"), kSpreadStats, std::size(kSpreadStats), 0.0f, h.retry[2], h.warned[2]);
         if (On("no_reload") && st.alive) NoReload(h, w);
         if (ammo && st.alive) TopUpAmmo(w);
     }
