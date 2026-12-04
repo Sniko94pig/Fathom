@@ -55,12 +55,23 @@ std::string ReadAll(const fs::path& p) {
 json ReadJson(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
     if (!in) return json();
-    return json::parse(in, nullptr, false);
+    bool deep = false;
+    json j = json::parse(in, [&deep](int depth, json::parse_event_t, json&) {
+        if (depth > 512) deep = true;
+        return true;
+    }, false);
+    if (deep) return json();
+    return j;
 }
 
 std::string Str(const json& o, const char* key) {
     auto it = o.find(key);
     return it != o.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+bool Flag(const json& o, const char* key) {
+    auto it = o.find(key);
+    return it != o.end() && it->is_boolean() && it->get<bool>();
 }
 
 bool WriteFile(const fs::path& p, const std::string& text) {
@@ -242,7 +253,7 @@ std::string EnsureApi(const fs::path& mods, const std::string& mc, const std::st
         auto files = pick->find("files");
         if (files != pick->end() && files->is_array())
             for (const json& f : *files)
-                if (f.is_object() && (!file || f.value("primary", false))) file = &f;
+                if (f.is_object() && (!file || Flag(f, "primary"))) file = &f;
     }
     std::string name = file ? Str(*file, "filename") : std::string();
     std::string link = file ? Str(*file, "url") : std::string();
