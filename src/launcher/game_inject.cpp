@@ -796,6 +796,11 @@ std::string BackupSaves(const Spec& s, const inject::Paths& p) {
         wchar_t stamp[64];
         swprintf_s(stamp, L"%s_%04d-%02d-%02d_%02d-%02d-%02d", s.backupName, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
         fs::path dst = root / stamp / src.filename();
+        if (fs::is_regular_file(src)) {
+            fs::create_directories(root / stamp);
+            fs::copy_file(src, dst, fs::copy_options::overwrite_existing);
+            return Narrow((root / stamp).wstring());
+        }
         fs::create_directories(dst);
         if (s.keep) {
             int copied = 0;

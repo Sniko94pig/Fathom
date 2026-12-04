@@ -1007,8 +1007,10 @@ void AddPowerPressed(Feature& f) {
 void ScarePressed(Feature& f, const std::string& id) {
     Push(id);
     Who w = WhoOf(id);
-    f.result = std::string(NameOf(w)) + "'s jumpscare plays when you close the menu";
-    if (w != Who::Golden && tabletUp.load()) f.result += " and put the tablet down";
+    bool menu = menuOpen.load();
+    bool tablet = w != Who::Golden && tabletUp.load();
+    f.result = std::string(NameOf(w)) + "'s jumpscare plays " + (menu ? "when you close the menu" : tablet ? "when you put the tablet down" : "now");
+    if (menu && tablet) f.result += " and put the tablet down";
 }
 
 void DrawFace() {
