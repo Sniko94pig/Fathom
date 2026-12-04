@@ -2,6 +2,7 @@
 #include "imgui.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -115,7 +116,10 @@ static void ApplySettings(Model& m, const json& j) {
         m.calibPoints = std::clamp(mp.value("points", 0), 0, 2);
         auto pair = [&](const char* k, float* out) {
             if (mp.contains(k) && mp[k].is_array() && mp[k].size() == 2)
-                for (int i = 0; i < 2; ++i) out[i] = mp[k][i].get<float>();
+                for (int i = 0; i < 2; ++i) {
+                    float v = mp[k][i].get<float>();
+                    if (std::isfinite(v)) out[i] = v;
+                }
         };
         pair("u", m.calibU);
         pair("v", m.calibV);
@@ -127,8 +131,9 @@ static void ApplySettings(Model& m, const json& j) {
         m.locations.clear();
         for (const json& l : j["locations"]) {
             if (!l.is_object()) continue;
-            m.locations.push_back({l.value("name", std::string("Location")), l.value("x", 0.0f), l.value("y", 0.0f),
-                                   l.value("z", 0.0f)});
+            float x = l.value("x", 0.0f), y = l.value("y", 0.0f), z = l.value("z", 0.0f);
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
+            m.locations.push_back({l.value("name", std::string("Location")), x, y, z});
         }
     }
     if (j.contains("loadout") && j["loadout"].is_object()) {
