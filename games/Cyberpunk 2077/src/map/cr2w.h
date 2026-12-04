@@ -42,7 +42,7 @@ public:
     size_t ImportCount() const { return imports.size(); }
     const std::string& NameAt(size_t i) const;
     size_t NameCount() const { return names.size(); }
-    bool ReadValue(const std::string& type, size_t& o, size_t end, Node& out);
+    bool ReadValue(const std::string& type, size_t& o, size_t end, Node& out, int depth = 0);
     const uint8_t* Data() const { return data; }
 
 private:
@@ -58,7 +58,7 @@ private:
     std::vector<std::string> names;
     std::vector<std::string> imports;
     std::vector<ChunkInfo> chunks;
-    bool ReadProps(size_t& o, size_t end, Node& out);
+    bool ReadProps(size_t& o, size_t end, Node& out, int depth);
     std::string CStr(size_t off) const;
     std::vector<char> strings;
 };

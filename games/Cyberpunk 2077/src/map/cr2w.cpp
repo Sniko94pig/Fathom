@@ -233,7 +233,7 @@ const Node& CR2W::Chunk(size_t i) {
         c.node.t = Node::T::Map;
         if (o < end && data[o] == 0) {
             ++o;
-            ReadProps(o, end, c.node);
+            ReadProps(o, end, c.node, 0);
         }
         c.tail0 = o;
         c.tail1 = end;
@@ -247,7 +247,7 @@ std::pair<size_t, size_t> CR2W::ChunkTail(size_t i) {
     return {chunks[i].tail0, chunks[i].tail1};
 }
 
-bool CR2W::ReadProps(size_t& o, size_t end, Node& out) {
+bool CR2W::ReadProps(size_t& o, size_t end, Node& out, int depth) {
     out.t = Node::T::Map;
     int guard = 0;
     while (o + 2 <= end && guard++ < 4096) {
@@ -264,7 +264,7 @@ bool CR2W::ReadProps(size_t& o, size_t end, Node& out) {
         if (ve > end || ve < vo || ni >= names.size() || ti >= names.size()) return false;
         Node v;
         size_t p = vo;
-        if (!ReadValue(names[ti], p, ve, v)) {
+        if (!ReadValue(names[ti], p, ve, v, depth)) {
             v = Node();
             v.t = Node::T::Bytes;
             v.bytes.assign(data + vo, data + ve);
@@ -275,7 +275,8 @@ bool CR2W::ReadProps(size_t& o, size_t end, Node& out) {
     return true;
 }
 
-bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out) {
+bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out, int depth) {
+    if (depth > kMaxDepth) return false;
     int bytes = 0;
     bool fl = false, sg = false;
     if (Prim(t, bytes, fl, sg)) return ReadPrim(data, size, o, bytes, fl, sg, out);
@@ -341,7 +342,7 @@ bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out) {
         out.list.reserve(n);
         for (uint32_t i = 0; i < n; ++i) {
             Node v;
-            if (!ReadValue(et, o, end, v)) return false;
+            if (!ReadValue(et, o, end, v, depth + 1)) return false;
             out.list.push_back(std::move(v));
         }
         return true;
@@ -355,7 +356,7 @@ bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out) {
         out.t = Node::T::List;
         for (int i = 0; i < n; ++i) {
             Node v;
-            if (!ReadValue(et, o, end, v)) return false;
+            if (!ReadValue(et, o, end, v, depth + 1)) return false;
             out.list.push_back(std::move(v));
         }
         return true;
@@ -402,7 +403,7 @@ bool CR2W::ReadValue(const std::string& t, size_t& o, size_t end, Node& out) {
     if (k == TypeKind::Struct || (o < size && data[o] == 0 && end - o >= 3)) {
         if (o >= size || data[o] != 0) return false;
         ++o;
-        return ReadProps(o, end, out);
+        return ReadProps(o, end, out, depth + 1);
     }
     if (end > o && end - o == 2) {
         uint16_t i = 0;
@@ -499,6 +500,7 @@ bool Package::ReadObj(size_t o, Node& out, size_t& end, int depth) {
 }
 
 bool Package::ReadValue(const std::string& t, size_t& o, Node& out, int depth) {
+    if (depth > kMaxDepth) return false;
     int bytes = 0;
     bool fl = false, sg = false;
     if (t == "TweakDBID" && version < 4) {
@@ -544,7 +546,7 @@ bool Package::ReadValue(const std::string& t, size_t& o, Node& out, int depth) {
         out.t = Node::T::List;
         for (uint32_t i = 0; i < n; ++i) {
             Node v;
-            if (!ReadValue(et, o, v, depth)) return false;
+            if (!ReadValue(et, o, v, depth + 1)) return false;
             out.list.push_back(std::move(v));
         }
         return true;

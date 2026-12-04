@@ -247,7 +247,8 @@ bool DecodeMesh(Archives& ar, const std::string& path, std::vector<MeshPart>& pa
                 (size_t)s < offs->list.size()) {
                 size_t stride = (size_t)strides->list[(size_t)s].Num(0.0);
                 size_t base = (size_t)offs->list[(size_t)s].Num(0.0);
-                if (stride == 0 || base + stride * nv > buf.size()) break;
+                size_t read = kind == 2 ? 6 : kind == 0 && cnt >= 3 ? 12 : 0;
+                if (stride == 0 || (size_t)o + read > stride || base > buf.size() || nv > (buf.size() - base) / stride) break;
                 part.pos.resize(nv * 3);
                 for (size_t v = 0; v < nv; ++v) {
                     const uint8_t* p = buf.data() + base + v * stride + o;
@@ -279,7 +280,7 @@ bool DecodeMesh(Archives& ar, const std::string& path, std::vector<MeshPart>& pa
         bool u16 = ic.Str("pe") == "IBCT_IndexUShort";
         size_t at = ibo + te;
         size_t isz = u16 ? 2 : 4;
-        if (at + ni * isz > buf.size()) continue;
+        if (at < ibo || at > buf.size() || ni > (buf.size() - at) / isz) continue;
         part.idx.resize(ni);
         for (size_t i = 0; i < ni; ++i) {
             if (u16) {
