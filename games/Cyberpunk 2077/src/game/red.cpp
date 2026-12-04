@@ -109,6 +109,7 @@ std::unordered_map<std::string, void*> classCache;
 std::unordered_map<std::string, std::vector<void*>> globals;
 std::unordered_set<void*> globalSet;
 bool globalsBuilt = false;
+ULONGLONG globalsTried = 0;
 std::unordered_map<std::string, void*> enumCache;
 
 template <typename R, typename... A>
@@ -419,11 +420,15 @@ uint64_t TypeNameHash(void* type) {
 
 void BuildGlobals() {
     if (globalsBuilt) return;
-    globalsBuilt = true;
+    ULONGLONG now = GetTickCount64();
+    if (globalsTried && now - globalsTried < 1000) return;
+    globalsTried = now;
     void* rtti = Rtti();
     if (!rtti) return;
     auto* map = (HashMapRaw*)((uint8_t*)rtti + 0xA0);
     if (!map->index || !map->nodes || map->stride < sizeof(MapNode)) return;
+    globalSet.clear();
+    globals.clear();
     for (uint32_t b = 0; b < map->capacity; ++b) {
         uint32_t idx = map->index[b];
         int guard = 0;
@@ -442,6 +447,8 @@ void BuildGlobals() {
             idx = node->next;
         }
     }
+    if (globals.empty()) return;
+    globalsBuilt = true;
     LOG("global script functions indexed: %zu names", globals.size());
 }
 
