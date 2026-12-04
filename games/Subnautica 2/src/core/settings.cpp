@@ -39,10 +39,15 @@ bool LoadItems(std::vector<Item>& items, const std::string& path) {
     if (!in) return false;
     json j = json::parse(in, nullptr, false);
     if (!j.is_array()) return false;
-    items.clear();
-    for (const json& e : j)
-        if (e.is_object())
-            items.push_back({e.value("id", std::string()), e.value("name", std::string()), e.value("category", std::string()), e.value("hidden", false)});
+    std::vector<Item> list;
+    try {
+        for (const json& e : j)
+            if (e.is_object())
+                list.push_back({e.value("id", std::string()), e.value("name", std::string()), e.value("category", std::string()), e.value("hidden", false)});
+    } catch (const json::exception&) {
+        return false;
+    }
+    items = std::move(list);
     return true;
 }
 
@@ -104,7 +109,6 @@ static void ApplySettings(Model& m, const json& j) {
         k = KeyFromName(u.value("key_unload", std::string()));
         if (k) m.keyUnload = k;
     }
-    m.legit = false;
     if (j.contains("map") && j["map"].is_object()) {
         const json& mp = j["map"];
         m.mapShowImage = mp.value("show_picture", true);
