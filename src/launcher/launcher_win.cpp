@@ -636,8 +636,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             if (e.path().extension() != L".json")
                 continue;
             core::BaseInfo b;
-            b.name = e.path().stem().string();
-            b.file = e.path().string();
+            try
+            {
+                b.name = e.path().stem().string();
+                b.file = e.path().string();
+            }
+            catch (const std::exception&)
+            {
+                continue;
+            }
             model.localBases.push_back(b);
         }
         ui::Atlas atlas = ui::BuildAtlas(home.paths.folder + L"\\icons", 64);

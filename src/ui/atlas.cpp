@@ -46,6 +46,12 @@ Atlas BuildAtlas(const std::wstring& folder, int cell) {
     a.rgba.assign((size_t)a.width * a.height * 4, 0);
     int slot = 0;
     for (const fs::path& f : files) {
+        std::string key;
+        try {
+            key = f.stem().string();
+        } catch (const std::exception&) {
+            continue;
+        }
         std::ifstream in(f, std::ios::binary);
         std::vector<unsigned char> data((std::istreambuf_iterator<char>(in)), {});
         int w = 0, h = 0, n = 0;
@@ -63,8 +69,7 @@ Atlas BuildAtlas(const std::wstring& folder, int cell) {
                 d[3] = s[3];
             }
         stbi_image_free(px);
-        a.rects[f.stem().string()] = {(float)cx / a.width, (float)cy / a.height, (float)(cx + cell) / a.width,
-                                      (float)(cy + cell) / a.height};
+        a.rects[key] = {(float)cx / a.width, (float)cy / a.height, (float)(cx + cell) / a.width, (float)(cy + cell) / a.height};
         ++slot;
     }
     if (!a.rects.empty()) {

@@ -3836,10 +3836,14 @@ void ListBases() {
         nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
         if (!j.is_object()) continue;
         core::BaseInfo b;
-        b.name = j.contains("name") && j["name"].is_string() ? j["name"].get<std::string>() : e.path().stem().string();
+        try {
+            b.name = j.contains("name") && j["name"].is_string() ? j["name"].get<std::string>() : e.path().stem().string();
+            b.file = e.path().string();
+        } catch (const std::exception&) {
+            continue;
+        }
         b.date = j.contains("date") && j["date"].is_string() ? j["date"].get<std::string>() : std::string();
         b.pieces = j.contains("cells") && j["cells"].is_array() ? (int)j["cells"].size() : 0;
-        b.file = e.path().string();
         list.push_back(b);
     }
     std::lock_guard<std::mutex> g(*modelLock);
