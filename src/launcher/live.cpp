@@ -80,6 +80,11 @@ std::string Str(const json& v, size_t max = 4096) {
     return s;
 }
 
+std::string Str(const json& o, const char* key, size_t max) {
+    auto it = o.find(key);
+    return it == o.end() ? std::string() : Str(*it, max);
+}
+
 std::wstring Wide(const std::string& s) {
     try {
         std::u8string u;
@@ -499,7 +504,7 @@ void Game::Catalog(const json& c) {
                 if (o.id == a.id) a.on = o.on;
             m.adaptations.push_back(std::move(a));
         }
-    dir = Str(c.value("dir", json()), 1024);
+    dir = Str(c, "dir", 1024);
     auto ic = c.find("icons");
     if (ic != c.end() && ic->is_string() && !ic->get_ref<const std::string&>().empty()) {
         iconFolder = Wide(Str(*ic, 1024));
@@ -557,7 +562,7 @@ void Game::Markers(const json& a) {
 
 void Game::Progress(const json& p) {
     m.progressLoaded = Flag(p, "ld", false);
-    m.progressStage = Str(p.value("sg", json()), 256);
+    m.progressStage = Str(p, "sg", 256);
     m.progressStats.clear();
     auto st = p.find("st");
     if (st != p.end() && st->is_array())

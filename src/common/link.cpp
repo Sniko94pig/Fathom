@@ -59,19 +59,21 @@ bool Acquire(void* lock, DWORD wait) {
 void Release(void* lock) { ReleaseMutex((HANDLE)lock); }
 
 void Append(char* buf, uint32_t cap, uint32_t& len, std::deque<std::string>& lines) {
-    if (len > cap) len = 0;
+    uint32_t used = len;
+    if (used > cap) used = 0;
     while (!lines.empty()) {
         const std::string& s = lines.front();
         if (s.empty() || s.size() + 1 > cap) {
             lines.pop_front();
             continue;
         }
-        if (len + s.size() + 1 > cap) break;
-        std::memcpy(buf + len, s.data(), s.size());
-        len += (uint32_t)s.size();
-        buf[len++] = '\n';
+        if (used + s.size() + 1 > cap) break;
+        std::memcpy(buf + used, s.data(), s.size());
+        used += (uint32_t)s.size();
+        buf[used++] = '\n';
         lines.pop_front();
     }
+    len = used;
 }
 
 }
@@ -246,19 +248,22 @@ bool Host::Start() {
     return true;
 }
 
-bool Host::Swap(std::string& commands, const std::string* state, std::deque<std::string>& events) {
+bool Host::Swap(std::string& commands, const std::string* state, bool& sent, std::deque<std::string>& events) {
     commands.clear();
+    sent = false;
     if (!view || !Acquire(lock, 0)) return false;
     Shared* s = (Shared*)view;
     s->gameBeat = Now();
     appBeat = s->appBeat;
-    uint32_t n = std::min(s->cmdLen, kCmdMax);
+    uint32_t n = s->cmdLen;
+    n = std::min(n, kCmdMax);
     if (n) commands.assign(s->cmd, n);
     s->cmdLen = 0;
     if (state && state->size() <= kStateMax) {
         std::memcpy(s->state, state->data(), state->size());
         s->stateLen = (uint32_t)state->size();
         ++s->stateSeq;
+        sent = true;
     }
     Append(s->events, kEventMax, s->eventLen, events);
     Release(lock);
@@ -290,7 +295,7 @@ bool Client::Connect(unsigned long id) {
     if (Acquire(lock, 20)) {
         Shared* s = (Shared*)view;
         ok = s->magic == kMagic && s->version == kVersion && s->gamePid == id;
-        if (ok) s->eventLen = 0;
+        if (ok) s->eventLen = s->cmdLen = 0;
         Release(lock);
     }
     if (!ok) {
@@ -315,11 +320,13 @@ int Client::Swap(std::deque<std::string>& outbox, std::string& state, bool& fres
     beat = s->gameBeat;
     if (s->stateSeq != seen) {
         seen = s->stateSeq;
-        uint32_t n = std::min(s->stateLen, kStateMax);
+        uint32_t n = s->stateLen;
+        n = std::min(n, kStateMax);
         state.assign(s->state, n);
         fresh = true;
     }
-    uint32_t en = std::min(s->eventLen, kEventMax);
+    uint32_t en = s->eventLen;
+    en = std::min(en, kEventMax);
     size_t at = 0;
     while (at < en) {
         const char* nl = (const char*)std::memchr(s->events + at, '\n', en - at);

@@ -896,11 +896,12 @@ void Menu::Live() {
             if (state != L.last) publish = &state;
         }
         std::string commands;
-        if (!L.host.Swap(commands, publish, L.events)) {
+        bool sent = false;
+        if (!L.host.Swap(commands, publish, sent, L.events)) {
             if (publish) L.dirty = true;
             return;
         }
-        if (publish) L.last = std::move(state);
+        if (sent) L.last = std::move(state);
         size_t at = 0;
         while (at < commands.size()) {
             size_t nl = commands.find('\n', at);

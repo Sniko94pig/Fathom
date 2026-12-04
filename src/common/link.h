@@ -45,7 +45,7 @@ public:
 
     bool Start();
     bool Ready() const { return view != nullptr; }
-    bool Swap(std::string& commands, const std::string* state, std::deque<std::string>& events);
+    bool Swap(std::string& commands, const std::string* state, bool& sent, std::deque<std::string>& events);
     uint64_t AppBeat() const { return appBeat; }
 
 private:
