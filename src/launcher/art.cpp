@@ -275,9 +275,9 @@ void Shrink(Image& img, int maxW) {
     int nw = maxW, nh = std::max(1, (int)((int64_t)img.height * maxW / img.width));
     std::vector<uint8_t> out((size_t)nw * nh * 4);
     for (int y = 0; y < nh; ++y) {
-        int y0 = y * img.height / nh, y1 = std::max(y0 + 1, (y + 1) * img.height / nh);
+        int y0 = (int)((int64_t)y * img.height / nh), y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * img.height / nh));
         for (int x = 0; x < nw; ++x) {
-            int x0 = x * img.width / nw, x1 = std::max(x0 + 1, (x + 1) * img.width / nw);
+            int x0 = (int)((int64_t)x * img.width / nw), x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * img.width / nw));
             unsigned sum[4] = {0, 0, 0, 0};
             unsigned n = 0;
             for (int yy = y0; yy < y1; ++yy)

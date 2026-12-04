@@ -123,22 +123,22 @@ bool ComposeSn2(const fs::path& folder, Image& img) {
     std::string data = ReadAll(best);
     size_t cells = data.size() / 10;
     if (cells < 16) return false;
-    int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+    int64_t x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
     for (size_t i = 0; i < cells; ++i) {
         int32_t x, y;
         std::memcpy(&x, data.data() + i * 10, 4);
         std::memcpy(&y, data.data() + i * 10 + 4, 4);
-        x0 = std::min(x0, x);
-        y0 = std::min(y0, y);
-        x1 = std::max(x1, x);
-        y1 = std::max(y1, y);
+        x0 = std::min<int64_t>(x0, x);
+        y0 = std::min<int64_t>(y0, y);
+        x1 = std::max<int64_t>(x1, x);
+        y1 = std::max<int64_t>(y1, y);
     }
     x0 -= 8;
     y0 -= 8;
     x1 += 8;
     y1 += 8;
-    int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
-    if (cw > 4000 || ch > 4000) return false;
+    if (x1 - x0 + 1 > 4000 || y1 - y0 + 1 > 4000) return false;
+    int cw = (int)(x1 - x0 + 1), ch = (int)(y1 - y0 + 1);
     const float none = -1e9f;
     std::vector<float> g((size_t)cw * ch, none);
     for (size_t i = 0; i < cells; ++i) {

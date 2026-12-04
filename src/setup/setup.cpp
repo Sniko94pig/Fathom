@@ -135,6 +135,7 @@ std::vector<fs::path> SteamLibraries() {
     DWORD size = sizeof(steam);
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", 0, KEY_READ, &key) == ERROR_SUCCESS) {
         RegQueryValueExW(key, L"SteamPath", nullptr, nullptr, (BYTE*)steam, &size);
+        steam[MAX_PATH - 1] = 0;
         RegCloseKey(key);
     }
     std::vector<fs::path> libs;
