@@ -3,6 +3,7 @@
 #include "ingame/log.h"
 #include <map>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 
 namespace cp {
@@ -25,6 +26,9 @@ auto Cached(Map& map, const std::string& key, Make make) -> typename Map::mapped
         if (it != map.end()) return it->second;
     }
     auto v = make();
+    if constexpr (std::is_pointer_v<typename Map::mapped_type>) {
+        if (!v && !red::GlobalsReady()) return v;
+    }
     std::lock_guard<std::mutex> g(cacheLock);
     map[key] = v;
     return v;

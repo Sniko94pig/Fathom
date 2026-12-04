@@ -66,6 +66,7 @@ void* Method(void* cls, std::string_view name, int params = -1);
 void* Method(std::string_view cls, std::string_view name, int params = -1);
 void* MethodOf(void* object, std::string_view name, int params = -1);
 void* Global(std::string_view name, int params = -1);
+bool GlobalsReady();
 void* Overload(void* cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
 void* Overload(std::string_view cls, std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});
 void* GlobalOverload(std::string_view name, std::initializer_list<std::string_view> params, std::string_view ret = {});

@@ -1339,4 +1339,10 @@ bool Safe(void (*fn)(void*), void* ctx) {
     }
 }
 
+bool GlobalsReady() {
+    std::lock_guard<std::mutex> g(cacheLock);
+    BuildGlobals();
+    return globalsBuilt;
+}
+
 }

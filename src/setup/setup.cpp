@@ -461,14 +461,25 @@ bool Install() {
     for (const wchar_t* f : kFiles) {
         fs::path target = dir / f;
         if (!fs::exists(target, ec)) continue;
-        HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) {
-            dropParts();
+        DWORD err = 0;
+        bool writable = false;
+        for (int i = 0; i < 30 && !writable; ++i) {
+            HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                CloseHandle(h);
+                writable = true;
+            } else {
+                err = GetLastError();
+                Sleep(100);
+            }
+        }
+        if (!writable) {
+            Log(L"cannot write " + target.wstring() + L", error " + std::to_wstring(err));
             Show(Failed, L"Could not replace the old files",
-                 std::wstring(f) + L" can't be changed. Close Fathom and your games, check that the Fathom folder isn't read-only, then press Try again.");
+                 std::wstring(f) + (err == ERROR_ACCESS_DENIED ? L" is read-only or protected. Check that the Fathom folder and its files aren't read-only, then press Try again."
+                                                               : L" is in use by another program. Close Fathom and anything else that has it open, then press Try again."));
             return false;
         }
-        CloseHandle(h);
     }
     std::wstring base = std::wstring(kTagged) + Wide(release.version) + L"/";
     Callback cb;

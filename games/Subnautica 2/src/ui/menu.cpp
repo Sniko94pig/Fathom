@@ -612,6 +612,8 @@ void Menu::PumpBackup() {
     backupEcho = false;
     if (path.empty()) {
         Notify("Backup failed, nothing was changed", ICON_TRIANGLE_ALERT);
+        unlockPending = nullptr;
+        unlockCancel = false;
         echo = was;
         return;
     }

@@ -299,18 +299,18 @@ std::wstring ExePath() {
 
 void* Fn::Get() {
     if (!tried) {
-        tried = true;
         ptr = red::Method(cls, name, params);
-        if (!ptr) LOG("game function %s.%s (%d) not found, %s", cls, name, params, red::Candidates(name).c_str());
+        tried = ptr || red::GlobalsReady();
+        if (!ptr && tried) LOG("game function %s.%s (%d) not found, %s", cls, name, params, red::Candidates(name).c_str());
     }
     return ptr;
 }
 
 void* Glob::Get() {
     if (!tried) {
-        tried = true;
         ptr = red::Global(name, params);
-        if (!ptr) LOG("game function %s (%d) not found", name, params);
+        tried = ptr || red::GlobalsReady();
+        if (!ptr && tried) LOG("game function %s (%d) not found", name, params);
     }
     return ptr;
 }

@@ -1009,7 +1009,7 @@ void ScarePressed(Feature& f, const std::string& id) {
     Who w = WhoOf(id);
     bool menu = menuOpen.load();
     bool tablet = w != Who::Golden && tabletUp.load();
-    f.result = std::string(NameOf(w)) + "'s jumpscare plays " + (menu ? "when you close the menu" : tablet ? "when you put the tablet down" : "now");
+    f.result = std::string(NameOf(w)) + "'s jumpscare plays " + (menu ? "when you close the menu" : tablet ? "when you put the tablet down" : "as soon as the game allows it");
     if (menu && tablet) f.result += " and put the tablet down";
 }
 
