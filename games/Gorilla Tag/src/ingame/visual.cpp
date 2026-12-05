@@ -3,7 +3,7 @@
 #include "ingame/hud.h"
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
+#include <cstdint>
 
 namespace gtvis {
 
@@ -14,20 +14,18 @@ using gt::World;
 using un::Color;
 
 const char* const kIds[] = {"rainbow_sky", "translucent", "no_render"};
-const char* const kSkyProps[] = {"_Tint", "_Color", "_BaseColor", "_Sky1_Col", "_Sky2_Col", "_HorizonColor", "_CloudsColor", "_SkyColor"};
+const char* const kSkyTex[] = {"_GlobalDayNightSkyTex1", "_GlobalDayNightSkyTex2", "_GlobalDayNightSky2Tex1",
+                               "_GlobalDayNightSky2Tex2", "_GlobalDayNightSky3Tex1", "_GlobalDayNightSky3Tex2"};
+const int kSkyW = 32;
+const int kSkyH = 16;
 
-un::Fd skyFront("SkyboxController", "skyFront");
-un::Fd skyBack("SkyboxController", "skyBack");
-un::Fn sharedMaterial("UnityEngine.Renderer", "get_sharedMaterial", 0);
+un::Fn getGlobalTex("UnityEngine.Shader", "GetGlobalTexture", {"System.String"});
+un::Fn setGlobalTex("UnityEngine.Shader", "SetGlobalTexture", {"System.String", "UnityEngine.Texture"});
+un::Fn texCtor("UnityEngine.Texture2D", ".ctor", {"System.Int32", "System.Int32"});
+un::Fn texPixels("UnityEngine.Texture2D", "SetPixels32", {"UnityEngine.Color32[]"});
+un::Fn texApply("UnityEngine.Texture2D", "Apply", 0);
 un::Fn getShared("UnityEngine.Renderer", "get_sharedMaterials", 0);
 un::Fn setShared("UnityEngine.Renderer", "set_sharedMaterials", 1);
-un::Fn blockCtor("UnityEngine.MaterialPropertyBlock", ".ctor", 0);
-un::Fn blockClear("UnityEngine.MaterialPropertyBlock", "Clear", 0);
-un::Fn blockColor("UnityEngine.MaterialPropertyBlock", "SetColor", {"System.String", "UnityEngine.Color"});
-un::Fn rendererBlock("UnityEngine.Renderer", "SetPropertyBlock", {"UnityEngine.MaterialPropertyBlock"});
-un::Fn skybox("UnityEngine.RenderSettings", "get_skybox", 0);
-un::Fn matHas("UnityEngine.Material", "HasProperty", {"System.String"});
-un::Fn matGet("UnityEngine.Material", "GetColor", {"System.String"});
 un::Fn matSet("UnityEngine.Material", "SetColor", {"System.String", "UnityEngine.Color"});
 un::Fn matFloat("UnityEngine.Material", "SetFloat", {"System.String", "System.Single"});
 un::Fn matQueue("UnityEngine.Material", "set_renderQueue", 1);
@@ -46,22 +44,16 @@ un::Fn camSetFlags("UnityEngine.Camera", "set_clearFlags", 1);
 un::Fn camBg("UnityEngine.Camera", "get_backgroundColor", 0);
 un::Fn camSetBg("UnityEngine.Camera", "set_backgroundColor", 1);
 
-struct PropColor {
-    un::Hold name;
-    Color color;
+struct SkySlot {
+    un::Hold name, was;
+    bool saved = false;
 };
 
 struct Sky {
-    std::vector<un::Hold> renderers;
-    std::vector<un::Hold> touched;
-    std::unordered_map<mono::Object*, std::vector<PropColor>> props;
-    un::Hold block;
-    un::Hold box;
-    un::Hold tintName;
-    Color boxWas;
-    bool boxTouched = false;
+    SkySlot slots[6];
+    un::Hold tex, pixels;
     float hue = 0.0f;
-    float scanIn = 0.0f;
+    float paintIn = 0.0f;
     bool active = false;
 } sky;
 
@@ -85,83 +77,77 @@ struct NoRender {
     Color bg;
 } dark;
 
-std::vector<PropColor> PropsOf(mono::Object* mat) {
-    std::vector<PropColor> out;
-    if (!un::Alive(mat)) return out;
-    for (const char* p : kSkyProps) {
-        mono::Object* name = un::Str(p);
-        if (!name || !matHas.Bool(mat, {name})) continue;
-        PropColor pc;
-        pc.name.set(name);
-        pc.color = matGet.Val<Color>(mat, {name});
-        out.push_back(std::move(pc));
+mono::Object* SkyTexture() {
+    mono::Object* t = sky.tex.get();
+    if (un::Alive(t) && sky.pixels.get()) return t;
+    sky.tex.reset();
+    sky.pixels.reset();
+    mono::Class* tc = un::Cls("UnityEngine.Texture2D");
+    mono::Class* pc = un::Cls("UnityEngine.Color32");
+    if (!tc || !pc) return nullptr;
+    t = mono::New(tc);
+    bool ok = false;
+    int w = kSkyW, h = kSkyH;
+    if (t) texCtor.Call(t, {&w, &h}, &ok);
+    if (!ok || !un::Alive(t)) return nullptr;
+    int flags = 52;
+    setFlags.Call(t, {&flags});
+    mono::Object* arr = mono::NewArray(pc, (size_t)(kSkyW * kSkyH));
+    if (!arr || !mono::Data(arr, 4)) {
+        un::Destroy(t);
+        return nullptr;
     }
-    return out;
+    sky.tex.set(t);
+    sky.pixels.set(arr);
+    sky.paintIn = 0.0f;
+    return t;
 }
 
-mono::Object* TintName() {
-    mono::Object* n = sky.tintName.get();
+void SkyPaint(mono::Object* tex) {
+    mono::Object* arr = sky.pixels.get();
+    uint8_t* px = arr ? (uint8_t*)mono::Data(arr, 4) : nullptr;
+    if (!px) return;
+    for (int y = 0; y < kSkyH; ++y)
+        for (int x = 0; x < kSkyW; ++x) {
+            float h = std::fmod(sky.hue + (float)x / kSkyW + 0.35f * (float)y / kSkyH, 1.0f);
+            Color c = un::Hsv(h, 0.62f, 1.0f);
+            uint8_t* p = px + (size_t)(y * kSkyW + x) * 4;
+            p[0] = (uint8_t)std::lround(std::clamp(c.r, 0.0f, 1.0f) * 255.0f);
+            p[1] = (uint8_t)std::lround(std::clamp(c.g, 0.0f, 1.0f) * 255.0f);
+            p[2] = (uint8_t)std::lround(std::clamp(c.b, 0.0f, 1.0f) * 255.0f);
+            p[3] = 255;
+        }
+    bool ok = false;
+    texPixels.Call(tex, {arr}, &ok);
+    if (ok) texApply.Call(tex);
+}
+
+mono::Object* SkyName(int i) {
+    SkySlot& s = sky.slots[i];
+    mono::Object* n = s.name.get();
     if (!n) {
-        n = un::Str("_Tint");
-        sky.tintName.set(n);
+        n = un::Str(kSkyTex[i]);
+        if (n) s.name.set(n);
     }
     return n;
 }
 
-bool Holds(const std::vector<un::Hold>& list, mono::Object* o) {
-    for (const un::Hold& h : list)
-        if (h.get() == o) return true;
-    return false;
-}
-
-Color Blend(const Color& orig, const Color& rb) {
-    float lum = std::max(0.25f, (orig.r + orig.g + orig.b) / 3.0f);
-    return {orig.r * 0.3f + rb.r * lum * 0.9f, orig.g * 0.3f + rb.g * lum * 0.9f, orig.b * 0.3f + rb.b * lum * 0.9f, orig.a};
-}
-
-mono::Object* Block(un::Hold& h) {
-    mono::Object* b = h.get();
-    if (b) return b;
-    mono::Class* bc = un::Cls("UnityEngine.MaterialPropertyBlock");
-    b = bc ? mono::New(bc) : nullptr;
-    bool ok = false;
-    if (b) blockCtor.Call(b, {}, &ok);
-    if (!ok) return nullptr;
-    h.set(b);
-    return b;
-}
-
-void SkyScan() {
-    sky.renderers.clear();
-    mono::Class* sc = un::Cls("SkyboxController");
-    if (!sc) return;
-    for (mono::Object* ctl : un::FindAll(sc)) {
-        for (un::Fd* f : {&skyFront, &skyBack}) {
-            mono::Object* r = f->Ref(ctl);
-            if (!un::Alive(r)) continue;
-            un::Hold h;
-            h.set(r);
-            sky.renderers.push_back(std::move(h));
-        }
-    }
-}
-
 void SkyOff() {
-    mono::Object* b = sky.block.get();
-    if (b) {
-        blockClear.Call(b);
-        for (un::Hold& h : sky.touched)
-            if (un::Alive(h.get())) rendererBlock.Call(h.get(), {b});
+    mono::Object* tex = sky.tex.get();
+    for (int i = 0; i < 6; ++i) {
+        SkySlot& s = sky.slots[i];
+        if (!s.saved) continue;
+        mono::Object* name = SkyName(i);
+        if (name) {
+            mono::Object* cur = getGlobalTex.Call(nullptr, {name});
+            mono::Object* was = s.was.get();
+            if (!un::Alive(was)) was = nullptr;
+            if (cur == tex || !un::Alive(cur)) setGlobalTex.Call(nullptr, {name, was});
+        }
+        s.was.reset();
+        s.saved = false;
     }
-    mono::Object* box = sky.box.get();
-    if (sky.boxTouched && un::Alive(box)) matSet.Call(box, {TintName(), &sky.boxWas});
-    sky.renderers.clear();
-    sky.touched.clear();
-    sky.props.clear();
-    sky.box.reset();
-    sky.boxTouched = false;
     sky.active = false;
-    sky.scanIn = 0.0f;
 }
 
 void SkyTick(const Ctx& c, const World& w, bool on) {
@@ -169,50 +155,35 @@ void SkyTick(const Ctx& c, const World& w, bool on) {
         if (sky.active) SkyOff();
         return;
     }
+    mono::Object* tex = SkyTexture();
+    if (!tex) return;
     sky.active = true;
-    sky.scanIn -= c.dt;
-    if (sky.scanIn <= 0.0f) {
-        sky.scanIn = 4.0f;
-        SkyScan();
-        if (sky.props.size() > 64) sky.props.clear();
+    sky.hue = std::fmod(sky.hue + c.dt / 20.0f, 1.0f);
+    sky.paintIn -= c.dt;
+    if (sky.paintIn <= 0.0f) {
+        sky.paintIn = 0.1f;
+        SkyPaint(tex);
     }
-    sky.hue = std::fmod(sky.hue + c.dt / 24.0f, 1.0f);
-    Color rb = un::Hsv(sky.hue, 0.6f, 1.0f);
-    mono::Object* b = Block(sky.block);
-    if (b) {
-        for (un::Hold& h : sky.renderers) {
-            mono::Object* r = h.get();
-            if (!un::Alive(r)) continue;
-            mono::Object* mat = sharedMaterial.Call(r);
-            if (!un::Alive(mat)) continue;
-            auto it = sky.props.find(mat);
-            if (it == sky.props.end()) it = sky.props.emplace(mat, PropsOf(mat)).first;
-            blockClear.Call(b);
-            for (const PropColor& p : it->second) {
-                Color col = Blend(p.color, rb);
-                blockColor.Call(b, {p.name.get(), &col});
-            }
-            rendererBlock.Call(r, {b});
-            if (!Holds(sky.touched, r) && sky.touched.size() < 64) {
-                un::Hold h;
-                h.set(r);
-                sky.touched.push_back(std::move(h));
-            }
-        }
+    for (int i = 0; i < 6; ++i) {
+        mono::Object* name = SkyName(i);
+        if (!name) continue;
+        bool ok = false;
+        mono::Object* cur = getGlobalTex.Call(nullptr, {name}, &ok);
+        if (!ok || cur == tex) continue;
+        SkySlot& s = sky.slots[i];
+        if (un::Alive(cur)) s.was.set(cur);
+        else s.was.reset();
+        s.saved = true;
+        setGlobalTex.Call(nullptr, {name, tex});
     }
-    mono::Object* box = skybox.Call(nullptr);
-    if (un::Alive(box) && box != sky.box.get()) {
-        mono::Object* old = sky.box.get();
-        if (sky.boxTouched && un::Alive(old)) matSet.Call(old, {TintName(), &sky.boxWas});
-        sky.box.set(box);
-        sky.boxTouched = matHas.Bool(box, {TintName()});
-        if (sky.boxTouched) sky.boxWas = matGet.Val<Color>(box, {TintName()});
-    }
-    if (sky.boxTouched && un::Alive(sky.box.get())) {
-        float lum = std::max(0.3f, (sky.boxWas.r + sky.boxWas.g + sky.boxWas.b) / 3.0f);
-        Color col{rb.r * lum, rb.g * lum, rb.b * lum, sky.boxWas.a};
-        matSet.Call(sky.box.get(), {TintName(), &col});
-    }
+}
+
+void SkyDrop() {
+    if (sky.active) SkyOff();
+    un::Destroy(sky.tex.get());
+    sky.tex.reset();
+    sky.pixels.reset();
+    for (SkySlot& s : sky.slots) s.name.reset();
 }
 
 mono::Object* GhostMaterial(const World& w) {
@@ -380,7 +351,7 @@ void DarkTick(const World& w, bool on) {
 bool Resolve() { return true; }
 
 bool Supported(const std::string& id) {
-    if (id == "rainbow_sky") return blockCtor.ok() && rendererBlock.ok() && matHas.ok();
+    if (id == "rainbow_sky") return getGlobalTex.ok() && setGlobalTex.ok() && texCtor.ok() && texPixels.ok() && texApply.ok();
     if (id == "translucent") return getShared.ok() && setShared.ok() && graphicDefault.ok() && arraySet.ok() && rigMainSkin.ok();
     if (id == "no_render") return camSetCull.ok() && camSetFlags.ok();
     return false;
@@ -396,11 +367,9 @@ void Tick(const Ctx& c) {
 }
 
 void Release(const Ctx&) {
-    if (sky.active) SkyOff();
+    SkyDrop();
     if (ghost.active || ghost.mat.held()) GhostRestore();
     DarkRestore();
-    sky.block.reset();
-    sky.tintName.reset();
 }
 
 void Action(const std::string&, const std::vector<std::string>&, const Ctx&) {}
