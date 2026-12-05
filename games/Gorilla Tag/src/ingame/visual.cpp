@@ -399,6 +399,8 @@ void Release(const Ctx&) {
     if (sky.active) SkyOff();
     if (ghost.active || ghost.mat.held()) GhostRestore();
     DarkRestore();
+    sky.block.reset();
+    sky.tintName.reset();
 }
 
 void Action(const std::string&, const std::vector<std::string>&, const Ctx&) {}

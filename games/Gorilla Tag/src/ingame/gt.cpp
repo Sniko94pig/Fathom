@@ -336,6 +336,13 @@ void Read(World& w, bool full) {
     w.ready = w.headValid && w.left.valid && w.right.valid;
 }
 
+void Forget() {
+    clickName.reset();
+    cache.clear();
+    aimLeft = {};
+    aimRight = {};
+}
+
 void Vibrate(bool left, float amplitude, float duration) {
     Object* t = taggerInstance.Call(nullptr);
     if (!un::Alive(t)) return;

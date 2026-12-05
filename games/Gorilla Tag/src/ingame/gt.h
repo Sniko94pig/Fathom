@@ -72,6 +72,7 @@ struct World {
 
 bool Resolve(std::string& err);
 void Read(World& w, bool full);
+void Forget();
 void Vibrate(bool left, float amplitude, float duration);
 bool IsTagger(const World& w, const Rig& r);
 
