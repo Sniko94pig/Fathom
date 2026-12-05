@@ -26,17 +26,14 @@ Feature& Add(Model& m, Tab tab, const char* id, const char* label, const char* h
     f.id = id;
     f.label = label;
     f.hint = hint;
-    f.building = true;
     m.features.push_back(std::move(f));
     return m.features.back();
 }
 
-void Toggle(Model& m, Tab tab, const char* id, const char* label, const char* hint) {
-    Add(m, tab, id, label, hint);
-}
+Feature& Toggle(Model& m, Tab tab, const char* id, const char* label, const char* hint) { return Add(m, tab, id, label, hint); }
 
-void Slider(Model& m, Tab tab, const char* id, const char* label, const char* hint, float mn, float mx, float def, float step,
-            const char* fmt) {
+Feature& Slider(Model& m, Tab tab, const char* id, const char* label, const char* hint, float mn, float mx, float def, float step,
+                const char* fmt) {
     Feature& f = Add(m, tab, id, label, hint);
     f.kind = Kind::Slider;
     f.min = mn;
@@ -45,19 +42,38 @@ void Slider(Model& m, Tab tab, const char* id, const char* label, const char* hi
     f.value = def;
     f.step = step;
     f.fmt = fmt;
+    return f;
 }
 
-void Action(Model& m, Tab tab, const char* id, const char* label, const char* hint, const char* button) {
+Feature& Action(Model& m, Tab tab, const char* id, const char* label, const char* hint, const char* button) {
     Feature& f = Add(m, tab, id, label, hint);
     f.kind = Kind::Action;
     f.actionLabel = button;
+    return f;
+}
+
+Feature& Input(Model& m, Tab tab, const char* id, const char* label, const char* hint, const char* placeholder, const char* button) {
+    Feature& f = Add(m, tab, id, label, hint);
+    f.kind = Kind::Input;
+    f.inputs = {""};
+    f.inputHints = {placeholder};
+    f.actionLabel = button;
+    return f;
+}
+
+Feature& Option(Model& m, const char* id, const char* label, const char* hint) {
+    Feature& f = Add(m, Tab::Settings, id, label, hint);
+    f.group = "VR menu";
+    f.counts = false;
+    f.on = true;
+    return f;
 }
 
 }
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(26);
+    m.features.reserve(32);
     m.tabs = {Movement, Tagging, Esp, Visual, Players, Tab::Settings};
     m.plainTabs = {Visual, Players};
     m.tabLabels = {{Movement, "Movement", ICON_ZAP},
@@ -66,35 +82,43 @@ void BuildFeatures(Model& m) {
                    {Visual, "Visual", ICON_SPARKLES},
                    {Players, "Players", ICON_USERS}};
 
-    Toggle(m, Movement, "fly", "Fly", "Fly around the map in any room");
-    Toggle(m, Movement, "jetpack", "Jetpack", "Hold the trigger to blast up like a jetpack");
-    Toggle(m, Movement, "platforms", "Platforms", "Hold grip to stand on a platform in the air");
-    Toggle(m, Movement, "wall_climb", "Wall climb", "Holds onto walls like a pro, looks legit");
-    Toggle(m, Movement, "auto_branch", "Auto branch", "Goes branch to branch through the trees");
-    Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls stop being slippery");
-    Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further in any room");
-    Slider(m, Movement, "player_speed", "Player speed", "How fast you can move", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
-    Toggle(m, Movement, "legit_speed", "Legit speed boost", "A small boost, like the speed taggers get");
-    Slider(m, Movement, "jump_power", "Jump power", "How far your arms push you in any room", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "fly", "Fly", "Hold B to fly where your right hand points");
+    Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
+    Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a platform under that hand");
+    Toggle(m, Movement, "wall_climb", "Wall climb", "Hands grip a bit longer, push off harder");
+    Toggle(m, Movement, "auto_branch", "Auto branch", "Swings you from branch to branch");
+    Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
+    Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
+    Slider(m, Movement, "player_speed", "Player speed", "How fast you can go", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "legit_speed", "Legit speed boost", "About the speed taggers get");
+    Slider(m, Movement, "jump_power", "Jump power", "How far your arms push you", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
 
-    Toggle(m, Tagging, "tag_aura", "Tag aura", "Tags players near you by itself");
-    Slider(m, Tagging, "reach", "Reach", "Tag players from further away", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Tagging, "tag_aura", "Tag aura", "Tags players close to you by itself");
+    Slider(m, Tagging, "tag_aura_range", "Tag aura range", "How close a player has to be for Tag aura", 0.5f, 2.0f, 1.2f, 0.1f, "%.1f m");
+    Slider(m, Tagging, "reach", "Reach", "Tag players a bit further from your hands", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
     Toggle(m, Tagging, "flick_tag", "Flick tag", "Flick your hand at a player to tag them");
 
-    Toggle(m, Esp, "esp", "ESP", "See every player through walls");
-    Toggle(m, Esp, "player_info", "Player info", "Name, user ID, muted and more over each gorilla");
-    Toggle(m, Esp, "gamemode", "Gamemode", "Shows the gamemode, tagged red, others green");
-    Toggle(m, Esp, "sor", "SOR", "Safe or not, and meters to the nearest tagger");
-    Toggle(m, Esp, "xray", "X-ray vision", "Makes walls see-through");
+    Toggle(m, Esp, "esp", "ESP", "A box around every player, through walls");
+    Toggle(m, Esp, "player_info", "Player info", "Name, user ID and more over each gorilla");
+    Toggle(m, Esp, "gamemode", "Gamemode", "The gamemode, tagged red, others green");
+    Toggle(m, Esp, "sor", "SOR", "Safe or not, meters to the nearest tagger");
+    Toggle(m, Esp, "xray", "X-ray vision", "See every gorilla through walls");
 
-    Toggle(m, Visual, "rainbow_sky", "Rainbow sky", "The sky cycles through rainbow colors");
-    Toggle(m, Visual, "translucent", "Translucent", "Your gorilla turns see-through, only for you");
-    Toggle(m, Visual, "no_render", "Disable 3D rendering", "Stops drawing the world to save power");
+    Toggle(m, Visual, "rainbow_sky", "Rainbow sky", "Rainbow colors in the sky, only for you");
+    Toggle(m, Visual, "translucent", "Translucent", "Your gorilla is see-through, only for you");
+    Toggle(m, Visual, "no_render", "Disable 3D rendering", "Stops drawing the world, menu still shows");
 
-    Action(m, Players, "player_list", "Player list", "Every player's name, user ID and if tagged", "Open");
-    Toggle(m, Players, "invisibility", "Invisibility", "Other players can't see you");
-    Action(m, Players, "sound_board", "Sound board", "Import an audio file and play it in voice chat", "Play");
-    Action(m, Players, "leave_server", "Leave server", "Leaves the room, also from the Fathom app", "Leave");
+    Action(m, Players, "player_list", "Player list", "Name, user ID and tagged for everyone", "Open");
+    Toggle(m, Players, "invisibility", "Invisibility", "Other players can't see you").building = true;
+    Input(m, Players, "sound_board", "Sound board", "Play sounds in voice chat", "Sound number or name", "Play");
+    Action(m, Players, "sound_import", "Import sounds", "Pick mp3, wav or ogg files on your PC", "Import");
+    Action(m, Players, "sound_stop", "Stop sound", "Stops the sound that is playing", "Stop");
+    Slider(m, Players, "sound_volume", "Sound volume", "How loud sounds play in voice chat", 0.0f, 100.0f, 80.0f, 5.0f, "%.0f%%");
+    Action(m, Players, "leave_server", "Leave server", "Leaves the room right away", "Leave");
+
+    Option(m, "vr_sounds", "Press sound", "A click when you press a button");
+    Option(m, "vr_haptics", "Press buzz", "A small buzz when you press a button");
+    Option(m, "vr_ray", "Hand pointer", "Point, then pull the right trigger");
 
     m.gameName = "Gorilla Tag";
     m.keyOpen = ImGuiKey_RightShift;
