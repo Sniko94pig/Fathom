@@ -12,6 +12,7 @@ add_library(fathom_gorillatag SHARED
   ${GT_SRC}/ingame/game.cpp
   ${GT_SRC}/ingame/gt.cpp
   ${GT_SRC}/ingame/hud.cpp
+  ${GT_SRC}/ingame/hud_draw.cpp
   ${GT_SRC}/ingame/movement.cpp
   ${GT_SRC}/ingame/tagging.cpp
   ${GT_SRC}/ingame/esp.cpp

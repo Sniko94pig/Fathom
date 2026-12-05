@@ -124,10 +124,10 @@ void Toasts(const gt::World& w, float dt) {
         toastInit = false;
     }
     float s = w.scale;
-    float width = 0.42f * s;
+    float width = 0.60f * s;
     toast.SetSize(width, width * kToast.h() / (float)kToast.w());
     Follow(toastRot, toastInit, w, dt, 3.5f);
-    un::Vec3 offset = un::Mul(un::Vec3{0.10f, -0.20f, 0.95f}, s);
+    un::Vec3 offset = un::Mul(un::Vec3{0.03f, -0.13f, 0.80f}, s);
     un::Vec3 pos = un::Add(w.headPos, un::Rotate(toastRot, offset));
     un::Quat face = un::LookRotation(un::Sub(pos, w.headPos), un::Rotate(toastRot, {0, 1, 0}));
     toast.SetPose(pos, face);

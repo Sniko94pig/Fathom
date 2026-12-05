@@ -1,9 +1,8 @@
 #include "ingame/groups.h"
 #include "ingame/gt.h"
 #include "ingame/hud.h"
-#include "ui/icons.h"
+#include "ingame/hud_draw.h"
 #include "ui/ui.h"
-#include "vr/icons.h"
 #include "vr/quad.h"
 #include <algorithm>
 #include <atomic>
@@ -23,13 +22,11 @@ using un::Color;
 using un::Quat;
 using un::Vec3;
 
-const char* const kIds[] = {"esp", "player_info", "gamemode", "sor", "xray"};
+const char* const kIds[] = {"esp", "player_info", "gamemode", "sor", "xray", "reach_visual", "reach_opacity"};
 
 const Color kRed{0.94f, 0.27f, 0.30f, 1.0f};
 const Color kGreen{0.30f, 0.86f, 0.45f, 1.0f};
-const Color kWhite{0.96f, 0.96f, 0.98f, 1.0f};
-
-enum Sor { SorSafe, SorNotSafe, SorIt, SorNoTaggers, SorNoRoom };
+const Color kAccent{1.0f, 0.30f, 0.325f, 1.0f};
 
 struct Card {
     bool used = false;
@@ -45,13 +42,14 @@ struct Pub {
     bool gm = false;
     bool tagGame = false;
     bool sor = false;
-    int sorState = SorNoRoom;
+    int sorState = huddraw::SorNoRoom;
     float sorMeters = 0.0f;
     bool mode = false;
     std::string modeText;
     int players = 0;
     bool inRoom = false;
     bool meTagged = false;
+    bool ring = false;
 };
 
 struct RigVis {
@@ -75,7 +73,7 @@ Pub pub;
 std::atomic<bool> colorsOn{false};
 std::unordered_map<mono::Object*, RigVis> vis;
 std::unordered_map<mono::Object*, Xray> xrays;
-vrq::Quad sorQuad, modeQuad;
+vrq::Quad sorQuad, modeQuad, rings[2];
 Quat hudRot;
 bool hudInit = false;
 float xrayCheck = 0.0f;
@@ -134,6 +132,8 @@ void DropAllVis() {
     vis.clear();
     sorQuad.Destroy();
     modeQuad.Destroy();
+    rings[0].Destroy();
+    rings[1].Destroy();
     hudInit = false;
 }
 
@@ -331,6 +331,33 @@ void HeadQuad(vrq::Quad& q, const char* name, const hud::Tile& t, Vec3 offset, f
     q.Show(true);
 }
 
+void Rings(const Ctx& c, const World& w, bool drawn, Pub& next) {
+    bool on = drawn && c.on("reach_visual");
+    next.ring = on;
+    if (!on) {
+        for (vrq::Quad& q : rings)
+            if (q.Alive()) q.Destroy();
+        return;
+    }
+    float s = w.scale;
+    float radius = 0.25f * s * std::clamp(c.value("reach", 25.0f) / 25.0f, 1.0f, 3.0f);
+    float alpha = std::clamp(c.value("reach_opacity", 40.0f) / 100.0f, 0.05f, 1.0f);
+    float size = radius * (float)hud::kRing.w() / hud::kRingR;
+    const gt::Hand* hands[2] = {&w.left, &w.right};
+    for (int i = 0; i < 2; ++i) {
+        vrq::Quad& q = rings[i];
+        if (!hands[i]->valid) {
+            if (q.Alive()) q.Show(false);
+            continue;
+        }
+        if (!Ensure(q, "Fathom Reach", hud::kRing, 30)) continue;
+        q.SetSize(size, size);
+        q.SetColor({kAccent.r, kAccent.g, kAccent.b, alpha});
+        Face(q, hands[i]->pos, w);
+        q.Show(true);
+    }
+}
+
 void AssignSlots(const World& w, bool info, std::vector<const Rig*>& order) {
     order.clear();
     if (!info) return;
@@ -358,22 +385,22 @@ void AssignSlots(const World& w, bool info, std::vector<const Rig*>& order) {
 
 void SorState(const World& w, Pub& p) {
     if (!w.inRoom) {
-        p.sorState = SorNoRoom;
+        p.sorState = huddraw::SorNoRoom;
         return;
     }
     if (!w.tagGame) {
-        p.sorState = SorNoTaggers;
+        p.sorState = huddraw::SorNoTaggers;
         return;
     }
     if (w.meTagged) {
-        p.sorState = SorIt;
+        p.sorState = huddraw::SorIt;
         return;
     }
     const Rig* nearest = nullptr;
     for (const Rig& r : w.rigs)
         if (!r.local && r.tagged && (!nearest || r.dist < nearest->dist)) nearest = &r;
     if (!nearest) {
-        p.sorState = SorNoTaggers;
+        p.sorState = huddraw::SorNoTaggers;
         return;
     }
     float s = w.scale;
@@ -382,135 +409,7 @@ void SorState(const World& w, Pub& p) {
     bool behind = un::Dot(fwd, to) < -0.17f;
     float d = nearest->dist;
     p.sorMeters = d;
-    p.sorState = (d < 4.0f * s || (behind && d < 8.0f * s)) ? SorNotSafe : SorSafe;
-}
-
-void Chip(ImDrawList* dl, ImVec2& pos, const char* icon, const char* text, ImU32 fg, ImU32 bg) {
-    const ui::Theme& t = ui::T();
-    float size = 19.0f, h = 34.0f, pad = 11.0f;
-    ImVec2 ts = ui::Measure(t.medium, size, text);
-    float iw = icon ? 24.0f : 0.0f;
-    float wdt = ts.x + pad * 2 + iw;
-    dl->AddRectFilled(pos, ImVec2(pos.x + wdt, pos.y + h), bg, h * 0.5f);
-    float x = pos.x + pad;
-    if (icon) {
-        ui::Icon(dl, ImVec2(x + 9.0f, pos.y + h * 0.5f), 17.0f, fg, icon);
-        x += iw;
-    }
-    ui::Text(dl, t.medium, size, ImVec2(x, pos.y + (h - ts.y) * 0.5f), fg, text);
-    pos.x += wdt + 8.0f;
-}
-
-void DrawBox(ImDrawList* dl) {
-    const hud::Tile& t = hud::kBox;
-    ImVec2 a((float)t.x0 + 12, (float)t.y0 + 12), b((float)t.x1 - 12, (float)t.y1 - 12);
-    dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, 18), 26.0f);
-    dl->AddRect(a, b, IM_COL32(255, 255, 255, 235), 26.0f, 9.0f);
-    float c = 46.0f;
-    ImU32 strong = IM_COL32(255, 255, 255, 255);
-    dl->AddLine(ImVec2(a.x + 6, a.y + c), ImVec2(a.x + 6, a.y + 18), strong, 5.0f);
-    dl->AddLine(ImVec2(b.x - 6, b.y - c), ImVec2(b.x - 6, b.y - 18), strong, 5.0f);
-}
-
-void DrawSor(ImDrawList* dl, const Pub& p) {
-    const ui::Theme& t = ui::T();
-    const hud::Tile& tile = hud::kSor;
-    Color col = kGreen;
-    char big[64], small[64];
-    small[0] = 0;
-    switch (p.sorState) {
-        case SorSafe:
-            snprintf(big, sizeof big, "Safe");
-            snprintf(small, sizeof small, "%.1f m", p.sorMeters);
-            break;
-        case SorNotSafe:
-            col = kRed;
-            snprintf(big, sizeof big, "Not safe");
-            snprintf(small, sizeof small, "%.1f m", p.sorMeters);
-            break;
-        case SorIt:
-            col = {0.98f, 0.62f, 0.25f, 1.0f};
-            snprintf(big, sizeof big, "You are it");
-            break;
-        case SorNoTaggers:
-            snprintf(big, sizeof big, "Safe");
-            snprintf(small, sizeof small, "no taggers");
-            break;
-        default:
-            col = kWhite;
-            snprintf(big, sizeof big, "Not in a room");
-            break;
-    }
-    float bigSize = 54.0f, smallSize = 40.0f;
-    ImVec2 bs = ui::Measure(t.semibold, bigSize, big);
-    ImVec2 ss = small[0] ? ui::Measure(t.medium, smallSize, small) : ImVec2(0, 0);
-    float dot = 34.0f, gap = small[0] ? 22.0f : 0.0f;
-    float inner = dot + 18.0f + bs.x + gap + ss.x;
-    float wdt = inner + 64.0f, h = 104.0f;
-    float cx = (tile.x0 + tile.x1) * 0.5f, cy = (tile.y0 + tile.y1) * 0.5f;
-    ImVec2 a(cx - wdt * 0.5f, cy - h * 0.5f), b(cx + wdt * 0.5f, cy + h * 0.5f);
-    dl->AddRectFilled(a, b, ui::Bg(0.88f), h * 0.5f);
-    dl->AddRect(a, b, U32(col, 0.75f), h * 0.5f, 3.0f);
-    float x = a.x + 32.0f;
-    dl->AddCircleFilled(ImVec2(x + dot * 0.5f, cy), dot * 0.5f, U32(col));
-    dl->AddCircle(ImVec2(x + dot * 0.5f, cy), dot * 0.5f + 7.0f, U32(col, 0.35f), 0, 3.0f);
-    x += dot + 18.0f;
-    ui::Text(dl, t.semibold, bigSize, ImVec2(x, cy - bs.y * 0.5f), U32(col), big);
-    x += bs.x + gap;
-    if (small[0]) ui::Text(dl, t.medium, smallSize, ImVec2(x, cy - ss.y * 0.5f), ui::White(0.85f), small);
-}
-
-void DrawMode(ImDrawList* dl, const Pub& p) {
-    const ui::Theme& t = ui::T();
-    const hud::Tile& tile = hud::kMode;
-    std::string sub;
-    if (p.inRoom) sub = std::to_string(p.players) + (p.players == 1 ? " player" : " players");
-    float bigSize = 46.0f, smallSize = 34.0f;
-    ImVec2 bs = ui::Measure(t.semibold, bigSize, p.modeText.c_str());
-    ImVec2 ss = sub.empty() ? ImVec2(0, 0) : ui::Measure(t.medium, smallSize, sub.c_str());
-    float icon = 40.0f, gap = sub.empty() ? 0.0f : 24.0f;
-    float wdt = icon + 18.0f + bs.x + gap + ss.x + 64.0f, h = 92.0f;
-    float cx = (tile.x0 + tile.x1) * 0.5f, cy = (tile.y0 + tile.y1) * 0.5f;
-    ImVec2 a(cx - wdt * 0.5f, cy - h * 0.5f), b(cx + wdt * 0.5f, cy + h * 0.5f);
-    dl->AddRectFilled(a, b, ui::Bg(0.84f), h * 0.5f);
-    dl->AddRect(a, b, ui::Accent(0.55f), h * 0.5f, 2.5f);
-    float x = a.x + 32.0f;
-    ui::Icon(dl, ImVec2(x + icon * 0.5f, cy), 34.0f, ui::Accent(), ICON_GAMEPAD_2);
-    x += icon + 18.0f;
-    ui::Text(dl, t.semibold, bigSize, ImVec2(x, cy - bs.y * 0.5f), ui::White(), p.modeText.c_str());
-    x += bs.x + gap;
-    if (!sub.empty()) ui::Text(dl, t.medium, smallSize, ImVec2(x, cy - ss.y * 0.5f), ui::White(0.62f), sub.c_str());
-}
-
-void DrawCard(ImDrawList* dl, const hud::Tile& tile, const Card& c, bool gm, bool tagGame) {
-    const ui::Theme& t = ui::T();
-    ImVec2 a((float)tile.x0 + 6, (float)tile.y0 + 6), b((float)tile.x1 - 6, (float)tile.y1 - 6);
-    Color accent = gm ? (tagGame && c.tagged ? kRed : kGreen) : Bright(c.color, 1.0f);
-    dl->AddRectFilled(a, b, ui::Bg(0.93f), 24.0f);
-    dl->AddRect(a, b, IM_COL32(255, 255, 255, 30), 24.0f, 2.0f);
-    dl->AddRectFilled(ImVec2(a.x, a.y + 26), ImVec2(a.x + 8, b.y - 26), U32(accent), 4.0f);
-    float x = a.x + 28.0f, y = a.y + 18.0f, right = b.x - 20.0f;
-    dl->AddCircleFilled(ImVec2(x + 11, y + 21), 11.0f, U32(Bright(c.color, 1.0f)));
-    std::string dist = std::to_string((int)std::lround(c.dist)) + " m";
-    ImVec2 ds = ui::Measure(t.medium, 24.0f, dist.c_str());
-    ui::Text(dl, t.medium, 24.0f, ImVec2(right - ds.x, y + 8), ui::White(0.6f), dist.c_str());
-    ui::TextFit(dl, t.semibold, 34.0f, ImVec2(x + 32, y), right - ds.x - 16 - (x + 32), ui::White(), c.name.empty() ? "Gorilla" : c.name.c_str());
-    y += 50.0f;
-    std::string id = c.user.empty() ? std::string("No user ID") : "ID " + c.user;
-    ui::TextFit(dl, t.mono ? t.mono : t.regular, 20.0f, ImVec2(x, y), right - x, ui::White(0.55f), id.c_str());
-    y += 40.0f;
-    ImVec2 chip(x, y);
-    if (tagGame) {
-        if (c.tagged) Chip(dl, chip, VRI_TAG, "Tagged", gm ? U32(kRed) : ui::White(), gm ? U32(kRed, 0.18f) : ui::White(0.10f));
-        else Chip(dl, chip, nullptr, "Not tagged", gm ? U32(kGreen) : ui::White(0.85f), gm ? U32(kGreen, 0.16f) : ui::White(0.08f));
-    }
-    if (c.talking) Chip(dl, chip, VRI_MIC, "Talking", U32(kGreen), U32(kGreen, 0.14f));
-    if (c.muted) Chip(dl, chip, VRI_MIC_OFF, "Muted", ui::White(0.85f), ui::White(0.08f));
-    if (chip.x > b.x - 120.0f) {
-        chip.x = x;
-        chip.y += 42.0f;
-    }
-    if (c.master && chip.y < b.y - 36.0f) Chip(dl, chip, VRI_CROWN, "Master", ui::Accent(), ui::Accent(0.15f));
+    p.sorState = (d < 4.0f * s || (behind && d < 8.0f * s)) ? huddraw::SorNotSafe : huddraw::SorSafe;
 }
 
 }
@@ -589,8 +488,7 @@ void Tick(const Ctx& c) {
                 if (Ensure(v.card, "Fathom Card", hud::CardTile(v.slot), 25)) {
                     hud::Tile tile = hud::CardTile(v.slot);
                     v.card.SetUvPixels((float)tile.x0, (float)tile.y0, (float)tile.x1, (float)tile.y1, (float)hud::kTex, (float)hud::kTex);
-                    float grow = std::clamp(r.dist / (3.0f * s), 1.0f, 4.0f);
-                    float wdt = 0.26f * s * grow;
+                    float wdt = std::clamp(0.16f * r.dist, 0.30f * s, 2.4f * s);
                     float hgt = wdt * hud::kCardH / (float)hud::kCardW;
                     v.card.SetSize(wdt, hgt);
                     Vec3 pos = un::Add(r.head, Vec3{0.0f, 0.30f * rs + hgt * 0.5f, 0.0f});
@@ -612,10 +510,11 @@ void Tick(const Ctx& c) {
         it = vis.erase(it);
     }
     if (drawn && (next.sor || next.mode)) hud::Follow(hudRot, hudInit, w, c.dt, 3.0f);
-    if (next.sor) HeadQuad(sorQuad, "Fathom SOR", hud::kSor, {0.0f, 0.165f, 1.15f}, 0.30f, w);
+    if (next.sor) HeadQuad(sorQuad, "Fathom SOR", hud::kSor, {0.0f, 0.118f, 0.8f}, 0.23f, w);
     else if (sorQuad.Alive()) sorQuad.Destroy();
-    if (next.mode) HeadQuad(modeQuad, "Fathom Gamemode", hud::kMode, {0.0f, 0.232f, 1.15f}, 0.27f, w);
+    if (next.mode) HeadQuad(modeQuad, "Fathom Gamemode", hud::kMode, {0.0f, 0.172f, 0.8f}, 0.21f, w);
     else if (modeQuad.Alive()) modeQuad.Destroy();
+    Rings(c, w, drawn, next);
     if (!next.sor && !next.mode) hudInit = false;
     std::lock_guard<std::mutex> g(pubLock);
     pub = std::move(next);
@@ -641,17 +540,31 @@ void DrawHud(int w, int h) {
         std::lock_guard<std::mutex> g(pubLock);
         p = pub;
     }
-    bool any = p.box || p.sor || p.mode;
+    bool any = p.box || p.sor || p.mode || p.ring;
     for (const Card& c : p.cards) any = any || c.used;
     if (!any) return;
     float keep = ui::T().scale;
     ui::T().scale = 1.0f;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    if (p.box) DrawBox(dl);
-    if (p.sor) DrawSor(dl, p);
-    if (p.mode) DrawMode(dl, p);
-    for (int i = 0; i < hud::kCards; ++i)
-        if (p.cards[i].used) DrawCard(dl, hud::CardTile(i), p.cards[i], p.gm, p.tagGame);
+    if (p.box) huddraw::Box(dl);
+    if (p.sor) huddraw::SorSign(dl, p.sorState, p.sorMeters);
+    if (p.mode) huddraw::ModeSign(dl, p.modeText, p.players, p.inRoom);
+    if (p.ring) huddraw::Ring(dl);
+    for (int i = 0; i < hud::kCards; ++i) {
+        const Card& c = p.cards[i];
+        if (!c.used) continue;
+        huddraw::CardInfo info;
+        info.name = c.name;
+        info.user = c.user;
+        info.tagged = c.tagged;
+        info.muted = c.muted;
+        info.talking = c.talking;
+        info.master = c.master;
+        info.tagGame = p.tagGame;
+        info.dist = c.dist;
+        info.accent = U32(p.gm ? (p.tagGame && c.tagged ? kRed : kGreen) : Bright(c.color, 1.0f));
+        huddraw::Card(dl, i, info);
+    }
     ui::T().scale = keep;
 }
 
