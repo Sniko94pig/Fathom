@@ -3,7 +3,9 @@
 #include "ingame/groups.h"
 #include "ingame/gt.h"
 #include "ingame/hud.h"
+#include "ingame/keys.h"
 #include "ingame/log.h"
+#include "ingame/picker.h"
 #include "ingame/unity.h"
 #include "ui/icons.h"
 #include "ui/menu.h"
@@ -18,6 +20,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <unordered_map>
 
@@ -53,7 +56,7 @@ const Group kGroups[] = {
 };
 
 const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray"};
-const char* const kDrawn[] = {"esp", "player_info", "gamemode", "sor", "no_render"};
+const char* const kDrawn[] = {"esp", "player_info", "gamemode", "sor", "reach_visual", "reach_opacity", "no_render"};
 const int kMaxFaults = 25;
 
 struct Slot {
@@ -116,6 +119,14 @@ ImGuiContext* appCtx = nullptr;
 ULONGLONG appLast = 0;
 bool appFailed = false;
 unsigned int appCode = 0;
+
+std::vector<int> watchKeys;
+std::vector<int> keyQueue;
+bool keyAll = false;
+bool keyToggle = false;
+std::string armedId;
+double armedAt = -100.0;
+std::atomic<bool> closePanel{false};
 
 un::Fn addWillRender("UnityEngine.Canvas", "add_willRenderCanvases", 1);
 un::Fn removeWillRender("UnityEngine.Canvas", "remove_willRenderCanvases", 1);
@@ -396,6 +407,131 @@ void MenuFrame(bool greet) {
     }
 }
 
+std::string Lower(std::string s) {
+    for (char& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+void Panic(Feature& ff) {
+    core::DisableAll(*model);
+    {
+        std::lock_guard<std::mutex> q(qLock);
+        if (queued.size() < 16) queued.push_back({"leave_server", {}});
+    }
+    closePanel = true;
+    ff.result = "Everything off. " + gtplay::Result("leave_server", {});
+}
+
+void FireFeature(Feature& f, double now) {
+    if (f.building) {
+        menu->Notify(f.label + " is still being built", ICON_HAMMER);
+        return;
+    }
+    if (!f.available) {
+        menu->Notify(f.label + " is not available", ICON_LOCK);
+        return;
+    }
+    if (!model->cheatsAllowed()) {
+        menu->Notify("Cheats are off: you are not the host", ICON_USERS);
+        return;
+    }
+    if (f.kind == Kind::Toggle) {
+        core::SetFeature(*model, f, !f.on);
+        menu->Notify(f.label + (f.on ? " on" : " off"), f.on ? ICON_CHECK : ICON_X);
+        return;
+    }
+    if (f.kind != Kind::Action) return;
+    if (vrui::HasPage(f.id)) {
+        if (!allowOpen.load()) {
+            menu->Notify("The in-game menu is off. Use the Fathom app", ICON_INFO);
+            return;
+        }
+        vrui::ShowPage(f.id);
+        if (!vrpanel::IsOpen()) keyToggle = true;
+        return;
+    }
+    if (f.confirm) {
+        if (armedId != f.id || now - armedAt > 3.0) {
+            armedId = f.id;
+            armedAt = now;
+            menu->Notify("Press " + vrui::KeyName(f.key) + " again to " + Lower(f.label), ICON_TRIANGLE_ALERT);
+            return;
+        }
+        armedId.clear();
+    }
+    vrui::Run(f);
+}
+
+void PressKey(int k, double now) {
+    std::string& cap = vrui::KeyCapture();
+    if (!cap.empty()) {
+        Feature* f = model->find(cap);
+        cap.clear();
+        if (!f) return;
+        if (k == ImGuiKey_Escape) {
+            f->key = 0;
+            menu->Notify(f->label + ": no key", ICON_KEYBOARD);
+        } else if (k == model->keyOpen || k == model->keyUnload) {
+            menu->Notify(vrui::KeyName(k) + " already opens or unloads Fathom", ICON_INFO);
+        } else {
+            std::string from;
+            for (Feature& o : model->features)
+                if (&o != f && o.key == k) {
+                    o.key = 0;
+                    if (from.empty()) from = o.label;
+                }
+            f->key = k;
+            menu->Notify(f->label + ": " + vrui::KeyName(k) + (from.empty() ? std::string() : ", taken from " + from), ICON_KEYBOARD);
+        }
+        return;
+    }
+    if (model->keyUnload && k == model->keyUnload) {
+        unloadWanted = true;
+        menu->Notify("Unloading Fathom", VRI_LOG_OUT);
+        return;
+    }
+    if (model->keyOpen && k == model->keyOpen) {
+        keyToggle = true;
+        return;
+    }
+    for (Feature& f : model->features) {
+        if (!f.counts || f.key != k) continue;
+        FireFeature(f, now);
+        if (f.confirm && armedId.empty()) return;
+    }
+}
+
+void Keys() {
+    if (!modelLock || !model || !menu) return;
+    std::vector<int> fresh;
+    bool scannedAll = keyAll;
+    if (gtpicker::Busy()) {
+        gtkeys::Pause();
+        keyQueue.clear();
+    } else {
+        gtkeys::Scan(scannedAll ? nullptr : &watchKeys, fresh);
+    }
+    for (int k : fresh)
+        if (keyQueue.size() < 16) keyQueue.push_back(k);
+    std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
+    if (!g.owns_lock()) return;
+    std::string& cap = vrui::KeyCapture();
+    if (!cap.empty() && !vrpanel::IsOpen()) cap.clear();
+    if (!cap.empty() && !scannedAll) keyQueue.clear();
+    double now = GetTickCount64() / 1000.0;
+    for (int k : keyQueue) PressKey(k, now);
+    keyQueue.clear();
+    keyAll = !vrui::KeyCapture().empty();
+    watchKeys.clear();
+    auto watch = [](int k) {
+        if (k && std::find(watchKeys.begin(), watchKeys.end(), k) == watchKeys.end()) watchKeys.push_back(k);
+    };
+    watch(model->keyOpen);
+    watch(model->keyUnload);
+    for (const Feature& f : model->features)
+        if (f.counts) watch(f.key);
+}
+
 void HudBuild(int w, int h) {
     MenuFrame(true);
     gtesp::DrawHud(w, h);
@@ -509,6 +645,9 @@ void VrSetup() {
 }
 
 void VrTick(const Ctx& c) {
+    bool keyed = keyToggle;
+    keyToggle = false;
+    bool shut = closePanel.exchange(false);
     if (vr != Vr::Ready) return;
     if (vrgfx::Failed()) {
         VrFail("the menu drawing stopped after an error");
@@ -525,7 +664,7 @@ void VrTick(const Ctx& c) {
     in.finger = w.finger;
     in.fingerValid = w.fingerValid;
     in.trigger = w.rTrigger;
-    in.toggle = w.lSecondary;
+    in.toggle = w.lSecondary || keyed || (shut && vrpanel::IsOpen());
     in.allowOpen = allowOpen.load();
     in.ray = SnapOn("vr_ray", true);
     in.scale = w.scale;
@@ -579,6 +718,8 @@ void VrRelease() {
 
 void Tick(int frame) {
     (void)frame;
+    stage = "keys";
+    Keys();
     stage = "settings";
     TakeSnap();
     bool full = ++fullRead >= 15;
@@ -892,6 +1033,11 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
             f.apply = none;
             continue;
         }
+        if (f.id == "panic") {
+            f.available = true;
+            f.apply = [](Feature& ff) { Panic(ff); };
+            continue;
+        }
         const Slot* sl = Owner(f.id);
         f.available = sl != nullptr;
         if (!f.available) {
@@ -924,7 +1070,8 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
     h.status = [](bool& good) { return hud::Status(good); };
     h.pages = {{"player_list", "Player list", [](ImVec2 a, ImVec2 b) { gtplay::PlayerPage(a, b); }},
                {"sound_board", "Sound board", [](ImVec2 a, ImVec2 b) { gtplay::SoundPage(a, b); }}};
-    h.hidden = {"sound_stop", "sound_import", "sound_volume"};
+    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume"};
+    h.keybinds = true;
     h.prefs = {kPrefs[0], kPrefs[1], kPrefs[2]};
     h.danger = {"leave_server"};
     h.controls = controls;

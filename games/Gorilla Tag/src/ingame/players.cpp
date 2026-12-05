@@ -2,6 +2,7 @@
 #include "ingame/groups.h"
 #include "ingame/gt.h"
 #include "ingame/picker.h"
+#include "ingame/roster.h"
 #include "ingame/worker.h"
 #include "ui/icons.h"
 #include "ui/ui.h"
@@ -484,21 +485,6 @@ ImU32 Col(const un::Color& c, float a = 1.0f) {
     return IM_COL32(f(c.r), f(c.g), f(c.b), (int)(255 * a));
 }
 
-float Tag(ImDrawList* dl, float right, float cy, const char* icon, const char* text, ImU32 fg, ImU32 bg) {
-    ImVec2 ts = Measure(T().medium, 11.5f, text);
-    float iw = icon ? S(17) : 0.0f;
-    float wdt = ts.x + S(16) + iw, h = S(22);
-    ImVec2 a(right - wdt, cy - h * 0.5f);
-    dl->AddRectFilled(a, ImVec2(right, cy + h * 0.5f), bg, h * 0.5f);
-    float x = a.x + S(8);
-    if (icon) {
-        Icon(dl, ImVec2(x + S(6), cy), S(12), fg, icon);
-        x += iw;
-    }
-    Text(dl, T().medium, 11.5f, ImVec2(x, cy - ts.y * 0.5f), fg, text);
-    return wdt + S(6);
-}
-
 }
 
 bool Resolve() { return true; }
@@ -603,53 +589,28 @@ std::string Result(const std::string& id, const std::vector<std::string>& in) {
 bool Busy() { return gtpicker::Busy() || decoding.load(); }
 
 void PlayerPage(ImVec2 a, ImVec2 b) {
-    std::vector<Entry> list;
-    bool room = false, tagGame = false;
-    std::string mode;
+    roster::View v;
     {
         std::lock_guard<std::mutex> g(listLock);
-        list = entries;
-        room = listInRoom;
-        tagGame = listTagGame;
-        mode = listMode;
-    }
-    bool gm = gtesp::GamemodeColors();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    float x = a.x, y = a.y, w = b.x - a.x;
-    y += vrui::Banner(ImVec2(x, y), w, kWarning) + S(10);
-    if (!room) {
-        vrui::Empty(ImVec2(x, y), b, ICON_USERS, "Join a room to see the players");
-        return;
-    }
-    std::string head = std::to_string(list.size()) + (list.size() == 1 ? " player" : " players") + "  \xC2\xB7  " + mode;
-    Text(dl, T().semibold, 14, ImVec2(x + S(4), y), White(0.9f), head.c_str());
-    y += S(26);
-    float rowH = list.size() > 8 ? S(32) : S(36);
-    for (size_t i = 0; i < list.size() && y + rowH <= b.y + S(2); ++i) {
-        const Entry& e = list[i];
-        ImVec2 ra(x, y), rb(x + w, y + rowH - S(4));
-        dl->AddRectFilled(ra, rb, e.local ? Accent(0.10f) : White(0.04f), S(8));
-        float cy = (ra.y + rb.y) * 0.5f;
-        ImU32 dot = gm ? (tagGame && e.tagged ? IM_COL32(240, 69, 77, 255) : IM_COL32(77, 219, 115, 255)) : Col(e.color);
-        dl->AddCircleFilled(ImVec2(ra.x + S(16), cy), S(6), dot);
-        float right = rb.x - S(8);
-        if (e.master) right -= Tag(dl, right, cy, VRI_CROWN, "Master", Accent(), Accent(0.14f));
-        if (e.talking) right -= Tag(dl, right, cy, VRI_MIC, "Talking", IM_COL32(77, 219, 115, 255), IM_COL32(77, 219, 115, 36));
-        if (e.muted) right -= Tag(dl, right, cy, VRI_MIC_OFF, "Muted", White(0.85f), White(0.08f));
-        if (tagGame) {
-            ImU32 fg = gm ? (e.tagged ? IM_COL32(240, 69, 77, 255) : IM_COL32(77, 219, 115, 255)) : White(0.85f);
-            ImU32 bg = gm ? (e.tagged ? IM_COL32(240, 69, 77, 40) : IM_COL32(77, 219, 115, 32)) : White(0.08f);
-            right -= Tag(dl, right, cy, e.tagged ? VRI_TAG : nullptr, e.tagged ? "Tagged" : "Not tagged", fg, bg);
+        v.inRoom = listInRoom;
+        v.tagGame = listTagGame;
+        v.mode = listMode;
+        v.rows.reserve(entries.size());
+        for (const Entry& e : entries) {
+            roster::Row r;
+            r.name = e.name;
+            r.user = e.user;
+            r.tagged = e.tagged;
+            r.muted = e.muted;
+            r.talking = e.talking;
+            r.master = e.master;
+            r.local = e.local;
+            r.color = Col(e.color);
+            v.rows.push_back(std::move(r));
         }
-        float nx = ra.x + S(30);
-        float nameW = std::max(S(60), (right - nx) * 0.55f);
-        std::string name = e.name.empty() ? std::string("Gorilla") : e.name;
-        if (e.local) name += " (you)";
-        TextFit(dl, T().semibold, 13, ImVec2(nx, cy - S(9)), nameW, White(), name.c_str());
-        float idx = nx + nameW + S(10);
-        if (right - idx > S(40)) TextFit(dl, T().mono ? T().mono : T().regular, 11, ImVec2(idx, cy - S(7)), right - idx - S(6), White(0.5f), e.user.c_str());
-        y += rowH;
     }
+    v.gamemode = gtesp::GamemodeColors();
+    roster::Draw(a, b, v, kWarning);
 }
 
 void SoundPage(ImVec2 a, ImVec2 b) {
