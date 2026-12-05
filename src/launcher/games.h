@@ -12,6 +12,7 @@ struct GameDef {
     bool ready;
     bool building = false;
     const char* site = nullptr;
+    const char* meta = nullptr;
 };
 
 const std::vector<GameDef>& Games();

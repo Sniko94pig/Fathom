@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.37.1)
+set(FATHOM_VERSION 1.38.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,6 +45,9 @@ set(BL3 "${CMAKE_SOURCE_DIR}/games/Borderlands 3/src")
 set(GTAV "${CMAKE_SOURCE_DIR}/games/Grand Theft Auto V/src")
 set(CP "${CMAKE_SOURCE_DIR}/games/Cyberpunk 2077/src")
 set(FNAF1 "${CMAKE_SOURCE_DIR}/games/Five Nights at Freddys/src")
+set(GTAG "${CMAKE_SOURCE_DIR}/games/Gorilla Tag/src")
+set(TOTF "${CMAKE_SOURCE_DIR}/games/The Thrill of the Fight/src")
+set(BAS "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src")
 set(SOON_DIRS
   "${CMAKE_SOURCE_DIR}/games/Cookie Clicker/src"
   "${CMAKE_SOURCE_DIR}/games/DOOM + DOOM II/src"
@@ -232,6 +235,15 @@ if(WIN32)
   endif()
   if(EXISTS "${FNAF1}/CMakeLists.txt")
     add_subdirectory("${FNAF1}")
+  endif()
+  if(EXISTS "${GTAG}/CMakeLists.txt")
+    add_subdirectory("${GTAG}")
+  endif()
+  if(EXISTS "${TOTF}/CMakeLists.txt")
+    add_subdirectory("${TOTF}")
+  endif()
+  if(EXISTS "${BAS}/CMakeLists.txt")
+    add_subdirectory("${BAS}")
   endif()
 
   find_package(Java 17 COMPONENTS Development Runtime)

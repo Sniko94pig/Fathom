@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <cstring>
+#include <cwchar>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -23,9 +24,9 @@ const std::vector<GameDef>& Games() {
         {"borderlands3", "Borderlands 3", 397540, "BL3", true},
         {"borderlands4", "Borderlands 4", 1285190, "BL4", false},
         {"cookieclicker", "Cookie Clicker", 1454400, "CC", false, true},
-        {"thrillofthefight", "The Thrill of the Fight", 494150, "TOTF", false, true},
-        {"gorillatag", "Gorilla Tag", 1533390, "GT", false, true},
-        {"bladeandsorcery", "Blade and Sorcery", 629730, "B&S", false, true},
+        {"thrillofthefight", "The Thrill of the Fight", 494150, "TOTF", false, true, nullptr, "ian-fitz-the-thrill-of-the-fight"},
+        {"gorillatag", "Gorilla Tag", 1533390, "GT", false, true, nullptr, "another-axiom-gorilla-tag"},
+        {"bladeandsorcery", "Blade and Sorcery", 629730, "B&S", false, true, nullptr, "warpfrog-blade-sorcery"},
         {"cyberpunk2077", "Cyberpunk 2077", 1091500, "CP", true},
         {"doom", "DOOM + DOOM II", 2280, "DOOM", false, true},
         {"dunea", "Dune: Awakening", 1172710, "DUNE", false},
@@ -424,6 +425,107 @@ void AddUninstall(std::vector<Found>& out) {
         }
 }
 
+std::string TopText(const std::string& s, const char* name) {
+    std::string key = std::string("\"") + name + "\"";
+    int depth = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '"') {
+            size_t start = i;
+            for (++i; i < s.size() && s[i] != '"'; ++i)
+                if (s[i] == '\\') ++i;
+            if (depth == 1 && i < s.size() && i == start + key.size() - 1 && s.compare(start, key.size(), key) == 0) {
+                size_t colon = s.find_first_not_of(" \t\r\n", i + 1);
+                if (colon != std::string::npos && s[colon] == ':') return JsonText(s.substr(start), name);
+            }
+        } else if (c == '{' || c == '[') {
+            ++depth;
+        } else if (c == '}' || c == ']') {
+            --depth;
+        }
+    }
+    return {};
+}
+
+bool SafeRelative(const std::wstring& p) {
+    if (p.empty() || p.find(L':') != std::wstring::npos || p[0] == L'\\' || p[0] == L'/') return false;
+    for (const fs::path& part : fs::path(p))
+        if (part == L"..") return false;
+    return true;
+}
+
+std::wstring DrivePath(const std::wstring& p) {
+    const std::wstring head = L"\\\\?\\Volume{";
+    if (p.compare(0, head.size(), head) != 0) return p;
+    size_t close = p.find(L"}\\", head.size());
+    if (close == std::wstring::npos) return p;
+    std::wstring volume = p.substr(0, close + 2);
+    wchar_t names[1024] = {};
+    DWORD len = 0;
+    if (!GetVolumePathNamesForVolumeNameW(volume.c_str(), names, 1024, &len) || !names[0]) return p;
+    return std::wstring(names) + p.substr(close + 2);
+}
+
+std::vector<fs::path> MetaLibraries() {
+    std::vector<fs::path> out;
+    auto add = [&](const std::wstring& p) {
+        if (p.empty()) return;
+        fs::path dir(p);
+        std::error_code ec;
+        if (!fs::is_directory(dir / L"Manifests", ec)) return;
+        bool plain = p.rfind(L"\\\\?\\", 0) != 0;
+        for (fs::path& o : out)
+            if (fs::equivalent(o, dir, ec)) {
+                if (plain && o.wstring().rfind(L"\\\\?\\", 0) == 0) o = dir;
+                return;
+            }
+        out.push_back(dir);
+    };
+    const std::wstring libs = L"Software\\Oculus VR, LLC\\Oculus\\Libraries";
+    for (const std::wstring& id : RegKeys(HKEY_CURRENT_USER, libs)) {
+        std::wstring sub = libs + L"\\" + id;
+        add(DrivePath(CleanPath(RegText(HKEY_CURRENT_USER, sub, L"Path"), false)));
+        add(CleanPath(RegText(HKEY_CURRENT_USER, sub, L"OriginalPath"), false));
+    }
+    std::wstring base = CleanPath(RegText(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Oculus VR, LLC\\Oculus", L"Base"), false);
+    if (!base.empty()) add((fs::path(base) / L"Software").wstring());
+    return out;
+}
+
+void AddMeta(std::vector<Found>& out) {
+    for (const fs::path& lib : MetaLibraries()) {
+        std::error_code ec;
+        for (fs::directory_iterator it(lib / L"Manifests", ec), end; !ec && it != end; it.increment(ec)) {
+            std::wstring file = Lower(it->path().filename().wstring());
+            auto ends = [&](const wchar_t* tail) {
+                size_t n = std::wcslen(tail);
+                return file.size() > n && file.compare(file.size() - n, n, tail) == 0;
+            };
+            if (!ends(L".json.mini")) {
+                std::error_code mc;
+                if (!ends(L".json") || fs::exists(it->path().wstring() + L".mini", mc)) continue;
+            }
+            std::string j = ReadText(it->path());
+            if (j.empty() || TopText(j, "isCore") == "true" || TopText(j, "thirdParty") == "true") continue;
+            std::string type = TopText(j, "packageType"), canonical = TopText(j, "canonicalName");
+            if (!type.empty() && type != "APP") continue;
+            std::wstring name = Wide(canonical), launch = Wide(TopText(j, "launchFile"));
+            if (name == L"null" || launch == L"null" || !SafeRelative(name) || !SafeRelative(launch) || name.find_first_of(L"\\/") != std::wstring::npos)
+                continue;
+            fs::path folder = lib / L"Software" / name;
+            fs::path exe = folder / launch;
+            std::error_code fc;
+            if (!fs::is_regular_file(exe, fc)) continue;
+            Found f;
+            f.key = "meta:" + canonical;
+            f.with = "Installed with the Meta Horizon app";
+            f.folder = folder.wstring();
+            f.launch = exe.wstring();
+            out.push_back(std::move(f));
+        }
+    }
+}
+
 std::vector<Found> ScanInstalls() {
     std::vector<Found> out;
     try {
@@ -440,6 +542,10 @@ std::vector<Found> ScanInstalls() {
     }
     try {
         AddUninstall(out);
+    } catch (...) {
+    }
+    try {
+        AddMeta(out);
     } catch (...) {
     }
     return out;
@@ -469,9 +575,10 @@ std::optional<Found> FindInstall(const GameDef& g) {
     if (std::strcmp(g.id, "minecraft") == 0) return std::nullopt;
     std::string base = Squash(Wide(g.name));
     const wchar_t* need = std::strcmp(g.id, "gtav") == 0 ? L"GTA5_Enhanced.exe" : nullptr;
+    std::string meta = g.meta ? std::string("meta:") + g.meta : std::string();
     std::shared_ptr<const std::vector<Found>> list = Installs();
     for (const Found& f : *list) {
-        if (!NameMatches(f.key, base)) continue;
+        if (!(!meta.empty() && f.key == meta) && !NameMatches(f.key, base)) continue;
         std::error_code ec;
         if (need && !fs::exists(fs::path(f.folder) / need, ec)) continue;
         return f;
