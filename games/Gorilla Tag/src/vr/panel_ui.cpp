@@ -34,10 +34,10 @@ const float kW = 560.0f;
 const float kH = 760.0f;
 const float kM = 4.0f;
 const float kPad = 20.0f;
-const float kGridTop = 186.0f;
+const float kGridTop = 154.0f;
 const float kFoot = 70.0f;
-const int kCols = 2;
-const int kRows = 3;
+const int kCols = 1;
+const int kRows = 5;
 
 core::Model* model = nullptr;
 std::mutex* mlock = nullptr;
@@ -277,21 +277,19 @@ void Background(ImDrawList* dl, ImVec2 p, ImVec2 q) {
     dl->AddRectFilled(ImVec2(p.x + S(24), p.y), ImVec2(q.x - S(24), p.y + S(3)), Accent(), S(1.5f));
 }
 
-void Header(ImDrawList* dl, const char* sub) {
-    ImVec2 ts = ui::MeasureUpper(T().semibold, 30, "Fathom");
-    float lw = S(36), gap = S(12);
-    float x = std::floor((S(kW) - lw - gap - ts.x) * 0.5f), y = S(20);
-    ui::Para(dl, ImVec2(x, y + S(2)), ImVec2(x + lw, y + S(34)), Accent());
-    Icon(dl, ImVec2(x + lw * 0.5f, y + S(18)), S(19), White(), ICON_WAVES);
-    ui::Upper(dl, T().semibold, 30, ImVec2(x + lw + gap, y), White(0.98f), "Fathom");
-    ImVec2 ss = ui::MeasureUpper(T().semibold, 15, sub);
-    ui::Upper(dl, T().semibold, 15, ImVec2(std::floor((S(kW) - ss.x) * 0.5f), S(64)), Accent(), sub);
+void Header(ImDrawList* dl) {
+    ImVec2 ts = ui::MeasureUpper(T().semibold, 28, "Fathom");
+    float lw = S(34), gap = S(12);
+    float x = std::floor((S(kW) - lw - gap - ts.x) * 0.5f), y = S(18);
+    ui::Para(dl, ImVec2(x, y + S(2)), ImVec2(x + lw, y + S(32)), Accent());
+    Icon(dl, ImVec2(x + lw * 0.5f, y + S(17)), S(18), White(), ICON_WAVES);
+    ui::Upper(dl, T().semibold, 28, ImVec2(x + lw + gap, y), White(0.98f), "Fathom");
 
     int n = model->activeCount();
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%d ON", n);
     ImVec2 bs = ui::MeasureUpper(T().semibold, 12, buf);
-    float r = S(kW - kPad), w = bs.x + S(40), cy = S(37);
+    float r = S(kW - kPad), w = bs.x + S(40), cy = S(35);
     ImVec2 a(r - w, cy - S(14)), b(r, cy + S(14));
     ui::Para(dl, a, b, n > 0 ? Accent() : White(0.06f));
     if (n == 0) ui::ParaLine(dl, a, b, White(0.10f));
@@ -301,12 +299,26 @@ void Header(ImDrawList* dl, const char* sub) {
 
 void TabStrip(ImDrawList* dl, const std::vector<Tab>& order) {
     int n = (int)order.size();
-    float gap = S(6), x0 = S(kPad), top = S(94), h = S(56);
-    float w = std::floor((S(kW - kPad * 2) - gap * (n - 1)) / n);
+    float gap = S(6), top = S(70), h = S(42), iw = S(50);
+    float total = S(kW - kPad * 2);
+    float spare = std::max(0.0f, total - gap * (n - 1) - iw * n);
+    std::vector<float> on(n);
+    float sum = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        bool sel = order[i] == tab;
+        ImGui::PushID(i);
+        on[i] = Ease(ImGui::GetID("w"), sel ? 1.0f : 0.0f, 16.0f, sel ? 1.0f : 0.0f);
+        ImGui::PopID();
+        sum += on[i];
+    }
+    float x = S(kPad);
     for (int i = 0; i < n; ++i) {
         Tab t = order[i];
         bool sel = t == tab;
-        ImVec2 a(x0 + i * (w + gap), top), b(a.x + w, top + h);
+        float w = std::floor(iw + (sum > 0.01f ? spare * on[i] / sum : (sel ? spare : 0.0f)));
+        if (i == n - 1) w = S(kW - kPad) - x;
+        ImVec2 a(x, top), b(x + w, top + h);
+        x += w + gap;
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("tab", ImVec2(w, h)) && (tab != t || !page.empty())) {
@@ -315,16 +327,43 @@ void TabStrip(ImDrawList* dl, const std::vector<Tab>& order) {
             pageNo = 0;
         }
         float hv = Ease(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.0f : 0.0f, 18.0f);
-        float a2 = Ease(ImGui::GetID("a"), sel ? 1.0f : 0.0f, 18.0f, sel ? 1.0f : 0.0f);
         ImGui::PopID();
-        float dx = S(9);
-        Slab(dl, a, b, ui::Mix(ImVec4(1, 1, 1, 0.05f + 0.05f * hv), T().accent, a2), dx);
-        if (a2 < 0.99f) SlabLine(dl, a, b, White(0.09f * (1.0f - a2)), dx, S(1));
-        ImU32 col = ui::Mix(ImVec4(1, 1, 1, 0.6f + 0.3f * hv), ImVec4(1, 1, 1, 1), a2);
-        Icon(dl, ImVec2(a.x + w * 0.5f, a.y + S(20)), S(19), col, TabIcon(t));
-        ImFont* font = sel ? T().semibold : T().medium;
-        ImVec2 ns = Measure(font, 10.5f, TabName(t));
-        ui::Text(dl, font, 10.5f, ImVec2(a.x + std::floor((w - ns.x) * 0.5f), a.y + S(36)), col, TabName(t));
+        float dx = S(8);
+        Slab(dl, a, b, ui::Mix(ImVec4(1, 1, 1, 0.05f + 0.05f * hv), T().accent, on[i]), dx);
+        if (on[i] < 0.99f) SlabLine(dl, a, b, White(0.09f * (1.0f - on[i])), dx, S(1));
+        ImU32 col = ui::Mix(ImVec4(1, 1, 1, 0.6f + 0.3f * hv), ImVec4(1, 1, 1, 1), on[i]);
+        const char* name = TabName(t);
+        ImVec2 ns = Measure(T().semibold, 13.5f, name);
+        float cy = a.y + h * 0.5f;
+        float need = S(18) + S(8) + ns.x + S(24);
+        if (w >= need && on[i] > 0.4f) {
+            float cx = std::floor(a.x + (w - (S(18) + S(8) + ns.x)) * 0.5f);
+            Icon(dl, ImVec2(cx + S(9), cy), S(17), col, TabIcon(t));
+            float ta = std::clamp((on[i] - 0.4f) / 0.6f, 0.0f, 1.0f);
+            ui::Text(dl, T().semibold, 13.5f, ImVec2(cx + S(26), cy - ns.y * 0.5f), White(ta), name);
+        } else {
+            Icon(dl, ImVec2(a.x + w * 0.5f, cy), S(18), col, TabIcon(t));
+        }
+    }
+}
+
+void InfoLine(ImDrawList* dl, const std::string& warn, int pages, const char* title) {
+    float y = S(124), right = S(kW - kPad);
+    if (pages > 1) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%d / %d", pageNo + 1, pages);
+        ImVec2 ts = Measure(T().semibold, 13, buf);
+        ui::Text(dl, T().semibold, 13, ImVec2(right - ts.x, y), White(0.6f), buf);
+        float step = S(14), x0 = right - ts.x - S(14) - step * (pages - 1);
+        for (int i = 0; i < pages; ++i) ui::Diamond(dl, ImVec2(x0 + step * i, y + S(9)), S(4.5f), i == pageNo ? Accent() : White(0.25f));
+        right = x0 - S(18);
+    }
+    float left = S(kPad);
+    if (title) {
+        ui::Upper(dl, T().semibold, 14, ImVec2(left + S(2), y - S(1)), Accent(), title);
+    } else if (!warn.empty()) {
+        Icon(dl, ImVec2(left + S(8), y + S(9)), S(14), Danger(0.95f), ICON_TRIANGLE_ALERT);
+        ui::TextFit(dl, T().medium, 12.5f, ImVec2(left + S(22), y + S(1)), right - left - S(22), Danger(0.95f), warn.c_str());
     }
 }
 
@@ -364,29 +403,39 @@ Cell CellFrame(const char* id, ImVec2 a, ImVec2 b, bool enabled, bool on, bool d
     return {pressed, hv, av};
 }
 
-void CellText(ImDrawList* dl, ImVec2 a, ImVec2 b, const char* label, const char* hint, ImU32 labelCol, ImU32 hintCol) {
-    float x = a.x + S(26), w = b.x - x - S(16);
-    ui::TextFit(dl, T().semibold, 18, ImVec2(x, a.y + S(16)), w, labelCol, label);
-    if (hint && hint[0]) ui::Text(dl, T().regular, 12.5f, ImVec2(x, a.y + S(44)), hintCol, hint, w);
+void BarText(ImDrawList* dl, ImVec2 a, ImVec2 b, float reserve, const char* label, const char* hint, ImU32 labelCol, ImU32 hintCol) {
+    float x = a.x + S(30), w = b.x - x - reserve;
+    float cy = (a.y + b.y) * 0.5f;
+    if (hint && hint[0]) {
+        ui::TextFit(dl, T().semibold, 18, ImVec2(x, cy - S(23)), w, labelCol, label);
+        ui::TextFit(dl, T().regular, 12.5f, ImVec2(x, cy + S(4)), w, hintCol, hint);
+    } else {
+        ImVec2 ls = Measure(T().semibold, 18, label);
+        ui::TextFit(dl, T().semibold, 18, ImVec2(x, cy - ls.y * 0.5f), w, labelCol, label);
+    }
 }
 
-void StateTag(ImDrawList* dl, ImVec2 a, ImVec2 b, bool on, float dim) {
-    float x = a.x + S(22), cy = b.y - S(24);
-    if (on) {
-        Icon(dl, ImVec2(x + S(8), cy), S(16), White(dim), ICON_CHECK);
-        ImVec2 ts = ui::MeasureUpper(T().semibold, 13, "On");
-        ui::Upper(dl, T().semibold, 13, ImVec2(x + S(22), cy - ts.y * 0.5f), White(dim), "On");
+void RightTag(ImDrawList* dl, ImVec2 b, float cy, const char* text, const char* icon, ImU32 col, bool iconAfter) {
+    ImVec2 ts = ui::MeasureUpper(T().semibold, 13, text);
+    float r = b.x - S(34);
+    if (!icon) {
+        ui::Upper(dl, T().semibold, 13, ImVec2(r - ts.x, cy - ts.y * 0.5f), col, text);
+        return;
+    }
+    if (iconAfter) {
+        Icon(dl, ImVec2(r - S(8), cy), S(16), col, icon);
+        ui::Upper(dl, T().semibold, 13, ImVec2(r - S(22) - ts.x, cy - ts.y * 0.5f), col, text);
     } else {
-        ImVec2 ts = ui::MeasureUpper(T().semibold, 13, "Off");
-        ui::Upper(dl, T().semibold, 13, ImVec2(x + S(2), cy - ts.y * 0.5f), White(0.38f * dim), "Off");
+        ui::Upper(dl, T().semibold, 13, ImVec2(r - ts.x, cy - ts.y * 0.5f), col, text);
+        Icon(dl, ImVec2(r - ts.x - S(14), cy), S(16), col, icon);
     }
 }
 
 void BuildingCell(Feature& f, ImVec2 a, ImVec2 b) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     CellFrame(f.id.c_str(), a, b, false, false, false, false);
-    CellText(dl, a, b, f.label.c_str(), f.hint.c_str(), White(0.45f), White(0.28f));
-    ui::Building(dl, ImVec2(a.x + S(22) + ui::BuildingWidth(), b.y - S(24)));
+    BarText(dl, a, b, ui::BuildingWidth() + S(50), f.label.c_str(), f.hint.c_str(), White(0.45f), White(0.28f));
+    ui::Building(dl, ImVec2(b.x - S(32), (a.y + b.y) * 0.5f));
 }
 
 void ToggleCell(Feature& f, ImVec2 a, ImVec2 b) {
@@ -397,14 +446,15 @@ void ToggleCell(Feature& f, ImVec2 a, ImVec2 b) {
     bool enabled = f.available;
     Cell c = CellFrame(f.id.c_str(), a, b, enabled, f.on, false, true);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float dim = enabled ? 1.0f : 0.42f;
+    float cy = (a.y + b.y) * 0.5f;
     if (!enabled) {
-        CellText(dl, a, b, f.label.c_str(), f.missing.c_str(), White(0.96f * dim), Danger(0.8f));
-        Icon(dl, ImVec2(a.x + S(30), b.y - S(24)), S(16), White(0.35f), ICON_LOCK);
+        BarText(dl, a, b, S(70), f.label.c_str(), f.missing.c_str(), White(0.42f), Danger(0.8f));
+        Icon(dl, ImVec2(b.x - S(44), cy), S(16), White(0.35f), ICON_LOCK);
         return;
     }
-    CellText(dl, a, b, f.label.c_str(), f.hint.c_str(), White(), White(f.on ? 0.88f : 0.5f));
-    StateTag(dl, a, b, f.on, 1.0f);
+    BarText(dl, a, b, S(110), f.label.c_str(), f.hint.c_str(), White(), White(f.on ? 0.88f : 0.5f));
+    if (f.on) RightTag(dl, b, cy, "On", ICON_CHECK, White(), false);
+    else RightTag(dl, b, cy, "Off", nullptr, White(0.38f), false);
     if (c.pressed) Toggle(f, !f.on);
 }
 
@@ -417,23 +467,21 @@ void SliderCell(Feature& f, ImVec2 a, ImVec2 b) {
     bool moved = std::fabs(f.value - f.def) > 0.001f;
     CellFrame(f.id.c_str(), a, b, enabled, false, false, false);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float dim = enabled ? 1.0f : 0.42f;
-    float x = a.x + S(26), w = b.x - x - S(16);
-    ui::TextFit(dl, T().semibold, 18, ImVec2(x, a.y + S(16)), w, White(0.97f * dim), f.label.c_str());
+    float x = a.x + S(30);
     if (!enabled) {
-        ui::Text(dl, T().regular, 12.5f, ImVec2(x, a.y + S(44)), Danger(0.8f), f.missing.c_str(), w);
+        BarText(dl, a, b, S(40), f.label.c_str(), f.missing.c_str(), White(0.42f), Danger(0.8f));
         return;
     }
     char buf[40];
     std::snprintf(buf, sizeof(buf), f.fmt.c_str(), f.value);
-    ImVec2 vs = Measure(T().semibold, 26, buf);
-    ui::Text(dl, T().semibold, 26, ImVec2(x, a.y + S(44)), moved ? Accent() : White(0.9f), buf);
-    ui::TextFit(dl, T().regular, 12, ImVec2(x + vs.x + S(10), a.y + S(52)), b.x - S(16) - (x + vs.x + S(10)), White(0.45f), f.hint.c_str());
+    ImVec2 vs = Measure(T().semibold, 20, buf);
+    ui::TextFit(dl, T().semibold, 18, ImVec2(x, a.y + S(13)), b.x - S(60) - vs.x - x, White(0.97f), f.label.c_str());
+    ui::Text(dl, T().semibold, 20, ImVec2(b.x - S(34) - vs.x, a.y + S(11)), moved ? Accent() : White(0.9f), buf);
 
     float mx = model->sliderMax(f);
     ImGui::PushID(f.id.c_str());
-    float bw = S(54), bh = S(40), by = b.y - S(14) - bh;
-    ImVec2 mp(a.x + S(16), by), pp(b.x - S(22) - bw, by);
+    float bw = S(56), bh = S(38), by = b.y - S(12) - bh;
+    ImVec2 mp(a.x + S(22), by), pp(b.x - S(34) - bw, by);
     float nv = f.value;
     bool change = false;
     if (Step("m", ICON_MINUS, mp, ImVec2(bw, bh), f.value > f.min + 1e-4f)) {
@@ -445,7 +493,7 @@ void SliderCell(Feature& f, ImVec2 a, ImVec2 b) {
         change = true;
     }
     float kr = S(6);
-    float x0 = mp.x + bw + S(12) + kr, x1 = pp.x - S(12) - kr, ty = by + bh * 0.5f;
+    float x0 = mp.x + bw + S(16) + kr, x1 = pp.x - S(16) - kr, ty = by + bh * 0.5f;
     ImGui::SetCursorScreenPos(ImVec2(x0 - kr, by));
     ImGui::InvisibleButton("s", ImVec2(std::max(1.0f, x1 - x0 + kr * 2.0f), bh));
     bool act = ImGui::IsItemActive();
@@ -487,13 +535,11 @@ void ActionCell(Feature& f, ImVec2 a, ImVec2 b) {
     Cell c = CellFrame(f.id.c_str(), a, b, enabled, false, danger, true);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float dim = enabled ? 1.0f : 0.42f;
-    CellText(dl, a, b, f.label.c_str(), enabled ? f.hint.c_str() : f.missing.c_str(), White(0.97f * dim), enabled ? White(0.5f) : Danger(0.8f));
+    BarText(dl, a, b, S(150), f.label.c_str(), enabled ? f.hint.c_str() : f.missing.c_str(), White(0.97f * dim),
+            enabled ? White(0.5f) : Danger(0.8f));
     const char* label = pg ? "Open" : f.actionLabel.c_str();
     ImU32 col = danger ? Danger(dim) : Accent(dim);
-    float x = a.x + S(24), cy = b.y - S(24);
-    ImVec2 ts = ui::MeasureUpper(T().semibold, 13, label);
-    ui::Upper(dl, T().semibold, 13, ImVec2(x, cy - ts.y * 0.5f), col, label);
-    Icon(dl, ImVec2(x + ts.x + S(14), cy), S(16), col, pg ? ICON_CHEVRON_RIGHT : danger ? VRI_LOG_OUT : ICON_ZAP);
+    RightTag(dl, b, (a.y + b.y) * 0.5f, label, pg ? ICON_CHEVRON_RIGHT : danger ? VRI_LOG_OUT : ICON_ZAP, col, true);
     if (!c.pressed) return;
     if (pg) {
         page = pg->id;
@@ -513,9 +559,8 @@ void FeatureCell(Feature& f, ImVec2 a, ImVec2 b) {
 void FatCell(const char* id, ImVec2 a, ImVec2 b, const char* label, const char* hint, const char* icon, bool danger, bool& go) {
     Cell c = CellFrame(id, a, b, true, false, danger, true);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    CellText(dl, a, b, label, hint, danger ? Danger() : White(0.97f), White(0.5f));
-    ImU32 col = danger ? Danger() : Accent();
-    Icon(dl, ImVec2(a.x + S(32), b.y - S(24)), S(18), col, icon);
+    BarText(dl, a, b, S(80), label, hint, danger ? Danger() : White(0.97f), White(0.5f));
+    Icon(dl, ImVec2(b.x - S(44), (a.y + b.y) * 0.5f), S(20), danger ? Danger() : Accent(), icon);
     go = c.pressed;
 }
 
@@ -525,10 +570,10 @@ struct Slot {
 
 std::vector<Slot> Slots() {
     std::vector<Slot> out;
-    float gap = S(12);
+    float gap = S(10);
     float x0 = S(kPad), y0 = S(kGridTop);
     float w = std::floor((S(kW - kPad * 2) - gap * (kCols - 1)) / kCols);
-    float h = std::floor((S(kH - kFoot - kM) - y0 - S(10) - gap * (kRows - 1)) / kRows);
+    float h = std::floor((S(kH - kFoot - kM) - y0 - S(8) - gap * (kRows - 1)) / kRows);
     for (int r = 0; r < kRows; ++r)
         for (int c = 0; c < kCols; ++c) {
             ImVec2 a(x0 + c * (w + gap), y0 + r * (h + gap));
@@ -538,19 +583,6 @@ std::vector<Slot> Slots() {
 }
 
 int Pages(int items) { return std::max(1, (items + kCols * kRows - 1) / (kCols * kRows)); }
-
-void InfoLine(ImDrawList* dl, const std::string& warn, int pages) {
-    float y = S(162);
-    if (!warn.empty()) {
-        Icon(dl, ImVec2(S(kPad + 8), y + S(8)), S(14), Danger(0.95f), ICON_TRIANGLE_ALERT);
-        ui::TextFit(dl, T().medium, 12.5f, ImVec2(S(kPad + 22), y), S(kW - kPad * 2 - 110), Danger(0.95f), warn.c_str());
-    }
-    if (pages > 1) {
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "Page %d of %d", pageNo + 1, pages);
-        ui::TextRight(dl, T().medium, 12.5f, ImVec2(S(kW - kPad), y), White(0.5f), buf);
-    }
-}
 
 void FeatureGrid(Tab t) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -565,7 +597,7 @@ void FeatureGrid(Tab t) {
     int pages = Pages((int)list.size());
     pageNo = std::clamp(pageNo, 0, pages - 1);
     size_t first = (size_t)pageNo * per;
-    InfoLine(dl, Plain(list[first]->group), pages);
+    InfoLine(dl, Plain(list[first]->group), pages, nullptr);
     std::vector<Slot> slots = Slots();
     for (size_t i = first; i < list.size() && i < first + per; ++i) {
         const Slot& s = slots[i - first];
@@ -579,7 +611,7 @@ void SettingsGrid() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     int pages = SettingsPages();
     pageNo = std::clamp(pageNo, 0, pages - 1);
-    InfoLine(dl, std::string(), pages);
+    InfoLine(dl, std::string(), pages, nullptr);
     std::vector<Slot> slots = Slots();
     if (pageNo == 1) {
         float x = S(kPad), w = S(kW - kPad * 2), row = S(42);
@@ -670,10 +702,6 @@ void Footer(ImDrawList* dl) {
     }
     if (FootButton("next", ra, rb, "Next", ICON_CHEVRON_RIGHT, true, true, !sub && pageNo < pages - 1)) ++pageNo;
     float cx = S(kW * 0.5f);
-    if (pages > 1) {
-        float step = S(18), x0 = cx - step * (pages - 1) * 0.5f;
-        for (int i = 0; i < pages; ++i) ui::Diamond(dl, ImVec2(x0 + step * i, y + S(6)), S(5), i == pageNo ? Accent() : White(0.25f));
-    }
     float maxW = ra.x - lb.x - S(24);
     bool good = false;
     std::string st = hooks.status ? hooks.status(good) : std::string();
@@ -681,13 +709,13 @@ void Footer(ImDrawList* dl) {
         ImVec2 ts = Measure(T().medium, 12, st.c_str());
         float tw = std::min(ts.x, maxW);
         float tx = std::floor(cx - tw * 0.5f + S(6));
-        ui::Diamond(dl, ImVec2(tx - S(10), y + S(26)), S(3.5f), good ? Accent() : White(0.35f));
-        ui::TextFit(dl, T().medium, 12, ImVec2(tx, y + S(18)), maxW, White(0.7f), st.c_str());
+        ui::Diamond(dl, ImVec2(tx - S(10), y + S(17)), S(3.5f), good ? Accent() : White(0.35f));
+        ui::TextFit(dl, T().medium, 12, ImVec2(tx, y + S(9)), maxW, White(0.7f), st.c_str());
     }
     if (!hooks.hideHint.empty()) {
         ImVec2 hs = Measure(T().regular, 11, hooks.hideHint.c_str());
         float hw = std::min(hs.x, maxW);
-        ui::TextFit(dl, T().regular, 11, ImVec2(std::floor(cx - hw * 0.5f), y + S(35)), maxW, White(0.38f), hooks.hideHint.c_str());
+        ui::TextFit(dl, T().regular, 11, ImVec2(std::floor(cx - hw * 0.5f), y + S(28)), maxW, White(0.38f), hooks.hideHint.c_str());
     }
 }
 
@@ -705,16 +733,21 @@ void Content(ImDrawList* dl) {
         page.clear();
         pg = nullptr;
     }
-    Header(dl, pg ? pg->title.c_str() : TabName(tab));
+    Header(dl);
     if (key != lastKey) {
         lastKey = key;
         ui::SetAnim(ImGui::GetID("fade"), 0.0f);
     }
     float fade = Ease(ImGui::GetID("fade"), 1.0f, 13.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
-    if (pg) pg->draw(P(kPad, 162 + (1.0f - fade) * 10), P(kW - kPad, kH - kFoot - kM - 6));
-    else if (tab == Tab::Settings) SettingsGrid();
-    else FeatureGrid(tab);
+    if (pg) {
+        InfoLine(dl, std::string(), 1, pg->title.c_str());
+        pg->draw(P(kPad, kGridTop + (1.0f - fade) * 10), P(kW - kPad, kH - kFoot - kM - 6));
+    } else if (tab == Tab::Settings) {
+        SettingsGrid();
+    } else {
+        FeatureGrid(tab);
+    }
     ImGui::PopStyleVar();
     Footer(dl);
 }
