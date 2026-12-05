@@ -1,0 +1,172 @@
+#include "ingame/groups.h"
+#include "ingame/gt.h"
+#include <algorithm>
+#include <cmath>
+#include <deque>
+
+namespace gttag {
+
+namespace {
+
+using gt::Ctx;
+using gt::Rig;
+using gt::World;
+using un::Vec3;
+
+const char* const kIds[] = {"tag_aura", "tag_aura_range", "reach", "flick_tag"};
+
+un::Fn tryToTag("GorillaTagger", "TryToTag",
+                {"VRRig", "UnityEngine.Vector3", "System.Boolean", "System.Boolean", "System.Single", "NetPlayer&", "NetPlayer&"});
+un::Fd maxDistance("GorillaTagger", "maxTagDistance");
+un::Fn localTag("GorillaGameManager", "LocalTag", {"NetPlayer", "NetPlayer", "System.Boolean", "System.Boolean"});
+un::Fn reportTag("GorillaGameModes.GameMode", "ReportTag", {"NetPlayer"});
+un::Fn modeActive("GorillaGameModes.GameMode", "get_ActiveGameMode", 0);
+un::Fn managerType("GorillaGameManager", "GameType", 0);
+un::Fd netInstance("NetworkSystem", "Instance");
+un::Fn netLocal("NetworkSystem", "get_LocalPlayer", 0);
+
+struct Recent {
+    int actor;
+    double at;
+};
+
+struct Track {
+    Vec3 last;
+    Vec3 vel;
+    bool have = false;
+};
+
+std::vector<Recent> recent;
+std::deque<double> sent;
+Track tracks[2];
+
+bool CanSend(int actor, double now) {
+    while (!sent.empty() && now - sent.front() > 1.0) sent.pop_front();
+    if (sent.size() >= 6) return false;
+    recent.erase(std::remove_if(recent.begin(), recent.end(), [&](const Recent& r) { return now - r.at > 0.6; }), recent.end());
+    for (const Recent& r : recent)
+        if (r.actor == actor) return false;
+    return true;
+}
+
+bool TagType(int type) { return type > 0 && type != 9 && type != 12; }
+
+float MostDistance(mono::Object* tagger) {
+    float v = tagger ? maxDistance.Get<float>(tagger, 0.0f) : 0.0f;
+    if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
+    return std::min(v, 3.0f);
+}
+
+bool Tag(const World& w, const Rig& r, Vec3 hitPos, bool leftHand, double now) {
+    if (!w.tagger || !r.owner || r.local) return false;
+    float most = MostDistance(w.tagger);
+    if (most <= 0.0f || !CanSend(r.actor, now)) return false;
+    mono::Object* game = modeActive.Call(nullptr);
+    if (!un::Alive(game) || !TagType(managerType.ValV<int>(game, {}, -1))) return false;
+    mono::Object* net = netInstance.Static();
+    mono::Object* me = net ? netLocal.Call(net) : nullptr;
+    if (!me) return false;
+    mono::Object* tagged = nullptr;
+    mono::Object* touched = nullptr;
+    uint8_t body = 0, stun = 0;
+    bool ok = false;
+    mono::Object* res = tryToTag.Call(w.tagger, {r.rig, &hitPos, &body, &stun, &most, &tagged, &touched}, &ok);
+    if (!ok || mono::Result<uint8_t>(res) == 0 || !tagged) return false;
+    uint8_t bodyHit = 0, left = leftHand ? 1 : 0;
+    localTag.CallV(game, {tagged, me, &bodyHit, &left});
+    reportTag.Call(nullptr, {tagged});
+    sent.push_back(now);
+    recent.push_back({r.actor, now});
+    return true;
+}
+
+void TrackHands(const Ctx& c, const World& w) {
+    const gt::Hand* hands[2] = {&w.left, &w.right};
+    for (int i = 0; i < 2; ++i) {
+        Track& t = tracks[i];
+        if (!hands[i]->valid) {
+            t.have = false;
+            continue;
+        }
+        if (t.have && c.dt > 1e-4f) {
+            Vec3 v = un::Mul(un::Sub(hands[i]->pos, t.last), 1.0f / c.dt);
+            t.vel = un::Finite(v) ? un::Lerp(t.vel, v, 0.5f) : Vec3{};
+        } else {
+            t.vel = {};
+        }
+        t.last = hands[i]->pos;
+        t.have = true;
+    }
+}
+
+bool TagMode(const World& w) { return w.inRoom && w.game && TagType(w.modeType); }
+
+}
+
+bool Resolve() { return tryToTag.ok() && localTag.ok() && reportTag.ok() && modeActive.ok() && managerType.ok() && netLocal.ok() && maxDistance.ok(); }
+
+bool Supported(const std::string& id) {
+    for (const char* k : kIds)
+        if (id == k) return Resolve();
+    return false;
+}
+
+void Tick(const Ctx& c) {
+    if (!c.w) return;
+    const World& w = *c.w;
+    if (!w.ready || c.stopping) {
+        tracks[0].have = tracks[1].have = false;
+        return;
+    }
+    TrackHands(c, w);
+    bool aura = c.on("tag_aura"), flick = c.on("flick_tag");
+    float reach = std::clamp(c.value("reach", 1.0f), 1.0f, 3.0f);
+    bool reaching = reach > 1.05f;
+    if ((!aura && !flick && !reaching) || !TagMode(w)) return;
+    float s = w.scale;
+    float most = MostDistance(w.tagger) * std::sqrt(s) * 0.97f;
+    if (most <= 0.0f) return;
+    float range = std::clamp(c.value("tag_aura_range", 1.2f), 0.5f, 2.0f) * s;
+    const gt::Hand* hands[2] = {&w.left, &w.right};
+    for (const Rig& r : w.rigs) {
+        if (r.local || !r.owner) continue;
+        Vec3 hit = un::Dist(w.headPos, r.head) <= un::Dist(w.headPos, r.body) ? r.head : r.body;
+        float fromHead = un::Dist(w.headPos, hit);
+        if (fromHead > most) continue;
+        bool go = false, left = false;
+        if (aura && fromHead <= range) go = true;
+        for (int i = 0; i < 2 && !go && reaching; ++i) {
+            if (!hands[i]->valid) continue;
+            float d = std::min(un::Dist(hands[i]->pos, r.head), un::Dist(hands[i]->pos, r.body));
+            if (d <= 0.25f * s * reach) {
+                go = true;
+                left = i == 0;
+            }
+        }
+        for (int i = 0; i < 2 && !go && flick; ++i) {
+            const Track& t = tracks[i];
+            if (!t.have || !hands[i]->valid) continue;
+            float speed = un::Len(t.vel);
+            if (speed < 3.0f * s) continue;
+            Vec3 to = un::Sub(hit, hands[i]->pos);
+            float d = un::Len(to);
+            if (d > 3.0f * s || d < 1e-3f) continue;
+            if (un::Dot(un::Mul(t.vel, 1.0f / speed), un::Mul(to, 1.0f / d)) > 0.906f) {
+                go = true;
+                left = i == 0;
+            }
+        }
+        if (go) Tag(w, r, hit, left, c.now);
+    }
+}
+
+void Release(const Ctx&) {
+    tracks[0].have = tracks[1].have = false;
+    recent.clear();
+}
+
+void Action(const std::string&, const std::vector<std::string>&, const Ctx&) {}
+
+std::string Result(const std::string&, const std::vector<std::string>&) { return {}; }
+
+}
