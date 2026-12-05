@@ -29,7 +29,12 @@ Fd fistCtrlTarget("TotF.PlayerFist", "<controllerTarget>k__BackingField");
 Fd fistLocalFwd("TotF.PlayerFist", "localForwardDirection");
 Fd hitboxRb("TotF.Hitbox", "rb");
 Fd boutInstance("TotF.BoutController", "instance");
-Fd boutEnemy("TotF.BoutController", "enemyObject");
+Fd boutBoxers("TotF.BoutController", "<boxers>k__BackingField");
+Fd boutKo("TotF.BoutController", "boutOverByKO");
+Fd enemyGettingUp("TotF.EnemyController", "isGettingUp");
+Fd vrmIntegration("VRManager", "integration");
+Fd ovrPaused("OculusVRIntegration", "paused");
+Fn timeScaleGet("UnityEngine.Time", "get_timeScale", 0);
 Fd boxerHurtboxes("TotF.BoxerController", "hurtboxes");
 Fd boxerDown("TotF.BoxerController", "<isDown>k__BackingField");
 Fd boxerStay("TotF.BoxerController", "<stayDown>k__BackingField");
@@ -185,13 +190,35 @@ Vec3 BaseLocal(int index, Object* target) {
     return g.base;
 }
 
+mono::Class* EnemyClass() {
+    static mono::Class* c = un::Cls("TotF.EnemyController");
+    return c;
+}
+
+Object* BoutEnemy(Object* bout) {
+    mono::Class* ec = EnemyClass();
+    if (!ec || !boutBoxers.ok()) return nullptr;
+    for (Object* b : un::ArrayItems(boutBoxers.Ref(bout)))
+        if (un::Alive(b) && un::IsA(b, ec)) return b;
+    return nullptr;
+}
+
+bool GamePaused(Object* vrm) {
+    float ts = timeScaleGet.Val<float>(nullptr, {}, 1.0f);
+    if (!(ts > 1e-4f)) return true;
+    if (!vrm || !vrmIntegration.ok() || !ovrPaused.ok()) return false;
+    static mono::Class* oculus = un::Cls("OculusVRIntegration");
+    Object* i = vrmIntegration.Ref(vrm);
+    return un::Alive(i) && oculus && un::IsA(i, oculus) && ovrPaused.Get<uint8_t>(i, 0) != 0;
+}
+
 Object* FindEnemy(bool full) {
     Object* held = fallbackEnemy.get();
     if (un::Alive(held) && un::ActiveInHierarchy(held)) return held;
     fallbackEnemy.reset();
     if (!full || ++enemySearch < 4) return nullptr;
     enemySearch = 0;
-    static mono::Class* enemyClass = un::Cls("TotF.EnemyController");
+    mono::Class* enemyClass = EnemyClass();
     if (!enemyClass) return nullptr;
     for (Object* e : un::FindAll(enemyClass)) {
         if (!un::ActiveInHierarchy(e)) continue;
@@ -316,11 +343,11 @@ void Read(World& out, bool full) {
     Object* bout = boutInstance.Static();
     if (un::Alive(bout)) {
         w.bout = bout;
-        Object* e = boutEnemy.Ref(bout);
-        if (un::Alive(e)) w.enemy = e;
+        w.enemy = BoutEnemy(bout);
         w.fight = fightHappening.Bool(nullptr);
     }
     if (!w.enemy) w.enemy = FindEnemy(full);
+    w.paused = GamePaused(vrm);
     if (w.enemy) w.enemyDown = IsDown(w.enemy);
     w.ready = w.headValid && w.left.valid && w.right.valid;
     out = w;
@@ -402,7 +429,7 @@ bool Hit(const World& w, bool head, float force, bool right) {
     to.y = 0.0f;
     Vec3 dir = un::Norm(to);
     if (un::Len(dir) < 0.5f) dir = un::Forward(hb);
-    Vec3 point = un::Add(c, un::Mul(dir, (head ? 0.09f : 0.12f) * w.scale));
+    Vec3 point = un::Add(c, un::Mul(dir, head ? 0.09f : 0.12f));
     Vec3 rel = un::Mul(dir, -6.0f);
     Object* col = MakeCollision(point, dir, rel, hitboxRb.Ref(fist));
     if (!col) return false;
@@ -419,6 +446,16 @@ void StayDown(Object* boxer, bool on) {
     uint8_t want = on ? 1 : 0;
     if (boxerStay.Get<uint8_t>(boxer, 0) != want) boxerStay.Set<uint8_t>(boxer, want);
 }
+
+void LetUp(Object* boxer) {
+    if (!un::Alive(boxer)) return;
+    StayDown(boxer, false);
+    mono::Class* ec = EnemyClass();
+    if (!IsDown(boxer) || !ec || !un::IsA(boxer, ec) || !enemyGettingUp.ok()) return;
+    if (enemyGettingUp.Get<uint8_t>(boxer, 0) != 0) enemyGettingUp.Set<uint8_t>(boxer, 0);
+}
+
+bool KoCalled(Object* bout) { return un::Alive(bout) && boutKo.ok() && boutKo.Get<uint8_t>(bout, 0) != 0; }
 
 Vec3 GloveBase(const Hand& h, int index) {
     if (!h.target) return h.pos;

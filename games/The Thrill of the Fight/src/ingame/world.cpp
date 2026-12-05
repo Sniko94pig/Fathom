@@ -2,6 +2,7 @@
 #include "ingame/totf.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace ttworld {
 
@@ -51,6 +52,10 @@ Fd crowdSources[] = {
     {"TotF.CrowdController", "cheerSource"},
     {"TotF.CrowdController", "reactionSource"},
 };
+Fd groupSources[] = {
+    {"TotF.CrowdGroupController", "oldSource"},
+    {"TotF.CrowdGroupController", "newSource"},
+};
 Fn muted("UnityEngine.AudioSource", "get_mute", 0);
 Fn setMuted("UnityEngine.AudioSource", "set_mute", 1);
 
@@ -59,6 +64,9 @@ Speed speed;
 Height height;
 un::Hold crowdOwner;
 Source sources[4];
+std::vector<Source> groups;
+bool groupsOk = false;
+int groupScan = 0;
 
 Object* Integration() {
     static mono::Class* oculus = un::Cls("OculusVRIntegration");
@@ -148,23 +156,63 @@ void PlayerHeight(const Ctx& c) {
     SetRigScale(pac, height.wrote);
 }
 
-void MuteBack() {
-    for (Source& s : sources) {
-        Object* o = s.src.get();
-        if (un::Alive(o) && s.known && !s.was && muted.Bool(o)) {
-            bool off = false;
-            setMuted.Call(o, {&off});
-        }
-        s.src.reset();
-        s.known = false;
+void Unmute(Source& s) {
+    Object* o = s.src.get();
+    if (un::Alive(o) && s.known && !s.was && muted.Bool(o)) {
+        bool off = false;
+        setMuted.Call(o, {&off});
     }
+    s.src.reset();
+    s.known = false;
+}
+
+void Silence(Object* o) {
+    if (un::Alive(o) && !muted.Bool(o)) {
+        bool yes = true;
+        setMuted.Call(o, {&yes});
+    }
+}
+
+void MuteBack() {
+    for (Source& s : sources) Unmute(s);
     crowdOwner.reset();
 }
 
+void GroupsBack() {
+    for (Source& s : groups) Unmute(s);
+    groups.clear();
+    groupScan = 0;
+}
+
+void MuteGroups() {
+    static mono::Class* groupClass = un::Cls("TotF.CrowdGroupController");
+    if (groupClass && --groupScan <= 0) {
+        groupScan = 90;
+        groups.erase(std::remove_if(groups.begin(), groups.end(), [](const Source& s) { return !un::Alive(s.src.get()); }), groups.end());
+        for (Object* g : un::FindAll(groupClass))
+            for (Fd& f : groupSources) {
+                Object* o = f.Ref(g);
+                if (!un::Alive(o)) continue;
+                bool seen = false;
+                for (Source& s : groups) seen = seen || s.src.get() == o;
+                if (seen || groups.size() >= 32) continue;
+                Source s;
+                s.src.set(o);
+                s.was = muted.Bool(o);
+                s.known = true;
+                groups.push_back(std::move(s));
+            }
+    }
+    for (Source& s : groups) Silence(s.src.get());
+}
+
 void MuteCrowd(const Ctx& c) {
+    bool want = (muteOk || groupsOk) && !c.stopping && c.on("mute_crowd");
+    if (!want) GroupsBack();
+    if (want && groupsOk) MuteGroups();
     Object* crowd = crowdInstance.Static();
     if (!un::Alive(crowd)) crowd = nullptr;
-    bool on = muteOk && !c.stopping && c.on("mute_crowd") && crowd;
+    bool on = muteOk && want && crowd;
     if (crowdOwner.held() && (!on || crowdOwner.get() != crowd)) MuteBack();
     if (!on) return;
     if (!crowdOwner.held()) crowdOwner.set(crowd);
@@ -177,11 +225,7 @@ void MuteCrowd(const Ctx& c) {
             s.was = muted.Bool(o);
             s.known = true;
         }
-        Object* o = s.src.get();
-        if (un::Alive(o) && !muted.Bool(o)) {
-            bool yes = true;
-            setMuted.Call(o, {&yes});
-        }
+        Silence(s.src.get());
     }
 }
 
@@ -192,13 +236,15 @@ bool Resolve() {
     heightOk = pacInstance.ok() && pacScale.ok() && trLocalScale.ok();
     muteOk = crowdInstance.ok() && muted.ok() && setMuted.ok();
     for (Fd& f : crowdSources) muteOk = f.ok() && muteOk;
-    return speedOk || heightOk || muteOk;
+    groupsOk = muted.ok() && setMuted.ok();
+    for (Fd& f : groupSources) groupsOk = f.ok() && groupsOk;
+    return speedOk || heightOk || muteOk || groupsOk;
 }
 
 bool Supported(const std::string& id) {
     if (id == "game_speed") return speedOk;
     if (id == "height") return heightOk;
-    if (id == "mute_crowd") return muteOk;
+    if (id == "mute_crowd") return muteOk || groupsOk;
     return false;
 }
 
@@ -213,6 +259,7 @@ void Release(const Ctx& c) {
     SpeedBack();
     HeightBack();
     MuteBack();
+    GroupsBack();
 }
 
 void Action(const std::string& id, const std::vector<std::string>& in, const Ctx& c) {

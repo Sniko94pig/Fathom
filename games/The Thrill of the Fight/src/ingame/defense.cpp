@@ -14,18 +14,42 @@ using un::Fd;
 using un::Fn;
 
 Fd chin("TotF.BoxerController", "chinModifier");
+Fd outCold("TotF.BoxerController", "outColdThreshold");
+Fd lightsOut("TotF.BoxerController", "kdLightsOutDamageThreshold");
+Fd pain("TotF.BoxerController", "painThreshold");
+Fd canDizzy("TotF.BoxerController", "canDizzy");
 Fd dizzy("TotF.BoxerController", "<dizzyLevel>k__BackingField");
 Fd bodyAnim("TotF.EnemyController", "<bodyAnimation>k__BackingField");
 Fn undizzy("TotF.PlayerController", "Undizzy", 0);
 Fn animSpeed("UnityEngine.Animator", "get_speed", 0);
 Fn animSetSpeed("UnityEngine.Animator", "set_speed", 1);
 
+const float kNever = 1e9f;
+
 bool blockOk = false, freezeOk = false;
-Scaled shield;
+Scaled shield, outColdHold, lightsOutHold, painHold;
 tt::Settle shieldSettle;
+un::Hold dizzyOwner;
+bool dizzyWas = true;
 un::Hold frozen, frozenAnim;
 bool frozenWasEnabled = true;
 float frozenSpeed = 1.0f;
+
+void DizzyBack() {
+    Object* p = dizzyOwner.get();
+    if (un::Alive(p) && dizzyWas && canDizzy.Get<uint8_t>(p, 1) == 0) canDizzy.Set<uint8_t>(p, 1);
+    dizzyOwner.reset();
+}
+
+void NoDizzy(Object* p) {
+    if (dizzyOwner.held() && dizzyOwner.get() != p) DizzyBack();
+    if (!p || !canDizzy.ok()) return;
+    if (!dizzyOwner.held()) {
+        dizzyOwner.set(p);
+        dizzyWas = canDizzy.Get<uint8_t>(p, 1) != 0;
+    }
+    if (canDizzy.Get<uint8_t>(p, 0) != 0) canDizzy.Set<uint8_t>(p, 0);
+}
 
 void Block(const Ctx& c) {
     const World& w = *c.w;
@@ -33,6 +57,10 @@ void Block(const Ctx& c) {
     Object* p = on ? w.player : nullptr;
     if (!shieldSettle.Ready(p, c.frame, 20)) p = nullptr;
     tt::Scale(p, chin, 1e6f, shield);
+    tt::Force(p, outCold, kNever, p != nullptr, outColdHold);
+    tt::Force(p, lightsOut, kNever, p != nullptr, lightsOutHold);
+    tt::Force(p, pain, kNever, p != nullptr, painHold);
+    NoDizzy(p);
     if (p && dizzy.ok() && dizzy.Get<float>(p) > 0.001f && undizzy.ok()) undizzy.Call(p);
 }
 
@@ -91,6 +119,10 @@ void Tick(const Ctx& c) {
 void Release(const Ctx& c) {
     (void)c;
     tt::Scale(nullptr, chin, 1.0f, shield);
+    tt::Force(nullptr, outCold, kNever, false, outColdHold);
+    tt::Force(nullptr, lightsOut, kNever, false, lightsOutHold);
+    tt::Force(nullptr, pain, kNever, false, painHold);
+    DizzyBack();
     Unfreeze();
 }
 

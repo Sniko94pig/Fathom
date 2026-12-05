@@ -29,6 +29,7 @@ struct GloveState {
 
 Fd fistCooldown("TotF.PlayerFist", "collisionCooldownCounter");
 Fd drift("TotF.PlayerController", "<driftProtection>k__BackingField");
+Fn prefsGetInt("UnityEngine.PlayerPrefs", "GetInt", 2);
 Fn analyticsGet("UnityEngine.Analytics.Analytics", "get_enabled", 0);
 Fn analyticsSet("UnityEngine.Analytics.Analytics", "set_enabled", 1);
 
@@ -56,7 +57,11 @@ const int kFloats = sizeof(calFloats) / sizeof(calFloats[0]);
 const int kInts = sizeof(calInts) / sizeof(calInts[0]);
 const int kHighFloats = 4;
 const int kZeroFloats = 6;
+const int kRoundFloats = 8;
 const int kZeroInts = 2;
+const int kMass = 8;
+const int kHookMass = 9;
+const float kMaxForce = 3600.0f;
 
 Request requests[2];
 GloveState gloves[2];
@@ -64,7 +69,6 @@ double busyUntil = 0.0;
 bool calibrationOk = false;
 un::Hold guarded;
 float savedFloats[kFloats] = {};
-int savedInts[kInts] = {};
 un::Hold driftOwner;
 int driftSaved = 0;
 bool analyticsKnown = false;
@@ -81,12 +85,23 @@ bool WantGuard(const Ctx& c) {
     return false;
 }
 
+void Targets(mono::Object* p, int massIndex, int maxIndex, int forceIndex) {
+    float mass = calFloats[massIndex].Get<float>(p);
+    bool changed = mass != savedFloats[massIndex] && std::isfinite(mass) && mass > 0.0f;
+    float force = changed ? kMaxForce / mass : savedFloats[forceIndex];
+    calFloats[forceIndex].Set<float>(p, force);
+    calFloats[maxIndex].Set<float>(p, changed ? force : savedFloats[maxIndex]);
+    if (changed) LOG("punch force was changed in the game's settings, its calibration follows the new value");
+}
+
 void Unguard() {
     mono::Object* p = guarded.get();
     if (un::Alive(p)) {
-        for (int i = 0; i < kFloats; ++i) calFloats[i].Set<float>(p, savedFloats[i]);
-        for (int i = 0; i < kInts; ++i) calInts[i].Set<int>(p, savedInts[i]);
-        LOG("punch calibration given back");
+        Targets(p, kMass, 0, 1);
+        Targets(p, kHookMass, 2, 3);
+        for (int i = kHighFloats; i < kRoundFloats; ++i) calFloats[i].Set<float>(p, 0.0f);
+        for (int i = 0; i < kInts; ++i) calInts[i].Set<int>(p, 0);
+        LOG("punch calibration given back, this round's calibration starts fresh");
     }
     guarded.reset();
 }
@@ -98,7 +113,6 @@ void Guard(const Ctx& c) {
     if (!want) return;
     if (!guarded.held()) {
         for (int i = 0; i < kFloats; ++i) savedFloats[i] = calFloats[i].Get<float>(p);
-        for (int i = 0; i < kInts; ++i) savedInts[i] = calInts[i].Get<int>(p);
         guarded.set(p);
         LOG("punch calibration paused while a module changes how punches land");
     }
@@ -140,9 +154,20 @@ void KeepCooldown(mono::Object* fist, float atLeast) {
     if (fistCooldown.Get<float>(fist) < atLeast) fistCooldown.Set<float>(fist, atLeast);
 }
 
+int DriftSetting() {
+    mono::Object* key = prefsGetInt.ok() ? un::Str("DriftProtection") : nullptr;
+    if (!key) return driftSaved;
+    int def = 0;
+    int v = prefsGetInt.Val<int>(nullptr, {key, &def}, -1);
+    return v >= 0 ? v : driftSaved;
+}
+
 void DriftBack() {
     mono::Object* p = driftOwner.get();
-    if (un::Alive(p) && drift.Get<int>(p) == 0 && driftSaved != 0) drift.Set<int>(p, driftSaved);
+    if (un::Alive(p) && drift.Get<int>(p) == 0) {
+        int want = DriftSetting();
+        if (want != 0) drift.Set<int>(p, want);
+    }
     driftOwner.reset();
 }
 
@@ -151,11 +176,15 @@ void Drift(const Ctx& c) {
     bool want = drift.ok() && p && (gloves[0].active || gloves[1].active);
     if (driftOwner.held() && (!want || driftOwner.get() != p)) DriftBack();
     if (!want) return;
+    int cur = drift.Get<int>(p);
     if (!driftOwner.held()) {
-        driftSaved = drift.Get<int>(p);
         driftOwner.set(p);
+        driftSaved = cur;
     }
-    if (drift.Get<int>(p) != 0) drift.Set<int>(p, 0);
+    if (cur != 0) {
+        driftSaved = cur;
+        drift.Set<int>(p, 0);
+    }
 }
 
 void ReleaseGloves() {
@@ -192,7 +221,7 @@ void TickGloves(const Ctx& c) {
         }
         float k = 1.0f - std::exp(-14.0f * std::max(c.dt, 0.0f));
         g.off = un::Lerp(g.off, want, k);
-        if (wanted && r.noHit) g.noHit = true;
+        if (wanted) g.noHit = r.noHit || (g.noHit && un::Len(un::Sub(g.off, want)) > 0.04f * w.scale);
         if (!wanted && un::Len(g.off) < 0.004f) {
             if (g.active) tt::GloveRestore(i);
             g = GloveState{};

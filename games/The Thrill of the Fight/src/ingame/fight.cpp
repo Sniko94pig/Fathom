@@ -46,9 +46,9 @@ bool auraRight = false;
 
 bool BigExtents(Vec3 e) { return e.x == kExtent && e.y == kExtent && e.z == kExtent; }
 
-void LetUp(un::Hold& h, bool fightOn) {
+void LetUp(un::Hold& h, const World& w) {
     Object* e = h.get();
-    if (un::Alive(e) && tt::IsDown(e) && fightOn) tt::StayDown(e, false);
+    if (un::Alive(e) && tt::IsDown(e) && w.fight && !tt::KoCalled(w.bout)) tt::LetUp(e);
     h.reset();
 }
 
@@ -63,7 +63,7 @@ void InstantKo(const Ctx& c) {
         Object* k = koStay.get();
         if (!un::Alive(k) || !tt::IsDown(k)) koStay.reset();
         else if (k != e && k == actionStay.get()) koStay.reset();
-        else if (k != e) LetUp(koStay, w.fight);
+        else if (k != e) LetUp(koStay, w);
     }
     if (e && w.enemyDown && !koStay.held()) {
         tt::StayDown(e, true);
@@ -135,14 +135,14 @@ void WeakPoints(const Ctx& c) {
 
 void Aura(const Ctx& c) {
     const World& w = *c.w;
-    bool on = hitsOk && c.on("hit_aura") && !c.stopping && w.fight && w.enemy && !w.enemyDown && w.headValid;
+    bool on = hitsOk && c.on("hit_aura") && !c.stopping && w.fight && !w.paused && w.enemy && !w.enemyDown && w.headValid;
     if (!on) {
         auraTimer = 0.0f;
         return;
     }
     Object* hb = tt::EnemyHurtbox(w.enemy, 0);
     if (!hb) return;
-    float range = std::clamp(c.value("hit_aura_range", 0.8f), 0.3f, 2.0f) * w.scale;
+    float range = std::clamp(c.value("hit_aura_range", 0.8f), 0.3f, 2.0f);
     if (un::Dist(un::Position(hb), w.headPos) > range) {
         auraTimer = 0.3f;
         return;
@@ -212,8 +212,8 @@ void Release(const Ctx& c) {
     const World& w = *c.w;
     tt::Force(nullptr, outCold, 0.0f, false, koState);
     tt::Scale(nullptr, chin, 1.0f, chinState);
-    LetUp(koStay, w.fight);
-    LetUp(actionStay, w.fight);
+    LetUp(koStay, w);
+    LetUp(actionStay, w);
     ZonesOff();
     auraTimer = 0.0f;
 }
@@ -233,7 +233,7 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
         c.Note("Your opponent stays down");
         return;
     }
-    if (!w.fight) {
+    if (!w.fight || w.paused) {
         c.Note("Wait until the round is running");
         return;
     }

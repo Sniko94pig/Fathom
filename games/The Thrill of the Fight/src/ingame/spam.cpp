@@ -14,6 +14,7 @@ using un::Vec3;
 
 const float kHit = 2400.0f;
 
+un::Fd chin("TotF.BoxerController", "chinModifier");
 bool ok = false;
 float beat = 0.0f;
 int turn = 0;
@@ -25,7 +26,7 @@ float Ease(float t) {
 
 void Spam(const Ctx& c) {
     const World& w = *c.w;
-    bool on = ok && c.on("hit_spam") && !c.stopping && w.ready && w.fight && w.enemy && !w.enemyDown;
+    bool on = ok && c.on("hit_spam") && !c.stopping && w.ready && w.fight && !w.paused && w.enemy && !w.enemyDown;
     if (!on) {
         beat = 0.0f;
         return;
@@ -69,7 +70,8 @@ bool Resolve() {
 }
 
 bool Supported(const std::string& id) {
-    if (id == "hit_spam" || id == "spam_damage" || id == "spam_speed" || id == "spam_head" || id == "spam_block") return ok;
+    if (id == "hit_spam" || id == "spam_damage" || id == "spam_speed" || id == "spam_head") return ok;
+    if (id == "spam_block") return ok && chin.ok();
     return false;
 }
 

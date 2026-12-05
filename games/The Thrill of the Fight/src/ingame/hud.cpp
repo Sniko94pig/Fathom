@@ -27,7 +27,10 @@ void UpdateStatus(const tt::World& w) {
     std::string s;
     bool good = false;
     if (!w.ready) s = "Loading";
-    else if (w.fight) {
+    else if (w.paused) {
+        good = true;
+        s = "Paused";
+    } else if (w.fight) {
         good = true;
         s = w.enemyDown ? "Opponent is down" : "Round running";
     } else if (w.bout) {

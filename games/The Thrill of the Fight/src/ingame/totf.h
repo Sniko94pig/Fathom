@@ -39,6 +39,7 @@ struct World {
     Object* bout = nullptr;
     Object* enemy = nullptr;
     bool fight = false;
+    bool paused = false;
     bool enemyDown = false;
 };
 
@@ -54,6 +55,8 @@ Object* EnemyHurtbox(Object* enemy, int type);
 bool Hit(const World& w, bool head, float force, bool right);
 bool IsDown(Object* boxer);
 void StayDown(Object* boxer, bool on);
+void LetUp(Object* boxer);
+bool KoCalled(Object* bout);
 
 Vec3 GloveBase(const Hand& h, int index);
 void GloveSet(int index, Object* target, Object* ctrl, Vec3 worldOffset);
