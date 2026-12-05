@@ -1,0 +1,66 @@
+#pragma once
+#include "ingame/cheats.h"
+#include "ingame/log.h"
+#include "imgui.h"
+#include <string>
+#include <vector>
+
+namespace gtmove {
+
+bool Resolve();
+bool Supported(const std::string& id);
+void Tick(const gt::Ctx& c);
+void Release(const gt::Ctx& c);
+void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
+std::string Result(const std::string& id, const std::vector<std::string>& in);
+
+}
+
+namespace gttag {
+
+bool Resolve();
+bool Supported(const std::string& id);
+void Tick(const gt::Ctx& c);
+void Release(const gt::Ctx& c);
+void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
+std::string Result(const std::string& id, const std::vector<std::string>& in);
+
+}
+
+namespace gtesp {
+
+bool Resolve();
+bool Supported(const std::string& id);
+void Tick(const gt::Ctx& c);
+void Release(const gt::Ctx& c);
+void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
+std::string Result(const std::string& id, const std::vector<std::string>& in);
+void DrawHud(int w, int h);
+bool GamemodeColors();
+
+}
+
+namespace gtvis {
+
+bool Resolve();
+bool Supported(const std::string& id);
+void Tick(const gt::Ctx& c);
+void Release(const gt::Ctx& c);
+void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
+std::string Result(const std::string& id, const std::vector<std::string>& in);
+
+}
+
+namespace gtplay {
+
+bool Resolve();
+bool Supported(const std::string& id);
+void Tick(const gt::Ctx& c);
+void Release(const gt::Ctx& c);
+void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
+std::string Result(const std::string& id, const std::vector<std::string>& in);
+void PlayerPage(ImVec2 a, ImVec2 b);
+void SoundPage(ImVec2 a, ImVec2 b);
+bool Busy();
+
+}
