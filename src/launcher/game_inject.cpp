@@ -582,7 +582,77 @@ fs::path GorillaTagMenu() {
 
 fs::path GorillaTagSaves(const inject::Paths&) { return {}; }
 
-fs::path ThrillOfTheFightSaves(const inject::Paths&) { return {}; }
+bool ExportRegistryKey(HKEY root, const wchar_t* rootName, const wchar_t* sub, const fs::path& file) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, sub, 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+    std::wstring out = L"Windows Registry Editor Version 5.00\r\n\r\n[" + std::wstring(rootName) + L"\\" + sub + L"]\r\n";
+    DWORD count = 0, maxName = 0, maxData = 0;
+    RegQueryInfoKeyW(k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &count, &maxName, &maxData, nullptr, nullptr);
+    std::vector<wchar_t> name(maxName + 2);
+    std::vector<BYTE> data(maxData + 2);
+    int written = 0;
+    for (DWORD i = 0; i < count && i < 100000; ++i) {
+        DWORD nl = (DWORD)name.size(), dl = (DWORD)data.size(), type = 0;
+        LONG r = RegEnumValueW(k, i, name.data(), &nl, nullptr, &type, data.data(), &dl);
+        if (r == ERROR_MORE_DATA) {
+            name.resize(name.size() * 2 + 256);
+            data.resize((size_t)dl + 2);
+            nl = (DWORD)name.size();
+            dl = (DWORD)data.size();
+            r = RegEnumValueW(k, i, name.data(), &nl, nullptr, &type, data.data(), &dl);
+        }
+        if (r != ERROR_SUCCESS) continue;
+        std::wstring line;
+        if (nl) {
+            line = L"\"";
+            for (DWORD c = 0; c < nl; ++c) {
+                if (name[c] == L'\\' || name[c] == L'"') line += L'\\';
+                line += name[c];
+            }
+            line += L"\"=";
+        } else {
+            line = L"@=";
+        }
+        wchar_t b[24];
+        if (type == REG_DWORD && dl == 4) {
+            DWORD v = 0;
+            std::memcpy(&v, data.data(), 4);
+            swprintf_s(b, L"dword:%08lx", (unsigned long)v);
+            line += b;
+        } else {
+            if (type == REG_BINARY) {
+                line += L"hex:";
+            } else {
+                swprintf_s(b, L"hex(%lx):", (unsigned long)type);
+                line += b;
+            }
+            for (DWORD j = 0; j < dl; ++j) {
+                swprintf_s(b, j + 1 < dl ? L"%02x," : L"%02x", data[j]);
+                line += b;
+            }
+        }
+        out += line + L"\r\n";
+        ++written;
+    }
+    RegCloseKey(k);
+    if (!written) return false;
+    std::ofstream f(file, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    const unsigned char bom[2] = {0xFF, 0xFE};
+    f.write((const char*)bom, 2);
+    f.write((const char*)out.data(), (std::streamsize)(out.size() * sizeof(wchar_t)));
+    return (bool)f;
+}
+
+fs::path ThrillOfTheFightSaves(const inject::Paths& p) {
+    fs::path folder = p.folder.empty() ? ThrillOfTheFightMenu() : fs::path(p.folder);
+    if (folder.empty()) return {};
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    fs::path file = folder / L"The Thrill of the Fight save.reg";
+    if (!ExportRegistryKey(HKEY_CURRENT_USER, L"HKEY_CURRENT_USER", L"Software\\Ian Fitz\\The Thrill of the Fight", file)) return {};
+    return file;
+}
 
 fs::path CyberpunkSaves(const inject::Paths&) {
     PWSTR saved = nullptr;

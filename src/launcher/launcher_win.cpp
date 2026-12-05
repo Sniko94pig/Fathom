@@ -546,7 +546,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                                       gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths),
                                       gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths),
                                       gameinject::BackupSaves(gameinject::kFnaf1, home.fnafPaths),
-                                      gameinject::BackupSaves(gameinject::kGorillaTag, home.gtPaths) })
+                                      gameinject::BackupSaves(gameinject::kGorillaTag, home.gtPaths),
+                                      gameinject::BackupSaves(gameinject::kThrillOfTheFight, home.totfPaths) })
             if (!p.empty())
                 last = p;
         return last;
