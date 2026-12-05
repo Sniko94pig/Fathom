@@ -336,12 +336,16 @@ void Read(World& out, bool full) {
             w.rightGloveValid = true;
             w.finger = un::Add(center, un::Mul(fwd, 0.05f * glove * w.scale));
             w.fingerValid = un::Finite(w.finger);
+            w.aim = fwd;
+            w.aimValid = w.fingerValid && un::Finite(fwd) && un::Len(fwd) > 0.5f;
         }
     } else if (w.right.valid) {
         w.rightGlove = w.right.pos;
         w.rightGloveValid = true;
-        w.finger = un::Add(w.right.pos, un::Rotate(w.right.rot, Vec3{0, 0, 0.08f * w.scale}));
-        w.fingerValid = true;
+        w.aim = un::Rotate(w.right.rot, Vec3{0, 0, 1});
+        w.finger = un::Add(w.right.pos, un::Mul(w.aim, 0.08f * w.scale));
+        w.fingerValid = un::Finite(w.finger);
+        w.aimValid = w.fingerValid && un::Len(w.aim) > 0.5f;
     }
 
     ReadInputs(w);

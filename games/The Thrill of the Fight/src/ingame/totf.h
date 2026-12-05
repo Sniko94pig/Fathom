@@ -31,6 +31,8 @@ struct World {
     Hand left, right;
     Vec3 finger;
     bool fingerValid = false;
+    Vec3 aim;
+    bool aimValid = false;
     Vec3 rightGlove;
     bool rightGloveValid = false;
     float scale = 1.0f;

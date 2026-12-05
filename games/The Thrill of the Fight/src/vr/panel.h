@@ -17,9 +17,11 @@ struct Input {
     Object* anchor = nullptr;
     Pose anchorPose;
     float anchorScale = 1.0f;
-    Pose right, head;
+    Pose head;
     Vec3 finger;
     bool fingerValid = false;
+    Vec3 aim;
+    bool aimValid = false;
     float trigger = 0.0f;
     bool toggle = false;
     bool allowOpen = true;

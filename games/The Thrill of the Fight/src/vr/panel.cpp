@@ -27,12 +27,26 @@ Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
 
 enum class Mode { None, Finger, Ray };
 
+struct Spot {
+    float x = 0.0f, y = 0.0f, age = 0.0f;
+};
+
+const int kDontSave = 52;
+const float kPull = 0.65f;
+const float kLet = 0.45f;
+const float kBeam = 0.6f;
+const float kHold = 0.03f;
+const float kBack = 0.1f;
+const float kLinger = 0.1f;
+const int kTrail = 24;
+
 Config cfg;
 vrq::Quad quad;
 un::Hold texture, parent, laserGo, laser;
 bool created = false;
 bool laserOn = false;
 float laserScale = -1.0f;
+int laserLook = -1;
 bool open = false;
 float anim = 0.0f;
 bool lastToggle = false;
@@ -40,9 +54,13 @@ float toggleCool = 0.0f;
 Quat face;
 bool faceInit = false;
 Mode mode = Mode::None;
-bool armed = false, down = false, rayArmed = false, rayDown = false;
-Vec3 rayLocal{0, 0, 1};
-bool rayLocalInit = false;
+bool armed = false, poke = false, trigArmed = false, trigDown = false;
+Vec3 aimDir{0, 0, 1};
+bool aimInit = false;
+Spot trail[kTrail];
+int trailN = 0;
+bool held = false;
+float heldX = 0.0f, heldY = 0.0f, linger = 0.0f;
 float px = -1.0f, py = -1.0f;
 bool busy = false;
 bool shown = false;
@@ -50,13 +68,21 @@ Vec3 lastC;
 Quat lastFace;
 float lastW = 0.0f, lastH = 0.0f;
 
-const int kDontSave = 52;
-
 void LaserShow(bool on) {
     Object* l = laser.get();
     if (on == laserOn || !un::Alive(l)) return;
     laserOn = on;
     rendEnabled.Call(l, {&on});
+}
+
+void LaserLook(bool hit) {
+    Object* l = laser.get();
+    int look = hit ? 1 : 0;
+    if (look == laserLook || !un::Alive(l)) return;
+    laserLook = look;
+    un::Color c0{1.0f, 0.275f, 0.333f, 0.95f}, c1{1.0f, 0.275f, 0.333f, hit ? 0.8f : 0.0f};
+    lrStartC.Call(l, {&c0});
+    lrEndC.Call(l, {&c1});
 }
 
 void LaserSet(Vec3 a, Vec3 b, float s) {
@@ -67,7 +93,7 @@ void LaserSet(Vec3 a, Vec3 b, float s) {
     lrSetPos.Call(l, {&i1, &b});
     if (std::fabs(s - laserScale) > 1e-3f) {
         laserScale = s;
-        float w0 = 0.0035f * s, w1 = 0.0015f * s;
+        float w0 = 0.004f * s, w1 = 0.002f * s;
         lrStartW.Call(l, {&w0});
         lrEndW.Call(l, {&w1});
     }
@@ -96,9 +122,8 @@ void MakeLaser() {
     rendShadows.Call(lr, {&off});
     bool no = false;
     rendReceive.Call(lr, {&no});
-    un::Color c0{1.0f, 0.275f, 0.333f, 0.9f}, c1{1.0f, 0.275f, 0.333f, 0.2f};
-    lrStartC.Call(lr, {&c0});
-    lrEndC.Call(lr, {&c1});
+    laserLook = -1;
+    LaserLook(false);
     laserScale = -1.0f;
     laserOn = true;
     LaserShow(false);
@@ -111,9 +136,29 @@ bool MakeQuad() {
     return true;
 }
 
+void Remember(float x, float y, float dt) {
+    int n = std::min(trailN, kTrail - 1);
+    for (int i = n; i > 0; --i) {
+        trail[i] = trail[i - 1];
+        trail[i].age += dt;
+    }
+    trail[0] = Spot{x, y, 0.0f};
+    trailN = n + 1;
+}
+
+Spot Before(float age) {
+    for (int i = 0; i < trailN; ++i)
+        if (trail[i].age >= age) return trail[i];
+    return trail[std::max(trailN - 1, 0)];
+}
+
 void Release() {
     mode = Mode::None;
-    armed = down = rayArmed = rayDown = false;
+    armed = poke = trigArmed = trigDown = false;
+    aimInit = false;
+    trailN = 0;
+    held = false;
+    linger = 0.0f;
     px = py = -1.0f;
     busy = false;
     vrgfx::SetPointer(cfg.target, -1.0f, -1.0f, false, false);
@@ -222,7 +267,6 @@ Feedback Update(const Input& in) {
     lastFace = face;
     lastW = dw;
     lastH = dh;
-    bool present = false;
     auto toPixel = [&](float x, float y) {
         x = std::clamp(x, -dw * 0.5f, dw * 0.5f);
         y = std::clamp(y, -dh * 0.5f, dh * 0.5f);
@@ -231,17 +275,18 @@ Feedback Update(const Input& in) {
     };
 
     bool fingerHover = false;
+    float fx = 0.0f, fy = 0.0f;
     if (ready && in.fingerValid) {
         Vec3 d = un::Sub(in.finger, C);
         float x = un::Dot(d, right), y = un::Dot(d, up), front = -un::Dot(d, fwd);
         float m = 0.012f * s;
         bool inside = std::fabs(x) <= dw * 0.5f + m && std::fabs(y) <= dh * 0.5f + m;
         bool near = inside && front <= 0.07f * s && front >= -0.03f * s;
-        if (mode == Mode::Finger && down) {
+        if (mode == Mode::Finger && poke) {
             float mm = 0.03f * s;
             bool keep = std::fabs(x) <= dw * 0.5f + mm && std::fabs(y) <= dh * 0.5f + mm && front <= 0.02f * s && front >= -0.06f * s;
             if (!keep) {
-                down = false;
+                poke = false;
                 armed = false;
             }
             fingerHover = keep || near;
@@ -250,85 +295,101 @@ Feedback Update(const Input& in) {
             if (near) {
                 if (front > 0.016f * s) armed = true;
                 else if (armed && front <= 0.008f * s) {
-                    down = true;
+                    poke = true;
                     armed = false;
                 }
             } else {
                 armed = false;
             }
         }
-        if (fingerHover) {
-            if (mode == Mode::Ray) {
-                rayDown = false;
-                down = false;
-                LaserShow(false);
-            }
-            mode = Mode::Finger;
-            present = true;
-            toPixel(x, y);
-        }
-    }
-    if (!fingerHover && mode == Mode::Finger) {
-        mode = Mode::None;
-        down = false;
-        armed = false;
+        fx = x;
+        fy = y;
     }
 
+    bool beam = ready && !fingerHover && in.ray && in.fingerValid && in.aimValid;
     bool rayHit = false;
-    Vec3 hit;
-    if (ready && !fingerHover && in.ray && in.right.valid) {
-        if (in.fingerValid && in.trigger < 0.15f) {
-            Vec3 dir = un::Sub(in.finger, in.right.pos);
-            if (un::Len(dir) > 0.02f * s) {
-                Vec3 local = un::Rotate(un::Inverse(in.right.rot), un::Norm(dir));
-                rayLocal = rayLocalInit ? un::Norm(un::Lerp(rayLocal, local, 0.3f)) : local;
-                rayLocalInit = true;
-            }
-        }
-        if (rayLocalInit) {
-            Vec3 o = in.right.pos;
-            Vec3 dir = un::Rotate(in.right.rot, rayLocal);
-            float denom = un::Dot(dir, fwd);
-            if (denom > 1e-3f) {
-                float t = un::Dot(un::Sub(C, o), fwd) / denom;
-                if (t > 0.04f * s && t < 4.0f * s) {
-                    hit = un::Add(o, un::Mul(dir, t));
-                    Vec3 d = un::Sub(hit, C);
-                    float x = un::Dot(d, right), y = un::Dot(d, up);
-                    if (std::fabs(x) <= dw * 0.5f && std::fabs(y) <= dh * 0.5f) {
-                        rayHit = true;
-                        toPixel(x, y);
-                    }
+    float rx = 0.0f, ry = 0.0f;
+    Vec3 tip = in.finger, end = in.finger;
+    if (beam) {
+        Vec3 goal = un::Norm(in.aim);
+        aimDir = aimInit ? un::Norm(un::Lerp(aimDir, goal, 1.0f - std::exp(-30.0f * dt))) : goal;
+        aimInit = true;
+        end = un::Add(tip, un::Mul(aimDir, kBeam * s));
+        float denom = un::Dot(aimDir, fwd);
+        if (denom > 1e-3f) {
+            float t = un::Dot(un::Sub(C, tip), fwd) / denom;
+            if (t > 0.0f && t < 4.0f * s) {
+                Vec3 hit = un::Add(tip, un::Mul(aimDir, t));
+                Vec3 d = un::Sub(hit, C);
+                float x = un::Dot(d, right), y = un::Dot(d, up);
+                if (std::fabs(x) <= dw * 0.5f && std::fabs(y) <= dh * 0.5f) {
+                    rayHit = true;
+                    rx = x;
+                    ry = y;
+                    end = hit;
                 }
             }
         }
-    }
-    if (rayHit) {
-        if (mode != Mode::Ray) {
-            mode = Mode::Ray;
-            rayArmed = in.trigger < 0.55f;
-            rayDown = false;
-        }
-        if (!rayArmed && in.trigger < 0.55f) rayArmed = true;
-        if (rayArmed) {
-            if (!rayDown && in.trigger >= 0.75f) rayDown = true;
-            else if (rayDown && in.trigger <= 0.55f) rayDown = false;
-        }
-        down = rayDown;
-        present = true;
-        LaserShow(true);
-        LaserSet(in.right.pos, hit, s);
     } else {
-        if (mode == Mode::Ray) {
-            mode = Mode::None;
-            rayDown = false;
-            down = false;
-        }
-        LaserShow(false);
+        aimInit = false;
     }
-    if (!present) {
-        down = false;
+
+    Mode next = fingerHover ? Mode::Finger : rayHit ? Mode::Ray : Mode::None;
+    if (next != mode) {
+        if (next != Mode::Finger) poke = armed = false;
+        mode = next;
+        trigArmed = in.trigger < kLet;
+        trigDown = false;
+        held = false;
+        linger = 0.0f;
+        trailN = 0;
+    }
+
+    bool present = mode != Mode::None;
+    bool down = false;
+    if (present) {
+        float x = mode == Mode::Finger ? fx : rx, y = mode == Mode::Finger ? fy : ry;
+        bool was = trigDown;
+        if (!trigArmed && in.trigger < kLet) trigArmed = true;
+        if (trigArmed) {
+            if (!trigDown && in.trigger >= kPull) trigDown = true;
+            else if (trigDown && in.trigger <= kLet) trigDown = false;
+        }
+        Remember(x, y, dt);
+        float r = kHold * s;
+        if (trigDown && !was) {
+            Spot b = Before(kBack);
+            bool close = std::hypot(b.x - x, b.y - y) <= r;
+            held = true;
+            heldX = close ? b.x : x;
+            heldY = close ? b.y : y;
+            linger = 0.0f;
+        }
+        if (!trigDown && was && held) linger = kLinger;
+        if (held && std::hypot(x - heldX, y - heldY) > r) {
+            held = false;
+            linger = 0.0f;
+        }
+        if (held) {
+            x = heldX;
+            y = heldY;
+            if (mode == Mode::Ray) end = un::Add(C, un::Add(un::Mul(right, x), un::Mul(up, y)));
+            if (!trigDown) {
+                linger -= dt;
+                if (linger <= 0.0f) held = false;
+            }
+        }
+        down = poke || trigDown;
+        toPixel(x, y);
+    } else {
         px = py = -1.0f;
+    }
+    if (beam) {
+        LaserLook(rayHit);
+        LaserSet(tip, end, s);
+        LaserShow(true);
+    } else {
+        LaserShow(false);
     }
     vrgfx::SetPointer(cfg.target, px, py, present, down);
     busy = mode != Mode::None;
@@ -378,6 +439,7 @@ void Destroy() {
     anim = 0.0f;
     faceInit = false;
     laserOn = false;
+    laserLook = -1;
 }
 
 }

@@ -378,8 +378,8 @@ std::string OpenButton(bool steam) { return steam ? "the left menu button" : "Y 
 std::vector<std::pair<std::string, std::string>> Controls(bool steam) {
     return {
         {steam ? "Left menu button" : "Left Y button", "Open or close this board"},
-        {"Right glove", "Tap a button on the board"},
-        {"Right trigger", "Press while pointing at the board"},
+        {"Right glove", "Aim the beam or tap a button"},
+        {"Right trigger", "Press where the beam points"},
         {"Menu presses", "Never count as punches"},
     };
 }
@@ -541,10 +541,11 @@ void VrTick(const Ctx& c) {
     in.anchor = w.left.tr;
     in.anchorPose = {w.left.pos, w.left.rot, w.left.valid};
     in.anchorScale = w.left.tr ? un::LossyScale(w.left.tr).x : 1.0f;
-    in.right = {w.right.pos, w.right.rot, w.right.valid};
     in.head = {w.headPos, w.headRot, w.headValid};
     in.finger = w.finger;
     in.fingerValid = w.fingerValid;
+    in.aim = w.aim;
+    in.aimValid = w.aimValid;
     in.trigger = w.rTrigger;
     in.toggle = w.lSecondary;
     in.allowOpen = allowOpen.load();

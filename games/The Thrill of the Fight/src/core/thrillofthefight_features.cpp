@@ -90,7 +90,7 @@ void BuildFeatures(Model& m) {
 
     Option(m, "vr_sounds", "Press sound", "A click when you press a button");
     Option(m, "vr_haptics", "Press buzz", "A small buzz when you press a button");
-    Option(m, "vr_ray", "Hand pointer", "Point your right glove, then pull the right trigger");
+    Option(m, "vr_ray", "Hand pointer", "Aim your right glove's beam, then pull the trigger");
 
     m.gameName = "The Thrill of the Fight";
     m.keyOpen = ImGuiKey_RightShift;
