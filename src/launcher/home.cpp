@@ -1150,9 +1150,10 @@ void Home::DrawGame() {
     bool gtavGame = std::strcmp(g.id, "gtav") == 0;
     bool cpGame = std::strcmp(g.id, "cyberpunk2077") == 0;
     bool fnafGame = std::strcmp(g.id, "fnaf1") == 0;
+    bool gtGame = std::strcmp(g.id, "gorillatag") == 0;
     bool mc = std::strcmp(g.id, "minecraft") == 0;
-    const inject::Paths& gp = sn1 ? sn1Paths : sotf ? sotfPaths : ukGame ? ukPaths : gdGame ? gdPaths : bl3Game ? bl3Paths : gtavGame ? gtavPaths : cpGame ? cpPaths : fnafGame ? fnafPaths : paths;
-    inject::GameState gs = sn1 ? sn1State : sotf ? sotfState : ukGame ? ukState : gdGame ? gdState : bl3Game ? bl3State : gtavGame ? gtavState : cpGame ? cpState : fnafGame ? fnafState : state;
+    const inject::Paths& gp = sn1 ? sn1Paths : sotf ? sotfPaths : ukGame ? ukPaths : gdGame ? gdPaths : bl3Game ? bl3Paths : gtavGame ? gtavPaths : cpGame ? cpPaths : fnafGame ? fnafPaths : gtGame ? gtPaths : paths;
+    inject::GameState gs = sn1 ? sn1State : sotf ? sotfState : ukGame ? ukState : gdGame ? gdState : bl3Game ? bl3State : gtavGame ? gtavState : cpGame ? cpState : fnafGame ? fnafState : gtGame ? gtState : state;
     bool running = gs != inject::GameState::NotRunning;
     bool injected = gs == inject::GameState::Injected;
     std::string line;
@@ -1167,6 +1168,9 @@ void Home::DrawGame() {
     else if (g.building) line = "The menu for this game is being built. Look at the modules on the left.";
     else if (!g.ready) line = "Coming soon. Fathom does not support this game yet.";
     else if (gtavGame && gtavBattlEye) line = "BattlEye is on. Turn it off in the Rockstar Games Launcher settings, then start GTA V again.";
+    else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In VR, click the left stick to open the menu on your left hand.";
+    else if (gtGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Turn on the in-game menu in Settings to unload it in VR.";
+    else if (gtGame && injected) line = "The menu is running. Click the left stick in VR to open it on your left hand. Unload it in its Settings tab.";
     else if (injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, " + openKey + " opens the menu and " + unloadKey + " unloads it.";
     else if (injected && liveLinked) line = "Cheats work right here in the pages on the left. Press " + unloadKey + " in the game to unload the menu.";
     else if (injected) line = "The menu is running. Press " + openKey + " in the game to open it, " + unloadKey + " to unload it.";
@@ -1194,7 +1198,7 @@ void Home::DrawGame() {
     } else if (running) {
         if (Button("main", "Inject", bp, bs, Btn::Primary, ICON_ZAP, gp.found)) {
             injectNow = true;
-            injectGame = sn1 ? 1 : sotf ? 2 : ukGame ? 3 : gdGame ? 4 : bl3Game ? 5 : gtavGame ? 6 : cpGame ? 7 : fnafGame ? 8 : 0;
+            injectGame = sn1 ? 1 : sotf ? 2 : ukGame ? 3 : gdGame ? 4 : bl3Game ? 5 : gtavGame ? 6 : cpGame ? 7 : fnafGame ? 8 : gtGame ? 9 : 0;
         }
     } else {
         if (Button("main", "Start game", bp, bs, Btn::Primary, ICON_PLAY, true)) startNow = true;
@@ -1205,10 +1209,11 @@ void Home::DrawGame() {
         DrawMinecraftCards(y, w, o);
         return;
     }
-    if ((sn2 || sn1 || sotf || ukGame || gdGame || bl3Game || gtavGame || cpGame || fnafGame) && g.ready) {
+    if ((sn2 || sn1 || sotf || ukGame || gdGame || bl3Game || gtavGame || cpGame || fnafGame || gtGame) && g.ready) {
+        bool gtSteam = gtGame && Narrow(gp.win64).find("steamapps") != std::string::npos;
         DrawGameCards(y, w, o, gp, gs,
-                      sn1 ? "Subnautica (Steam)" : sotf ? "Sons Of The Forest (Steam)" : ukGame ? "ULTRAKILL (Steam)" : gdGame ? "Geometry Dash (Steam)" : bl3Game ? "Borderlands 3 (Steam)" : gtavGame ? "Grand Theft Auto V Enhanced" : cpGame ? "Cyberpunk 2077 (Steam)" : fnafGame ? "Five Nights at Freddy's (Steam)" : "Subnautica2 (Steam)",
-                      sn1 ? "fathom_sn1.dll" : sotf ? "fathom_sotf.dll" : ukGame ? "fathom_ultrakill.dll" : gdGame ? "fathom_gd.dll" : bl3Game ? "fathom_bl3.dll" : gtavGame ? "fathom_gtav.dll" : cpGame ? "fathom_cyberpunk.dll" : fnafGame ? "fathom_fnaf1.dll" : "fathom.dll", gtavGame);
+                      gtGame ? (gp.win64.empty() ? "Gorilla Tag" : gtSteam ? "Gorilla Tag (Steam)" : "Gorilla Tag (Meta)") : sn1 ? "Subnautica (Steam)" : sotf ? "Sons Of The Forest (Steam)" : ukGame ? "ULTRAKILL (Steam)" : gdGame ? "Geometry Dash (Steam)" : bl3Game ? "Borderlands 3 (Steam)" : gtavGame ? "Grand Theft Auto V Enhanced" : cpGame ? "Cyberpunk 2077 (Steam)" : fnafGame ? "Five Nights at Freddy's (Steam)" : "Subnautica2 (Steam)",
+                      sn1 ? "fathom_sn1.dll" : sotf ? "fathom_sotf.dll" : ukGame ? "fathom_ultrakill.dll" : gdGame ? "fathom_gd.dll" : bl3Game ? "fathom_bl3.dll" : gtavGame ? "fathom_gtav.dll" : cpGame ? "fathom_cyberpunk.dll" : fnafGame ? "fathom_fnaf1.dll" : gtGame ? "fathom_gorillatag.dll" : "fathom.dll", gtavGame, gtGame);
         return;
     }
     float ch = S(132);
@@ -1271,7 +1276,7 @@ void Home::DrawMinecraftCards(float y, float w, ImVec2 o) {
     ImGui::Dummy(ImVec2(w, y + ch - o.y));
 }
 
-void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths, inject::GameState state, const char* folderName, const char* dllName, bool gtav) {
+void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths, inject::GameState state, const char* folderName, const char* dllName, bool gtav, bool vr) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool running = state != inject::GameState::NotRunning;
     bool injected = state == inject::GameState::Injected;
@@ -1281,8 +1286,9 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     Card(dl, c1, ImVec2(c1.x + colW, y + ch), true);
     Caption(dl, ImVec2(c1.x + S(16), y + S(15)), "How it works");
     Step(dl, ImVec2(c1.x + S(16), y + S(44)), colW - S(32), 1, "Check the cheats", "Every page on the left is a part of the menu.", false);
-    Step(dl, ImVec2(c1.x + S(16), y + S(98)), colW - S(32), 2, "Start the game", gtav ? "Turn BattlEye off in the Rockstar Games Launcher, then load Story Mode." : "Wait for the main menu or load your save.", running);
-    std::string last = inGameMenu ? "Then turn cheats on here, or press " + openKey + " in the game." : std::string("Then turn cheats on in the pages on the left.");
+    Step(dl, ImVec2(c1.x + S(16), y + S(98)), colW - S(32), 2, "Start the game", gtav ? "Turn BattlEye off in the Rockstar Games Launcher, then load Story Mode." : vr ? "Put on your headset and wait until you're in the game." : "Wait for the main menu or load your save.", running);
+    std::string last = vr && inGameMenu ? std::string("Then turn cheats on here, or click the left stick in VR.")
+                       : inGameMenu ? "Then turn cheats on here, or press " + openKey + " in the game." : std::string("Then turn cheats on in the pages on the left.");
     Step(dl, ImVec2(c1.x + S(16), y + S(152)), colW - S(32), 3, "Press Inject", last.c_str(), injected);
 
     Card(dl, c2, ImVec2(c2.x + colW, y + ch));
@@ -1315,6 +1321,31 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     {
         logPath = paths.log;
         logTitle = Games()[game].name;
+    }
+
+    if (vr) {
+        static const char* const kControls[][2] = {{"Left stick click", "Open or close the menu"},
+                                                   {"Right index finger", "Press buttons"},
+                                                   {"Right trigger", "Press while pointing (Hand pointer)"},
+                                                   {"Hold B", "Fly"},
+                                                   {"Hold a trigger", "Jetpack"},
+                                                   {"Hold grip", "Platforms"}};
+        y += ch + S(16);
+        float vh = S(64) + S(28) * 3 + S(34);
+        Card(dl, ImVec2(o.x, y), ImVec2(o.x + w, y + vh));
+        Caption(dl, ImVec2(o.x + S(16), y + S(15)), "VR controls");
+        float cw = std::floor((w - S(48)) * 0.5f);
+        for (int i = 0; i < 6; ++i) {
+            ImVec2 p(o.x + S(16) + (i % 2) * (cw + S(16)), y + S(46) + (i / 2) * S(28));
+            Text(dl, T().medium, 12.5f, p, White(0.55f), kControls[i][0]);
+            TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(140), p.y), cw - S(140), White(0.9f), kControls[i][1]);
+            dl->AddLine(ImVec2(p.x, p.y + S(22)), ImVec2(p.x + cw, p.y + S(22)), White(0.06f));
+        }
+        Icon(dl, ImVec2(o.x + S(24), y + vh - S(24)), S(14), Danger(), ICON_TRIANGLE_ALERT);
+        Text(dl, T().regular, 12.5f, ImVec2(o.x + S(38), y + vh - S(32)), White(0.7f), "Gorilla Tag is online. Other players can see what you do and report you.", w - S(60));
+        ImGui::SetCursorScreenPos(o);
+        ImGui::Dummy(ImVec2(w, y + vh - o.y));
+        return;
     }
 
     ImGui::SetCursorScreenPos(o);

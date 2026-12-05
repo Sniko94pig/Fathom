@@ -32,6 +32,7 @@ extern const Spec kGeometryDash;
 extern const Spec kBorderlands3;
 extern const Spec kGtav;
 extern const Spec kCyberpunk;
+extern const Spec kGorillaTag;
 
 bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);

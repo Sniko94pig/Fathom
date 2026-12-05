@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #ifndef NOMINMAX
@@ -14,6 +15,13 @@
 namespace core {
 
 using nlohmann::json;
+
+static std::filesystem::path PathOf(const std::string& utf8) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
+    std::wstring w(n > 0 ? n : 0, L' ');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), w.data(), n);
+    return std::filesystem::path(w);
+}
 
 const char* KeyName(int key) {
     if (key < ImGuiKey_NamedKey_BEGIN || key >= ImGuiKey_NamedKey_END) return "None";
@@ -90,12 +98,12 @@ bool SaveSettings(const Model& m) {
     std::string text = SettingsText(m);
     std::string tmp = m.settingsPath + ".tmp";
     {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        std::ofstream out(PathOf(tmp), std::ios::binary | std::ios::trunc);
         if (!out) return false;
         out << text;
         if (!out.good()) return false;
     }
-    return MoveFileExA(tmp.c_str(), m.settingsPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    return MoveFileExW(PathOf(tmp).c_str(), PathOf(m.settingsPath).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
 static void ApplySettings(Model& m, const json& j) {
@@ -165,7 +173,7 @@ static void ApplySettings(Model& m, const json& j) {
 enum class SettingsFile { Missing, Loaded, Damaged };
 
 static SettingsFile ReadSettings(Model& m, std::string& text) {
-    std::ifstream in(m.settingsPath, std::ios::binary);
+    std::ifstream in(PathOf(m.settingsPath), std::ios::binary);
     if (!in) return SettingsFile::Missing;
     text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     json j = json::parse(text, nullptr, false);
@@ -193,7 +201,7 @@ std::string LoadSettingsChecked(Model& m) {
     broken += ".broken.json";
     bool kept = false;
     {
-        std::ofstream out(broken, std::ios::binary | std::ios::trunc);
+        std::ofstream out(PathOf(broken), std::ios::binary | std::ios::trunc);
         if (out) {
             out << text;
             kept = out.good();

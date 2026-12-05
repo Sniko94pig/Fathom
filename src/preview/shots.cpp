@@ -23,6 +23,7 @@
 #include "core/gtav_features.h"
 #include "core/cyberpunk_features.h"
 #include "core/fnaf1_features.h"
+#include "core/gorillatag_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
 #include "ui/ui.h"
@@ -1211,14 +1212,17 @@ int main(int argc, char** argv) {
              u.status = "Linked to the game";
              u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
-        {"91-launcher-gorillatag-building", [&](core::Model& m, ui::Menu& u) {
+        {"91-launcher-gorillatag", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "gorillatag") == 0) s.build(m);
+             gorillatag::BuildFeatures(m);
+             Live(m, {"wall_climb", "no_slip"}, {{"player_speed", 1.3f}});
              home.game = launcher::FindGame("gorillatag");
+             home.gtState = inject::GameState::Injected;
+             home.liveLinked = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "Gorilla Tag";
@@ -1226,17 +1230,20 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::Survival;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"92-launcher-gorillatag-esp", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "gorillatag") == 0) s.build(m);
+             gorillatag::BuildFeatures(m);
+             Live(m, {"esp", "gamemode", "sor"}, {});
              home.game = launcher::FindGame("gorillatag");
+             home.gtState = inject::GameState::Injected;
+             home.liveLinked = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "Gorilla Tag";
@@ -1244,17 +1251,20 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::World;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"93-launcher-gorillatag-players", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "gorillatag") == 0) s.build(m);
+             gorillatag::BuildFeatures(m);
+             Live(m, {}, {});
              home.game = launcher::FindGame("gorillatag");
+             home.gtState = inject::GameState::Injected;
+             home.liveLinked = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "Gorilla Tag";
@@ -1262,29 +1272,39 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::BaseHub;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"94-launcher-gorillatag-meta", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "gorillatag") == 0) s.build(m);
+             gorillatag::BuildFeatures(m);
+             Live(m, {}, {});
              home.game = launcher::FindGame("gorillatag");
              home.installed.assign(launcher::Games().size(), false);
              home.installedWith.assign(launcher::Games().size(), nullptr);
              home.installed[home.game] = true;
              home.installedWith[home.game] = "Installed with the Meta Horizon app";
+             home.gtPaths.found = true;
+             home.gtPaths.win64 = L"C:\\Program Files\\Meta Horizon\\Software\\Software\\another-axiom-gorilla-tag";
+             home.gtPaths.folder = L"C:\\Fathom\\Gorilla Tag";
+             home.gtPaths.dll = home.gtPaths.folder + L"\\fathom_gorillatag.dll";
+             home.gtPaths.settings = home.gtPaths.folder + L"\\settings.json";
+             home.gtPaths.log = home.gtPaths.folder + L"\\fathom.log";
+             home.gtState = inject::GameState::Injected;
+             home.liveLinked = true;
+             home.inGameMenu = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "Gorilla Tag";
              u.homePage = [] { home.Draw(); };
              u.homeIcon = ICON_PLAY;
              u.onHome = true;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

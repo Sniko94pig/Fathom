@@ -18,6 +18,7 @@
 #include "core/gtav_features.h"
 #include "core/cyberpunk_features.h"
 #include "core/fnaf1_features.h"
+#include "core/gorillatag_features.h"
 #include "launcher/prefs.h"
 #include "launcher/backups.h"
 #include "ui/icons.h"
@@ -365,6 +366,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     loadChecked(fnafModel, "Five Nights at Freddy's");
     std::string fnafLastText = core::SettingsText(fnafModel, false);
     auto fnafKnownTime = FileTime(fnafSettingsPath);
+    core::Model gtModel;
+    gorillatag::BuildFeatures(gtModel);
+    home.gtPaths = gameinject::Locate(gameinject::kGorillaTag);
+    std::wstring gtSettingsPath = home.gtPaths.found ? home.gtPaths.settings : (std::filesystem::path(ExeDir()) / L"gorillatag-settings.json").wstring();
+    if (home.gtPaths.found) { std::error_code ec; std::filesystem::create_directories(home.gtPaths.folder, ec); }
+    gtModel.settingsPath = Narrow(gtSettingsPath);
+    for (core::Feature& f : gtModel.features)
+    {
+        f.available = false;
+        f.missing = "Turn this on inside the game. Cheats always start off.";
+    }
+    gtModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGorillaTag, home.gtPaths); };
+    loadChecked(gtModel, "Gorilla Tag");
+    std::string gtLastText = core::SettingsText(gtModel, false);
+    auto gtKnownTime = FileTime(gtSettingsPath);
 
     launcher::live::Game sn2Live(model, L"Subnautica2-Win64-Shipping.exe");
     launcher::live::Game sn1Live(sn1Model, gameinject::kSubnautica.exe);
@@ -375,6 +391,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     launcher::live::Game gtavLive(gtavModel, gameinject::kGtav.exe);
     launcher::live::Game cpLive(cpModel, gameinject::kCyberpunk.exe);
     launcher::live::Game fnafLive(fnafModel, gameinject::kFnaf1.exe);
+    launcher::live::Game gtLive(gtModel, gameinject::kGorillaTag.exe);
 
     ui::Loader loader;
     loader.version = FATHOM_VERSION;
@@ -453,6 +470,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     ui::Menu gtavMenu(gtavModel);
     ui::Menu cpMenu(cpModel);
     ui::Menu fnafMenu(fnafModel);
+    ui::Menu gtMenu(gtModel);
     std::vector<std::string> soonIds;
     std::vector<std::unique_ptr<core::Model>> soonModels;
     std::vector<std::unique_ptr<ui::Menu>> soonMenus;
@@ -464,7 +482,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         soonMenus.push_back(std::make_unique<ui::Menu>(*sm));
         soonModels.push_back(std::move(sm));
     }
-    std::vector<ui::Menu*> allMenus = { &mainMenu, &sn1Menu, &sotfMenu, &mcMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu, &fnafMenu };
+    std::vector<ui::Menu*> allMenus = { &mainMenu, &sn1Menu, &sotfMenu, &mcMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu, &fnafMenu, &gtMenu };
     for (auto& sm : soonMenus)
         allMenus.push_back(sm.get());
     for (ui::Menu* mm : allMenus)
@@ -480,7 +498,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         mm->homeIcon = ICON_LAYERS;
         mm->onHome = true;
         mm->showGameTabs = false;
-        mm->onBack = [&] { home.game = -1; mainMenu.onHome = true; sn1Menu.onHome = true; sotfMenu.onHome = true; mcMenu.onHome = true; ukMenu.onHome = true; gdMenu.onHome = true; bl3Menu.onHome = true; gtavMenu.onHome = true; cpMenu.onHome = true; fnafMenu.onHome = true; for (auto& sm : soonMenus) sm->onHome = true; };
+        mm->onBack = [&] { home.game = -1; mainMenu.onHome = true; sn1Menu.onHome = true; sotfMenu.onHome = true; mcMenu.onHome = true; ukMenu.onHome = true; gdMenu.onHome = true; bl3Menu.onHome = true; gtavMenu.onHome = true; cpMenu.onHome = true; fnafMenu.onHome = true; gtMenu.onHome = true; for (auto& sm : soonMenus) sm->onHome = true; };
         mm->loader = &loader;
         mm->uiScale = loader.s.scale * g_dpi;
     }
@@ -493,7 +511,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         ULONGLONG since = 0;
         bool tried = false;
     };
-    Watch watch[9];
+    Watch watch[10];
     auto openPath = [](const std::wstring& path) {
         std::error_code ec;
         std::filesystem::create_directories(path, ec);
@@ -511,7 +529,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                                       gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths),
                                       gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths),
                                       gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths),
-                                      gameinject::BackupSaves(gameinject::kFnaf1, home.fnafPaths) })
+                                      gameinject::BackupSaves(gameinject::kFnaf1, home.fnafPaths),
+                                      gameinject::BackupSaves(gameinject::kGorillaTag, home.gtPaths) })
             if (!p.empty())
                 last = p;
         return last;
@@ -671,6 +690,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     gtavModel.logoTexture = model.logoTexture;
     cpModel.logoTexture = model.logoTexture;
     fnafModel.logoTexture = model.logoTexture;
+    gtModel.logoTexture = model.logoTexture;
     for (auto& sm : soonModels)
         sm->logoTexture = model.logoTexture;
 
@@ -765,12 +785,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         bool gtavOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "gtav") == 0;
         bool cpOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "cyberpunk2077") == 0;
         bool fnafOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "fnaf1") == 0;
+        bool gtOpen = home.game >= 0 && home.game < (int)games.size() && strcmp(games[home.game].id, "gorillatag") == 0;
         int soonOpen = -1;
         if (home.game >= 0 && home.game < (int)games.size())
             for (size_t si = 0; si < soonIds.size(); ++si)
                 if (soonIds[si] == games[home.game].id)
                     soonOpen = (int)si;
-        ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : cpOpen ? cpMenu : fnafOpen ? fnafMenu : soonOpen >= 0 ? *soonMenus[soonOpen] : mainMenu;
+        ui::Menu& menu = sn1Open ? sn1Menu : sotfOpen ? sotfMenu : mcOpen ? mcMenu : ukOpen ? ukMenu : gdOpen ? gdMenu : bl3Open ? bl3Menu : gtavOpen ? gtavMenu : cpOpen ? cpMenu : fnafOpen ? fnafMenu : gtOpen ? gtMenu : soonOpen >= 0 ? *soonMenus[soonOpen] : mainMenu;
         ULONGLONG now = GetTickCount64();
         bool front = GetForegroundWindow() == hwnd;
         if (front && !scanWorker.joinable() && (now - lastScan >= 5000 || !wasFront))
@@ -816,10 +837,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             home.gtavState = gameinject::State(gameinject::kGtav);
             home.cpState = gameinject::State(gameinject::kCyberpunk);
             home.fnafState = gameinject::State(gameinject::kFnaf1);
-            for (int gi = 0; gi < 9; ++gi)
+            home.gtState = gameinject::State(gameinject::kGorillaTag);
+            for (int gi = 0; gi < 10; ++gi)
             {
-                inject::GameState st = gi == 1 ? home.sn1State : gi == 2 ? home.sotfState : gi == 3 ? home.ukState : gi == 4 ? home.gdState : gi == 5 ? home.bl3State : gi == 6 ? home.gtavState : gi == 7 ? home.cpState : gi == 8 ? home.fnafState : home.state;
-                bool found = gi == 1 ? home.sn1Paths.found : gi == 2 ? home.sotfPaths.found : gi == 3 ? home.ukPaths.found : gi == 4 ? home.gdPaths.found : gi == 5 ? home.bl3Paths.found : gi == 6 ? home.gtavPaths.found : gi == 7 ? home.cpPaths.found : gi == 8 ? home.fnafPaths.found : home.paths.found;
+                inject::GameState st = gi == 1 ? home.sn1State : gi == 2 ? home.sotfState : gi == 3 ? home.ukState : gi == 4 ? home.gdState : gi == 5 ? home.bl3State : gi == 6 ? home.gtavState : gi == 7 ? home.cpState : gi == 8 ? home.fnafState : gi == 9 ? home.gtState : home.state;
+                bool found = gi == 1 ? home.sn1Paths.found : gi == 2 ? home.sotfPaths.found : gi == 3 ? home.ukPaths.found : gi == 4 ? home.gdPaths.found : gi == 5 ? home.bl3Paths.found : gi == 6 ? home.gtavPaths.found : gi == 7 ? home.cpPaths.found : gi == 8 ? home.fnafPaths.found : gi == 9 ? home.gtPaths.found : home.paths.found;
                 Watch& wt = watch[gi];
                 if (wt.last == inject::GameState::Injected && st == inject::GameState::Running)
                     menu.Notify("The menu was unloaded from the game", ICON_INFO);
@@ -843,12 +865,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
         }
         {
-            launcher::live::Game* lives[9] = { &sn2Live, &sn1Live, &sotfLive, &ukLive, &gdLive, &bl3Live, &gtavLive, &cpLive, &fnafLive };
-            ui::Menu* owners[9] = { &mainMenu, &sn1Menu, &sotfMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu, &fnafMenu };
-            core::Model* liveModels[9] = { &model, &sn1Model, &sotfModel, &ukModel, &gdModel, &bl3Model, &gtavModel, &cpModel, &fnafModel };
-            inject::GameState liveStates[9] = { home.state, home.sn1State, home.sotfState, home.ukState, home.gdState, home.bl3State, home.gtavState, home.cpState, home.fnafState };
+            launcher::live::Game* lives[10] = { &sn2Live, &sn1Live, &sotfLive, &ukLive, &gdLive, &bl3Live, &gtavLive, &cpLive, &fnafLive, &gtLive };
+            ui::Menu* owners[10] = { &mainMenu, &sn1Menu, &sotfMenu, &ukMenu, &gdMenu, &bl3Menu, &gtavMenu, &cpMenu, &fnafMenu, &gtMenu };
+            core::Model* liveModels[10] = { &model, &sn1Model, &sotfModel, &ukModel, &gdModel, &bl3Model, &gtavModel, &cpModel, &fnafModel, &gtModel };
+            inject::GameState liveStates[10] = { home.state, home.sn1State, home.sotfState, home.ukState, home.gdState, home.bl3State, home.gtavState, home.cpState, home.fnafState, home.gtState };
             bool appVisible = !::IsIconic(hwnd) && !g_SwapChainOccluded;
-            for (int gi = 0; gi < 9; ++gi)
+            for (int gi = 0; gi < 10; ++gi)
             {
                 lives[gi]->Pump(liveStates[gi] == inject::GameState::Injected, *owners[gi], menu, appVisible);
                 liveModels[gi]->inGameMenu = loader.s.inGameMenu;
@@ -910,7 +932,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         {
             bool inGame = home.game >= 0 && home.game < (int)games.size();
             bool sn2 = inGame && strcmp(games[home.game].id, "subnautica2") == 0;
-            menu.showGameTabs = sn2 || sn1Open || sotfOpen || mcOpen || ukOpen || gdOpen || bl3Open || gtavOpen || cpOpen || fnafOpen || soonOpen >= 0;
+            menu.showGameTabs = sn2 || sn1Open || sotfOpen || mcOpen || ukOpen || gdOpen || bl3Open || gtavOpen || cpOpen || fnafOpen || gtOpen || soonOpen >= 0;
             menu.homeName = inGame ? games[home.game].name : "Games";
             menu.homeIcon = inGame ? ICON_PLAY : ICON_LAYERS;
             menu.backName = inGame ? (mainMenu.homeIndex == 1 ? "My games" : "All games") : nullptr;
@@ -922,7 +944,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 mainMenu.homeTabs.push_back({ "Maps", ICON_MAP });
                 mainMenu.homeTabs.push_back({ "Help", ICON_CIRCLE_HELP });
             }
-            const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : cpOpen ? cpModel : fnafOpen ? fnafModel : soonOpen >= 0 ? *soonModels[soonOpen] : model;
+            const core::Model& keyModel = sn1Open ? sn1Model : sotfOpen ? sotfModel : mcOpen ? mcModel : ukOpen ? ukModel : gdOpen ? gdModel : bl3Open ? bl3Model : gtavOpen ? gtavModel : cpOpen ? cpModel : fnafOpen ? fnafModel : gtOpen ? gtModel : soonOpen >= 0 ? *soonModels[soonOpen] : model;
             home.openKey = core::KeyName(keyModel.keyOpen);
             home.showSoon = loader.s.showSoon;
             ui::T().accent = ui::AccentColor(loader.s.accent);
@@ -1009,6 +1031,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 menu.status = home.fnafState == inject::GameState::Injected ? "Menu active in game" : home.fnafState == inject::GameState::Running ? "Game running" : "Game not running";
                 menu.statusGood = home.fnafState != inject::GameState::NotRunning;
             }
+            else if (gtOpen)
+            {
+                menu.status = home.gtState == inject::GameState::Injected ? "Menu active in game" : home.gtState == inject::GameState::Running ? "Game running" : "Game not running";
+                menu.statusGood = home.gtState != inject::GameState::NotRunning;
+            }
             else if (soonOpen >= 0)
             {
                 menu.status = "Being built";
@@ -1019,7 +1046,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 menu.status = inGame ? "Coming soon" : "Pick a game";
                 menu.statusGood = false;
             }
-            launcher::live::Game* shownLive = sn2 ? &sn2Live : sn1Open ? &sn1Live : sotfOpen ? &sotfLive : ukOpen ? &ukLive : gdOpen ? &gdLive : bl3Open ? &bl3Live : gtavOpen ? &gtavLive : cpOpen ? &cpLive : fnafOpen ? &fnafLive : nullptr;
+            launcher::live::Game* shownLive = sn2 ? &sn2Live : sn1Open ? &sn1Live : sotfOpen ? &sotfLive : ukOpen ? &ukLive : gdOpen ? &gdLive : bl3Open ? &bl3Live : gtavOpen ? &gtavLive : cpOpen ? &cpLive : fnafOpen ? &fnafLive : gtOpen ? &gtLive : nullptr;
             home.liveLinked = shownLive && shownLive->Linked();
             home.inGameMenu = loader.s.inGameMenu;
             if (home.liveLinked && !(gtavOpen && home.gtavBattlEye))
@@ -1265,6 +1292,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 fnafLastText = core::SettingsText(fnafModel, false);
                 fnafKnownTime = FileTime(fnafSettingsPath);
             }
+            else if (target == 9)
+            {
+                core::SaveSettings(gtModel);
+                gtLastText = core::SettingsText(gtModel, false);
+                gtKnownTime = FileTime(gtSettingsPath);
+            }
             else
             {
                 core::SaveSettings(model);
@@ -1273,8 +1306,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
             workerDone = false;
             workerWhy = 0;
-            inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : target == 6 ? home.gtavPaths : target == 7 ? home.cpPaths : target == 8 ? home.fnafPaths : home.paths;
-            std::string key = core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : target == 7 ? cpModel.keyOpen : target == 8 ? fnafModel.keyOpen : sn1Model.keyOpen);
+            inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : target == 6 ? home.gtavPaths : target == 7 ? home.cpPaths : target == 8 ? home.fnafPaths : target == 9 ? home.gtPaths : home.paths;
+            std::string key = target == 9 ? std::string("the left stick") : core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : target == 7 ? cpModel.keyOpen : target == 8 ? fnafModel.keyOpen : sn1Model.keyOpen);
             bool backupFirst = loader.s.backupOnInject;
             worker = std::thread([&, paths, target, key, backupFirst] {
                 if (backupFirst)
@@ -1295,6 +1328,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                         gameinject::BackupSaves(gameinject::kCyberpunk, paths);
                     else if (target == 8)
                         gameinject::BackupSaves(gameinject::kFnaf1, paths);
+                    else if (target == 9)
+                        gameinject::BackupSaves(gameinject::kGorillaTag, paths);
                     else
                         inject::BackupSaves();
                 }
@@ -1306,6 +1341,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                              : target == 6 ? gameinject::Inject(gameinject::kGtav, paths, workerOk, key, &workerWhy)
                              : target == 7 ? gameinject::Inject(gameinject::kCyberpunk, paths, workerOk, key)
                              : target == 8 ? gameinject::Inject(gameinject::kFnaf1, paths, workerOk, key)
+                             : target == 9 ? gameinject::Inject(gameinject::kGorillaTag, paths, workerOk, key)
                                            : inject::Inject(paths, workerOk);
                 workerDone = true;
             });
@@ -1392,6 +1428,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             sync(gtavModel, gtavMenu, gtavSettingsPath, gtavLastText, gtavKnownTime);
             sync(cpModel, cpMenu, cpSettingsPath, cpLastText, cpKnownTime);
             sync(fnafModel, fnafMenu, fnafSettingsPath, fnafLastText, fnafKnownTime);
+            sync(gtModel, gtMenu, gtSettingsPath, gtLastText, gtKnownTime);
         }
         if (closeAt && now >= closeAt)
             done = true;
@@ -1470,6 +1507,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         gtavModel.requestUnload = false;
         cpModel.requestUnload = false;
         fnafModel.requestUnload = false;
+        gtModel.requestUnload = false;
         for (auto& sm : soonModels)
             sm->requestUnload = false;
         ImGui::Render();
@@ -1536,6 +1574,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         core::SaveSettings(cpModel);
     if (core::SettingsText(fnafModel, false) != fnafLastText)
         core::SaveSettings(fnafModel);
+    if (core::SettingsText(gtModel, false) != gtLastText)
+        core::SaveSettings(gtModel);
 
     launcher::art::Stop();
     launcher::maps::Stop();

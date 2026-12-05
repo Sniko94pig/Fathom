@@ -558,6 +558,17 @@ fs::path GtavMenu() {
     return out;
 }
 
+fs::path GorillaTagMenu() {
+    PWSTR local = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && local)
+        out = fs::path(local) / L"Fathom" / L"Gorilla Tag";
+    CoTaskMemFree(local);
+    return out;
+}
+
+fs::path GorillaTagSaves(const inject::Paths&) { return {}; }
+
 fs::path CyberpunkSaves(const inject::Paths&) {
     PWSTR saved = nullptr;
     fs::path out;
@@ -626,6 +637,8 @@ const Spec kCyberpunk{L"Cyberpunk2077.exe", L"Cyberpunk 2077\\bin\\x64", L"fatho
                       L"Cyberpunk2077", CyberpunkSaves};
 const Spec kFnaf1{L"FiveNightsatFreddys.exe", L"Five Nights at Freddy's", L"fathom_fnaf1.dll", L"fathom_fnaf1.run.dll", "Five Nights at Freddy's", 319510,
                   L"FiveNightsAtFreddys", Fnaf1Saves, nullptr, nullptr, nullptr, false, nullptr, true};
+const Spec kGorillaTag{L"Gorilla Tag.exe", L"Gorilla Tag", L"fathom_gorillatag.dll", L"fathom_gorillatag.run.dll", "Gorilla Tag", 1533390,
+                       L"GorillaTag", GorillaTagSaves, nullptr, nullptr, GorillaTagMenu};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

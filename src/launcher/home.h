@@ -43,6 +43,8 @@ struct Home {
     inject::GameState cpState = inject::GameState::NotRunning;
     inject::Paths fnafPaths;
     inject::GameState fnafState = inject::GameState::NotRunning;
+    inject::Paths gtPaths;
+    inject::GameState gtState = inject::GameState::NotRunning;
     bool findHook = false;
     bool busy = false;
     bool injectNow = false;
@@ -113,7 +115,7 @@ struct Home {
 private:
     void DrawLibrary();
     void DrawGame();
-    void DrawGameCards(float top, float w, ImVec2 o, const inject::Paths& paths, inject::GameState state, const char* folderName, const char* dllName, bool gtav = false);
+    void DrawGameCards(float top, float w, ImVec2 o, const inject::Paths& paths, inject::GameState state, const char* folderName, const char* dllName, bool gtav = false, bool vr = false);
     void DrawMinecraftCards(float top, float w, ImVec2 o);
     void DrawMaps();
     void DrawHelp();
