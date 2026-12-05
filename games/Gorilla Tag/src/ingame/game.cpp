@@ -91,7 +91,7 @@ std::atomic<bool> subscribed{false};
 std::atomic<bool> unloadWanted{false};
 std::atomic<bool> allowOpen{true};
 std::wstring folder;
-uint32_t delegateHandle = 0;
+uintptr_t delegateHandle = 0;
 bool unsubscribed = false;
 bool inside = false;
 int stopAttempts = 0;
@@ -375,7 +375,7 @@ void MenuFrame(bool greet) {
     std::lock_guard<std::mutex> g(*modelLock);
     if (greet && !greeted) {
         greeted = true;
-        menu->Notify("Fathom loaded. Click the left stick to open the menu", ICON_CROSSHAIR);
+        menu->Notify("Fathom loaded. Press Y on the left controller to open the menu", ICON_CROSSHAIR);
     }
     std::vector<std::string> told;
     std::string note;
@@ -525,7 +525,7 @@ void VrTick(const Ctx& c) {
     in.finger = w.finger;
     in.fingerValid = w.fingerValid;
     in.trigger = w.rTrigger;
-    in.toggle = w.lStick;
+    in.toggle = w.lSecondary;
     in.allowOpen = allowOpen.load();
     in.ray = SnapOn("vr_ray", true);
     in.scale = w.scale;
@@ -913,7 +913,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
         }
     }
     std::vector<std::pair<std::string, std::string>> controls = {
-        {"Left stick click", "Open or close this panel"},
+        {"Left Y button", "Open or close this panel"},
         {"Right index finger", "Press buttons on the panel"},
         {"Right trigger", "Press while pointing at it"},
         {"Hold B", "Fly where you point"},
@@ -928,7 +928,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
     h.prefs = {kPrefs[0], kPrefs[1], kPrefs[2]};
     h.danger = {"leave_server"};
     h.controls = controls;
-    h.hideHint = "Click the left stick to hide";
+    h.hideHint = "Press Y on the left controller to hide";
     vrui::Setup(&m, &lock, mn, std::move(h));
 }
 

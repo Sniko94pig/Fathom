@@ -1168,9 +1168,9 @@ void Home::DrawGame() {
     else if (g.building) line = "The menu for this game is being built. Look at the modules on the left.";
     else if (!g.ready) line = "Coming soon. Fathom does not support this game yet.";
     else if (gtavGame && gtavBattlEye) line = "BattlEye is on. Turn it off in the Rockstar Games Launcher settings, then start GTA V again.";
-    else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In VR, click the left stick to open the menu on your left hand.";
+    else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In VR, press Y on the left controller to open the menu on your left hand.";
     else if (gtGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Press Unload to take the menu out of the game.";
-    else if (gtGame && injected) line = "The menu is running. Click the left stick in VR to open it on your left hand. Unload it in its Settings tab.";
+    else if (gtGame && injected) line = "The menu is running. Press Y on the left controller in VR to open it on your left hand. Unload it in its Settings tab.";
     else if (injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, " + openKey + " opens the menu and " + unloadKey + " unloads it.";
     else if (injected && liveLinked) line = "Cheats work right here in the pages on the left. Press " + unloadKey + " in the game to unload the menu.";
     else if (injected) line = "The menu is running. Press " + openKey + " in the game to open it, " + unloadKey + " to unload it.";
@@ -1289,7 +1289,7 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     Caption(dl, ImVec2(c1.x + S(16), y + S(15)), "How it works");
     Step(dl, ImVec2(c1.x + S(16), y + S(44)), colW - S(32), 1, "Check the cheats", "Every page on the left is a part of the menu.", false);
     Step(dl, ImVec2(c1.x + S(16), y + S(98)), colW - S(32), 2, "Start the game", gtav ? "Turn BattlEye off in the Rockstar Games Launcher, then load Story Mode." : vr ? "Put on your headset and wait until you're in the game." : "Wait for the main menu or load your save.", running);
-    std::string last = vr && inGameMenu ? std::string("Then turn cheats on here, or click the left stick in VR.")
+    std::string last = vr && inGameMenu ? std::string("Then turn cheats on here, or press Y on the left controller in VR.")
                        : inGameMenu ? "Then turn cheats on here, or press " + openKey + " in the game." : std::string("Then turn cheats on in the pages on the left.");
     Step(dl, ImVec2(c1.x + S(16), y + S(152)), colW - S(32), 3, "Press Inject", last.c_str(), injected);
 
@@ -1326,7 +1326,7 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     }
 
     if (vr) {
-        static const char* const kControls[][2] = {{"Left stick click", "Open or close the menu"},
+        static const char* const kControls[][2] = {{"Y (left controller)", "Open or close the menu"},
                                                    {"Right index finger", "Press buttons"},
                                                    {"Right trigger", "Press while pointing (Hand pointer)"},
                                                    {"Hold B", "Fly"},

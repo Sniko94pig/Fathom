@@ -106,7 +106,7 @@ struct Fd {
 };
 
 struct Hold {
-    uint32_t h = 0;
+    uintptr_t h = 0;
     Hold() = default;
     Hold(const Hold&) = delete;
     Hold& operator=(const Hold&) = delete;

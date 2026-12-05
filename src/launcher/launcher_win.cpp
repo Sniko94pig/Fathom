@@ -1317,7 +1317,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             workerDone = false;
             workerWhy = 0;
             inject::Paths paths = target == 1 ? home.sn1Paths : target == 2 ? home.sotfPaths : target == 3 ? home.ukPaths : target == 4 ? home.gdPaths : target == 5 ? home.bl3Paths : target == 6 ? home.gtavPaths : target == 7 ? home.cpPaths : target == 8 ? home.fnafPaths : target == 9 ? home.gtPaths : home.paths;
-            std::string key = target == 9 ? std::string("the left stick") : core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : target == 7 ? cpModel.keyOpen : target == 8 ? fnafModel.keyOpen : sn1Model.keyOpen);
+            std::string key = target == 9 ? std::string("Y on the left controller") : core::KeyName(target == 2 ? sotfModel.keyOpen : target == 3 ? ukModel.keyOpen : target == 4 ? gdModel.keyOpen : target == 5 ? bl3Model.keyOpen : target == 6 ? gtavModel.keyOpen : target == 7 ? cpModel.keyOpen : target == 8 ? fnafModel.keyOpen : sn1Model.keyOpen);
             bool backupFirst = loader.s.backupOnInject;
             worker = std::thread([&, paths, target, key, backupFirst] {
                 if (backupFirst)

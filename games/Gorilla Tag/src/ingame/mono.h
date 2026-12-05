@@ -63,9 +63,9 @@ void StaticGet(Class* c, Field* f, void* out);
 void StaticSet(Class* c, Field* f, void* in);
 void SetRef(Object* o, Field* f, Object* value);
 
-uint32_t Pin(Object* o);
-Object* Pinned(uint32_t h);
-void Unpin(uint32_t h);
+uintptr_t Pin(Object* o);
+Object* Pinned(uintptr_t h);
+void Unpin(uintptr_t h);
 void Shutdown();
 
 size_t Length(Object* array);

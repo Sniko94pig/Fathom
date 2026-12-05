@@ -52,6 +52,9 @@ struct Api {
     uint32_t (*gchandle_new)(Object*, int);
     Object* (*gchandle_get_target)(uint32_t);
     void (*gchandle_free)(uint32_t);
+    void* (*gchandle_new_v2)(Object*, int);
+    Object* (*gchandle_get_target_v2)(void*);
+    void (*gchandle_free_v2)(void*);
     uintptr_t (*array_length)(Object*);
     char* (*array_addr_with_size)(Object*, int, uintptr_t);
     Object* (*array_new)(Domain*, Class*, uintptr_t);
@@ -154,6 +157,11 @@ bool Load(std::string& err) {
               Bind(m, api.array_addr_with_size, "mono_array_addr_with_size", err) &&
               Bind(m, api.array_new, "mono_array_new", err);
     if (!ok) return false;
+    Opt(m, api.gchandle_new_v2, "mono_gchandle_new_v2");
+    Opt(m, api.gchandle_get_target_v2, "mono_gchandle_get_target_v2");
+    Opt(m, api.gchandle_free_v2, "mono_gchandle_free_v2");
+    if (!api.gchandle_new_v2 || !api.gchandle_get_target_v2 || !api.gchandle_free_v2)
+        api.gchandle_new_v2 = nullptr, api.gchandle_get_target_v2 = nullptr, api.gchandle_free_v2 = nullptr;
     Opt(m, api.field_get_parent, "mono_field_get_parent");
     Opt(m, api.field_get_flags, "mono_field_get_flags");
     Opt(m, api.method_get_class, "mono_method_get_class");
@@ -413,12 +421,22 @@ void SetRef(Object* o, Field* f, Object* value) {
     if (o && f) api.field_set_value(o, f, value);
 }
 
-uint32_t Pin(Object* o) { return o && !gone.load() ? api.gchandle_new(o, 0) : 0; }
+uintptr_t Pin(Object* o) {
+    if (!o || gone.load()) return 0;
+    if (api.gchandle_new_v2) return (uintptr_t)api.gchandle_new_v2(o, 0);
+    return api.gchandle_new(o, 0);
+}
 
-Object* Pinned(uint32_t h) { return h && !gone.load() ? api.gchandle_get_target(h) : nullptr; }
+Object* Pinned(uintptr_t h) {
+    if (!h || gone.load()) return nullptr;
+    if (api.gchandle_get_target_v2) return api.gchandle_get_target_v2((void*)h);
+    return api.gchandle_get_target((uint32_t)h);
+}
 
-void Unpin(uint32_t h) {
-    if (h && !gone.load()) api.gchandle_free(h);
+void Unpin(uintptr_t h) {
+    if (!h || gone.load()) return;
+    if (api.gchandle_free_v2) api.gchandle_free_v2((void*)h);
+    else api.gchandle_free((uint32_t)h);
 }
 
 void Shutdown() { gone = true; }
