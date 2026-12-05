@@ -1340,9 +1340,11 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
                          {"Right trigger", "Press while pointing (Hand pointer)"},
                          {"Hold B", "Fly"},
                          {"Hold a trigger", "Jetpack"},
-                         {"Hold grip", "Platforms"}};
+                         {"Hold grip", "Platforms, or stick to a wall or tree"},
+                         {"Hold every button", "Leave the room (Hold to leave)"}};
         else if (vr == 1)
-            controls = {{unloadKey, "Unload, game window in front"}, {"Hold B", "Fly"}, {"Hold a trigger", "Jetpack"}, {"Hold grip", "Platforms"}};
+            controls = {{unloadKey, "Unload, game window in front"}, {"Hold B", "Fly"}, {"Hold a trigger", "Jetpack"},
+                        {"Hold grip", "Platforms, or stick to a wall or tree"}, {"Hold every button", "Leave the room (Hold to leave)"}};
         else if (inGameMenu)
             controls = {{"Y or menu button", "Open or close (menu button on Steam)"},
                          {"Right glove", "Aim the beam or tap a button"},
