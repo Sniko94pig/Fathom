@@ -114,6 +114,8 @@ bool vrEvents = false;
 std::atomic<bool> appAlone{false};
 ImGuiContext* appCtx = nullptr;
 ULONGLONG appLast = 0;
+bool appFailed = false;
+unsigned int appCode = 0;
 
 un::Fn addWillRender("UnityEngine.Canvas", "add_willRenderCanvases", 1);
 un::Fn removeWillRender("UnityEngine.Canvas", "remove_willRenderCanvases", 1);
@@ -904,8 +906,7 @@ void SetSettingsNote(const std::string& note) {
 
 void Note(const std::string& text) { gt::Note(text); }
 
-void PumpApp(bool alone) {
-    if ((!alone && !appAlone.load()) || vrgfx::Queued() > 0 || !menu) return;
+void AppFrame() {
     if (!appCtx) {
         appCtx = ImGui::CreateContext();
         ImGui::SetCurrentContext(appCtx);
@@ -927,10 +928,31 @@ void PumpApp(bool alone) {
     ImGui::EndFrame();
 }
 
-void DropApp() {
-    if (!appCtx) return;
+bool SafeAppFrame() {
+    __try {
+        vrgfx::RunAlone(AppFrame);
+        return true;
+    } __except (appCode = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void DestroyApp() {
     ImGui::DestroyContext(appCtx);
     appCtx = nullptr;
+}
+
+void PumpApp(bool alone) {
+    if (appFailed || (!alone && !appAlone.load()) || !menu) return;
+    vrgfx::Retire();
+    if (SafeAppFrame()) return;
+    appFailed = true;
+    LOG("the Fathom app link stopped after an error (code %08X)", appCode);
+}
+
+void DropApp() {
+    if (!appCtx || appFailed) return;
+    vrgfx::RunAlone(DestroyApp);
 }
 
 }

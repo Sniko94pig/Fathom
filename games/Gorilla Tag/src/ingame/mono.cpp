@@ -325,6 +325,14 @@ void RawStatic(void (*fn)(VTable*, Field*, void*), VTable* vt, Field* f, void* p
     }
 }
 
+VTable* RawVTable(Domain* d, Class* c) {
+    __try {
+        return api.class_vtable(d, c);
+    } __except (Watch()) {
+        return nullptr;
+    }
+}
+
 Object* RawNew(Domain* d, Class* c) {
     __try {
         return api.object_new(d, c);
@@ -382,7 +390,7 @@ int EnumValue(Class* enumClass, const char* name) {
     if (!enumClass) return -1;
     Field* f = api.class_get_field_from_name(enumClass, name);
     if (!f) return -1;
-    VTable* vt = api.class_vtable(Dom(), enumClass);
+    VTable* vt = RawVTable(Dom(), enumClass);
     if (!vt) return -1;
     int64_t v = 0;
     RawStatic(api.field_static_get_value, vt, f, &v);
@@ -391,13 +399,13 @@ int EnumValue(Class* enumClass, const char* name) {
 
 void StaticGet(Class* c, Field* f, void* out) {
     if (!c || !f) return;
-    VTable* vt = api.class_vtable(Dom(), c);
+    VTable* vt = RawVTable(Dom(), c);
     if (vt) RawStatic(api.field_static_get_value, vt, f, out);
 }
 
 void StaticSet(Class* c, Field* f, void* in) {
     if (!c || !f) return;
-    VTable* vt = api.class_vtable(Dom(), c);
+    VTable* vt = RawVTable(Dom(), c);
     if (vt) RawStatic(api.field_static_set_value, vt, f, in);
 }
 

@@ -18,5 +18,7 @@ void Stop();
 void Queue(int delta);
 int Queued();
 bool Stopped();
+void Retire();
+void RunAlone(void (*fn)());
 
 }

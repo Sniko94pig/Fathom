@@ -41,6 +41,7 @@ bool imguiReady = false;
 std::atomic<bool> failed{false};
 std::atomic<bool> stopWanted{false};
 std::atomic<bool> stopped{false};
+std::atomic<bool> retired{false};
 std::atomic<int> queued{0};
 LARGE_INTEGER freq{}, last{};
 int faults = 0;
@@ -72,7 +73,7 @@ void InitContext(Target& t, ImFontAtlas* shared) {
 
 bool InitImGui() {
     std::lock_guard<std::mutex> g(lock);
-    if (targets.empty()) return false;
+    if (retired || targets.empty()) return false;
     ImFontAtlas* atlas = nullptr;
     for (auto& t : targets) {
         InitContext(*t, atlas);
@@ -177,6 +178,7 @@ void Render() {
     last = now;
     if (!(dt > 0.0f) || dt > 0.25f) dt = 1.0f / 72.0f;
     std::lock_guard<std::mutex> g(lock);
+    if (retired) return;
     for (auto& t : targets) DrawTarget(*t, dt);
 }
 
@@ -304,5 +306,12 @@ void Queue(int delta) { queued.fetch_add(delta); }
 int Queued() { return queued.load(); }
 
 bool Stopped() { return stopped.load() || !device; }
+
+void Retire() { retired = true; }
+
+void RunAlone(void (*fn)()) {
+    std::lock_guard<std::mutex> g(lock);
+    fn();
+}
 
 }
