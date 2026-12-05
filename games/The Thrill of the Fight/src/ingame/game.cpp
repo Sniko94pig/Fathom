@@ -89,6 +89,7 @@ std::atomic<int> stop{0};
 std::atomic<int> ticking{0};
 std::atomic<bool> subscribed{false};
 std::atomic<bool> unloadWanted{false};
+std::atomic<bool> pauseWait{false};
 std::atomic<bool> allowOpen{true};
 std::atomic<bool> steamButton{false};
 bool hintSteam = false;
@@ -305,7 +306,6 @@ void Drop(Slot& sl, const Ctx& c) {
     Snap off = OffSnap();
     Ctx last = c;
     last.snap = &off;
-    last.stopping = true;
     if (!GuardRelease(sl.g, &last)) LOG("%s could not switch everything off", sl.g->name);
     for (const std::string& id : featureIds) {
         if (broken) return;
@@ -830,6 +830,7 @@ void __stdcall OnRender() {
     } else if (st == 4) {
         ++drain;
         bool settled = SafeSettle();
+        pauseWait = !settled;
         if (!vrEvents || vrgfx::Stopped()) {
             if (settled && !broken) Detach();
         } else {
@@ -986,6 +987,8 @@ bool Stopped() { return (stop.load() == 2 || stop.load() == 3) && ticking.load()
 bool SafeToUnload() { return stop.load() == 2 && (!vrEvents || vrgfx::Stopped()); }
 
 bool UnloadWanted() { return unloadWanted.load(); }
+
+bool PausedUnload() { return pauseWait.load(); }
 
 void SetFolder(const std::wstring& dir) { folder = dir; }
 

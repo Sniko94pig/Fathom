@@ -125,7 +125,7 @@ bool Unload() {
         ULONGLONG waited = GetTickCount64() - start;
         if (waited >= 3000 && waited - told >= 10000) {
             told = waited;
-            LOG("waiting for the game to draw a frame so the modules can be switched off");
+            LOG("%s", ttgame::PausedUnload() ? "the game is paused, unloading finishes once it runs again" : "waiting for the game to draw a frame so the modules can be switched off");
         }
     }
     bool safe = ttgame::SafeToUnload() && WaitDrawn();

@@ -43,6 +43,9 @@ Fd vrmInstance("VRManager", "<instance>k__BackingField");
 Fd vrmIntegration("VRManager", "integration");
 Fd ovrPaused("OculusVRIntegration", "paused");
 Fd ovrTimeScale("OculusVRIntegration", "timeScale");
+Fd steamRender("SteamVR_Render", "_instance");
+Fd steamPauses("SteamVR_Render", "pauseGameWhenDashboardIsVisible");
+Fd steamTimeScale("SteamVR_Render", "timeScale");
 Fd pacInstance("TotF.PlayAreaController", "instance");
 Fd pacScale("TotF.PlayAreaController", "playAreaScale");
 Fn trLocalScale("UnityEngine.Transform", "get_localScale", 0);
@@ -79,11 +82,19 @@ Object* Integration() {
 
 bool Paused(Object* integ) { return integ && ovrPaused.ok() && ovrPaused.Get<uint8_t>(integ, 0) != 0; }
 
+Object* SteamPause() {
+    Object* r = steamRender.Static();
+    if (!un::Alive(r) || !steamTimeScale.ok() || !steamPauses.ok()) return nullptr;
+    return steamPauses.Get<uint8_t>(r, 0) != 0 ? r : nullptr;
+}
+
 bool SpeedBack() {
     if (!speed.active) return true;
     Object* integ = Integration();
     bool ovr = Paused(integ) && ovrTimeScale.ok();
-    if (!ovr && !(timeScale.Val<float>(nullptr, {}, 1.0f) > 1e-4f)) {
+    bool still = !(timeScale.Val<float>(nullptr, {}, 1.0f) > 1e-4f);
+    Object* steam = !ovr && still ? SteamPause() : nullptr;
+    if (!ovr && still && !steam) {
         if (!speed.waiting) LOG("the game is paused, game speed goes back to normal once it runs again");
         speed.waiting = true;
         return false;
@@ -92,6 +103,8 @@ bool SpeedBack() {
     speed.waiting = false;
     if (ovr) {
         ovrTimeScale.Set<float>(integ, speed.baseScale);
+    } else if (steam) {
+        steamTimeScale.Set<float>(steam, speed.baseScale);
     } else {
         float s = speed.baseScale;
         setTimeScale.Call(nullptr, {&s});

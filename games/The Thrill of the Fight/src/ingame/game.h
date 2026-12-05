@@ -17,6 +17,7 @@ void RequestStop();
 bool Stopped();
 bool SafeToUnload();
 bool UnloadWanted();
+bool PausedUnload();
 void SetFolder(const std::wstring& dir);
 void SetSettingsNote(const std::string& note);
 void Note(const std::string& text);
