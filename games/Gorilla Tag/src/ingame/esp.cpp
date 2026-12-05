@@ -274,7 +274,11 @@ void XrayApply(const Rig& r, Color tint, bool check) {
         return;
     }
     XrayMaterial(x, tint);
-    if (check) XraySync(x, src, false);
+    if (!check) return;
+    int layer = hud::CurrentLayer();
+    mono::Object* go = x.go.get();
+    if (layer >= 0 && un::Layer(go) != layer) un::SetLayer(go, layer);
+    XraySync(x, src, false);
 }
 
 void XrayTick(const Ctx& c, const World& w, bool on, bool gm) {
@@ -288,7 +292,9 @@ void XrayTick(const Ctx& c, const World& w, bool on, bool gm) {
     for (auto& [k, x] : xrays) x.seen = false;
     for (const Rig& r : w.rigs) {
         if (r.local) continue;
-        XrayApply(r, Tint(w, r, gm, Bright(r.color, 0.42f)), check);
+        Color col = Tint(w, r, gm, Bright(r.color, 0.42f));
+        col.a = 0.42f;
+        XrayApply(r, col, check);
     }
     for (auto it = xrays.begin(); it != xrays.end();) {
         if (it->second.seen) {

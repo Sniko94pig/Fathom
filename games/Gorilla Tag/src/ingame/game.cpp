@@ -51,7 +51,7 @@ const Group kGroups[] = {
 };
 
 const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray"};
-const char* const kDrawn[] = {"esp", "player_info", "gamemode", "sor"};
+const char* const kDrawn[] = {"esp", "player_info", "gamemode", "sor", "no_render"};
 const int kMaxFaults = 25;
 
 struct Slot {
@@ -105,6 +105,7 @@ float lastRealtime = -1.0f;
 
 Vr vr = Vr::Off;
 int vrTries = 0;
+int vrDesktopWait = 0;
 int panelId = -1, hudId = -1;
 un::Hold probe, panelTex, hudTex;
 bool vrEvents = false;
@@ -375,6 +376,8 @@ void VrSetup() {
         }
         vr = Vr::Waiting;
     }
+    if (!world.ready || !hud::Camera(world)) return;
+    if (!hud::DesktopKnown(world) && ++vrDesktopWait < 600) return;
     if (++vrTries > 600) {
         VrFail("the game's textures never became ready");
         return;

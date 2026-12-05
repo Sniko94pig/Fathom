@@ -56,6 +56,11 @@ int DesktopMask(const gt::World& w) {
     return mask;
 }
 
+bool DesktopKnown(const gt::World& w) {
+    mono::Object* go = w.tagger ? taggerThird.Ref(w.tagger) : nullptr;
+    return un::Alive(go);
+}
+
 int Layer(const gt::World& w) {
     if (layer >= 0) return layer;
     mono::Object* cam = Camera(w);

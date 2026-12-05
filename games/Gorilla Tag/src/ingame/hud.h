@@ -27,6 +27,7 @@ inline Tile CardTile(int i) {
 int Layer(const gt::World& w);
 int CurrentLayer();
 mono::Object* Camera(const gt::World& w);
+bool DesktopKnown(const gt::World& w);
 void SetTexture(mono::Object* tex, int w, int h);
 mono::Object* Texture();
 bool Alive();
