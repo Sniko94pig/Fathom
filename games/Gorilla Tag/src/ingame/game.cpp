@@ -138,7 +138,7 @@ int Filter(unsigned int code) {
 
 void CheckBroken() {
     if (mono::GameFaulted() && !broken.exchange(true))
-        LOG("the error came from inside the game's own code, the menu stops touching the game until the game is restarted");
+        LOG("the error came from inside the game's own code, the menu switches its modules off and then leaves the game alone until it is restarted");
 }
 
 void Faulted() {
@@ -609,9 +609,16 @@ void StopFrame() {
     Step([&] { gt::Forget(); });
 }
 
-void SafeTick(int fc) {
+void TickFrame() {
+    int fc = un::FrameCount();
+    if (fc >= 0 && fc == lastFrame) return;
+    lastFrame = fc;
+    Tick(fc);
+}
+
+void SafeTick() {
     __try {
-        Tick(fc);
+        TickFrame();
     } __except (Filter(GetExceptionCode())) {
         Faulted();
     }
@@ -643,28 +650,58 @@ bool SafeUnsubscribe() {
 }
 
 size_t cleanStep = 0;
+const size_t kVrParts = 8;
 
-bool Cleaned() { return cleanStep > slots.size() + 1; }
+bool Cleaned() { return cleanStep >= slots.size() + kVrParts; }
+
+Ctx CleanCtx(const Snap& s) {
+    Ctx c;
+    c.snap = &s;
+    c.w = &world;
+    c.stopping = true;
+    c.now = GetTickCount64() / 1000.0;
+    c.frame = lastFrame;
+    return c;
+}
+
+void CleanVr(size_t part) {
+    switch (part) {
+    case 0: vrpanel::Destroy(); break;
+    case 1: vrsound::Destroy(); break;
+    case 2: hud::Destroy(); break;
+    case 3: vrq::DropShared(); break;
+    case 4:
+        un::Destroy(panelTex.get());
+        panelTex.reset();
+        break;
+    case 5:
+        un::Destroy(hudTex.get());
+        hudTex.reset();
+        break;
+    case 6:
+        un::Destroy(probe.get());
+        probe.reset();
+        break;
+    default:
+        gt::Forget();
+        LOG("modules switched off after the error, the menu now leaves the game alone");
+        break;
+    }
+}
 
 void CleanStep() {
     size_t step = cleanStep++;
-    if (step == 0) {
-        Read(world, true);
+    if (step >= slots.size()) {
+        CleanVr(step - slots.size());
         return;
     }
-    if (step <= slots.size()) {
-        Slot& sl = slots[step - 1];
-        if (!sl.ok) return;
-        Snap off = OffSnap();
-        Ctx c = MakeCtx(off, true);
-        faultWhere = sl.g->name;
-        if (!GuardRelease(sl.g, &c)) LOG("%s could not switch everything off", sl.g->name);
-        faultWhere = "the game update";
-        return;
-    }
-    VrRelease();
-    gt::Forget();
-    LOG("modules switched off after the error, the menu now leaves the game alone");
+    Slot& sl = slots[step];
+    if (!sl.ok) return;
+    Snap off = OffSnap();
+    Ctx c = CleanCtx(off);
+    faultWhere = sl.g->name;
+    if (!GuardRelease(sl.g, &c)) LOG("%s could not switch everything off", sl.g->name);
+    faultWhere = "the game update";
 }
 
 void SafeClean() {
@@ -735,11 +772,7 @@ void __stdcall OnRender() {
             }
         }
     } else {
-        int fc = un::FrameCount();
-        if (fc < 0 || fc != lastFrame) {
-            lastFrame = fc;
-            SafeTick(fc);
-        }
+        SafeTick();
     }
     inside = false;
     ticking.fetch_sub(1);
