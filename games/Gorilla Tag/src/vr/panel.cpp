@@ -154,6 +154,11 @@ Feedback Update(const Input& in) {
             else fb.closed = true;
         }
     }
+    if (in.close && open) {
+        open = false;
+        fb.opened = false;
+        fb.closed = true;
+    }
     if (open && !in.allowOpen) {
         open = false;
         fb.closed = true;

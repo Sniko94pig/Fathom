@@ -9,8 +9,13 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -79,8 +84,51 @@ std::string CurrentSettings() {
     return core::SettingsText(model);
 }
 
+std::wstring OwnFile() { return dir + L"\\panel.json"; }
+
+std::string OwnText() {
+    nlohmann::json j = nlohmann::json::object();
+    for (const core::Feature& f : model.features)
+        if (!f.counts && f.kind == core::Kind::Slider) j[f.id] = f.value;
+    return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+std::string CurrentOwn() {
+    std::lock_guard<std::mutex> g(modelLock);
+    return OwnText();
+}
+
+std::string lastOwn;
+
+void SaveOwn() {
+    std::string text = CurrentOwn();
+    if (text == lastOwn) return;
+    if (WriteSettings(OwnFile(), text)) lastOwn = text;
+}
+
+void LoadOwnValues() {
+    std::ifstream in(fs::path(OwnFile()), std::ios::binary);
+    if (!in) return;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    try {
+        nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return;
+        for (core::Feature& f : model.features) {
+            if (f.counts || f.kind != core::Kind::Slider) continue;
+            auto v = j.find(f.id);
+            if (v == j.end() || !v->is_number()) continue;
+            float x = v->get<float>();
+            if (!std::isfinite(x)) continue;
+            if (f.step > 0.0f) x = std::round(x / f.step) * f.step;
+            f.value = std::clamp(x, f.min, f.max);
+        }
+    } catch (...) {
+    }
+}
+
 void LoadSettingsFile() {
     std::string note = core::LoadSettingsChecked(model);
+    LoadOwnValues();
     if (note.empty()) return;
     LOG("%s", note.c_str());
     gtgame::SetSettingsNote(note);
@@ -139,6 +187,7 @@ bool Unload() {
     }
     bool safe = gtgame::SafeToUnload() && WaitDrawn();
     if (!WriteSettings(dir + L"\\settings.json", CurrentSettings())) LOG("could not save the settings");
+    SaveOwn();
     if (!WaitIdle()) {
         LOG("the file picker or a sound is still busy");
         safe = false;
@@ -197,6 +246,7 @@ DWORD WINAPI MainThread(void*) {
         menu = std::make_unique<ui::Menu>(model);
         gtgame::Wire(model, modelLock, menu.get());
         LoadSettingsFile();
+        lastOwn = OwnText();
         menu->SyncFromModel();
         menu->open = false;
     }
@@ -228,6 +278,7 @@ DWORD WINAPI MainThread(void*) {
         ULONGLONG now = GetTickCount64();
         if (now - lastSync < 500) continue;
         lastSync = now;
+        SaveOwn();
         std::string text = CurrentSettings();
         if (text != lastText) {
             bool saved = WriteSettings(settingsFile, text);

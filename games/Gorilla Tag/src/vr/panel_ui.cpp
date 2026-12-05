@@ -514,15 +514,37 @@ void FeatureGrid(Tab t) {
     }
 }
 
-int SettingsPages() { return hooks.controls.empty() ? 1 : 2; }
+std::vector<Feature*> PrefList() {
+    std::vector<Feature*> out;
+    for (const std::string& id : hooks.prefs)
+        if (Feature* f = model->find(id)) out.push_back(f);
+    return out;
+}
+
+int FirstPrefs() { return std::max(0, kSetRows - 2 - (FindPage(kKeysPage) ? 1 : 0)); }
+
+int PrefPages() {
+    int extra = (int)PrefList().size() - FirstPrefs();
+    return extra > 0 ? (extra + kRows - 1) / kRows : 0;
+}
+
+int SettingsPages() { return 1 + PrefPages() + (hooks.controls.empty() ? 0 : 1); }
 
 void SettingsGrid() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     int pages = SettingsPages();
     pageNo = std::clamp(pageNo, 0, pages - 1);
     InfoLine(dl, std::string(), pages, nullptr);
-    std::vector<Slot> slots = Slots(kSetRows);
-    if (pageNo == 1) {
+    std::vector<Feature*> prefs = PrefList();
+    size_t first = (size_t)FirstPrefs();
+    int extra = PrefPages();
+    if (pageNo > 0 && pageNo <= extra) {
+        std::vector<Slot> slots = Slots();
+        size_t from = first + (size_t)(pageNo - 1) * kRows;
+        for (size_t i = from; i < prefs.size() && i - from < slots.size(); ++i) FeatureCell(*prefs[i], slots[i - from].a, slots[i - from].b);
+        return;
+    }
+    if (pageNo > extra) {
         float x = S(kPad), w = S(kW - kPad * 2), row = S(42);
         float h = S(48) + row * hooks.controls.size() + S(12);
         float ry = Card(ImVec2(x, S(kGridTop)), w, h, "Controls");
@@ -534,6 +556,7 @@ void SettingsGrid() {
         }
         return;
     }
+    std::vector<Slot> slots = Slots(kSetRows);
     size_t k = 0;
     bool go = false;
     if (FindPage(kKeysPage)) {
@@ -545,10 +568,8 @@ void SettingsGrid() {
         }
         ++k;
     }
-    for (const std::string& id : hooks.prefs) {
-        Feature* f = model->find(id);
-        if (!f || k + 2 >= slots.size()) continue;
-        FeatureCell(*f, slots[k].a, slots[k].b);
+    for (size_t i = 0; i < prefs.size() && i < first && k + 2 < slots.size(); ++i) {
+        FeatureCell(*prefs[i], slots[k].a, slots[k].b);
         ++k;
     }
     FatCell("alloff", slots[k].a, slots[k].b, "Turn everything off", "Switches every module off at once", ICON_X, false, go);

@@ -22,6 +22,7 @@ struct Input {
     bool fingerValid = false;
     float trigger = 0.0f;
     bool toggle = false;
+    bool close = false;
     bool allowOpen = true;
     bool ray = true;
     float scale = 1.0f;

@@ -76,4 +76,9 @@ void Forget();
 void Vibrate(bool left, float amplitude, float duration);
 bool IsTagger(const World& w, const Rig& r);
 
+inline bool AllButtons(const World& w) {
+    return w.ready && w.lGrip > 0.6f && w.rGrip > 0.6f && w.lTrigger > 0.6f && w.rTrigger > 0.6f && w.lPrimary && w.lSecondary && w.rPrimary &&
+           w.rSecondary;
+}
+
 }

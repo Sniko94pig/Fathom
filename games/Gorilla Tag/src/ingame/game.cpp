@@ -55,7 +55,7 @@ const Group kGroups[] = {
     {"players", "player", gtplay::Resolve, gtplay::Supported, gtplay::Tick, gtplay::Release, gtplay::Action, gtplay::Result},
 };
 
-const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray"};
+const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray", "leave_hold", "leave_time"};
 const char* const kDrawn[] = {"esp", "player_info", "gamemode", "sor", "reach_visual", "reach_opacity", "no_render"};
 const int kMaxFaults = 25;
 
@@ -381,6 +381,55 @@ bool SnapOn(const char* id, bool fallback) {
     return it != snap.on.end() ? it->second : fallback;
 }
 
+float SnapValue(const char* id, float fallback) {
+    auto it = snap.value.find(id);
+    return it != snap.value.end() ? it->second : fallback;
+}
+
+struct LeaveHold {
+    float held = 0.0f;
+    int ticks = 0;
+    bool told = false;
+    bool done = false;
+} leaveHold;
+
+void Buzz(float amplitude, float duration) {
+    Vibrate(true, amplitude, duration);
+    Vibrate(false, amplitude, duration);
+}
+
+void LeaveTick(const Ctx& c) {
+    const World& w = world;
+    if (!AllButtons(w)) {
+        leaveHold = LeaveHold{};
+        return;
+    }
+    if (leaveHold.done || !w.inRoom || !SnapOn("leave_hold", true)) return;
+    float need = std::clamp(SnapValue("leave_time", 4.0f), 1.0f, 10.0f);
+    bool haptics = SnapOn("vr_haptics", true);
+    leaveHold.held += c.dt;
+    if (leaveHold.held < need) {
+        int whole = (int)leaveHold.held;
+        if (whole > leaveHold.ticks) {
+            leaveHold.ticks = whole;
+            if (haptics) Buzz(0.2f, 0.05f);
+        }
+        if (!leaveHold.told && leaveHold.held >= 0.5f) {
+            leaveHold.told = true;
+            Note("Keep holding every button to leave the room");
+        }
+        return;
+    }
+    leaveHold.done = true;
+    {
+        std::lock_guard<std::mutex> q(qLock);
+        if (queued.size() < 16) queued.push_back({"leave_server", {}});
+    }
+    closePanel = true;
+    Note("Leaving the room");
+    if (haptics) Buzz(0.6f, 0.15f);
+}
+
 void MenuFrame(bool greet) {
     if (!modelLock || !model || !menu) return;
     std::lock_guard<std::mutex> g(*modelLock);
@@ -664,7 +713,8 @@ void VrTick(const Ctx& c) {
     in.finger = w.finger;
     in.fingerValid = w.fingerValid;
     in.trigger = w.rTrigger;
-    in.toggle = w.lSecondary || keyed || (shut && vrpanel::IsOpen());
+    in.toggle = w.lSecondary || keyed;
+    in.close = shut;
     in.allowOpen = allowOpen.load();
     in.ray = SnapOn("vr_ray", true);
     in.scale = w.scale;
@@ -738,6 +788,8 @@ void Tick(int frame) {
     VrTick(c);
     c.handBusy = vrpanel::HandBusy();
     if (broken) return;
+    stage = "hold to leave";
+    LeaveTick(c);
     stage = "modules";
     TickGroups(c);
     if (broken) return;
@@ -1063,8 +1115,10 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
         {"Right index finger", "Press buttons on the panel"},
         {"Right trigger", "Press while pointing at it"},
         {"Hold B", "Fly where you point"},
-        {"Hold a trigger", "Jetpack"},
         {"Hold grip", "Platform under that hand"},
+        {"Hold a trigger", "Stick to a wall, tree or platform"},
+        {"Hold a trigger in the air", "Jetpack"},
+        {"Hold every button", "Leave the room"},
     };
     vrui::Hooks h;
     h.status = [](bool& good) { return hud::Status(good); };
@@ -1072,7 +1126,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
                {"sound_board", "Sound board", [](ImVec2 a, ImVec2 b) { gtplay::SoundPage(a, b); }}};
     h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume"};
     h.keybinds = true;
-    h.prefs = {kPrefs[0], kPrefs[1], kPrefs[2]};
+    h.prefs.assign(std::begin(kPrefs), std::end(kPrefs));
     h.danger = {"leave_server"};
     h.controls = controls;
     h.hideHint = "Press Y on the left controller to hide";

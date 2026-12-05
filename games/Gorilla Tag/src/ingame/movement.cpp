@@ -57,8 +57,8 @@ struct Touches {
     bool Any() const { return on[0] || on[1]; }
 };
 
-const char* const kIds[] = {"fly",         "jetpack", "platforms", "wall_climb",   "wall_pull",   "tree_climb",
-                            "auto_branch", "no_slip", "long_arms", "player_speed", "legit_speed", "jump_power"};
+const char* const kIds[] = {"fly",         "jetpack", "platforms", "sticky_platforms", "wall_climb",  "tree_climb",
+                            "auto_branch", "no_slip", "long_arms", "player_speed",     "legit_speed", "jump_power"};
 const int kHeader = (int)(2 * sizeof(void*));
 
 un::Fd jumpMult("GorillaLocomotion.GTPlayer", "_jumpMultiplier");
@@ -66,7 +66,6 @@ un::Fd jumpLimit("GorillaLocomotion.GTPlayer", "maxJumpSpeed");
 un::Fd slideFactor("GorillaLocomotion.GTPlayer", "defaultSlideFactor");
 un::Fd iceLimit("GorillaLocomotion.GTPlayer", "iceThreshold");
 un::Fd frozenFlag("GorillaLocomotion.GTPlayer", "<IsFrozen>k__BackingField");
-un::Fd unstick("GorillaLocomotion.GTPlayer", "unStickDistance");
 un::Fd walkLayers("GorillaLocomotion.GTPlayer", "locomotionEnabledLayers");
 un::Fd matDatas("GorillaLocomotion.GTPlayer", "materialDatasSO");
 un::Fd soDatas("GorillaTag.MaterialDatasSO", "datas");
@@ -108,6 +107,20 @@ un::Fn matColor("UnityEngine.Material", "SetColor", {"System.String", "UnityEngi
 un::Fn matFloat("UnityEngine.Material", "SetFloat", {"System.String", "System.Single"});
 un::Fn matQueue("UnityEngine.Material", "set_renderQueue", 1);
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
+un::Fn addHold("GorillaLocomotion.GTPlayer", "AddHandHold", 6);
+un::Fn removeHold("GorillaLocomotion.GTPlayer", "RemoveHandHold", 2);
+un::Fd activeHold("GorillaLocomotion.GTPlayer", "activeHandHold");
+un::Fd secondHold("GorillaLocomotion.GTPlayer", "secondaryHandHold");
+un::Fd holdGrabber("GorillaLocomotion.GTPlayer/HandHoldState", "grabber");
+un::Fd holdObject("GorillaLocomotion.GTPlayer/HandHoldState", "objectHeld");
+un::Fd interactor("EquipmentInteractor", "instance");
+un::Fd leftClimber("EquipmentInteractor", "leftClimber");
+un::Fd rightClimber("EquipmentInteractor", "rightClimber");
+un::Fd climberGrabber("GorillaLocomotion.Climbing.GorillaHandClimber", "grabber");
+un::Fd climberBusy("GorillaLocomotion.Climbing.GorillaHandClimber", "isClimbing");
+un::Fd grabberHolding("GorillaGrabber", "currentGrabbable");
+un::Fn colliderOn("UnityEngine.Collider", "set_enabled", 1);
+un::Fn fixedStep("UnityEngine.Time", "get_fixedDeltaTime", 0);
 
 struct FlyState {
     bool active = false;
@@ -124,16 +137,18 @@ struct Platform {
 Platform platforms[2];
 un::Hold platformMat;
 
-struct ClimbHand {
-    bool recent = false;
-    bool steep = false;
-    bool tree = false;
-    bool boosted = true;
-    float since = 0.0f;
-    Vec3 normal;
+struct Stick {
+    bool down = false;
+    bool waiting = false;
+    bool skip = false;
+    bool held = false;
+    bool pad = false;
+    float probe = 0.0f;
+    uint64_t order = 0;
+    un::Hold anchor, spot, slab, grabber, player;
 };
-ClimbHand climb[2];
-gt::Scaled unstickState;
+Stick sticks[2];
+uint64_t stickOrder = 0;
 
 struct Pick {
     bool have = false;
@@ -291,8 +306,8 @@ void Gravity(bool ignore) {
     gravitySet.Call(nullptr, {&v});
 }
 
-void FlyTick(const Ctx& c, const World& w, Motion& m) {
-    bool want = !c.stopping && c.on("fly") && w.ready && w.rb && w.rSecondary;
+void FlyTick(const Ctx& c, const World& w, Motion& m, bool combo) {
+    bool want = !c.stopping && c.on("fly") && w.ready && w.rb && w.rSecondary && !combo;
     if (want) {
         if (!fly.active) {
             fly.gravityWas = gravityGet.Bool(nullptr);
@@ -307,11 +322,11 @@ void FlyTick(const Ctx& c, const World& w, Motion& m) {
     }
 }
 
-void JetTick(const Ctx& c, const World& w, Motion& m) {
+void JetTick(const Ctx& c, const World& w, Motion& m, bool combo) {
     float trig = 0.0f;
-    if (!c.stopping && c.on("jetpack") && w.ready && w.rb && !fly.active) {
-        trig = w.lTrigger;
-        if (!c.handBusy) trig = std::max(trig, w.rTrigger);
+    if (!c.stopping && c.on("jetpack") && w.ready && w.rb && !fly.active && !combo) {
+        if (!sticks[0].held) trig = w.lTrigger;
+        if (!c.handBusy && !sticks[1].held) trig = std::max(trig, w.rTrigger);
     }
     bool firing = trig > 0.2f;
     jetRamp = firing ? std::min(1.0f, jetRamp + c.dt / 0.35f) : 0.0f;
@@ -373,6 +388,31 @@ bool Mine(int id) {
     return false;
 }
 
+int PlatformLayer(const World& w) {
+    int mask = WalkMask(w);
+    if (mask & 1) return 0;
+    for (int l = 0; l < 32; ++l)
+        if (mask & (1 << l)) return l;
+    return 0;
+}
+
+mono::Object* Slab(const World& w, Vec3 pos) {
+    int cube = 3;
+    mono::Object* go = primitive.Call(nullptr, {&cube});
+    if (!un::Alive(go)) return nullptr;
+    int flags = 52;
+    setFlags.Call(go, {&flags});
+    un::SetLayer(go, PlatformLayer(w));
+    float s = w.scale;
+    un::SetLocalScale(go, {0.28f * s, 0.025f * s, 0.28f * s});
+    Vec3 fwd = Flat(un::Rotate(w.headRot, {0, 0, 1}));
+    if (un::Len(fwd) < 0.5f) fwd = {0, 0, 1};
+    un::SetPosition(go, pos);
+    un::SetRotation(go, un::LookRotation(fwd, {0, 1, 0}));
+    Paint(go);
+    return go;
+}
+
 void PlatformTick(const Ctx& c, const World& w) {
     bool on = !c.stopping && c.on("platforms") && w.ready;
     for (int i = 0; i < 2; ++i) {
@@ -381,28 +421,8 @@ void PlatformTick(const Ctx& c, const World& w) {
         float grip = i == 0 ? w.lGrip : w.rGrip;
         bool want = on && h.valid && (p.held ? grip > 0.4f : grip > 0.6f);
         if (want && !p.held) {
-            int cube = 3;
-            mono::Object* go = primitive.Call(nullptr, {&cube});
-            if (!un::Alive(go)) continue;
-            int flags = 52;
-            setFlags.Call(go, {&flags});
-            int mask = WalkMask(w);
-            int layer = 0;
-            if (!(mask & 1))
-                for (int l = 0; l < 32; ++l)
-                    if (mask & (1 << l)) {
-                        layer = l;
-                        break;
-                    }
-            un::SetLayer(go, layer);
-            float s = w.scale;
-            un::SetLocalScale(go, {0.28f * s, 0.025f * s, 0.28f * s});
-            Vec3 pos = un::Sub(h.pos, Vec3{0.0f, 0.0625f * s, 0.0f});
-            Vec3 fwd = Flat(un::Rotate(w.headRot, {0, 0, 1}));
-            if (un::Len(fwd) < 0.5f) fwd = {0, 0, 1};
-            un::SetPosition(go, pos);
-            un::SetRotation(go, un::LookRotation(fwd, {0, 1, 0}));
-            Paint(go);
+            mono::Object* go = Slab(w, un::Sub(h.pos, Vec3{0.0f, 0.0625f * w.scale, 0.0f}));
+            if (!go) continue;
             mono::Class* cc = un::Cls("UnityEngine.Collider");
             mono::Object* col = cc ? un::GetComponent(go, cc) : nullptr;
             p.collider = col ? un::InstanceId(col) : 0;
@@ -592,83 +612,258 @@ void ClassifyTouches(const World& w, Touches& t) {
     }
 }
 
-void ClimbTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
-    bool live = !c.stopping && w.ready && w.rb && !fly.active;
-    bool wallOn = live && c.on("wall_climb");
-    bool treeOn = live && c.on("tree_climb");
-    if (!wallOn && !treeOn) {
-        gt::Scale(nullptr, unstick, 1.0f, unstickState);
-        for (ClimbHand& h : climb) h = ClimbHand{};
+bool Holding() { return sticks[0].held || sticks[1].held; }
+
+bool CanStick() {
+    return addHold.ok() && removeHold.ok() && interactor.ok() && leftClimber.ok() && rightClimber.ok() && climberGrabber.ok();
+}
+
+mono::Object* Climber(int i) {
+    mono::Object* ei = interactor.Static();
+    if (!un::Alive(ei)) return nullptr;
+    mono::Object* c = (i == 0 ? leftClimber : rightClimber).Ref(ei);
+    return un::Alive(c) ? c : nullptr;
+}
+
+mono::Object* GrabberOf(int i) {
+    mono::Object* c = Climber(i);
+    mono::Object* g = c ? climberGrabber.Ref(c) : nullptr;
+    return un::Alive(g) ? g : nullptr;
+}
+
+bool GameClimbing() {
+    if (!climberBusy.ok()) return false;
+    for (int k = 0; k < 2; ++k) {
+        mono::Object* c = Climber(k);
+        if (c && climberBusy.Get<uint8_t>(c) != 0) return true;
+    }
+    return false;
+}
+
+bool GameGrip(int i) {
+    if (GameClimbing()) return true;
+    mono::Object* g = GrabberOf(i);
+    return g && grabberHolding.ok() && grabberHolding.Ref(g);
+}
+
+struct Slot {
+    mono::Object* grabber = nullptr;
+    mono::Object* held = nullptr;
+};
+
+bool ReadSlot(un::Fd& f, mono::Object* player, Slot& out) {
+    out = Slot{};
+    if (!player || !f.ok() || f.isStatic || !holdGrabber.ok() || !holdObject.ok()) return false;
+    int n = (int)sizeof(mono::Object*);
+    int g = holdGrabber.off - kHeader, h = holdObject.off - kHeader;
+    if (g < 0 || h < 0 || g + n > f.size || h + n > f.size) return false;
+    out.grabber = mono::Get<mono::Object*>(player, f.off + g);
+    out.held = mono::Get<mono::Object*>(player, f.off + h);
+    return true;
+}
+
+bool ReadSlots(mono::Object* player, Slot& a, Slot& b) { return ReadSlot(activeHold, player, a) && ReadSlot(secondHold, player, b); }
+
+bool OtherOnHand(const Slot& x, mono::Object* grabber, mono::Object* spot) {
+    return x.held != spot && x.grabber == grabber && un::Alive(x.held);
+}
+
+bool SafeToRemove(mono::Object* player, mono::Object* grabber, mono::Object* spot) {
+    Slot a, b;
+    if (!spot || !ReadSlots(player, a, b)) return true;
+    if (a.held == spot) return true;
+    return !OtherOnHand(a, grabber, spot) && !OtherOnHand(b, grabber, spot);
+}
+
+bool TrunkShape(const Surface& sf) {
+    float wide = std::max(sf.extents.x, sf.extents.z), tall = sf.extents.y;
+    return !sf.blocked && tall >= 1.0f && tall <= 30.0f && wide <= 1.5f && tall >= 1.5f * wide;
+}
+
+bool TreeSurface(const Surface& sf) {
+    return sf.tree || (sf.treeMats && sf.mats == 1 && !sf.blocked) || TrunkShape(sf) || (!sf.blocked && BranchShape(sf));
+}
+
+bool Reachable(const World& w, const Touches& t, int i, bool wallOn, bool treeOn, Vec3 at, bool scan, int& budget) {
+    if (t.on[i]) {
+        if (wallOn || (treeOn && (t.tree[i] || t.branchy[i]))) return true;
+        auto it = treeOn && t.real[i] ? surf.byId.find(t.hit[i].collider) : surf.byId.end();
+        if (it != surf.byId.end() && TreeSurface(it->second)) return true;
+    }
+    if (!scan || !overlap.ok()) return false;
+    float r = 0.15f * w.scale;
+    int mask = WalkMask(w);
+    int ignore = 1;
+    bool ok = false;
+    mono::Object* arr = overlap.Call(nullptr, {&at, &r, &mask, &ignore}, &ok);
+    if (!ok || !arr) return false;
+    int checked = 0;
+    for (mono::Object* col : un::ArrayItems(arr)) {
+        if (++checked > 24) break;
+        if (!un::Alive(col)) continue;
+        int id = un::InstanceId(col);
+        if (Mine(id)) continue;
+        if (wallOn) return true;
+        const Surface* sf = SurfaceOf(col, id, budget);
+        if (sf && TreeSurface(*sf)) return true;
+    }
+    return false;
+}
+
+Vec3 UnderHand(const World& w, Vec3 at) { return un::Sub(at, Vec3{0.0f, 0.06f * w.scale, 0.0f}); }
+
+bool StartStick(const World& w, int i, bool pad) {
+    Stick& s = sticks[i];
+    mono::Object* grabber = GrabberOf(i);
+    if (!grabber || !w.player) return false;
+    Vec3 at = un::Position(grabber);
+    if (!un::Finite(at)) return false;
+    mono::Object* go = un::NewGameObject("Fathom Hold");
+    if (!go) return false;
+    int flags = 52;
+    setFlags.Call(go, {&flags});
+    un::SetPosition(go, at);
+    mono::Object* tr = un::TransformOf(go);
+    Vec3 local{};
+    uint8_t left = i == 0 ? 1 : 0;
+    uint8_t turn = 0;
+    Vec3 caught{};
+    bool ok = false;
+    if (tr) addHold.Call(w.player, {tr, &local, grabber, &left, &turn, &caught}, &ok);
+    if (!ok) {
+        un::Destroy(go);
+        return false;
+    }
+    s.anchor.set(go);
+    s.spot.set(tr);
+    s.grabber.set(grabber);
+    s.player.set(w.player);
+    s.held = true;
+    s.pad = pad;
+    s.order = ++stickOrder;
+    if (pad) {
+        mono::Object* slab = Slab(w, UnderHand(w, at));
+        mono::Class* cc = un::Cls("UnityEngine.Collider");
+        mono::Object* col = slab && cc ? un::GetComponent(slab, cc) : nullptr;
+        if (col) {
+            uint8_t off = 0;
+            bool done = false;
+            colliderOn.Call(col, {&off}, &done);
+            if (!done) un::Destroy(col);
+        }
+        if (slab) s.slab.set(slab);
+    }
+    gt::Vibrate(i == 0, 0.15f, 0.03f);
+    return true;
+}
+
+void EndStick(int i) {
+    Stick& s = sticks[i];
+    if (s.held) {
+        mono::Object* p = s.player.get();
+        mono::Object* g = s.grabber.get();
+        if (un::Alive(p) && SafeToRemove(p, g, s.spot.get())) {
+            uint8_t left = i == 0 ? 1 : 0;
+            removeHold.Call(p, {g, &left});
+        }
+    }
+    un::Destroy(s.slab.get());
+    un::Destroy(s.anchor.get());
+    s.slab.reset();
+    s.anchor.reset();
+    s.spot.reset();
+    s.grabber.reset();
+    s.player.reset();
+    s.held = false;
+    s.pad = false;
+    s.order = 0;
+}
+
+float FixedStep() {
+    float f = fixedStep.ok() ? fixedStep.Val<float>(nullptr, {}, 1.0f / 90.0f) : 1.0f / 90.0f;
+    return std::isfinite(f) ? std::clamp(f, 1.0f / 144.0f, 1.0f / 45.0f) : 1.0f / 90.0f;
+}
+
+void KeepStick(const World& w, int i) {
+    Stick& s = sticks[i];
+    mono::Object* go = s.anchor.get();
+    mono::Object* g = s.grabber.get();
+    if (!un::Alive(go) || !un::Alive(g) || s.player.get() != w.player) {
+        EndStick(i);
         return;
     }
-    float s = w.scale;
-    bool treeNear = false;
+    Vec3 hand = un::Position(g);
+    Vec3 at = un::Position(go);
+    if (!un::Finite(hand) || !un::Finite(at) || un::Dist(at, w.headPos) > 3.0f * w.scale) {
+        EndStick(i);
+        return;
+    }
+    mono::Object* spot = s.spot.get();
+    Slot a, b;
+    bool known = spot && ReadSlots(w.player, a, b);
+    if (known && a.held != spot && b.held != spot) {
+        EndStick(i);
+        return;
+    }
+    const Stick& other = sticks[1 - i];
+    bool active = known ? a.held == spot : (!other.held || s.order > other.order);
+    Vec3 want = at;
+    if (!active) {
+        want = hand;
+    } else {
+        Vec3 gap = un::Sub(at, hand);
+        float most = 8.5f * w.scale * FixedStep();
+        float len = un::Len(gap);
+        if (len > most) want = un::Add(hand, un::Mul(gap, most / len));
+    }
+    if (un::Dist(want, at) > 1e-5f) un::SetPosition(go, want);
+    mono::Object* slab = s.slab.get();
+    if (s.pad && un::Alive(slab)) un::SetPosition(slab, UnderHand(w, want));
+}
+
+void StickTick(const Ctx& c, const World& w, const Touches& t) {
+    bool wallOn = c.on("wall_climb"), treeOn = c.on("tree_climb"), padOn = c.on("sticky_platforms");
+    bool frozen = w.player && frozenFlag.Get<uint8_t>(w.player) != 0;
+    bool live = !c.stopping && w.ready && w.player && !fly.active && !frozen && (wallOn || treeOn || padOn) && CanStick() && !GameClimbing();
+    int budget = 4;
     for (int i = 0; i < 2; ++i) {
-        ClimbHand& ch = climb[i];
-        if (t.on[i]) {
-            Vec3 n = t.hit[i].normal;
-            bool real = t.real[i] && un::Len(n) > 0.5f;
-            bool steep = real && std::fabs(n.y) < 0.65f;
-            bool tree = real && treeOn && t.tree[i];
-            if ((wallOn && steep) || tree) {
-                ch.recent = true;
-                ch.steep = steep;
-                ch.tree = tree;
-                ch.boosted = false;
-                ch.since = 0.0f;
-                ch.normal = un::Norm(n);
-            } else {
-                ch = ClimbHand{};
-            }
-        } else if (ch.recent) {
-            ch.since += c.dt;
-            if (ch.since > 0.35f) ch.recent = false;
+        Stick& s = sticks[i];
+        float trig = i == 0 ? w.lTrigger : w.rTrigger;
+        bool was = s.down;
+        s.down = was ? trig > 0.35f : trig > 0.65f;
+        bool press = s.down && !was;
+        if (!live || !s.down) {
+            if (s.held) EndStick(i);
+            s.waiting = false;
+            s.skip = false;
+            continue;
         }
-        if (ch.recent && ch.tree) treeNear = true;
-    }
-    float k = wallOn ? 1.8f : 1.0f;
-    if (treeNear) k = std::max(k, 2.0f);
-    gt::Scale(w.player, unstick, k, unstickState);
-    if (t.Any()) return;
-    Vec3 v = m.v;
-    float speed = un::Len(v);
-    bool changed = false;
-    for (ClimbHand& ch : climb) {
-        if (!ch.recent || ch.boosted) continue;
-        ch.boosted = true;
-        if (changed || ch.since > 0.25f) continue;
-        if (ch.tree && v.y > 0.3f * s) {
-            Vec3 nv = un::Mul(v, 1.3f);
-            nv.y += 1.2f * s;
-            v = ClampLen(nv, std::max(speed, 9.0f * s));
-            changed = true;
-        } else if (wallOn && ch.steep && speed > 1.0f * s && (v.y > 0.0f || un::Dot(v, ch.normal) > 0.0f)) {
-            v = ClampLen(un::Mul(v, 1.45f), std::max(speed, 9.0f * s));
-            changed = true;
+        if (s.held) {
+            KeepStick(w, i);
+            continue;
+        }
+        if (press) {
+            s.skip = i == 1 && c.handBusy;
+            s.waiting = !s.skip;
+            s.probe = 0.0f;
+        }
+        if (!s.waiting || GameGrip(i)) continue;
+        mono::Object* grabber = GrabberOf(i);
+        if (!grabber) continue;
+        bool surface = false;
+        if (wallOn || treeOn) {
+            s.probe -= c.dt;
+            bool scan = press || s.probe <= 0.0f;
+            if (scan) s.probe = 0.05f;
+            surface = Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget);
+        }
+        if (surface || (padOn && press)) {
+            StartStick(w, i, !surface);
+            s.waiting = false;
+        } else if (!wallOn && !treeOn) {
+            s.waiting = false;
         }
     }
-    float pct = std::clamp(c.value("wall_pull", 50.0f), 0.0f, 100.0f) / 100.0f;
-    Vec3 into{};
-    float strength = 0.0f;
-    for (const ClimbHand& ch : climb) {
-        if (!ch.recent || !ch.steep) continue;
-        float want = wallOn ? pct : 0.0f;
-        if (ch.tree) want = std::max(want, 0.5f);
-        float f = want * Clamp01(1.0f - ch.since / 0.35f);
-        if (f <= 0.0f) continue;
-        into = un::Sub(into, un::Mul(ch.normal, f));
-        strength = std::max(strength, f);
-    }
-    Vec3 dir = un::Norm(into);
-    if (strength > 0.0f && un::Len(dir) > 0.5f && -un::Dot(v, dir) < 2.5f * s) {
-        float now = un::Dot(v, dir);
-        float add = std::min(14.0f * s * strength * c.dt, std::max(0.0f, 3.0f * s - now));
-        if (add > 0.0f) {
-            v = un::Add(v, un::Mul(dir, add));
-            changed = true;
-        }
-    }
-    if (changed) m.Put(v);
 }
 
 Vec3 InBox(Vec3 p, const Bounds& b) {
@@ -1033,7 +1228,7 @@ Vec3 AimPoint(const World& w) {
 }
 
 void BranchTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
-    bool on = !c.stopping && c.on("auto_branch") && w.ready && w.rb && !fly.active;
+    bool on = !c.stopping && c.on("auto_branch") && w.ready && w.rb && !fly.active && !Holding();
     if (!on) {
         branch = BranchState{};
         return;
@@ -1349,8 +1544,9 @@ bool Supported(const std::string& id) {
     if (id == "fly") return gravitySet.ok() && gravityGet.ok() && setVelocity.ok();
     if (id == "jetpack") return setVelocity.ok();
     if (id == "platforms") return primitive.ok();
-    if (id == "wall_climb" || id == "wall_pull") return tapData.ok() && touching.ok() && setVelocity.ok();
-    if (id == "tree_climb") return tapData.ok() && touching.ok() && hitCollider.ok() && setVelocity.ok();
+    if (id == "sticky_platforms") return CanStick() && primitive.ok();
+    if (id == "wall_climb") return CanStick() && tapData.ok() && overlap.ok();
+    if (id == "tree_climb") return CanStick() && tapData.ok() && overlap.ok() && hitCollider.ok() && colliderBounds.ok();
     if (id == "auto_branch")
         return overlap.ok() && colliderBounds.ok() && tapData.ok() && raycast.ok() && hitCollider.ok() && setVelocity.ok() &&
                (colliderRay.ok() || (closestPoint.ok() && meshConvex.ok()));
@@ -1371,11 +1567,12 @@ void Tick(const Ctx& c) {
     bool needTouch = trees || (!c.stopping && (c.on("wall_climb") || c.on("no_slip")));
     Touches t = needTouch ? ReadTouches(w) : Touches{};
     if (trees) ClassifyTouches(w, t);
+    bool combo = c.on("leave_hold") && gt::AllButtons(w);
     Motion m{w.velocity};
-    FlyTick(c, w, m);
-    JetTick(c, w, m);
+    FlyTick(c, w, m, combo);
+    StickTick(c, w, t);
+    JetTick(c, w, m, combo);
     PlatformTick(c, w);
-    ClimbTick(c, w, t, m);
     BranchTick(c, w, t, m);
     if (m.set) SetVel(w, m.v);
     NoSlipTick(c, w, t);
@@ -1391,11 +1588,15 @@ void Release(const Ctx& c) {
         Gravity(fly.gravityWas);
     }
     jetRamp = 0.0f;
+    for (int i = 0; i < 2; ++i) {
+        EndStick(i);
+        sticks[i].down = false;
+        sticks[i].waiting = false;
+        sticks[i].skip = false;
+    }
     for (Platform& p : platforms) DropPlatform(p);
     un::Destroy(platformMat.get());
     platformMat.reset();
-    gt::Unscale(unstickState, unstick);
-    for (ClimbHand& h : climb) h = ClimbHand{};
     branch = BranchState{};
     surf.byId.clear();
     surf.names.clear();

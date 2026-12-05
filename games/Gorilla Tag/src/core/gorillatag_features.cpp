@@ -68,11 +68,18 @@ Feature& Option(Model& m, const char* id, const char* label, const char* hint) {
     return f;
 }
 
+Feature& OptionSlider(Model& m, const char* id, const char* label, const char* hint, float mn, float mx, float def, float step, const char* fmt) {
+    Feature& f = Slider(m, Tab::Settings, id, label, hint, mn, mx, def, step, fmt);
+    f.group = "VR menu";
+    f.counts = false;
+    return f;
+}
+
 }
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(40);
+    m.features.reserve(48);
     m.tabs = {Movement, Tagging, Visuals, Players, Tab::Settings};
     m.plainTabs = {Players};
     m.tabLabels = {{Movement, "Movement", ICON_ZAP}, {Tagging, "Tag", ICON_CROSSHAIR}, {Visuals, "Visuals", ICON_EYE}, {Players, "Players", ICON_USERS}};
@@ -80,9 +87,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "fly", "Fly", "Hold B to fly where your right hand points");
     Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
     Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a red platform under that hand");
-    Toggle(m, Movement, "wall_climb", "Wall climb", "Hands stick to walls, push-offs go higher");
-    Slider(m, Movement, "wall_pull", "Wall pull", "How hard walls pull you in with Wall climb", 0.0f, 100.0f, 50.0f, 10.0f, "%.0f%%");
-    Toggle(m, Movement, "tree_climb", "Tree climb", "Tree trunks grip your hands, climb them fast");
+    Toggle(m, Movement, "sticky_platforms", "Sticky platforms", "Pull a trigger, your hand sticks to a platform");
+    Toggle(m, Movement, "wall_climb", "Wall climb", "Hold a trigger on a wall, your hand sticks");
+    Toggle(m, Movement, "tree_climb", "Tree climb", "Hold a trigger on a tree, your hand sticks");
     Toggle(m, Movement, "auto_branch", "Auto branch", "Swings you from branch to branch");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
     Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
@@ -118,6 +125,8 @@ void BuildFeatures(Model& m) {
     Option(m, "vr_sounds", "Press sound", "A click when you press a button");
     Option(m, "vr_haptics", "Press buzz", "A small buzz when you press a button");
     Option(m, "vr_ray", "Hand pointer", "Point, then pull the right trigger");
+    Option(m, "leave_hold", "Hold to leave", "Hold every button to leave the room");
+    OptionSlider(m, "leave_time", "Hold time", "How long to hold every button", 1.0f, 10.0f, 4.0f, 1.0f, "%.0f s");
 
     m.gameName = "Gorilla Tag";
     m.keyOpen = ImGuiKey_RightShift;
