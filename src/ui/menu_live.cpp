@@ -110,15 +110,10 @@ void HashItems(Hash& h, const std::vector<core::Item>& list, const std::vector<s
         h.Str(it.name);
         h.Str(it.category);
         h.Int(it.hidden ? 1 : 0);
+        h.Str(it.desc);
     }
     h.Int((long long)cats.size());
     for (const std::string& c : cats) h.Str(c);
-}
-
-json Items(const std::vector<core::Item>& list) {
-    json a = json::array();
-    for (const core::Item& it : list) a.push_back(json::array({it.id, it.name, it.category, it.hidden}));
-    return a;
 }
 
 std::string Cut(std::string s, size_t max) {
@@ -127,6 +122,16 @@ std::string Cut(std::string s, size_t max) {
     while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
     s.resize(n);
     return s;
+}
+
+json Items(const std::vector<core::Item>& list) {
+    json a = json::array();
+    for (const core::Item& it : list) {
+        json e = json::array({it.id, it.name, it.category, it.hidden});
+        if (!it.desc.empty()) e.push_back(Cut(it.desc, 1024));
+        a.push_back(std::move(e));
+    }
+    return a;
 }
 
 std::string Utf8(const std::wstring& w) {

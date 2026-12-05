@@ -331,6 +331,7 @@ void Game::Catalog(const json& c) {
             x.name = Str(e[1], 256);
             x.category = Str(e[2], 256);
             x.hidden = e[3].is_boolean() && e[3].get<bool>();
+            if (e.size() > 4 && e[4].is_string()) x.desc = Str(e[4], 1024);
             if (!x.id.empty()) out.push_back(std::move(x));
         }
     };
