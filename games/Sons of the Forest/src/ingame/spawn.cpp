@@ -39,8 +39,9 @@ const char* kVailAsm = "Sons.Ai.Vail";
 const char* kCoreAsm = "UnityEngine.CoreModule";
 const char* kGolfCart = "golf_cart";
 const char* kBlueprints = "Blueprints";
+const char* kNotes = "Notes";
 
-const std::vector<std::string> kItemCats = {"Blueprints", "Weapons", "Ammo", "Weapon mods", "Clothing & armor", "Food & medicine",
+const std::vector<std::string> kItemCats = {"Blueprints", "Notes", "Weapons", "Ammo", "Weapon mods", "Clothing & armor", "Food & medicine",
                                             "Resources", "Tools", "Other"};
 const std::vector<std::string> kWorldCats = {"Vehicles", "Weapons", "Ammo", "Weapon mods", "Clothing & armor", "Food & medicine",
                                              "Resources", "Tools", "Other"};
@@ -80,9 +81,15 @@ struct Refs {
     Method* cutscenePlaying = nullptr;
     Class *dbManager = nullptr, *database = nullptr, *itemData = nullptr, *uiData = nullptr, *types = nullptr, *guiType = nullptr;
     Fld dbInstance, dbList;
-    Fld idId, idName, idType, idGui, idMax, idCanSpawn, idExclude, idNoStore, idDropUnequip, idLegacy, idPrefab, idUi;
-    Fld uiIcon, uiTitle;
-    Method* uiGetTitle = nullptr;
+    Fld idId, idName, idType, idGui, idMax, idCanSpawn, idExclude, idNoStore, idDropUnequip, idLegacy, idPrefab, idUi, idHeld;
+    Fld uiIcon, uiTitle, uiKey, uiDesc, uiHasDesc;
+    Method *uiGetTitle = nullptr, *uiGetDesc = nullptr;
+    Class *heldBase = nullptr, *emailPage = nullptr, *tutorialPage = nullptr, *tarpPage = nullptr, *novel = nullptr;
+    Class *noteAch = nullptr, *idSet = nullptr;
+    Fld noteSetFld, setIds;
+    Class *scs = nullptr, *recipeDb = nullptr, *recipe = nullptr, *hud = nullptr;
+    Fld scsInstance, scsDb, rdbRecipes, recName, recLoc, recImage, recPage;
+    Method* itemsText = nullptr;
     Class* itemUtils = nullptr;
     Method *spawnPickup = nullptr, *validForMode = nullptr;
     Class *renderTexture = nullptr, *graphics = nullptr, *texture2d = nullptr, *imageConversion = nullptr;
@@ -121,7 +128,7 @@ struct Values {
 std::unordered_set<int> skipTypes, waterTypes;
 std::vector<std::pair<std::string, int>> defaultLoadout;
 bool canCatalog = false, canAdd = false, canAddAll = false, canWorld = false, canCart = false, canCreature = false, canRemove = false,
-     canIcons = false, canBlueprints = false, canGuestRabbit = false;
+     canIcons = false, canBlueprints = false, canGuestRabbit = false, canNotes = false, canNoteSet = false, canRecipes = false;
 
 core::Model* model = nullptr;
 std::mutex* modelLock = nullptr;
@@ -141,9 +148,18 @@ std::vector<Request> requests;
 struct Info {
     int id = 0;
     size_t index = 0;
-    std::string name, category;
+    std::string name, category, key, desc;
     int maxAmount = 0;
-    bool noStore = false, prefab = false, story = false, canSpawn = true, dropUnequip = false, legacy = false, valid = true, icon = false;
+    int share = 0;
+    void* tex = nullptr;
+    bool noStore = false, prefab = false, story = false, canSpawn = true, dropUnequip = false, legacy = false, valid = true, icon = false,
+         note = false;
+};
+
+struct RecipeRef {
+    size_t index = 0;
+    std::string name;
+    bool image = false;
 };
 
 std::unordered_map<int, Info> info;
@@ -162,10 +178,27 @@ bool bpFound = false, bpKnown = false, bpDirty = false, bpAsked = false;
 double bpNextFind = 0, bpNextCheck = 0;
 int bpFinds = 0, bpMissing = -1;
 
+std::unordered_set<int> noteSet, noteIds;
+std::unordered_map<int, std::string> noteNames, noteDescs;
+bool noteSetFound = false;
+double noteNextFind = 0;
+int noteFinds = 0;
+
+std::unordered_map<int, std::vector<RecipeRef>> bpRecipes;
+bool recipesFound = false;
+double recipeNextFind = 0;
+int recipeFinds = 0;
+
 std::vector<int> iconQueue;
 size_t iconNext = 0;
-bool iconsQueued = false, iconsDone = false, iconDirMade = false;
+bool iconsQueued = false, iconsDone = false, iconDirMade = false, iconsFailed = false;
 int iconsTried = 0, iconsWritten = 0;
+
+std::vector<int> pageIconQueue;
+size_t pageIconNext = 0;
+bool pageIconsQueued = false, pageIconsDone = false;
+ULONGLONG pageIconsAfter = 0;
+int pageIconsWritten = 0;
 
 std::vector<Item> creatureBuild;
 size_t creatureNext = 0;
@@ -253,6 +286,38 @@ bool LooksLikeKey(const std::string& s) {
     return underscore && !lower && !space;
 }
 
+std::string Plain(const std::string& raw) {
+    std::string s;
+    bool tag = false;
+    for (char ch : raw) {
+        if (ch == '<') {
+            tag = true;
+            continue;
+        }
+        if (tag) {
+            if (ch == '>') tag = false;
+            continue;
+        }
+        if (std::isspace((unsigned char)ch)) {
+            if (!s.empty() && s.back() != ' ') s += ' ';
+            continue;
+        }
+        s += ch;
+    }
+    s = Trim(s);
+    if (s.size() > 900) s = Trim(s.substr(0, 900)) + "...";
+    return s;
+}
+
+std::string JoinAnd(const std::vector<std::string>& v) {
+    std::string s;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i > 0) s += i + 1 == v.size() ? " and " : ", ";
+        s += v[i];
+    }
+    return s;
+}
+
 int ParseId(const std::string& s) {
     int v = 0;
     auto r = std::from_chars(s.data(), s.data() + s.size(), v);
@@ -302,7 +367,9 @@ void SortItems(std::vector<Item>& v, const std::vector<std::string>& order) {
 bool Same(const std::vector<Item>& a, const std::vector<Item>& b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i)
-        if (a[i].id != b[i].id || a[i].name != b[i].name || a[i].category != b[i].category || a[i].hidden != b[i].hidden) return false;
+        if (a[i].id != b[i].id || a[i].name != b[i].name || a[i].category != b[i].category || a[i].hidden != b[i].hidden ||
+            a[i].desc != b[i].desc)
+            return false;
     return true;
 }
 
@@ -385,6 +452,41 @@ std::string CategoryOf(int type, int gui) {
     return "Other";
 }
 
+std::string GameDescription(Object* ui) {
+    if (!ui || !R.uiHasDesc || !Flag(ui, R.uiHasDesc)) return {};
+    std::string s;
+    if (R.uiGetDesc) s = Plain(il2::Str(un::Call(R.uiGetDesc, ui)));
+    if (LooksLikeKey(s)) s = Plain(il2::Str(un::Ref(ui, R.uiDesc)));
+    return LooksLikeKey(s) ? std::string() : s;
+}
+
+bool HeldAsNote(Object* d) {
+    if (!R.idHeld || !R.heldBase) return false;
+    Object* held = un::Ref(d, R.idHeld);
+    if (!un::Alive(held)) return false;
+    Object* hc = un::CompInChildren(held, R.heldBase, true);
+    Class* k = hc ? il2::ClassOf(hc) : nullptr;
+    if (!k) return false;
+    for (Class* c : {R.emailPage, R.tutorialPage, R.tarpPage, R.novel})
+        if (c && il2::IsSubclass(k, c)) return true;
+    return false;
+}
+
+bool HiddenItem(const Info& in) { return in.story || in.id == K.artifact || !in.valid || in.legacy || !in.canSpawn || in.name.empty(); }
+
+std::string HiddenWhy(const Info& in) {
+    const char* head = "Listed only with Show unused: ";
+    if (in.story)
+        return std::string(head) +
+               "the game marks it as a story item and leaves it out of its own add-all, so getting it before the story hands it to you could "
+               "skip or confuse a story step.";
+    if (in.id == K.artifact) return std::string(head) + "the finished Artifact also unlocks it in Creative mode for all your saves.";
+    if (!in.valid) return std::string(head) + "the game does not use it in this game mode.";
+    if (in.legacy) return std::string(head) + "an old item the game no longer uses.";
+    if (!in.canSpawn) return std::string(head) + "the game does not allow spawning it.";
+    return {};
+}
+
 Info ReadItem(Object* d) {
     Info in;
     in.id = un::Val<int>(d, R.idId, 0);
@@ -404,26 +506,157 @@ Info ReadItem(Object* d) {
     if (ui && LooksLikeKey(title)) title = Trim(il2::Str(un::Ref(ui, R.uiTitle)));
     if (LooksLikeKey(title)) title.clear();
     in.name = title.empty() ? Pretty(dev) : title;
-    in.icon = ui && un::Alive(un::Ref(ui, R.uiIcon));
+    Object* icon = ui ? un::Ref(ui, R.uiIcon) : nullptr;
+    in.icon = un::Alive(icon);
+    in.tex = in.icon ? il2::Get<void*>(icon, un::E.cachedPtr.off) : nullptr;
+    if (ui) {
+        in.key = Trim(il2::Str(un::Ref(ui, R.uiKey)));
+        in.desc = GameDescription(ui);
+    }
+    in.note = canNotes && HeldAsNote(d);
     in.valid = !R.validForMode || un::CallBool(R.validForMode, nullptr, {d}, true);
     in.category = CategoryOf(type, gui);
     return in;
 }
 
+bool IsBlueprint(int id) { return bpFound && blueprintSet.count(id) != 0; }
+
+bool IsNote(int id) { return noteNames.count(id) != 0; }
+
+struct NoteParts {
+    std::string subject, letter;
+    int part = 0;
+};
+
+NoteParts SplitKey(const std::string& key, const std::string& title) {
+    NoteParts p;
+    std::unordered_set<std::string> words;
+    std::string w;
+    for (char ch : Lower(title) + " ") {
+        if (std::isalnum((unsigned char)ch)) {
+            w += ch;
+        } else if (!w.empty()) {
+            words.insert(w);
+            w.clear();
+        }
+    }
+    std::vector<std::string> toks;
+    std::string t;
+    for (char ch : Lower(key) + "_") {
+        if (ch == '_' || ch == ' ') {
+            if (!t.empty()) toks.push_back(t);
+            t.clear();
+        } else {
+            t += ch;
+        }
+    }
+    for (size_t i = 0; i < toks.size(); ++i) {
+        const std::string& tok = toks[i];
+        bool last = i + 1 == toks.size();
+        if (std::all_of(tok.begin(), tok.end(), [](char ch) { return std::isdigit((unsigned char)ch) != 0; })) {
+            if (last || (i > 0 && toks[i - 1] == "pt")) p.part = ParseId(tok);
+            continue;
+        }
+        if (last && tok.size() == 1 && std::isalpha((unsigned char)tok[0])) {
+            p.letter = std::string(1, (char)std::toupper((unsigned char)tok[0]));
+            continue;
+        }
+        if (tok == "pt" || tok == "email" || tok == "printout" || tok == "cutout" || tok == "item" || words.count(tok)) continue;
+        p.subject += (p.subject.empty() ? "" : " ") + tok;
+    }
+    return p;
+}
+
+void RebuildNotes() {
+    noteIds.clear();
+    noteNames.clear();
+    noteDescs.clear();
+    if (!canNotes) return;
+    for (const auto& [id, in] : info)
+        if ((in.note || noteSet.count(id)) && !in.noStore && in.maxAmount > 0) noteIds.insert(id);
+    std::unordered_map<int, NoteParts> parts;
+    std::unordered_map<std::string, int> titleUses, partsOf, nameUses;
+    for (int id : noteIds) {
+        const Info& in = info.at(id);
+        NoteParts p = SplitKey(in.key, in.name);
+        ++titleUses[Lower(in.name)];
+        if (p.part > 0) {
+            int& m = partsOf[Lower(in.name) + "|" + p.subject];
+            m = std::max(m, p.part);
+        }
+        parts.emplace(id, std::move(p));
+    }
+    for (int id : noteIds) {
+        const Info& in = info.at(id);
+        const NoteParts& p = parts[id];
+        std::string name = in.name;
+        if (titleUses[Lower(in.name)] > 1) {
+            std::string subject = Pretty(p.subject);
+            if (!subject.empty()) name += " - " + subject;
+            if (!p.letter.empty()) name += " " + p.letter;
+        }
+        int of = p.part > 0 ? partsOf[Lower(in.name) + "|" + p.subject] : 0;
+        std::string partText;
+        if (p.part > 0) partText = "part " + std::to_string(p.part) + (of > 1 ? " of " + std::to_string(of) : "");
+        if (!partText.empty()) name += " (" + partText + ")";
+        noteNames[id] = name;
+        ++nameUses[name];
+        std::string d = "A paper you can find in the world: " + in.name;
+        if (!p.letter.empty()) d += " " + p.letter;
+        if (!p.subject.empty()) d += " (" + p.subject + ")";
+        if (!partText.empty()) d += ", " + partText;
+        d += ".";
+        if (!in.desc.empty()) d += " The game says: " + in.desc;
+        if (noteSet.count(id)) d += " It counts toward the game's note pages collection.";
+        d += " The game prints its text on the item itself, not in a text list: equip it from your inventory to read it. Adding it gives it to "
+             "you the same way as picking it up.";
+        if (HiddenItem(in)) d += " " + HiddenWhy(in);
+        noteDescs[id] = d;
+    }
+    for (auto& [id, name] : noteNames)
+        if (nameUses[name] > 1) name += " (" + std::to_string(id) + ")";
+}
+
+std::string BlueprintDesc(int id) {
+    std::vector<std::string> names;
+    auto r = bpRecipes.find(id);
+    if (r != bpRecipes.end())
+        for (const RecipeRef& x : r->second)
+            if (!x.name.empty() && std::find(names.begin(), names.end(), x.name) == names.end()) names.push_back(x.name);
+    std::string d = names.empty() ? "Blueprint: unlocks its page in your blueprint book"
+                                   : "Blueprint: unlocks " + JoinAnd(names) + " in your blueprint book, so you can build " +
+                                         (names.size() == 1 ? "it" : "them");
+    d += ". Adding it works the same as finding it in the world.";
+    auto in = info.find(id);
+    if (in != info.end()) {
+        if (!in->second.desc.empty()) d += " The game says: " + in->second.desc;
+        if (HiddenItem(in->second)) d += " " + HiddenWhy(in->second);
+    }
+    return d;
+}
+
 int ComposeItems() {
     std::vector<Item> items = baseItems;
     int missing = 0;
-    if (bpFound && bpKnown) {
-        bool moved = false;
-        for (Item& it : items) {
-            int id = ParseId(it.id);
-            if (!blueprintSet.count(id) || bpOwned.count(id)) continue;
+    bool moved = false;
+    for (Item& it : items) {
+        int id = ParseId(it.id);
+        if (IsBlueprint(id)) {
+            it.desc = BlueprintDesc(id);
+            if (!bpKnown || bpOwned.count(id)) continue;
             it.category = kBlueprints;
             moved = true;
             if (!it.hidden) ++missing;
+            continue;
         }
-        if (moved) SortItems(items, kItemCats);
+        auto n = noteNames.find(id);
+        if (n == noteNames.end()) continue;
+        it.name = n->second;
+        it.desc = noteDescs[id];
+        it.category = kNotes;
+        moved = true;
     }
+    if (moved) SortItems(items, kItemCats);
     if (Same(items, lastItems)) {
         pendItems.clear();
         pubItems = false;
@@ -438,11 +671,18 @@ void FinishCatalog() {
     catStage = 2;
     std::unordered_map<int, Info> map;
     std::vector<Item> items, world;
+    std::unordered_map<void*, int> shares;
+    for (const Info& in : building)
+        if (in.tex) ++shares[in.tex];
     for (Info& in : building) {
         if (map.count(in.id)) continue;
+        in.share = in.tex ? shares[in.tex] : 0;
         std::string sid = std::to_string(in.id);
-        bool hidden = in.story || in.id == K.artifact || !in.valid || in.legacy || !in.canSpawn || in.name.empty();
-        if (!in.noStore && in.maxAmount > 0) items.push_back(MakeItem(sid, in.name, in.category, hidden));
+        bool hidden = HiddenItem(in);
+        if (!in.noStore && in.maxAmount > 0) {
+            items.push_back(MakeItem(sid, in.name, in.category, hidden));
+            items.back().desc = in.desc;
+        }
         if (in.prefab && canWorld) {
             bool vehicle = in.id == K.knightV || in.id == K.glider;
             world.push_back(MakeItem(sid, in.name, vehicle ? "Vehicles" : in.category, vehicle ? false : hidden));
@@ -454,6 +694,7 @@ void FinishCatalog() {
     SortItems(items, kItemCats);
     SortItems(world, kWorldCats);
     info = std::move(map);
+    RebuildNotes();
     catReady = true;
     if (!iconsQueued) {
         iconsQueued = true;
@@ -461,7 +702,8 @@ void FinishCatalog() {
             if (in.icon) iconQueue.push_back(id);
         std::sort(iconQueue.begin(), iconQueue.end());
     }
-    LOG("item catalog: %d items, %d in your inventory list, %d in the world list", (int)info.size(), (int)items.size(), (int)world.size());
+    LOG("item catalog: %d items, %d in your inventory list, %d in the world list, %d notes", (int)info.size(), (int)items.size(),
+        (int)world.size(), (int)noteNames.size());
     baseItems = std::move(items);
     if (Same(world, lastWorld)) {
         pendWorld.clear();
@@ -608,10 +850,7 @@ bool SameNative(Object* a, Object* b) {
     return il2::Get<void*>(a, un::E.cachedPtr.off) == il2::Get<void*>(b, un::E.cachedPtr.off);
 }
 
-bool ExportIcon(int id, const std::wstring& path) {
-    Object* d = ItemDataById(id);
-    Object* ui = d ? un::Ref(d, R.idUi) : nullptr;
-    Object* tex = ui ? un::Ref(ui, R.uiIcon) : nullptr;
+bool ExportTexture(Object* tex, const std::wstring& path) {
     if (!un::Alive(tex)) return false;
     int size = 64;
     Object* rt = un::Call(R.rtGet, nullptr, {&size, &size});
@@ -642,6 +881,12 @@ bool ExportIcon(int id, const std::wstring& path) {
     return wrote;
 }
 
+bool ExportIcon(int id, const std::wstring& path) {
+    Object* d = ItemDataById(id);
+    Object* ui = d ? un::Ref(d, R.idUi) : nullptr;
+    return ui && ExportTexture(un::Ref(ui, R.uiIcon), path);
+}
+
 void StepIcons() {
     if (!iconsQueued || iconsDone) return;
     if (!canIcons || Folder().empty()) {
@@ -669,12 +914,154 @@ void StepIcons() {
     bool gaveUp = iconsTried >= 24 && iconsWritten == 0;
     if (iconNext < iconQueue.size() && !gaveUp) return;
     iconsDone = true;
+    iconsFailed = gaveUp;
     if (gaveUp) LOG("item icons could not be saved, the menu shows category icons instead");
     else LOG("item icons ready (%d new)", iconsWritten);
-    if (iconsWritten > 0) overlay::LoadAtlas(dir);
+    if (iconsWritten > 0) {
+        overlay::LoadAtlas(dir);
+        pageIconsAfter = GetTickCount64() + 4000;
+    }
 }
 
-bool IsBlueprint(int id) { return bpFound && blueprintSet.count(id) != 0; }
+std::vector<int> ListInts(Object* list) {
+    std::vector<int> out;
+    if (!list) return out;
+    Class* c = il2::ClassOf(list);
+    il2::Field* items = c ? il2::FindField(c, "_items") : nullptr;
+    int off = il2::Offset(items);
+    if (off <= 0) return out;
+    Object* arr = il2::Get<Object*>(list, off);
+    size_t len = il2::Length(arr);
+    int n = il2::ListCount(list);
+    if (!arr || n <= 0) return out;
+    if ((size_t)n > len) n = (int)len;
+    const int* data = (const int*)il2::Data(arr);
+    out.assign(data, data + n);
+    return out;
+}
+
+std::vector<Object*> Recipes() {
+    Object* cs = un::Static(R.scsInstance);
+    if (!un::Alive(cs) && R.scs && un::E.findObjectOfType) cs = un::FindOne(R.scs);
+    Object* db = un::Alive(cs) ? un::Ref(cs, R.scsDb) : nullptr;
+    if (!db) return {};
+    return il2::ListItems(un::Ref(db, R.rdbRecipes));
+}
+
+std::string RecipeName(Object* r) {
+    std::string s;
+    Object* key = R.recLoc ? un::Ref(r, R.recLoc) : nullptr;
+    if (key && R.itemsText && !il2::Str(key).empty()) s = Plain(il2::Str(un::Call(R.itemsText, nullptr, {key})));
+    if (LooksLikeKey(s) && R.recName) s = Plain(il2::Str(un::Ref(r, R.recName)));
+    if (LooksLikeKey(s)) return {};
+    return s.find(' ') == std::string::npos ? Pretty(s) : s;
+}
+
+bool FindRecipes(double now) {
+    if (!canRecipes || recipesFound || !bpFound || recipeFinds >= 20 || now < recipeNextFind) return false;
+    recipeNextFind = now + (recipeFinds < 12 ? 5.0 : 30.0);
+    std::vector<Object*> all = Recipes();
+    if (all.empty()) {
+        if (++recipeFinds == 20) LOG("the game's building recipes were not found in this world, stopped looking");
+        return false;
+    }
+    std::unordered_map<int, std::vector<RecipeRef>> map;
+    for (size_t i = 0; i < all.size(); ++i) {
+        Object* r = all[i];
+        if (!un::Alive(r)) continue;
+        int page = un::Val<int>(r, R.recPage, 0);
+        if (page <= 0 || !blueprintSet.count(page)) continue;
+        RecipeRef ref;
+        ref.index = i;
+        ref.name = RecipeName(r);
+        ref.image = un::Alive(un::Ref(r, R.recImage));
+        map[page].push_back(std::move(ref));
+    }
+    bpRecipes = std::move(map);
+    recipesFound = true;
+    LOG("blueprint pages: %d of %d blueprints unlock a building page", (int)bpRecipes.size(), (int)blueprintIds.size());
+    return true;
+}
+
+bool FindNotes(double now) {
+    if (!canNoteSet || noteSetFound || noteFinds >= 20 || now < noteNextFind) return false;
+    noteNextFind = now + (noteFinds < 12 ? 5.0 : 30.0);
+    std::unordered_set<int> ids;
+    for (Object* a : un::FindAll(R.noteAch, true))
+        for (int id : ListInts(un::Ref(un::Ref(a, R.noteSetFld), R.setIds)))
+            if (id > 0) ids.insert(id);
+    if (ids.empty()) {
+        if (++noteFinds == 20) LOG("the game's note list was not found in this world, stopped looking");
+        return false;
+    }
+    noteSet = std::move(ids);
+    noteSetFound = true;
+    RebuildNotes();
+    LOG("notes: %d in the game's note collection, %d listed", (int)noteSet.size(), (int)noteNames.size());
+    return true;
+}
+
+Object* PageTexture(int id) {
+    auto r = bpRecipes.find(id);
+    if (r == bpRecipes.end()) return nullptr;
+    std::vector<Object*> all = Recipes();
+    for (const RecipeRef& x : r->second) {
+        if (!x.image || x.index >= all.size()) continue;
+        Object* rec = all[x.index];
+        if (!un::Alive(rec) || un::Val<int>(rec, R.recPage, 0) != id) continue;
+        Object* tex = un::Ref(rec, R.recImage);
+        if (un::Alive(tex)) return tex;
+    }
+    return nullptr;
+}
+
+bool UsesPageIcon(int id) {
+    auto r = bpRecipes.find(id);
+    if (r == bpRecipes.end()) return false;
+    bool image = false;
+    for (const RecipeRef& x : r->second) image = image || x.image;
+    if (!image) return false;
+    auto in = info.find(id);
+    return in == info.end() || !in->second.icon || in->second.share >= 3;
+}
+
+void StepPageIcons() {
+    if (!canIcons || !iconsDone || iconsFailed || !recipesFound || pageIconsDone || Folder().empty()) return;
+    if (GetTickCount64() < pageIconsAfter) return;
+    if (!pageIconsQueued) {
+        pageIconsQueued = true;
+        for (int id : blueprintIds)
+            if (UsesPageIcon(id)) pageIconQueue.push_back(id);
+    }
+    std::wstring dir = Folder() + L"\\icons";
+    auto t0 = std::chrono::steady_clock::now();
+    int work = 0;
+    while (pageIconNext < pageIconQueue.size() && work < 4) {
+        int id = pageIconQueue[pageIconNext++];
+        std::wstring path = dir + L"\\" + std::to_wstring(id) + L".png";
+        std::wstring mark = dir + L"\\" + std::to_wstring(id) + L".page";
+        if (GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+            continue;
+        ++work;
+        if (ExportTexture(PageTexture(id), path)) {
+            ++pageIconsWritten;
+            WriteBytes(mark, "1", 1);
+        }
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(5)) break;
+    }
+    if (pageIconNext < pageIconQueue.size()) return;
+    pageIconsDone = true;
+    LOG("blueprint icons ready (%d new)", pageIconsWritten);
+    if (pageIconsWritten > 0) overlay::LoadAtlas(dir);
+}
+
+void StepCatalogExtras(const Ctx& c) {
+    if (!catReady) return;
+    bool notes = FindNotes(c.now);
+    bool pages = FindRecipes(c.now);
+    if (notes || pages) bpMissing = ComposeItems();
+    StepPageIcons();
+}
 
 int Give(Object* inv, int id, int want) {
     if (!inv || !R.invAdd || !R.invSpace || id <= 0 || want <= 0) return -1;
@@ -693,7 +1080,7 @@ int Give(Object* inv, int id, int want) {
         }
     }
     bool blueprint = IsBlueprint(id);
-    if (R.invSetNew && !blueprint) {
+    if (R.invSetNew && !blueprint && !IsNote(id)) {
         bool isNew = false;
         un::Call(R.invSetNew, inv, {&id, &isNew});
     }
@@ -704,23 +1091,6 @@ int Give(Object* inv, int id, int want) {
         bpAsked = true;
     }
     return added ? n : -1;
-}
-
-std::vector<int> ListInts(Object* list) {
-    std::vector<int> out;
-    if (!list) return out;
-    Class* c = il2::ClassOf(list);
-    il2::Field* items = c ? il2::FindField(c, "_items") : nullptr;
-    int off = il2::Offset(items);
-    if (off <= 0) return out;
-    Object* arr = il2::Get<Object*>(list, off);
-    size_t len = il2::Length(arr);
-    int n = il2::ListCount(list);
-    if (!arr || n <= 0) return out;
-    if ((size_t)n > len) n = (int)len;
-    const int* data = (const int*)il2::Data(arr);
-    out.assign(data, data + n);
-    return out;
 }
 
 void FindBlueprints(double now) {
@@ -1393,6 +1763,7 @@ void ResolveItems() {
         R.idLegacy = un::F(R.itemData, "_isLegacyItem");
         R.idPrefab = un::F(R.itemData, "_pickupPrefab");
         R.idUi = un::F(R.itemData, "_uiData");
+        R.idHeld = un::F(R.itemData, "_heldPrefab");
         R.guiType = il2::Nested(R.itemData, "GuiType");
         if (R.guiType) {
             K.guiWeapon = Lit(R.guiType, "Weapon", K.guiWeapon);
@@ -1422,6 +1793,10 @@ void ResolveItems() {
         R.uiIcon = un::F(R.uiData, "_icon");
         R.uiTitle = un::F(R.uiData, "_title");
         R.uiGetTitle = un::M(R.uiData, "GetTitleLocalized", 0);
+        R.uiKey = un::F(R.uiData, "_translationKey");
+        R.uiDesc = un::F(R.uiData, "_description");
+        R.uiHasDesc = un::F(R.uiData, "_hasDescription");
+        R.uiGetDesc = un::M(R.uiData, "GetDescription", 0);
     }
     R.itemUtils = un::C(kSons, "TheForest.Items.Utils", "ItemUtils");
     if (R.itemUtils) {
@@ -1443,6 +1818,36 @@ void ResolveIcons() {
     R.tex2dCtor = un::M(R.texture2d, ".ctor", std::vector<std::string>{"System.Int32", "System.Int32"});
     R.readPixels = un::M(R.texture2d, "ReadPixels", std::vector<std::string>{"UnityEngine.Rect", "System.Int32", "System.Int32"});
     R.encodePng = un::M(R.imageConversion, "EncodeToPNG", std::vector<std::string>{"UnityEngine.Texture2D"});
+}
+
+void ResolveNotes() {
+    R.heldBase = un::C(kSons, "Sons.Weapon", "HeldControllerBase");
+    R.emailPage = un::C(kSons, "Sons.Weapon", "EmailPageController");
+    R.tutorialPage = un::C(kSons, "Sons.Weapon", "TutorialPageController");
+    R.tarpPage = un::C(kSons, "Sons.Weapon", "TarpTutorialPageController");
+    R.novel = un::C(kSons, "Sons.Items", "NovelItemController");
+    R.noteAch = un::C(kSons, "Sons.Gameplay.Achievements", "NotePagesAchievement");
+    if (R.noteAch) R.noteSetFld = un::F(R.noteAch, "_itemIds");
+    R.idSet = un::C(kSons, "Sons.Items", "ItemIdSet");
+    if (R.idSet) R.setIds = un::F(R.idSet, "_itemIds");
+    R.scs = un::C(kSons, "Sons.Crafting.Structures", "StructureCraftingSystem");
+    if (R.scs) {
+        R.scsDb = un::F(R.scs, "_recipeDatabase");
+        Class* singleton = il2::Parent(R.scs);
+        Fld inst = singleton ? un::F(singleton, "_instance") : Fld{};
+        if (inst && inst.isStatic) R.scsInstance = inst;
+    }
+    R.recipeDb = un::C(kSons, "Sons.Crafting.Structures", "StructureRecipeDatabase");
+    if (R.recipeDb) R.rdbRecipes = un::F(R.recipeDb, "_recipes");
+    R.recipe = un::C(kSons, "Sons.Crafting.Structures", "StructureRecipe");
+    if (R.recipe) {
+        R.recName = un::F(R.recipe, "_displayName");
+        R.recLoc = un::F(R.recipe, "_localizationId");
+        R.recImage = un::F(R.recipe, "_recipeImage");
+        R.recPage = un::F(R.recipe, "_recipePageId");
+    }
+    R.hud = un::C(kSons, "", "HudGui");
+    R.itemsText = StaticM(R.hud, "GetItemsTranslation", 1);
 }
 
 void ResolveVehicles() {
@@ -1538,6 +1943,7 @@ bool Resolve(std::string& err) {
     ResolvePlayer();
     ResolveItems();
     ResolveIcons();
+    ResolveNotes();
     ResolveVehicles();
     ResolveCreatures();
     bool player = R.localPlayer && (R.lpInventory || R.lpGetInventory);
@@ -1554,8 +1960,14 @@ bool Resolve(std::string& err) {
                     (un::E.findObjectsOfType || un::E.findObjectsOfTypeInactive);
     canGuestRabbit = canCreature && R.evCreate && R.evType && R.evVariation && R.evPosition && R.evRotation && R.evState && R.evArea &&
                      R.evSend && R.areaMask && R.stateInvalid.isStatic && R.stateFlying.isStatic && (R.lpCamTr || un::E.camMain);
-    LOG("spawner parts: add %d, add all %d, world %d, golf cart %d, creatures %d, remove %d, icons %d, blueprints %d, guest rabbits %d", canAdd,
-        canAddAll, canWorld, canCart, canCreature, canRemove, canIcons, canBlueprints, canGuestRabbit);
+    canNoteSet = canAdd && R.noteAch && R.noteSetFld && R.setIds && (un::E.findObjectsOfType || un::E.findObjectsOfTypeInactive);
+    bool heldNotes = canAdd && R.idHeld && R.heldBase && (R.emailPage || R.tutorialPage || R.tarpPage || R.novel);
+    canNotes = canNoteSet || heldNotes;
+    canRecipes = canBlueprints && R.scsDb && (R.scsInstance || un::E.findObjectOfType) && R.rdbRecipes && R.recPage && R.recImage;
+    LOG("spawner parts: add %d, add all %d, world %d, golf cart %d, creatures %d, remove %d, icons %d, blueprints %d, guest rabbits %d, notes "
+        "%d (game list %d), blueprint pages %d",
+        canAdd, canAddAll, canWorld, canCart, canCreature, canRemove, canIcons, canBlueprints, canGuestRabbit, canNotes, canNoteSet,
+        canRecipes);
     if (!canAdd && !canWorld && !canCart && !canCreature) {
         err = "the game's item and creature functions were not found";
         return false;
@@ -1586,6 +1998,7 @@ void Tick(const Ctx& c) {
     RunRequests(c);
     StepAddJobs(c);
     StepBlueprints(c);
+    StepCatalogExtras(c);
     StepSpawnJobs(c);
     StepClaims(c.now);
 }
@@ -1625,6 +2038,10 @@ void Release(const Ctx&) {
     bpNextFind = 0;
     bpFinds = 0;
     bpMissing = -1;
+    noteFinds = 0;
+    noteNextFind = 0;
+    recipeFinds = 0;
+    recipeNextFind = 0;
     ClearBlueprintKeys();
     if (!creaturesBuilt) {
         creatureNext = 0;
@@ -1637,6 +2054,7 @@ void Wire(core::Model& m, std::mutex& lock) {
     modelLock = &lock;
     m.categories = kItemCats;
     if (!canBlueprints) m.categories.erase(std::remove(m.categories.begin(), m.categories.end(), std::string(kBlueprints)), m.categories.end());
+    if (!canNotes) m.categories.erase(std::remove(m.categories.begin(), m.categories.end(), std::string(kNotes)), m.categories.end());
     m.worldCategories = kWorldCats;
     m.creatureCategories = kCreatureCats;
     if (canAdd) {
