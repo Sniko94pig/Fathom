@@ -37,14 +37,14 @@ static int KeyFromName(const std::string& name) {
 bool SaveItems(const std::vector<Item>& items, const std::string& path) {
     json arr = json::array();
     for (const Item& it : items) arr.push_back({{"id", it.id}, {"name", it.name}, {"category", it.category}, {"hidden", it.hidden}});
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(PathOf(path), std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out << arr.dump(1);
     return out.good();
 }
 
 bool LoadItems(std::vector<Item>& items, const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(PathOf(path), std::ios::binary);
     if (!in) return false;
     json j = json::parse(in, nullptr, false);
     if (!j.is_array()) return false;

@@ -3351,7 +3351,8 @@ void LoadItems() {
     for (const core::Item& it : items)
         if (!std::filesystem::exists(iconDir + L"\\" + std::wstring(it.id.begin(), it.id.end()) + L".png", ec)) iconQueue.push_back(it.id);
     LOG("icons to make: %zu", iconQueue.size());
-    core::SaveItems(items, std::filesystem::path(iconDir).parent_path().string() + "\\items.json");
+    std::u8string itemsFile = (std::filesystem::path(iconDir).parent_path() / L"items.json").u8string();
+    core::SaveItems(items, std::string(itemsFile.begin(), itemsFile.end()));
     itemsLoaded = true;
     std::lock_guard<std::mutex> g(*modelLock);
     model->items = std::move(items);

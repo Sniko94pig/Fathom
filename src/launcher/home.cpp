@@ -1173,7 +1173,7 @@ void Home::DrawGame() {
     else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, Y on the left controller or " + openKey + " opens the menu on your left hand.";
     else if (gtGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Press Unload to take the menu out of the game.";
     else if (gtGame && injected) line = "The menu is running. Press Y on the left controller or " + openKey + " to open it on your left hand, " + unloadKey + " to unload it.";
-    else if (totfGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, press Y on the left controller to open the menu above your left hand.";
+    else if (totfGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, press Y on the left controller (the menu button on Steam) to open the menu above your left hand.";
     else if (totfGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Press Unload to take the menu out of the game.";
     else if (totfGame && injected) line = "The menu is running. Press Y on the left controller to open it above your left hand. Unload it in its Settings tab.";
     else if (injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, " + openKey + " opens the menu and " + unloadKey + " unloads it.";
@@ -1332,7 +1332,7 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
 
     if (vr) {
         std::vector<std::array<std::string, 2>> controls;
-        if (vr == 1)
+        if (vr == 1 && inGameMenu)
             controls = {{"Y (left controller)", "Open or close the menu"},
                          {openKey, "Open or close, game window in front"},
                          {"Right index finger", "Press buttons"},
@@ -1341,12 +1341,16 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
                          {"Hold B", "Fly"},
                          {"Hold a trigger", "Jetpack"},
                          {"Hold grip", "Platforms"}};
-        else
-            controls = {{"Y (left controller)", "Open or close the menu"},
+        else if (vr == 1)
+            controls = {{unloadKey, "Unload, game window in front"}, {"Hold B", "Fly"}, {"Hold a trigger", "Jetpack"}, {"Hold grip", "Platforms"}};
+        else if (inGameMenu)
+            controls = {{"Y or menu button", "Open or close the menu (Y on Meta, menu button on Steam)"},
                          {"Right glove", "Tap a button"},
                          {"Right trigger", "Press while pointing (Hand pointer)"},
                          {"Menu presses", "Never count as punches"},
                          {"Unload", "Settings tab on the board, or the app's Unload"}};
+        else
+            controls = {{"Unload", "The app's Unload button"}};
         bool online = vr == 1;
         int rows = ((int)controls.size() + 1) / 2;
         y += ch + S(16);

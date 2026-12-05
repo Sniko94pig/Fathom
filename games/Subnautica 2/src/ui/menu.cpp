@@ -652,7 +652,7 @@ void Menu::Toggle(Feature& f, bool on) {
 
 void Menu::RunPermanent(Feature& f) {
     Feature* pf = &f;
-    Ask("Are you sure?", f.label + (m.backupSaves && !embedded ? " cannot be undone. Your save files are backed up first." : " cannot be undone."), "Yes, do it", [this, pf] {
+    Ask("Are you sure?", f.label + (m.backupSaves ? " cannot be undone. Your save files are backed up first." : " cannot be undone."), "Yes, do it", [this, pf] {
         WithBackup([this, pf] {
             if (!pf->available || pf->building) {
                 Notify(pf->label + " is not available", ICON_LOCK);
