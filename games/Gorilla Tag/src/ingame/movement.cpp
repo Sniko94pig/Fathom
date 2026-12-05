@@ -320,6 +320,8 @@ void ClimbTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
         return;
     }
     float s = w.scale;
+    Vec3 v = m.v;
+    bool fire = false, away = false;
     for (int i = 0; i < 2; ++i) {
         ClimbHand& ch = climb[i];
         Vec3 n = t.hit[i].normal;
@@ -333,13 +335,14 @@ void ClimbTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
         if (!ch.wall) continue;
         ch.since += c.dt;
         if (!ch.boosted && !t.Any() && ch.since < 0.25f) {
-            Vec3 v = m.v;
-            float speed = un::Len(v);
-            if (speed > 1.0f * s && (v.y > 0.0f || un::Dot(v, ch.normal) > 0.0f)) m.Put(ClampLen(un::Mul(v, 1.2f), std::max(speed, 9.0f * s)));
+            fire = true;
+            if (v.y > 0.0f || un::Dot(v, ch.normal) > 0.0f) away = true;
             ch.boosted = true;
         }
         if (ch.since > 0.3f) ch.wall = false;
     }
+    float speed = un::Len(v);
+    if (fire && away && speed > 1.0f * s) m.Put(ClampLen(un::Mul(v, 1.2f), std::max(speed, 9.0f * s)));
 }
 
 bool Lower(std::string s, const char* what) {
