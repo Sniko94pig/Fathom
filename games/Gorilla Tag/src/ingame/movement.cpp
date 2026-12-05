@@ -119,7 +119,11 @@ un::Fd rightClimber("EquipmentInteractor", "rightClimber");
 un::Fd climberGrabber("GorillaLocomotion.Climbing.GorillaHandClimber", "grabber");
 un::Fd climberBusy("GorillaLocomotion.Climbing.GorillaHandClimber", "isClimbing");
 un::Fd grabberHolding("GorillaGrabber", "currentGrabbable");
-un::Fn colliderOn("UnityEngine.Collider", "set_enabled", 1);
+un::Fd leftItem("EquipmentInteractor", "leftHandHeldEquipment");
+un::Fd rightItem("EquipmentInteractor", "rightHandHeldEquipment");
+un::Fd headCol("GorillaLocomotion.GTPlayer", "headCollider");
+un::Fd bodyCol("GorillaLocomotion.GTPlayer", "bodyCollider");
+un::Fn ignorePair("UnityEngine.Physics", "IgnoreCollision", {"UnityEngine.Collider", "UnityEngine.Collider", "System.Boolean"});
 un::Fn fixedStep("UnityEngine.Time", "get_fixedDeltaTime", 0);
 
 struct FlyState {
@@ -132,6 +136,7 @@ float jetRamp = 0.0f;
 struct Platform {
     un::Hold go;
     bool held = false;
+    bool apart = false;
     int collider = 0;
 };
 Platform platforms[2];
@@ -140,12 +145,10 @@ un::Hold platformMat;
 struct Stick {
     bool down = false;
     bool waiting = false;
-    bool skip = false;
     bool held = false;
-    bool pad = false;
     float probe = 0.0f;
     uint64_t order = 0;
-    un::Hold anchor, spot, slab, grabber, player;
+    un::Hold anchor, spot, grabber, player;
 };
 Stick sticks[2];
 uint64_t stickOrder = 0;
@@ -324,9 +327,9 @@ void FlyTick(const Ctx& c, const World& w, Motion& m, bool combo) {
 
 void JetTick(const Ctx& c, const World& w, Motion& m, bool combo) {
     float trig = 0.0f;
-    if (!c.stopping && c.on("jetpack") && w.ready && w.rb && !fly.active && !combo) {
-        if (!sticks[0].held) trig = w.lTrigger;
-        if (!c.handBusy && !sticks[1].held) trig = std::max(trig, w.rTrigger);
+    if (!c.stopping && c.on("jetpack") && w.ready && w.rb && !fly.active && !combo && !sticks[0].held && !sticks[1].held) {
+        trig = w.lTrigger;
+        if (!c.handBusy) trig = std::max(trig, w.rTrigger);
     }
     bool firing = trig > 0.2f;
     jetRamp = firing ? std::min(1.0f, jetRamp + c.dt / 0.35f) : 0.0f;
@@ -374,12 +377,65 @@ void Paint(mono::Object* go) {
     if (mat) setSharedMat.Call(r, {mat});
 }
 
+mono::Object* Climber(int i) {
+    mono::Object* ei = interactor.Static();
+    if (!un::Alive(ei)) return nullptr;
+    mono::Object* c = (i == 0 ? leftClimber : rightClimber).Ref(ei);
+    return un::Alive(c) ? c : nullptr;
+}
+
+mono::Object* GrabberOf(int i) {
+    mono::Object* c = Climber(i);
+    mono::Object* g = c ? climberGrabber.Ref(c) : nullptr;
+    return un::Alive(g) ? g : nullptr;
+}
+
+bool GameClimbing() {
+    if (!climberBusy.ok()) return false;
+    for (int k = 0; k < 2; ++k) {
+        mono::Object* c = Climber(k);
+        if (c && climberBusy.Get<uint8_t>(c) != 0) return true;
+    }
+    return false;
+}
+
+bool HeldItem(int i) {
+    un::Fd& f = i == 0 ? leftItem : rightItem;
+    if (!f.ok()) return false;
+    mono::Object* ei = interactor.Static();
+    mono::Object* item = un::Alive(ei) ? f.Ref(ei) : nullptr;
+    return item && un::Alive(item);
+}
+
+bool GameGrip(int i) {
+    if (GameClimbing() || HeldItem(i)) return true;
+    mono::Object* g = GrabberOf(i);
+    return g && grabberHolding.ok() && grabberHolding.Ref(g);
+}
+
 void DropPlatform(Platform& p) {
     un::Destroy(p.go.get());
     p.go.reset();
     p.held = false;
+    p.apart = false;
     p.collider = 0;
 }
+
+void KeepApart(const World& w, Platform& p) {
+    if (p.apart || !ignorePair.ok() || !w.player) return;
+    mono::Class* cc = un::Cls("UnityEngine.Collider");
+    mono::Object* go = p.go.get();
+    mono::Object* mine = cc && un::Alive(go) ? un::GetComponent(go, cc) : nullptr;
+    if (!mine) return;
+    uint8_t yes = 1;
+    for (un::Fd* f : {&headCol, &bodyCol}) {
+        mono::Object* other = f->ok() ? f->Ref(w.player) : nullptr;
+        if (un::Alive(other)) ignorePair.Call(nullptr, {mine, other, &yes});
+    }
+    p.apart = true;
+}
+
+Vec3 BelowHand(const World& w, Vec3 at) { return un::Sub(at, Vec3{0.0f, 0.0625f * w.scale, 0.0f}); }
 
 bool Mine(int id) {
     if (id == 0) return false;
@@ -414,27 +470,36 @@ mono::Object* Slab(const World& w, Vec3 pos) {
 }
 
 void PlatformTick(const Ctx& c, const World& w) {
-    bool on = !c.stopping && c.on("platforms") && w.ready;
+    bool stickyOn = c.on("sticky_platforms");
+    bool on = !c.stopping && (c.on("platforms") || stickyOn) && w.ready;
     for (int i = 0; i < 2; ++i) {
         Platform& p = platforms[i];
         const gt::Hand& h = i == 0 ? w.left : w.right;
         float grip = i == 0 ? w.lGrip : w.rGrip;
-        bool want = on && h.valid && (p.held ? grip > 0.4f : grip > 0.6f);
+        bool want = on && h.valid && !sticks[i].held && (p.held ? (grip > 0.4f && !HeldItem(i)) : (grip > 0.6f && !GameGrip(i)));
         if (want && !p.held) {
-            mono::Object* go = Slab(w, un::Sub(h.pos, Vec3{0.0f, 0.0625f * w.scale, 0.0f}));
+            mono::Object* go = Slab(w, BelowHand(w, h.pos));
             if (!go) continue;
             mono::Class* cc = un::Cls("UnityEngine.Collider");
             mono::Object* col = cc ? un::GetComponent(go, cc) : nullptr;
             p.collider = col ? un::InstanceId(col) : 0;
             p.go.set(go);
             p.held = true;
+            p.apart = false;
         } else if (!want && p.held) {
             DropPlatform(p);
         } else if (p.held && !un::Alive(p.go.get())) {
             p.go.reset();
             p.held = false;
+            p.apart = false;
             p.collider = 0;
         }
+        if (!p.held || !stickyOn) continue;
+        mono::Object* go = p.go.get();
+        Vec3 at = BelowHand(w, h.pos);
+        if (!un::Alive(go) || !un::Finite(at)) continue;
+        KeepApart(w, p);
+        un::SetPosition(go, at);
     }
 }
 
@@ -618,34 +683,6 @@ bool CanStick() {
     return addHold.ok() && removeHold.ok() && interactor.ok() && leftClimber.ok() && rightClimber.ok() && climberGrabber.ok();
 }
 
-mono::Object* Climber(int i) {
-    mono::Object* ei = interactor.Static();
-    if (!un::Alive(ei)) return nullptr;
-    mono::Object* c = (i == 0 ? leftClimber : rightClimber).Ref(ei);
-    return un::Alive(c) ? c : nullptr;
-}
-
-mono::Object* GrabberOf(int i) {
-    mono::Object* c = Climber(i);
-    mono::Object* g = c ? climberGrabber.Ref(c) : nullptr;
-    return un::Alive(g) ? g : nullptr;
-}
-
-bool GameClimbing() {
-    if (!climberBusy.ok()) return false;
-    for (int k = 0; k < 2; ++k) {
-        mono::Object* c = Climber(k);
-        if (c && climberBusy.Get<uint8_t>(c) != 0) return true;
-    }
-    return false;
-}
-
-bool GameGrip(int i) {
-    if (GameClimbing()) return true;
-    mono::Object* g = GrabberOf(i);
-    return g && grabberHolding.ok() && grabberHolding.Ref(g);
-}
-
 struct Slot {
     mono::Object* grabber = nullptr;
     mono::Object* held = nullptr;
@@ -684,8 +721,13 @@ bool TreeSurface(const Surface& sf) {
     return sf.tree || (sf.treeMats && sf.mats == 1 && !sf.blocked) || TrunkShape(sf) || (!sf.blocked && BranchShape(sf));
 }
 
+bool OwnTouch(const Touches& t, int i) {
+    if (!t.on[i]) return false;
+    return t.real[i] ? Mine(t.hit[i].collider) : platforms[i].held;
+}
+
 bool Reachable(const World& w, const Touches& t, int i, bool wallOn, bool treeOn, Vec3 at, bool scan, int& budget) {
-    if (t.on[i]) {
+    if (t.on[i] && !OwnTouch(t, i)) {
         if (wallOn || (treeOn && (t.tree[i] || t.branchy[i]))) return true;
         auto it = treeOn && t.real[i] ? surf.byId.find(t.hit[i].collider) : surf.byId.end();
         if (it != surf.byId.end() && TreeSurface(it->second)) return true;
@@ -710,9 +752,7 @@ bool Reachable(const World& w, const Touches& t, int i, bool wallOn, bool treeOn
     return false;
 }
 
-Vec3 UnderHand(const World& w, Vec3 at) { return un::Sub(at, Vec3{0.0f, 0.06f * w.scale, 0.0f}); }
-
-bool StartStick(const World& w, int i, bool pad) {
+bool StartStick(const World& w, int i) {
     Stick& s = sticks[i];
     mono::Object* grabber = GrabberOf(i);
     if (!grabber || !w.player) return false;
@@ -739,20 +779,7 @@ bool StartStick(const World& w, int i, bool pad) {
     s.grabber.set(grabber);
     s.player.set(w.player);
     s.held = true;
-    s.pad = pad;
     s.order = ++stickOrder;
-    if (pad) {
-        mono::Object* slab = Slab(w, UnderHand(w, at));
-        mono::Class* cc = un::Cls("UnityEngine.Collider");
-        mono::Object* col = slab && cc ? un::GetComponent(slab, cc) : nullptr;
-        if (col) {
-            uint8_t off = 0;
-            bool done = false;
-            colliderOn.Call(col, {&off}, &done);
-            if (!done) un::Destroy(col);
-        }
-        if (slab) s.slab.set(slab);
-    }
     gt::Vibrate(i == 0, 0.15f, 0.03f);
     return true;
 }
@@ -767,15 +794,12 @@ void EndStick(int i) {
             removeHold.Call(p, {g, &left});
         }
     }
-    un::Destroy(s.slab.get());
     un::Destroy(s.anchor.get());
-    s.slab.reset();
     s.anchor.reset();
     s.spot.reset();
     s.grabber.reset();
     s.player.reset();
     s.held = false;
-    s.pad = false;
     s.order = 0;
 }
 
@@ -788,7 +812,7 @@ void KeepStick(const World& w, int i) {
     Stick& s = sticks[i];
     mono::Object* go = s.anchor.get();
     mono::Object* g = s.grabber.get();
-    if (!un::Alive(go) || !un::Alive(g) || s.player.get() != w.player) {
+    if (!un::Alive(go) || !un::Alive(g) || s.player.get() != w.player || HeldItem(i)) {
         EndStick(i);
         return;
     }
@@ -817,25 +841,22 @@ void KeepStick(const World& w, int i) {
         if (len > most) want = un::Add(hand, un::Mul(gap, most / len));
     }
     if (un::Dist(want, at) > 1e-5f) un::SetPosition(go, want);
-    mono::Object* slab = s.slab.get();
-    if (s.pad && un::Alive(slab)) un::SetPosition(slab, UnderHand(w, want));
 }
 
 void StickTick(const Ctx& c, const World& w, const Touches& t) {
-    bool wallOn = c.on("wall_climb"), treeOn = c.on("tree_climb"), padOn = c.on("sticky_platforms");
+    bool wallOn = c.on("wall_climb"), treeOn = c.on("tree_climb");
     bool frozen = w.player && frozenFlag.Get<uint8_t>(w.player) != 0;
-    bool live = !c.stopping && w.ready && w.player && !fly.active && !frozen && (wallOn || treeOn || padOn) && CanStick() && !GameClimbing();
+    bool live = !c.stopping && w.ready && w.player && !fly.active && !frozen && (wallOn || treeOn) && CanStick() && !GameClimbing();
     int budget = 4;
     for (int i = 0; i < 2; ++i) {
         Stick& s = sticks[i];
-        float trig = i == 0 ? w.lTrigger : w.rTrigger;
+        float grip = i == 0 ? w.lGrip : w.rGrip;
         bool was = s.down;
-        s.down = was ? trig > 0.35f : trig > 0.65f;
+        s.down = was ? grip > 0.4f : grip > 0.6f;
         bool press = s.down && !was;
         if (!live || !s.down) {
             if (s.held) EndStick(i);
             s.waiting = false;
-            s.skip = false;
             continue;
         }
         if (s.held) {
@@ -843,26 +864,16 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
             continue;
         }
         if (press) {
-            s.skip = i == 1 && c.handBusy;
-            s.waiting = !s.skip;
+            s.waiting = true;
             s.probe = 0.0f;
         }
         if (!s.waiting || GameGrip(i)) continue;
         mono::Object* grabber = GrabberOf(i);
         if (!grabber) continue;
-        bool surface = false;
-        if (wallOn || treeOn) {
-            s.probe -= c.dt;
-            bool scan = press || s.probe <= 0.0f;
-            if (scan) s.probe = 0.05f;
-            surface = Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget);
-        }
-        if (surface || (padOn && press)) {
-            StartStick(w, i, !surface);
-            s.waiting = false;
-        } else if (!wallOn && !treeOn) {
-            s.waiting = false;
-        }
+        s.probe -= c.dt;
+        bool scan = press || s.probe <= 0.0f;
+        if (scan) s.probe = 0.05f;
+        if (Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget) && StartStick(w, i)) s.waiting = false;
     }
 }
 
@@ -1544,7 +1555,7 @@ bool Supported(const std::string& id) {
     if (id == "fly") return gravitySet.ok() && gravityGet.ok() && setVelocity.ok();
     if (id == "jetpack") return setVelocity.ok();
     if (id == "platforms") return primitive.ok();
-    if (id == "sticky_platforms") return CanStick() && primitive.ok();
+    if (id == "sticky_platforms") return primitive.ok();
     if (id == "wall_climb") return CanStick() && tapData.ok() && overlap.ok();
     if (id == "tree_climb") return CanStick() && tapData.ok() && overlap.ok() && hitCollider.ok() && colliderBounds.ok();
     if (id == "auto_branch")
@@ -1592,7 +1603,6 @@ void Release(const Ctx& c) {
         EndStick(i);
         sticks[i].down = false;
         sticks[i].waiting = false;
-        sticks[i].skip = false;
     }
     for (Platform& p : platforms) DropPlatform(p);
     un::Destroy(platformMat.get());
