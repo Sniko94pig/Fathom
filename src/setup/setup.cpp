@@ -41,6 +41,7 @@ const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.ex
 const wchar_t* kSteamMenus[] = {L"Subnautica2/Subnautica2/Binaries/Win64", L"Subnautica", L"Sons Of The Forest", L"ULTRAKILL", L"Geometry Dash",
                                 L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64"};
 const wchar_t* kMenuList = L"menu-folders.txt";
+const wchar_t* kLocalMenus[] = {L"Grand Theft Auto V", L"Gorilla Tag", L"The Thrill of the Fight"};
 const UINT WM_REFRESH = WM_APP + 1;
 const int ID_MAIN = 101, ID_SECOND = 102, ID_CHECK = 103;
 
@@ -165,7 +166,9 @@ std::vector<fs::path> SteamLibraries() {
 bool IsMenuFolder(const fs::path& f) {
     std::error_code ec;
     std::wstring name = f.filename().wstring();
-    if (_wcsicmp(name.c_str(), L"fathom") != 0 && _wcsicmp(name.c_str(), L"Grand Theft Auto V") != 0) return false;
+    bool local = false;
+    for (const wchar_t* m : kLocalMenus) local = local || _wcsicmp(name.c_str(), m) == 0;
+    if (_wcsicmp(name.c_str(), L"fathom") != 0 && !local) return false;
     if (!fs::is_directory(f, ec)) return false;
     for (const wchar_t* n : {L"home.txt", L"settings.json", L"fathom.log", L"mods", L"native"})
         if (fs::exists(f / n, ec)) return true;
@@ -186,7 +189,8 @@ std::vector<fs::path> MenuFolders(const fs::path& dir) {
     for (const fs::path& lib : SteamLibraries())
         for (const wchar_t* g : kSteamMenus) add(lib / L"steamapps" / L"common" / g / L"fathom");
     std::wstring local = Known(FOLDERID_LocalAppData);
-    if (!local.empty()) add(fs::path(local) / L"Fathom" / L"Grand Theft Auto V");
+    if (!local.empty())
+        for (const wchar_t* m : kLocalMenus) add(fs::path(local) / L"Fathom" / m);
     std::wstring roaming = Known(FOLDERID_RoamingAppData);
     if (!roaming.empty()) add(fs::path(roaming) / L".minecraft" / L"fathom");
     std::ifstream list(dir / kMenuList, std::ios::binary);
@@ -583,8 +587,12 @@ bool Uninstall() {
     if (ok) fs::remove(dir / kMenuList, ec);
     if (removeGameData) {
         std::wstring local = Known(FOLDERID_LocalAppData);
-        if (!local.empty() && fs::is_directory(fs::path(local) / L"Fathom", ec) && fs::is_empty(fs::path(local) / L"Fathom", ec))
-            fs::remove(fs::path(local) / L"Fathom", ec);
+        if (!local.empty()) {
+            fs::path base = fs::path(local) / L"Fathom";
+            for (const wchar_t* m : kLocalMenus)
+                if (fs::is_directory(base / m, ec) && fs::is_empty(base / m, ec)) fs::remove(base / m, ec);
+            if (fs::is_directory(base, ec) && fs::is_empty(base, ec)) fs::remove(base, ec);
+        }
     }
     progress = 0.7f;
     if (opt.shortcut) {
