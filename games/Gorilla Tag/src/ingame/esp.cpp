@@ -64,6 +64,12 @@ struct Xray {
     bool seen = false;
 };
 
+struct Paint {
+    un::Hold body;
+    Color color{-1, -1, -1, -1};
+    bool seen = false;
+};
+
 struct Box {
     Vec3 center, extents;
 };
@@ -73,10 +79,13 @@ Pub pub;
 std::atomic<bool> colorsOn{false};
 std::unordered_map<mono::Object*, RigVis> vis;
 std::unordered_map<mono::Object*, Xray> xrays;
+std::unordered_map<mono::Object*, Paint> paints;
+un::Hold block;
 vrq::Quad sorQuad, modeQuad, rings[2];
 Quat hudRot;
 bool hudInit = false;
 float xrayCheck = 0.0f;
+float paintCheck = 0.0f;
 
 un::Fd rigMainSkin("VRRig", "mainSkin");
 un::Fd rigBody("VRRig", "bodyRenderer");
@@ -99,6 +108,15 @@ un::Fn matCtor("UnityEngine.Material", ".ctor", {"UnityEngine.Material"});
 un::Fn matColor("UnityEngine.Material", "SetColor", {"System.String", "UnityEngine.Color"});
 un::Fn arraySet("System.Array", "SetValue", {"System.Object", "System.Int32"});
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
+un::Fn blockCtor("UnityEngine.MaterialPropertyBlock", ".ctor", 0);
+un::Fn blockColor("UnityEngine.MaterialPropertyBlock", "SetColor", {"System.String", "UnityEngine.Color"});
+un::Fn blockClear("UnityEngine.MaterialPropertyBlock", "Clear", 0);
+un::Fn setBlock("UnityEngine.Renderer", "SetPropertyBlock", {"UnityEngine.MaterialPropertyBlock"});
+un::Fn hasBlock("UnityEngine.Renderer", "HasPropertyBlock", 0);
+un::Fn rendMaterial("UnityEngine.Renderer", "get_sharedMaterial", 0);
+un::Fn matHas("UnityEngine.Material", "HasProperty", {"System.String"});
+
+const char* const kColorNames[] = {"_BaseColor", "_Color"};
 
 bool Same(const Color& a, const Color& b) {
     return std::fabs(a.r - b.r) < 0.004f && std::fabs(a.g - b.g) < 0.004f && std::fabs(a.b - b.b) < 0.004f && std::fabs(a.a - b.a) < 0.004f;
@@ -197,7 +215,7 @@ bool AllOurs(mono::Object* arr, mono::Object* m) {
     return true;
 }
 
-mono::Object* XraySource(const Rig& r) {
+mono::Object* Body(const Rig& r) {
     mono::Object* body = rigBody.Ref(r.rig);
     mono::Object* src = nullptr;
     if (un::Alive(body)) {
@@ -261,7 +279,7 @@ bool XrayBuild(Xray& x, mono::Object* src) {
 void XrayApply(const Rig& r, Color tint, bool check) {
     Xray& x = xrays[r.rig];
     x.seen = true;
-    mono::Object* src = XraySource(r);
+    mono::Object* src = Body(r);
     bool built = x.go.held() && un::Alive(x.go.get()) && un::Alive(x.smr.get());
     if (!src || (built && x.source.get() != src)) {
         if (x.go.held() || x.mat.held()) XrayRemove(x);
@@ -303,6 +321,85 @@ void XrayTick(const Ctx& c, const World& w, bool on, bool gm) {
         }
         XrayRemove(it->second);
         it = xrays.erase(it);
+    }
+}
+
+mono::Object* Block() {
+    mono::Object* b = block.get();
+    if (b) return b;
+    mono::Class* bc = un::Cls("UnityEngine.MaterialPropertyBlock");
+    if (!bc) return nullptr;
+    b = mono::New(bc);
+    bool ok = false;
+    if (b) blockCtor.Call(b, {}, &ok);
+    if (!ok) return nullptr;
+    block.set(b);
+    return b;
+}
+
+void Unpaint(Paint& p) {
+    mono::Object* body = p.body.get();
+    if (un::Alive(body)) setBlock.Call(body, {nullptr});
+    p.body.reset();
+    p.color = {-1, -1, -1, -1};
+}
+
+void UnpaintAll() {
+    for (auto& [k, p] : paints) Unpaint(p);
+    paints.clear();
+}
+
+bool PaintBody(Paint& p, mono::Object* body, Color col) {
+    if (p.body.get() != body && hasBlock.Bool(body)) return false;
+    mono::Object* m = rendMaterial.Call(body);
+    mono::Object* b = Block();
+    if (!un::Alive(m) || !b) return false;
+    blockClear.Call(b);
+    int found = 0;
+    for (const char* name : kColorNames) {
+        if (!matHas.Bool(m, {un::Str(name)})) continue;
+        blockColor.Call(b, {un::Str(name), &col});
+        ++found;
+    }
+    if (!found) {
+        if (p.body.held()) Unpaint(p);
+        return false;
+    }
+    bool ok = false;
+    setBlock.Call(body, {b}, &ok);
+    if (!ok) return false;
+    p.body.set(body);
+    p.color = col;
+    return true;
+}
+
+void PaintTick(const Ctx& c, const World& w, bool on) {
+    if (!on) {
+        if (!paints.empty()) UnpaintAll();
+        return;
+    }
+    paintCheck -= c.dt;
+    bool check = paintCheck <= 0.0f;
+    if (check) paintCheck = 0.5f;
+    for (auto& [k, p] : paints) p.seen = false;
+    for (const Rig& r : w.rigs) {
+        if (r.local) continue;
+        Paint& p = paints[r.rig];
+        p.seen = true;
+        mono::Object* body = Body(r);
+        bool moved = p.body.get() != body;
+        if (moved && p.body.held()) Unpaint(p);
+        if (!body) continue;
+        Color col = w.tagGame && r.tagged ? kRed : kGreen;
+        if (check || (!moved && !Same(p.color, col))) PaintBody(p, body, col);
+    }
+    for (auto it = paints.begin(); it != paints.end();) {
+        if (it->second.seen) {
+            ++it;
+            continue;
+        }
+        Unpaint(it->second);
+        it = paints.erase(it);
     }
 }
 
@@ -435,11 +532,13 @@ void Tick(const Ctx& c) {
     if (c.stopping || !w.ready) {
         DropAllVis();
         XrayClear();
+        UnpaintAll();
         std::lock_guard<std::mutex> g(pubLock);
         pub = Pub{};
         return;
     }
     XrayTick(c, w, xray, gm);
+    PaintTick(c, w, gm);
     bool drawn = hud::Texture() && hud::CurrentLayer() >= 0 && w.headValid;
     Pub next;
     next.box = esp && drawn;
@@ -466,7 +565,7 @@ void Tick(const Ctx& c) {
                 if (Ensure(v.box, "Fathom Box", hud::kBox, 20)) {
                     Vec3 center = un::Sub(r.head, Vec3{0.0f, 0.32f * rs, 0.0f});
                     v.box.SetSize(0.72f * rs, 0.98f * rs);
-                    v.box.SetColor(Tint(w, r, gm, {0.96f, 0.96f, 0.98f, 0.92f}));
+                    v.box.SetColor({0.96f, 0.96f, 0.98f, 0.92f});
                     Face(v.box, center, w);
                     v.box.Show(true);
                 }
@@ -523,6 +622,8 @@ void Tick(const Ctx& c) {
 void Release(const Ctx&) {
     DropAllVis();
     XrayClear();
+    UnpaintAll();
+    block.reset();
     colorsOn = false;
     std::lock_guard<std::mutex> g(pubLock);
     pub = Pub{};

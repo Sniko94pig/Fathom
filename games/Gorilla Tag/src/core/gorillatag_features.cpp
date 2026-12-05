@@ -106,7 +106,7 @@ void BuildFeatures(Model& m) {
 
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
     Toggle(m, Visuals, "player_info", "Player info", "Name, user ID and more over each gorilla");
-    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, tagged red, others green");
+    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, tagged bodies red, others green");
     Toggle(m, Visuals, "sor", "SOR", "Safe or not, meters to the nearest tagger");
     Toggle(m, Visuals, "xray", "X-ray vision", "See every gorilla through walls");
     Toggle(m, Visuals, "rainbow_sky", "Rainbow sky", "Rainbow colors in the sky, only for you");
