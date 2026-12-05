@@ -169,8 +169,12 @@ bool IsMenuFolder(const fs::path& f) {
     bool local = false;
     for (const wchar_t* m : kLocalMenus) local = local || _wcsicmp(name.c_str(), m) == 0;
     if (_wcsicmp(name.c_str(), L"fathom") != 0 && !local) return false;
+    if (local) {
+        std::wstring appData = Known(FOLDERID_LocalAppData);
+        if (appData.empty() || !fs::equivalent(f.parent_path(), fs::path(appData) / L"Fathom", ec)) return false;
+    }
     if (!fs::is_directory(f, ec)) return false;
-    for (const wchar_t* n : {L"home.txt", L"settings.json", L"fathom.log", L"mods", L"native"})
+    for (const wchar_t* n : {L"home.txt", L"settings.json", L"fathom.log", L"mods", L"native", L"The Thrill of the Fight save.reg"})
         if (fs::exists(f / n, ec)) return true;
     for (auto it = fs::directory_iterator(f, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
         if (_wcsnicmp(it->path().filename().c_str(), L"fathom", 6) == 0) return true;
