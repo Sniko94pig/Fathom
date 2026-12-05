@@ -32,6 +32,9 @@ Fd boutInstance("TotF.BoutController", "instance");
 Fd boutBoxers("TotF.BoutController", "<boxers>k__BackingField");
 Fd boutKo("TotF.BoutController", "boutOverByKO");
 Fd enemyGettingUp("TotF.EnemyController", "isGettingUp");
+Fd enemyKneeling("TotF.EnemyController", "isKneeling");
+Fd boxerTimer("TotF.BoxerController", "<knockdownTimer>k__BackingField");
+Fn enemyGetUp("TotF.EnemyController", "GetUp", 1);
 Fd vrmIntegration("VRManager", "integration");
 Fd ovrPaused("OculusVRIntegration", "paused");
 Fn timeScaleGet("UnityEngine.Time", "get_timeScale", 0);
@@ -453,8 +456,15 @@ void LetUp(Object* boxer) {
     if (!un::Alive(boxer)) return;
     StayDown(boxer, false);
     mono::Class* ec = EnemyClass();
-    if (!IsDown(boxer) || !ec || !un::IsA(boxer, ec) || !enemyGettingUp.ok()) return;
-    if (enemyGettingUp.Get<uint8_t>(boxer, 0) != 0) enemyGettingUp.Set<uint8_t>(boxer, 0);
+    if (!IsDown(boxer) || !ec || !un::IsA(boxer, ec)) return;
+    bool gettingUp = enemyGettingUp.ok() && enemyGettingUp.Get<uint8_t>(boxer, 0) != 0;
+    bool kneeling = enemyKneeling.ok() && enemyKneeling.Get<uint8_t>(boxer, 0) != 0;
+    bool kneelDone = kneeling && boxerTimer.ok() && boxerTimer.Get<float>(boxer, 1.0f) <= 0.0f;
+    if (!gettingUp && !kneelDone) return;
+    bool fromKo = false, ok = false;
+    if (enemyGetUp.ok()) enemyGetUp.Call(boxer, {&fromKo}, &ok);
+    if (!ok && gettingUp) enemyGettingUp.Set<uint8_t>(boxer, 0);
+    LOG("the opponent was let up after the menu held it down");
 }
 
 bool KoCalled(Object* bout) { return un::Alive(bout) && boutKo.ok() && boutKo.Get<uint8_t>(bout, 0) != 0; }
