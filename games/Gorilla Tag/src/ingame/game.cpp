@@ -130,10 +130,26 @@ un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
 
 std::atomic<bool> broken{false};
 unsigned int faultCode = 0;
+void* faultAddress = nullptr;
+const char* stage = "";
 
-int Filter(unsigned int code) {
-    faultCode = code;
+int Filter(EXCEPTION_POINTERS* info) {
+    faultCode = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
+    faultAddress = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionAddress : nullptr;
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+std::string FaultPlace() {
+    HMODULE mod = nullptr;
+    if (!faultAddress || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)faultAddress, &mod) || !mod)
+        return "game script code";
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(mod, path, MAX_PATH);
+    const wchar_t* name = wcsrchr(path, L'\\');
+    name = name ? name + 1 : path;
+    char out[MAX_PATH + 32] = {};
+    snprintf(out, sizeof(out), "%ls+%llX", name, (unsigned long long)((uintptr_t)faultAddress - (uintptr_t)mod));
+    return out;
 }
 
 void CheckBroken() {
@@ -142,7 +158,7 @@ void CheckBroken() {
 }
 
 void Faulted() {
-    if (faults++ < 20) LOG("crash avoided in %s (code %08X)", faultWhere, faultCode);
+    if (faults++ < 20) LOG("crash avoided in %s%s%s at %s (code %08X)", faultWhere, *stage ? ", step " : "", stage, FaultPlace().c_str(), faultCode);
     CheckBroken();
 }
 
@@ -150,7 +166,7 @@ bool GuardResolve(const Group* g, bool* ok) {
     __try {
         *ok = g->resolve();
         return true;
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
         *ok = false;
         return false;
@@ -160,7 +176,7 @@ bool GuardResolve(const Group* g, bool* ok) {
 bool GuardSupported(const Group* g, const std::string* id) {
     __try {
         return g->supported(*id);
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
         return false;
     }
@@ -170,7 +186,7 @@ bool GuardTick(const Group* g, const Ctx* c) {
     __try {
         g->tick(*c);
         return true;
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
         return false;
     }
@@ -180,7 +196,7 @@ bool GuardRelease(const Group* g, const Ctx* c) {
     __try {
         g->release(*c);
         return true;
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
         return false;
     }
@@ -190,7 +206,7 @@ bool GuardAction(const Group* g, const Job* j, const Ctx* c) {
     __try {
         g->action(j->id, j->inputs, *c);
         return true;
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
         return false;
     }
@@ -416,6 +432,7 @@ void VrSetup() {
         }
         vr = Vr::Waiting;
     }
+    stage = "starting the VR menu (camera)";
     if (!world.ready || !hud::Camera(world)) return;
     if (!hud::DesktopKnown(world) && ++vrDesktopWait < 600) return;
     if (++vrTries > 600) {
@@ -423,6 +440,7 @@ void VrSetup() {
         return;
     }
     if (!vrgfx::Stopped() && panelId >= 0) {
+        stage = "starting the VR menu (panel)";
         Object* pt = vrq::ExternalTexture(vrpanel::Config{}.texW, vrpanel::Config{}.texH, vrgfx::Srv(panelId));
         Object* ht = vrq::ExternalTexture(2048, 2048, vrgfx::Srv(hudId));
         if (!pt || !ht) {
@@ -448,6 +466,7 @@ void VrSetup() {
         return;
     }
     if (!probe.held()) {
+        stage = "starting the VR menu (test texture)";
         mono::Class* tc = un::Cls("UnityEngine.Texture2D");
         Object* t = tc ? mono::New(tc) : nullptr;
         bool ok = false;
@@ -463,10 +482,17 @@ void VrSetup() {
         probe.set(t);
         return;
     }
+    stage = "starting the VR menu (game texture)";
     void* native = texNative.Val<void*>(probe.get(), {}, nullptr);
     if (!native) return;
     std::string err;
     bool linear = colorSpace.Val<int>(nullptr, {}, 0) == 1;
+    static bool told = false;
+    if (!told) {
+        told = true;
+        LOG("vr setup: game texture %p", native);
+    }
+    stage = "starting the VR menu (graphics device)";
     if (!vrgfx::Setup(native, linear, err)) {
         VrFail(err);
         return;
@@ -553,26 +579,36 @@ void VrRelease() {
 
 void Tick(int frame) {
     (void)frame;
+    stage = "settings";
     TakeSnap();
     bool full = ++fullRead >= 15;
     if (full) fullRead = 0;
+    stage = full || !wasReady ? "reading the game (full)" : "reading the game";
     Read(world, full || !wasReady);
     std::vector<Job> todo = TakeQueued();
+    stage = "frame timing";
     Ctx c = MakeCtx(snap, false);
+    stage = "starting the VR menu";
     VrSetup();
+    stage = "player changes";
     Transitions(c);
     if (broken) return;
+    stage = "VR menu";
     VrTick(c);
     c.handBusy = vrpanel::HandBusy();
     if (broken) return;
+    stage = "modules";
     TickGroups(c);
     if (broken) return;
+    stage = "actions";
     RunActions(todo, c);
     if (broken) return;
     DropFaulty(c);
     if (broken) return;
     for (const std::string& m : un::TakeMissing()) LOG("not found in the game: %s", m.c_str());
+    stage = "VR drawing event";
     IssueEvent();
+    stage = "";
 }
 
 template <class F>
@@ -619,7 +655,7 @@ void TickFrame() {
 void SafeTick() {
     __try {
         TickFrame();
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
     }
 }
@@ -627,7 +663,7 @@ void SafeTick() {
 void SafeStop() {
     __try {
         StopFrame();
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
     }
 }
@@ -635,7 +671,7 @@ void SafeStop() {
 void SafeIssue() {
     __try {
         IssueEvent();
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
     }
 }
@@ -643,7 +679,7 @@ void SafeIssue() {
 bool SafeUnsubscribe() {
     __try {
         return Unsubscribe();
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
         return false;
     }
@@ -707,7 +743,7 @@ void CleanStep() {
 void SafeClean() {
     __try {
         CleanStep();
-    } __except (Filter(GetExceptionCode())) {
+    } __except (Filter(GetExceptionInformation())) {
         Faulted();
     }
 }
