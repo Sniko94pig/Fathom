@@ -36,6 +36,7 @@ struct World {
     float scale = 1.0f;
     float rTrigger = 0.0f;
     bool lSecondary = false;
+    bool steam = false;
     Object* bout = nullptr;
     Object* enemy = nullptr;
     bool fight = false;

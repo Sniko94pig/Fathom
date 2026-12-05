@@ -130,7 +130,8 @@ Object* SteamDevice(Object* tracker) {
 }
 
 void ReadInputs(World& w) {
-    if (SteamMode()) {
+    w.steam = SteamMode();
+    if (w.steam) {
         Object* l = SteamDevice(trackers[0]);
         Object* r = SteamDevice(trackers[1]);
         uint64_t menu = 2;

@@ -90,6 +90,8 @@ std::atomic<int> ticking{0};
 std::atomic<bool> subscribed{false};
 std::atomic<bool> unloadWanted{false};
 std::atomic<bool> allowOpen{true};
+std::atomic<bool> steamButton{false};
+bool hintSteam = false;
 std::wstring folder;
 uintptr_t delegateHandle = 0;
 bool unsubscribed = false;
@@ -286,7 +288,7 @@ Ctx MakeCtx(const Snap& s, bool stopping) {
 void ReleaseGroups(const Ctx& c) {
     for (Slot& sl : slots) {
         if (broken) return;
-        if (!sl.ok) continue;
+        if (!sl.ok && !(c.stopping && sl.dropped)) continue;
         faultWhere = sl.g->name;
         if (GuardRelease(sl.g, &c)) continue;
         ++sl.faults;
@@ -300,7 +302,11 @@ void Drop(Slot& sl, const Ctx& c) {
     sl.dropped = true;
     LOG("%s modules stopped after %d errors", sl.g->name, sl.faults);
     faultWhere = sl.g->name;
-    if (!GuardRelease(sl.g, &c)) LOG("%s could not switch everything off", sl.g->name);
+    Snap off = OffSnap();
+    Ctx last = c;
+    last.snap = &off;
+    last.stopping = true;
+    if (!GuardRelease(sl.g, &last)) LOG("%s could not switch everything off", sl.g->name);
     for (const std::string& id : featureIds) {
         if (broken) return;
         faultWhere = sl.g->name;
@@ -367,12 +373,34 @@ bool SnapOn(const char* id, bool fallback) {
     return it != snap.on.end() ? it->second : fallback;
 }
 
+std::string OpenButton(bool steam) { return steam ? "the left menu button" : "Y on the left controller"; }
+
+std::vector<std::pair<std::string, std::string>> Controls(bool steam) {
+    return {
+        {steam ? "Left menu button" : "Left Y button", "Open or close this board"},
+        {"Right glove", "Tap a button on the board"},
+        {"Right trigger", "Press while pointing at the board"},
+        {"Menu presses", "Never count as punches"},
+    };
+}
+
+std::string HideHint(bool steam) { return "Press " + OpenButton(steam) + " to hide"; }
+
+void ButtonTexts() {
+    steamButton = world.steam;
+    if (world.steam == hintSteam || !modelLock) return;
+    std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
+    if (!g.owns_lock()) return;
+    vrui::SetControls(Controls(world.steam), HideHint(world.steam));
+    hintSteam = world.steam;
+}
+
 void MenuFrame(bool greet) {
     if (!modelLock || !model || !menu) return;
     std::lock_guard<std::mutex> g(*modelLock);
     if (greet && !greeted) {
         greeted = true;
-        menu->Notify("Fathom loaded. Press Y on the left controller to open the menu", ICON_CROSSHAIR);
+        menu->Notify("Fathom loaded. Press " + OpenButton(steamButton.load()) + " to open the menu", ICON_CROSSHAIR);
     }
     std::vector<std::string> told;
     std::string note;
@@ -579,6 +607,7 @@ void Tick(int frame) {
     if (full) fullRead = 0;
     stage = full || !wasReady ? "reading the game (full)" : "reading the game";
     Read(world, full || !wasReady);
+    ButtonTexts();
     std::vector<Job> todo = TakeQueued();
     stage = "frame timing";
     Ctx c = MakeCtx(snap, false);
@@ -670,6 +699,15 @@ void SafeIssue() {
     }
 }
 
+bool SafeSettle() {
+    __try {
+        return ttworld::Settle();
+    } __except (Filter(GetExceptionInformation())) {
+        Faulted();
+        return true;
+    }
+}
+
 bool SafeUnsubscribe() {
     __try {
         return Unsubscribe();
@@ -726,7 +764,7 @@ void CleanStep() {
         return;
     }
     Slot& sl = slots[step];
-    if (!sl.ok) return;
+    if (!sl.ok && !sl.dropped) return;
     Snap off = OffSnap();
     Ctx c = CleanCtx(off);
     faultWhere = sl.g->name;
@@ -791,8 +829,9 @@ void __stdcall OnRender() {
         stop = 4;
     } else if (st == 4) {
         ++drain;
+        bool settled = SafeSettle();
         if (!vrEvents || vrgfx::Stopped()) {
-            Detach();
+            if (settled && !broken) Detach();
         } else {
             if (drain == 3) vrgfx::Stop();
             SafeIssue();
@@ -906,17 +945,11 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
             f.apply = none;
         }
     }
-    std::vector<std::pair<std::string, std::string>> controls = {
-        {"Left Y button", "Open or close this board"},
-        {"Right glove", "Tap a button on the board"},
-        {"Right trigger", "Press while pointing at the board"},
-        {"Menu presses", "Never count as punches"},
-    };
     vrui::Hooks h;
     h.status = [](bool& good) { return hud::Status(good); };
     h.prefs = {kPrefs[0], kPrefs[1], kPrefs[2]};
-    h.controls = controls;
-    h.hideHint = "Press Y on the left controller to hide";
+    h.controls = Controls(hintSteam);
+    h.hideHint = HideHint(hintSteam);
     vrui::Setup(&m, &lock, mn, std::move(h));
 }
 

@@ -31,6 +31,7 @@ struct Hooks {
 };
 
 void Setup(core::Model* model, std::mutex* lock, ui::Menu* menu, Hooks hooks);
+void SetControls(std::vector<std::pair<std::string, std::string>> controls, std::string hideHint);
 void Draw(int w, int h);
 int TakePresses();
 void Reset();

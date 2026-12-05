@@ -808,6 +808,11 @@ void Setup(core::Model* m, std::mutex* lock, ui::Menu* mn, Hooks h) {
     Reset();
 }
 
+void SetControls(std::vector<std::pair<std::string, std::string>> controls, std::string hideHint) {
+    hooks.controls = std::move(controls);
+    hooks.hideHint = std::move(hideHint);
+}
+
 void Reset() {
     page.clear();
     tabSet = false;

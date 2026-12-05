@@ -17,6 +17,7 @@ using un::Vec3;
 
 struct Speed {
     bool active = false;
+    bool waiting = false;
     float baseScale = 1.0f;
     float baseFixed = 0.0f;
 };
@@ -78,11 +79,18 @@ Object* Integration() {
 
 bool Paused(Object* integ) { return integ && ovrPaused.ok() && ovrPaused.Get<uint8_t>(integ, 0) != 0; }
 
-void SpeedBack() {
-    if (!speed.active) return;
-    speed.active = false;
+bool SpeedBack() {
+    if (!speed.active) return true;
     Object* integ = Integration();
-    if (Paused(integ) && ovrTimeScale.ok()) {
+    bool ovr = Paused(integ) && ovrTimeScale.ok();
+    if (!ovr && !(timeScale.Val<float>(nullptr, {}, 1.0f) > 1e-4f)) {
+        if (!speed.waiting) LOG("the game is paused, game speed goes back to normal once it runs again");
+        speed.waiting = true;
+        return false;
+    }
+    speed.active = false;
+    speed.waiting = false;
+    if (ovr) {
         ovrTimeScale.Set<float>(integ, speed.baseScale);
     } else {
         float s = speed.baseScale;
@@ -93,6 +101,7 @@ void SpeedBack() {
         setFixedStep.Call(nullptr, {&f});
     }
     LOG("game speed back to normal");
+    return true;
 }
 
 void GameSpeed(const Ctx& c) {
@@ -102,11 +111,13 @@ void GameSpeed(const Ctx& c) {
         SpeedBack();
         return;
     }
+    speed.waiting = false;
     if (Paused(Integration())) return;
     float curScale = timeScale.Val<float>(nullptr, {}, 1.0f);
+    if (!(curScale > 1e-4f)) return;
     float curFixed = fixedStep.Val<float>(nullptr, {}, 0.0f);
     if (!speed.active) {
-        if (!(curScale > 0.0f) || !(curFixed > 0.0f)) return;
+        if (!(curFixed > 0.0f)) return;
         speed.active = true;
         speed.baseScale = curScale;
         speed.baseFixed = curFixed;
@@ -261,6 +272,8 @@ void Release(const Ctx& c) {
     MuteBack();
     GroupsBack();
 }
+
+bool Settle() { return SpeedBack(); }
 
 void Action(const std::string& id, const std::vector<std::string>& in, const Ctx& c) {
     (void)id;

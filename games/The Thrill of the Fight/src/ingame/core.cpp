@@ -157,7 +157,7 @@ void KeepCooldown(mono::Object* fist, float atLeast) {
 int DriftSetting() {
     mono::Object* key = prefsGetInt.ok() ? un::Str("DriftProtection") : nullptr;
     if (!key) return driftSaved;
-    int def = 0;
+    int def = driftSaved;
     int v = prefsGetInt.Val<int>(nullptr, {key, &def}, -1);
     return v >= 0 ? v : driftSaved;
 }

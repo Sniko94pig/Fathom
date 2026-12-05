@@ -45,6 +45,7 @@ void Tick(const tt::Ctx& c);
 void Release(const tt::Ctx& c);
 void Action(const std::string& id, const std::vector<std::string>& in, const tt::Ctx& c);
 std::string Result(const std::string& id, const std::vector<std::string>& in);
+bool Settle();
 
 }
 
