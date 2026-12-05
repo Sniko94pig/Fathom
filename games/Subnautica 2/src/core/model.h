@@ -42,6 +42,7 @@ struct Item {
     std::string id, name, category;
     bool hidden = false;
     bool real = true;
+    std::string desc;
 };
 
 struct MapWords {

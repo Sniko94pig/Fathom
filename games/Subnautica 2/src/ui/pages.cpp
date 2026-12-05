@@ -248,6 +248,7 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
                 ImGui::PushID(idx);
                 if (ImGui::InvisibleButton("i", ImVec2(rwid, rh))) selected = idx;
                 bool hov = ImGui::IsItemHovered();
+                if (hov && !it.desc.empty()) Tip(it.desc.c_str());
                 if (hov && ImGui::IsMouseDoubleClicked(0) && sp.action && allowed) act(it, amount);
                 float hv = Ease(ImGui::GetID("h"), hov ? 1.0f : 0.0f, 18.0f);
                 float sv = Ease(ImGui::GetID("s"), selected == idx ? 1.0f : 0.0f, 18.0f);
