@@ -103,6 +103,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Combat, "Silent aim targets", "aim_enemies", "Enemies", "Cannibals and mutants, babies too");
     Toggle(m, Combat, "Silent aim targets", "aim_animals", "Animals", "Deer, rabbits, sharks and other wildlife");
     Toggle(m, Combat, "Silent aim targets", "aim_players", "Other players", "Only in multiplayer");
+    Toggle(m, Combat, "Silent aim targets", "aim_walls", "Shoot through walls", "Targets behind walls and trees are hit too");
+    Slider(m, Combat, "Silent aim targets", "aim_range", "Silent aim range", "", 10.0f, 500.0f, 150.0f, "%.0f m");
     Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit enemies", "Enemies die from one hit");
     Slider(m, Combat, "Enemies", "enemy_range", "Range", "For the two buttons below", 5.0f, 200.0f, 50.0f, "%.0f m");
     Action(m, Combat, "Enemies", "kill_in_range", "Kill enemies in range", "Kills every enemy within the range", "Kill");
@@ -129,10 +131,23 @@ void BuildFeatures(Model& m) {
     Slider(m, World, "Screen", "fov", "Field of view", "", 60.0f, 120.0f, 75.0f, "%.0f");
     Toggle(m, World, "Game", "enable_console", "Enable console", "Turns on the game's own developer console, press F1 to open it");
     Action(m, World, "Game", "instant_save", "Instant save", "Saves the game wherever you are", "Save");
+    Toggle(m, World, "ESP", "esp", "ESP", "See enemies, animals and players through walls");
+    Slider(m, World, "ESP", "esp_range", "ESP range", "", 10.0f, 500.0f, 150.0f, "%.0f m");
+    Toggle(m, World, "ESP", "esp_enemies", "Enemies", "Cannibals and mutants");
+    Toggle(m, World, "ESP", "esp_animals", "Animals", "");
+    Toggle(m, World, "ESP", "esp_players", "Players", "Other players in multiplayer");
+    Toggle(m, World, "ESP", "esp_companions", "Kelvin and Virginia", "");
+    Toggle(m, World, "ESP shows", "esp_box", "Box", "");
+    Toggle(m, World, "ESP shows", "esp_chams", "Chams", "Bodies glow in colour through walls");
+    Toggle(m, World, "ESP shows", "esp_name", "Name", "");
+    Toggle(m, World, "ESP shows", "esp_distance", "Distance", "");
+    Toggle(m, World, "ESP shows", "esp_health", "Health bar", "");
+    Toggle(m, World, "ESP shows", "esp_lines", "Lines", "A line from the bottom of the screen to each target");
 
     Action(m, Companions, "Kelvin", "kelvin_heal", "Heal Kelvin", "Kelvin back to full health", "Apply");
     Action(m, Companions, "Kelvin", "kelvin_revive", "Revive Kelvin", "Brings Kelvin back to life", "Apply");
     Action(m, Companions, "Kelvin", "kelvin_bring", "Bring Kelvin to you", "Teleports Kelvin right next to you", "Apply");
+    Action(m, Companions, "Kelvin", "kelvin_notepad", "Kelvin's notepad", "Give Kelvin orders from anywhere", "Open");
     Toggle(m, Companions, "Kelvin", "kelvin_freeze", "Freeze Kelvin", "Kelvin stops moving and doing tasks");
     Toggle(m, Companions, "Kelvin", "kelvin_godmode", "Kelvin cannot die", "Nothing can kill Kelvin");
     Action(m, Companions, "Virginia", "virginia_heal", "Heal Virginia", "Virginia back to full health", "Apply");
@@ -157,7 +172,11 @@ void BuildFeatures(Model& m) {
     if (Feature* f = m.find("add_blueprints")) f->page = "add_items";
     for (const char* id : {"strength_levels", "enemy_range", "aim_enemies", "aim_animals", "aim_players"})
         if (Feature* f = m.find(id)) f->counts = false;
-    for (const char* id : {"aim_enemies", "aim_animals"})
+    for (const char* id : {"aim_walls", "aim_range", "esp_range", "esp_enemies", "esp_animals", "esp_players", "esp_companions", "esp_box",
+                           "esp_chams", "esp_name", "esp_distance", "esp_health", "esp_lines"})
+        if (Feature* f = m.find(id)) f->counts = false;
+    for (const char* id : {"aim_enemies", "aim_animals", "esp_enemies", "esp_animals", "esp_players", "esp_companions", "esp_box", "esp_name",
+                           "esp_distance", "esp_health"})
         if (Feature* f = m.find(id)) f->on = true;
     m.mapDrawn = true;
 

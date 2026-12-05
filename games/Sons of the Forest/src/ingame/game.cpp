@@ -470,7 +470,7 @@ bool Prepare(std::string& err) {
     }
     if (slots.empty()) {
         for (const Group* g : {&VitalsGroup(), &MovementGroup(), &WeaponsGroup(), &EnemiesGroup(), &BuildingGroup(), &WorldGroup(),
-                               &CompanionsGroup(), &SpawnGroup(), &MapGroup()}) {
+                               &CompanionsGroup(), &SpawnGroup(), &MapGroup(), &EspGroup()}) {
             Slot sl;
             sl.g = g;
             std::string gerr;

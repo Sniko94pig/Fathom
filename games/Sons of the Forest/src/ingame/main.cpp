@@ -1,5 +1,6 @@
 #include "core/model.h"
 #include "core/sotf_features.h"
+#include "ingame/espview.h"
 #include "ingame/game.h"
 #include "ingame/il2cpp.h"
 #include "ingame/log.h"
@@ -102,6 +103,7 @@ void Frame() {
         menu->Inform("Settings reset", settingsNote);
         settingsNote.clear();
     }
+    espview::Draw(model.menuScale);
     menu->Frame();
     model.menuOpen = menu->open;
     sotfgame::SetMenu(menu->open, menu->focused);
@@ -161,6 +163,7 @@ bool Unload() {
         safe = false;
     }
     menu.reset();
+    espview::Clear();
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
     Sleep(300);
     if (gameThread) il2::Detach(gameThread);

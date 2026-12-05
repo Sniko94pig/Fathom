@@ -63,5 +63,6 @@ const Group& WorldGroup();
 const Group& CompanionsGroup();
 const Group& SpawnGroup();
 const Group& MapGroup();
+const Group& EspGroup();
 
 }
