@@ -559,6 +559,7 @@ void Tick(int frame) {
     Ctx c = MakeCtx(snap, false);
     VrSetup();
     Transitions(c);
+    if (broken) return;
     VrTick(c);
     c.handBusy = vrpanel::HandBusy();
     if (broken) return;
@@ -639,6 +640,39 @@ bool SafeUnsubscribe() {
     }
 }
 
+size_t cleanStep = 0;
+
+bool Cleaned() { return cleanStep > slots.size() + 1; }
+
+void CleanStep() {
+    size_t step = cleanStep++;
+    if (step == 0) {
+        Read(world, true);
+        return;
+    }
+    if (step <= slots.size()) {
+        Slot& sl = slots[step - 1];
+        if (!sl.ok) return;
+        Snap off = OffSnap();
+        Ctx c = MakeCtx(off, true);
+        faultWhere = sl.g->name;
+        if (!GuardRelease(sl.g, &c)) LOG("%s could not switch everything off", sl.g->name);
+        faultWhere = "the game update";
+        return;
+    }
+    VrRelease();
+    gt::Forget();
+    LOG("modules switched off after the error, the menu now leaves the game alone");
+}
+
+void SafeClean() {
+    __try {
+        CleanStep();
+    } __except (Filter(GetExceptionCode())) {
+        Faulted();
+    }
+}
+
 void ShowBroken() {
     static bool shown = false;
     if (shown || !modelLock || !model) return;
@@ -667,8 +701,16 @@ void __stdcall OnRender() {
     int st = stop.load();
     if (st == 2 || st == 3 || inside) return;
     if (broken.load()) {
-        if (st != 0) stop = 3;
-        else ShowBroken();
+        if (!Cleaned()) {
+            inside = true;
+            ticking.fetch_add(1);
+            SafeClean();
+            ticking.fetch_sub(1);
+            inside = false;
+        } else if (st != 0) {
+            stop = 3;
+        }
+        ShowBroken();
         appAlone = true;
         return;
     }
@@ -685,7 +727,7 @@ void __stdcall OnRender() {
         } else {
             if (drain == 3) vrgfx::Stop();
             SafeIssue();
-            if (drain > 600) {
+            if (drain > 600 && !broken) {
                 LOG("the game stopped drawing, VR drawing could not be switched off cleanly");
                 Detach();
             }

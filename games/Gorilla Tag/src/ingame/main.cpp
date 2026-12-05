@@ -241,6 +241,7 @@ DWORD WINAPI MainThread(void*) {
         auto t = FileTime(settingsFile);
         if (t == knownTime || t == fs::file_time_type::min()) continue;
         std::lock_guard<std::mutex> g(modelLock);
+        if (core::SettingsText(model) != lastText) continue;
         LoadSettingsFile();
         menu->SyncFromModel();
         lastText = core::SettingsText(model);
