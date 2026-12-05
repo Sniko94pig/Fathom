@@ -56,6 +56,7 @@ bool Hit(const World& w, bool head, float force, bool right);
 bool IsDown(Object* boxer);
 void StayDown(Object* boxer, bool on);
 bool StayingDown(Object* boxer);
+bool Rising(Object* boxer);
 void LetUp(Object* boxer);
 bool KoCalled(Object* bout);
 

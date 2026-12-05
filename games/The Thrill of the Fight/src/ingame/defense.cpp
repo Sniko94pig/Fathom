@@ -122,6 +122,7 @@ void Release(const Ctx& c) {
     tt::Force(nullptr, outCold, kNever, false, outColdHold);
     tt::Force(nullptr, lightsOut, kNever, false, lightsOutHold);
     tt::Force(nullptr, pain, kNever, false, painHold);
+    shieldSettle.Reset();
     DizzyBack();
     Unfreeze();
 }

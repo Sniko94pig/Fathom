@@ -18,6 +18,7 @@ using un::Vec3;
 const float kHit = 2400.0f;
 const float kLenient = 181.0f;
 const float kExtent = 2.5f;
+const char* const kRising = "Your opponent is getting up, try again in a moment";
 
 struct Zone {
     un::Hold zone;
@@ -48,8 +49,18 @@ bool BigExtents(Vec3 e) { return e.x == kExtent && e.y == kExtent && e.z == kExt
 
 void LetUp(un::Hold& h, const World& w) {
     Object* e = h.get();
-    if (un::Alive(e) && tt::IsDown(e) && w.fight && !tt::KoCalled(w.bout)) tt::LetUp(e);
+    if (un::Alive(e) && !tt::KoCalled(w.bout)) tt::LetUp(e);
     h.reset();
+}
+
+bool HoldDown(Object* e, const World& w) {
+    bool staying = tt::StayingDown(e);
+    if (!staying && tt::Rising(e)) return false;
+    if (staying && koStay.get() != e) return true;
+    if (actionStay.get() != e) LetUp(actionStay, w);
+    tt::StayDown(e, true);
+    actionStay.set(e);
+    return true;
 }
 
 void InstantKo(const Ctx& c) {
@@ -58,14 +69,14 @@ void InstantKo(const Ctx& c) {
     Object* e = on ? w.enemy : nullptr;
     tt::Force(e, outCold, 0.0f, e != nullptr, koState);
     Object* a = actionStay.get();
-    if (actionStay.held() && (!un::Alive(a) || !tt::IsDown(a))) actionStay.reset();
+    if (actionStay.held() && (!un::Alive(a) || !tt::IsDown(a))) LetUp(actionStay, w);
     if (koStay.held()) {
         Object* k = koStay.get();
-        if (!un::Alive(k) || !tt::IsDown(k)) koStay.reset();
+        if (!un::Alive(k) || !tt::IsDown(k)) LetUp(koStay, w);
         else if (k != e && k == actionStay.get()) koStay.reset();
         else if (k != e) LetUp(koStay, w);
     }
-    if (e && w.enemyDown && !koStay.held() && !tt::StayingDown(e)) {
+    if (e && w.enemyDown && !koStay.held() && !tt::StayingDown(e) && !tt::Rising(e)) {
         tt::StayDown(e, true);
         koStay.set(e);
     }
@@ -212,6 +223,8 @@ void Release(const Ctx& c) {
     const World& w = *c.w;
     tt::Force(nullptr, outCold, 0.0f, false, koState);
     tt::Scale(nullptr, chin, 1.0f, chinState);
+    chinSettle.Reset();
+    if (actionStay.get() == koStay.get()) actionStay.reset();
     LetUp(koStay, w);
     LetUp(actionStay, w);
     ZonesOff();
@@ -228,11 +241,7 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
         return;
     }
     if (w.enemyDown) {
-        if (!tt::StayingDown(e) || koStay.get() == e) {
-            tt::StayDown(e, true);
-            actionStay.set(e);
-        }
-        c.Note("Your opponent stays down");
+        c.Note(HoldDown(e, w) ? "Your opponent stays down" : kRising);
         return;
     }
     if (!w.fight || w.paused) {
@@ -243,19 +252,13 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
     outCold.Set<float>(e, 0.0f);
     bool landed = tt::Hit(w, true, kHit, !c.handBusy);
     if (outCold.Get<float>(e) == 0.0f) outCold.Set<float>(e, saved);
-    if (tt::IsDown(e)) {
-        if (!tt::StayingDown(e) || koStay.get() == e) {
-            tt::StayDown(e, true);
-            actionStay.set(e);
-        }
-    } else {
-        c.Note(landed ? "Your opponent could not be knocked out right now" : "The knock out did not land, try again");
-    }
+    if (tt::IsDown(e)) c.Note(HoldDown(e, w) ? "Your opponent is knocked out" : kRising);
+    else c.Note(landed ? "Your opponent could not be knocked out right now" : "The knock out did not land, try again");
 }
 
 std::string Result(const std::string& id, const std::vector<std::string>& in) {
-    (void)id;
     (void)in;
+    if (id == "knockout") return "Knocking out...";
     return {};
 }
 

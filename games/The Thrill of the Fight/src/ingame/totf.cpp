@@ -198,6 +198,8 @@ mono::Class* EnemyClass() {
     return c;
 }
 
+bool GettingUp(Object* boxer) { return enemyGettingUp.ok() && enemyGettingUp.Get<uint8_t>(boxer, 0) != 0; }
+
 Object* BoutEnemy(Object* bout) {
     mono::Class* ec = EnemyClass();
     if (!ec || !boutBoxers.ok()) return nullptr;
@@ -452,15 +454,19 @@ void StayDown(Object* boxer, bool on) {
 
 bool StayingDown(Object* boxer) { return un::Alive(boxer) && boxerStay.ok() && boxerStay.Get<uint8_t>(boxer, 0) != 0; }
 
+bool Rising(Object* boxer) {
+    mono::Class* ec = EnemyClass();
+    if (!IsDown(boxer) || !ec || !un::IsA(boxer, ec)) return false;
+    bool kneeling = enemyKneeling.ok() && enemyKneeling.Get<uint8_t>(boxer, 0) != 0;
+    bool kneelDone = kneeling && boxerTimer.ok() && boxerTimer.Get<float>(boxer, 1.0f) <= 0.0f;
+    return GettingUp(boxer) || kneelDone;
+}
+
 void LetUp(Object* boxer) {
     if (!un::Alive(boxer)) return;
     StayDown(boxer, false);
-    mono::Class* ec = EnemyClass();
-    if (!IsDown(boxer) || !ec || !un::IsA(boxer, ec)) return;
-    bool gettingUp = enemyGettingUp.ok() && enemyGettingUp.Get<uint8_t>(boxer, 0) != 0;
-    bool kneeling = enemyKneeling.ok() && enemyKneeling.Get<uint8_t>(boxer, 0) != 0;
-    bool kneelDone = kneeling && boxerTimer.ok() && boxerTimer.Get<float>(boxer, 1.0f) <= 0.0f;
-    if (!gettingUp && !kneelDone) return;
+    if (!Rising(boxer)) return;
+    bool gettingUp = GettingUp(boxer);
     bool fromKo = false, ok = false;
     if (enemyGetUp.ok()) enemyGetUp.Call(boxer, {&fromKo}, &ok);
     if (!ok && gettingUp) enemyGettingUp.Set<uint8_t>(boxer, 0);

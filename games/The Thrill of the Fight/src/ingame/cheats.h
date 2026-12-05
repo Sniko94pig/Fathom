@@ -73,8 +73,7 @@ struct Settle {
     int first = -1;
     bool Ready(Object* o, int frame, int wait = 30) {
         if (!o) {
-            obj.reset();
-            first = -1;
+            Reset();
             return false;
         }
         if (obj.get() != o) {
@@ -82,6 +81,10 @@ struct Settle {
             first = frame;
         }
         return frame < first || frame - first >= wait;
+    }
+    void Reset() {
+        obj.reset();
+        first = -1;
     }
 };
 
