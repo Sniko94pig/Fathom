@@ -63,12 +63,24 @@ struct Refs {
     Class *boltEntity = nullptr, *reviveEvent = nullptr;
     Method *beAttached = nullptr, *revCreate = nullptr, *revTarget = nullptr, *evSend = nullptr;
     int onlyServer = 6, reliable = 2;
+    Class *shoulderTap = nullptr, *vitals = nullptr, *inputSystem = nullptr, *inputState = nullptr;
+    Fld robbyPad, robbyTap, tapEnabled, tapUiActive, lpRobbyUse, lpAnimator, lpStimuli, lpVitals, vitalsDied;
+    Method *robbyOrders = nullptr, *tapCan = nullptr, *tapBusy = nullptr, *inGetState = nullptr, *lpInventory = nullptr;
+    int padClosed = 0, notInjured = 0;
+    std::vector<int> uiStates;
 } R;
 
 struct Avail {
     bool find = false, health = false, heal = false, revive = false, bring = false, freeze = false, god = false;
-    bool flagKelvin = false, flagVirginia = false, guestRevive = false;
+    bool flagKelvin = false, flagVirginia = false, guestRevive = false, notepad = false;
 } A;
+
+const char* kNotepad = "kelvin_notepad";
+
+struct PadOpen {
+    bool pending = false;
+    double pendingAt = 0;
+} P;
 
 struct StateIds {
     bool ok = false;
@@ -398,11 +410,17 @@ void Unfreeze(Object* a) {
     un::Call(R.animSetSpeed, anim, {&speed});
 }
 
-bool GettingUp(Object* a) {
-    if (!R.robby || !Inst(R.robbyInjured) || R.gettingUp < 0) return false;
+Object* RobbyOf(Object* a) {
+    if (!R.robby || !un::Alive(a)) return nullptr;
     Object* r = R.acRobby ? un::Call(R.acRobby, a) : nullptr;
     if (!r || !il2::IsSubclass(il2::ClassOf(r), R.robby)) r = un::Comp(a, R.robby);
-    if (!un::Alive(r)) return false;
+    return un::Alive(r) ? r : nullptr;
+}
+
+bool GettingUp(Object* a) {
+    if (!R.robby || !Inst(R.robbyInjured) || R.gettingUp < 0) return false;
+    Object* r = RobbyOf(a);
+    if (!r) return false;
     return un::Val<int>(r, R.robbyInjured, -1) == R.gettingUp;
 }
 
@@ -917,7 +935,176 @@ void GuestRevive(Kind& k, const Ctx& c) {
     }
 }
 
+bool PlayerDead() {
+    if (!Glob(R.lpVitals) || !Inst(R.vitalsDied)) return false;
+    Object* v = un::Static(R.lpVitals);
+    return un::Alive(v) && un::Val<uint8_t>(v, R.vitalsDied) != 0;
+}
+
+bool OtherWindow() {
+    if (R.lpInventory && un::CallBool(R.lpInventory, nullptr)) return true;
+    if (R.inGetState)
+        for (int st : R.uiStates) {
+            int s = st;
+            if (un::CallBool(R.inGetState, nullptr, {&s})) return true;
+        }
+    return Glob(R.tapUiActive) && un::StaticVal<bool>(R.tapUiActive, false);
+}
+
+bool PlayerReady(bool guest) {
+    Object* use = un::Static(R.lpRobbyUse);
+    Object* anim = un::Static(R.lpAnimator);
+    if (!un::Alive(use) || !un::Alive(anim)) return false;
+    return guest || un::Alive(un::Static(R.lpStimuli));
+}
+
+Object* NotepadKelvin(const Ctx& c, bool guest) {
+    Kind& k = kinds[0];
+    std::string who = k.name;
+    Vec3 p, f;
+    bool posed = Pose(c, p, f);
+    Object* best = nullptr;
+    float bestDist = 0.0f;
+    bool down = false;
+    for (Object* a : RealActors(k.type)) {
+        if (un::Val<uint8_t>(a, R.acDead, 1) != 0) continue;
+        int st = StateOf(a, R.acState);
+        if (st == S.dead) continue;
+        if (st == S.dying) {
+            down = true;
+            continue;
+        }
+        Object* r = RobbyOf(a);
+        if (!r) continue;
+        float d = posed ? un::Len(un::Sub(un::Position(a), p)) : 0.0f;
+        if (!best || d < bestDist) {
+            best = r;
+            bestDist = d;
+        }
+    }
+    if (best) return best;
+    if (down) {
+        Note(who + " is down, use Revive " + who + " first");
+        return nullptr;
+    }
+    if (guest) {
+        Note(who + " is not near you. A guest can only give orders while " + who + " is alive and close enough to be loaded around you");
+        return nullptr;
+    }
+    std::vector<Mate> mates;
+    if (!World() || !Find(k, false, mates)) {
+        Note("The game is not ready yet, try again in a moment");
+        return nullptr;
+    }
+    if (!AnyAlive(mates)) NotHere(k, mates);
+    else Note(who + " is too far away to take orders, use Bring " + who + " to you first");
+    return nullptr;
+}
+
+Object* NotepadReady(const Ctx& c) {
+    std::string who = kinds[0].name;
+    bool guest = Guest(c);
+    if (!c.inWorld || !c.player) {
+        Note("Load a save first");
+        return nullptr;
+    }
+    if (SimLoading()) {
+        Note("Wait until the world has finished loading");
+        return nullptr;
+    }
+    if (Cutscene()) {
+        Note("Wait until the cutscene is over");
+        return nullptr;
+    }
+    if (PlayerDead()) {
+        Note("You cannot give orders while you are dead");
+        return nullptr;
+    }
+    if (!States(c.now, true)) {
+        Note("The game is not ready yet, try again in a moment");
+        return nullptr;
+    }
+    Object* r = NotepadKelvin(c, guest);
+    if (!r) return nullptr;
+    if (un::Val<int>(r, R.robbyPad, R.padClosed) != R.padClosed) {
+        Note(who + "'s notepad is already open");
+        return nullptr;
+    }
+    if (Inst(R.robbyInjured) && un::Val<int>(r, R.robbyInjured, R.notInjured) != R.notInjured) {
+        Note(who + " is hurt and cannot take orders yet");
+        return nullptr;
+    }
+    if (OtherWindow()) {
+        Note("Close the game window that is open first");
+        return nullptr;
+    }
+    Object* tap = un::Ref(r, R.robbyTap);
+    if (un::Alive(tap)) {
+        if ((R.tapCan && !un::CallBool(R.tapCan, tap, {}, true)) || (Inst(R.tapEnabled) && un::Val<uint8_t>(tap, R.tapEnabled, 1) == 0)) {
+            Note(who + " cannot take orders right now, try again in a moment");
+            return nullptr;
+        }
+        if (R.tapBusy && un::CallBool(R.tapBusy, tap, {}, false)) {
+            Note("Finish what you are doing first: stand on the ground, not swimming, on a raft or busy with something");
+            return nullptr;
+        }
+    }
+    if (!PlayerReady(guest)) {
+        Note("Your character is not ready yet, try again in a moment");
+        return nullptr;
+    }
+    return r;
+}
+
+void OpenNotepad(const Ctx& c) {
+    Object* r = NotepadReady(c);
+    if (!r) return;
+    bool ok = false;
+    un::Call(R.robbyOrders, r, {}, &ok);
+    if (!ok) {
+        LOG("Kelvin and Virginia: the notepad could not be opened (%s)", il2::LastException().c_str());
+        Note("Could not open Kelvin's notepad, see fathom.log");
+        return;
+    }
+    bool open = un::Val<int>(r, R.robbyPad, R.padClosed) != R.padClosed;
+    LOG("Kelvin and Virginia: notepad %s%s", open ? "opened" : "did not open", Guest(c) ? " as a guest" : "");
+    if (!open) Note("Kelvin's notepad did not open, try again in a moment");
+}
+
+void NotepadAction(const Ctx& c) {
+    if (!NotepadReady(c)) {
+        P.pending = false;
+        return;
+    }
+    if (c.s.menuFocused) {
+        P.pending = true;
+        P.pendingAt = c.now;
+        Note("Kelvin's notepad opens as soon as you close this menu");
+        return;
+    }
+    P.pending = false;
+    OpenNotepad(c);
+}
+
+void NotepadTick(const Ctx& c) {
+    if (!P.pending) return;
+    if (!c.inWorld || !c.player || c.stopping || (Guest(c) && !c.cheats)) {
+        P.pending = false;
+        return;
+    }
+    if (c.s.menuFocused) {
+        if (c.now - P.pendingAt > 30.0) {
+            P.pending = false;
+            Note("Kelvin's notepad was not opened, press Open again when you are ready");
+        }
+        return;
+    }
+    P.pending = false;
+    OpenNotepad(c);
+}
+
 bool Supported(const std::string& id) {
+    if (id == kNotepad) return A.notepad;
     for (const Kind& k : kinds) {
         if (id == k.heal) return A.heal;
         if (id == k.revive) return HostRevive(k) || A.guestRevive;
@@ -1036,6 +1223,36 @@ bool Resolve(std::string& err) {
     R.onlyServer = targets ? (int)il2::EnumValue(targets, "OnlyServer", 6) : 6;
     R.reliable = modes ? (int)il2::EnumValue(modes, "ReliableOrdered", 2) : 2;
 
+    R.shoulderTap = un::C("Sons", "Sons.Gameplay", "ShoulderTapActor");
+    R.vitals = un::C("Sons", "", "Vitals");
+    R.inputSystem = un::C("Sons.Input", "Sons.Input", "InputSystem");
+    R.inputState = un::C("Sons.Input", "TheForest.Utils", "InputState");
+    R.robbyPad = un::F(R.robby, "_localPadState");
+    R.robbyTap = un::F(R.robby, "_shoulderTap");
+    R.tapEnabled = un::F(R.shoulderTap, "_tapEnabled");
+    R.tapUiActive = un::F(R.shoulderTap, "_interactionUIActive");
+    R.lpRobbyUse = un::F(R.localPlayer, "<RobbyInteraction>k__BackingField");
+    R.lpAnimator = un::F(R.localPlayer, "<Animator>k__BackingField");
+    R.lpStimuli = un::F(R.localPlayer, "<PlayerStimuli>k__BackingField");
+    R.lpVitals = un::F(R.localPlayer, "<Vitals>k__BackingField");
+    R.vitalsDied = un::F(R.vitals, "_hasDied");
+    R.robbyOrders = un::M(R.robby, "LocalPlayerStartGivingOrders", 0);
+    R.tapCan = un::M(R.shoulderTap, "CanShoulderTap", 0);
+    R.tapBusy = un::M(R.shoulderTap, "IsLocalPlayerMidAction", 0);
+    R.inGetState = un::M(R.inputSystem, "GetState", std::vector<std::string>{"TheForest.Utils.InputState"});
+    R.lpInventory = StaticM(R.localPlayer, "get_IsInInventory", 0);
+    Class* pad = R.robby ? il2::Nested(R.robby, "PadState") : nullptr;
+    if (R.robby && !pad) un::Missing("Robby.PadState");
+    R.padClosed = pad ? (int)il2::EnumValue(pad, "Closed", 0) : 0;
+    R.notInjured = R.injured ? (int)il2::EnumValue(R.injured, "None", 0) : 0;
+    R.uiStates.clear();
+    if (R.inputState)
+        for (const char* n : {"Menu", "Inventory", "GrabBag", "Console", "TextInput", "ModalDialog"}) {
+            long long v = il2::EnumValue(R.inputState, n, -1);
+            if (v >= 0) R.uiStates.push_back((int)v);
+            else un::Missing((std::string("InputState.") + n).c_str());
+        }
+
     R.robbyType = R.typeIds ? (int)il2::EnumValue(R.typeIds, "Robby", -1) : -1;
     R.virginiaType = R.typeIds ? (int)il2::EnumValue(R.typeIds, "Virginia", -1) : -1;
     R.burning = R.effectTypes ? (int)il2::EnumValue(R.effectTypes, "Burning", -1) : -1;
@@ -1063,6 +1280,9 @@ bool Resolve(std::string& err) {
                     Glob(R.stDying) && Glob(R.stDead) && R.robbyType >= 0 && R.virginiaType >= 0 && R.robbyType != R.virginiaType &&
                     R.boltEntity && R.beAttached && R.revCreate && R.revTarget && R.evSend;
     LOG("Kelvin and Virginia: guest revive %d", A.guestRevive ? 1 : 0);
+    A.notepad = Glob(R.mgInstance) && Inst(R.mgActive) && Inst(R.acId) && Inst(R.acState) && Inst(R.acDead) && Inst(R.stId) &&
+                Glob(R.stDying) && Glob(R.stDead) && R.robbyType >= 0 && R.robby && R.robbyOrders && Inst(R.robbyPad) &&
+                Glob(R.lpRobbyUse) && Glob(R.lpAnimator) && Glob(R.lpStimuli);
 
     bool any = false;
     for (const Kind& k : kinds)
@@ -1070,11 +1290,14 @@ bool Resolve(std::string& err) {
             if (Supported(id)) any = true;
             else LOG("Kelvin and Virginia: %s is not available", id);
         }
+    if (A.notepad) any = true;
+    else LOG("Kelvin and Virginia: %s is not available", kNotepad);
     if (!any) err = "Kelvin and Virginia were not found in this version of the game";
     return any;
 }
 
 void Tick(const Ctx& c) {
+    NotepadTick(c);
     bool live = c.inWorld && c.player && !c.stopping && c.session != core::Session::Client;
     for (Kind& k : kinds) {
         bool god = live && A.god && c.s.On(k.god);
@@ -1095,6 +1318,10 @@ void Tick(const Ctx& c) {
 
 bool Action(const std::string& id, const Ctx& c) {
     if (!Supported(id)) return false;
+    if (id == kNotepad) {
+        NotepadAction(c);
+        return true;
+    }
     bool guest = Guest(c);
     for (Kind& k : kinds) {
         if (id == k.revive) {
@@ -1120,6 +1347,7 @@ bool Action(const std::string& id, const Ctx& c) {
 }
 
 void Release(const Ctx&) {
+    P.pending = false;
     for (Kind& k : kinds) {
         ReleaseGuard(k);
         ReleaseFreeze(k);
