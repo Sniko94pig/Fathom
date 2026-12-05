@@ -120,7 +120,7 @@ void Tick(const Ctx& c) {
     }
     TrackHands(c, w);
     bool aura = c.on("tag_aura"), flick = c.on("flick_tag");
-    float reach = std::clamp(c.value("reach", 1.0f), 1.0f, 3.0f);
+    float reach = std::clamp(c.value("reach", 25.0f) / 25.0f, 1.0f, 3.0f);
     bool reaching = reach > 1.05f;
     if ((!aura && !flick && !reaching) || !TagMode(w)) return;
     float s = w.scale;

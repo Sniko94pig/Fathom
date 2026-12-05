@@ -13,8 +13,7 @@ namespace {
 
 const Tab Movement = Tab::Survival;
 const Tab Tagging = Tab::Crafting;
-const Tab Esp = Tab::World;
-const Tab Visual = Tab::Biomods;
+const Tab Visuals = Tab::World;
 const Tab Players = Tab::BaseHub;
 
 const char* const Warning = "Warning: can get you banned in public lobbies";
@@ -73,19 +72,17 @@ Feature& Option(Model& m, const char* id, const char* label, const char* hint) {
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(32);
-    m.tabs = {Movement, Tagging, Esp, Visual, Players, Tab::Settings};
-    m.plainTabs = {Visual, Players};
-    m.tabLabels = {{Movement, "Movement", ICON_ZAP},
-                   {Tagging, "Tag", ICON_CROSSHAIR},
-                   {Esp, "ESP", ICON_EYE},
-                   {Visual, "Visual", ICON_SPARKLES},
-                   {Players, "Players", ICON_USERS}};
+    m.features.reserve(40);
+    m.tabs = {Movement, Tagging, Visuals, Players, Tab::Settings};
+    m.plainTabs = {Players};
+    m.tabLabels = {{Movement, "Movement", ICON_ZAP}, {Tagging, "Tag", ICON_CROSSHAIR}, {Visuals, "Visuals", ICON_EYE}, {Players, "Players", ICON_USERS}};
 
     Toggle(m, Movement, "fly", "Fly", "Hold B to fly where your right hand points");
     Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
-    Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a platform under that hand");
-    Toggle(m, Movement, "wall_climb", "Wall climb", "Hands grip a bit longer, push off harder");
+    Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a red platform under that hand");
+    Toggle(m, Movement, "wall_climb", "Wall climb", "Hands stick to walls, push-offs go higher");
+    Slider(m, Movement, "wall_pull", "Wall pull", "How hard walls pull you in with Wall climb", 0.0f, 100.0f, 50.0f, 10.0f, "%.0f%%");
+    Toggle(m, Movement, "tree_climb", "Tree climb", "Tree trunks grip your hands, climb them fast");
     Toggle(m, Movement, "auto_branch", "Auto branch", "Swings you from branch to branch");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
     Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
@@ -95,19 +92,21 @@ void BuildFeatures(Model& m) {
 
     Toggle(m, Tagging, "tag_aura", "Tag aura", "Tags players close to you by itself");
     Slider(m, Tagging, "tag_aura_range", "Tag aura range", "How close a player has to be for Tag aura", 0.5f, 2.0f, 1.2f, 0.1f, "%.1f m");
-    Slider(m, Tagging, "reach", "Reach", "Tag players a bit further from your hands", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
+    Slider(m, Tagging, "reach", "Reach", "How far your hands tag, 25 cm is normal", 25.0f, 75.0f, 25.0f, 5.0f, "%.0f cm");
+    Toggle(m, Tagging, "reach_visual", "Reach visualizer", "A ring around each hand shows your reach");
+    Slider(m, Tagging, "reach_opacity", "Visualizer opacity", "How strong the reach ring shows", 10.0f, 100.0f, 40.0f, 10.0f, "%.0f%%");
     Toggle(m, Tagging, "flick_tag", "Flick tag", "Flick your hand at a player to tag them");
 
-    Toggle(m, Esp, "esp", "ESP", "A box around every player, through walls");
-    Toggle(m, Esp, "player_info", "Player info", "Name, user ID and more over each gorilla");
-    Toggle(m, Esp, "gamemode", "Gamemode", "The gamemode, tagged red, others green");
-    Toggle(m, Esp, "sor", "SOR", "Safe or not, meters to the nearest tagger");
-    Toggle(m, Esp, "xray", "X-ray vision", "See every gorilla through walls");
+    Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
+    Toggle(m, Visuals, "player_info", "Player info", "Name, user ID and more over each gorilla");
+    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, tagged red, others green");
+    Toggle(m, Visuals, "sor", "SOR", "Safe or not, meters to the nearest tagger");
+    Toggle(m, Visuals, "xray", "X-ray vision", "See every gorilla through walls");
+    Toggle(m, Visuals, "rainbow_sky", "Rainbow sky", "Rainbow colors in the sky, only for you");
+    Toggle(m, Visuals, "translucent", "Translucent", "Your gorilla is see-through, only for you");
+    Toggle(m, Visuals, "no_render", "Disable 3D rendering", "Stops drawing the world, menu still shows");
 
-    Toggle(m, Visual, "rainbow_sky", "Rainbow sky", "Rainbow colors in the sky, only for you");
-    Toggle(m, Visual, "translucent", "Translucent", "Your gorilla is see-through, only for you");
-    Toggle(m, Visual, "no_render", "Disable 3D rendering", "Stops drawing the world, menu still shows");
-
+    Action(m, Players, "panic", "Panic", "Turns everything off and leaves the room", "Panic").confirm = true;
     Action(m, Players, "player_list", "Player list", "Name, user ID and tagged for everyone", "Open");
     Toggle(m, Players, "invisibility", "Invisibility", "Other players can't see you").building = true;
     Input(m, Players, "sound_board", "Sound board", "Play sounds in voice chat", "Sound number or name", "Play");
