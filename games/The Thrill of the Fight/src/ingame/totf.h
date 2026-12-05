@@ -15,7 +15,9 @@ struct Hand {
     Object* ctrl = nullptr;
     Vec3 pos;
     Quat rot;
+    Vec3 fwd;
     bool valid = false;
+    bool fwdValid = false;
 };
 
 struct World {

@@ -170,7 +170,11 @@ void Reach(const Ctx& c) {
         Vec3 base = tt::GloveBase(h, i);
         Vec3 side{i == 0 ? -0.18f : 0.18f, -0.22f, -0.04f};
         Vec3 shoulder = un::Add(w.headPos, un::Rotate(yaw, un::Mul(side, w.scale)));
-        Vec3 target = un::Add(shoulder, un::Mul(un::Sub(base, shoulder), mult));
+        Vec3 arm = un::Sub(base, shoulder);
+        float reach = std::clamp(un::Len(arm), 0.12f * w.scale, 0.85f * w.scale);
+        Vec3 dir = h.fwdValid ? h.fwd : un::Norm(arm);
+        if (un::Len(dir) < 0.5f) continue;
+        Vec3 target = un::Add(base, un::Mul(dir, reach * (mult - 1.0f)));
         ttcore::Glove(i, target, 1, false);
     }
 }

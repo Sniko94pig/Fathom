@@ -170,6 +170,11 @@ void ReadHand(Hand& h, int index, Object* player, Object* vrm, Fd& trackerFd, Fd
     Object* c = fistCtrlTarget.Ref(fist);
     h.target = un::Alive(t) ? t : nullptr;
     h.ctrl = un::Alive(c) ? c : nullptr;
+    if (!h.target || !fistLocalFwd.ok()) return;
+    Vec3 local = un::Norm(fistLocalFwd.Get<Vec3>(fist));
+    if (un::Len(local) < 0.5f) return;
+    h.fwd = un::Norm(un::Rotate(un::Rotation(h.target), local));
+    h.fwdValid = un::Len(h.fwd) > 0.5f;
 }
 
 Vec3 BaseLocal(int index, Object* target) {
@@ -290,9 +295,7 @@ void Read(World& out, bool full) {
 
     if (w.right.fist && w.right.target && w.right.ctrl) {
         Vec3 center = GloveBase(w.right, 1);
-        Vec3 fwdLocal = un::Norm(fistLocalFwd.Get<Vec3>(w.right.fist));
-        if (un::Len(fwdLocal) < 0.5f) fwdLocal = Vec3{0, 0, 1};
-        Vec3 fwd = un::Rotate(un::Rotation(w.right.target), fwdLocal);
+        Vec3 fwd = w.right.fwdValid ? w.right.fwd : un::Rotate(un::Rotation(w.right.target), Vec3{0, 0, 1});
         float glove = pcGloveScale.Get<float>(player, 1.0f);
         if (!std::isfinite(glove) || glove < 0.5f || glove > 2.0f) glove = 1.0f;
         if (un::Finite(center)) {
