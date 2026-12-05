@@ -7,7 +7,6 @@
 #include "core/sideeffects_features.h"
 #include "core/terraria_features.h"
 #include "core/theforest_features.h"
-#include "core/thrillofthefight_features.h"
 #include "core/waterpark_features.h"
 
 namespace launcher {
@@ -17,7 +16,6 @@ const std::vector<SoonMenu>& SoonMenus() {
                                                {"backrooms", backrooms::BuildFeatures},         {"sideeffects", sideeffects::BuildFeatures},
                                                {"waterpark", waterpark::BuildFeatures},         {"terraria", terraria::BuildFeatures},
                                                {"theforest", theforest::BuildFeatures},         {"schedule1", schedule1::BuildFeatures},
-                                               {"thrillofthefight", thrillofthefight::BuildFeatures},
                                                {"bladeandsorcery", bladeandsorcery::BuildFeatures}};
     return list;
 }

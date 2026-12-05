@@ -24,6 +24,7 @@
 #include "core/cyberpunk_features.h"
 #include "core/fnaf1_features.h"
 #include "core/gorillatag_features.h"
+#include "core/thrillofthefight_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
 #include "ui/ui.h"
@@ -1311,10 +1312,13 @@ int main(int argc, char** argv) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "thrillofthefight") == 0) s.build(m);
+             thrillofthefight::BuildFeatures(m);
+             Live(m, {"weak_points", "hit_aura"}, {{"damage_mult", 2.5f}, {"hit_aura_range", 0.8f}});
              home.game = launcher::FindGame("thrillofthefight");
+             home.totfState = inject::GameState::Injected;
+             home.liveLinked = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "The Thrill of the Fight";
@@ -1322,17 +1326,20 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::Survival;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"96-launcher-totf-spam", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "thrillofthefight") == 0) s.build(m);
+             thrillofthefight::BuildFeatures(m);
+             Live(m, {"hit_spam", "spam_head", "spam_block"}, {{"spam_speed", 8.0f}});
              home.game = launcher::FindGame("thrillofthefight");
+             home.totfState = inject::GameState::Injected;
+             home.liveLinked = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "The Thrill of the Fight";
@@ -1340,8 +1347,40 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::Biomods;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"97-launcher-totf-meta", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             thrillofthefight::BuildFeatures(m);
+             Live(m, {}, {});
+             home.game = launcher::FindGame("thrillofthefight");
+             home.installed.assign(launcher::Games().size(), false);
+             home.installedWith.assign(launcher::Games().size(), nullptr);
+             home.installed[home.game] = true;
+             home.installedWith[home.game] = "Installed with the Meta Horizon app";
+             home.totfPaths.found = true;
+             home.totfPaths.win64 = L"C:\\Program Files\\Meta Horizon\\Software\\Software\\ian-fitz-the-thrill-of-the-fight";
+             home.totfPaths.folder = L"C:\\Fathom\\The Thrill of the Fight";
+             home.totfPaths.dll = home.totfPaths.folder + L"\\fathom_totf.dll";
+             home.totfPaths.settings = home.totfPaths.folder + L"\\settings.json";
+             home.totfPaths.log = home.totfPaths.folder + L"\\fathom.log";
+             home.canUnload = true;
+             home.inGameMenu = true;
+             home.totfState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "The Thrill of the Fight";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = true;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"80-launcher-gtav-live-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

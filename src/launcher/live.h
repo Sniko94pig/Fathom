@@ -26,7 +26,7 @@ void SetTextures(Textures t);
 
 class Game {
 public:
-    Game(core::Model& model, const wchar_t* exe);
+    Game(core::Model& model, const wchar_t* exe, const wchar_t* exe2 = nullptr);
     Game(const Game&) = delete;
     Game& operator=(const Game&) = delete;
 
@@ -91,7 +91,7 @@ private:
     void Drop();
 
     core::Model& m;
-    std::wstring exe;
+    std::wstring exe, exe2;
     flink::Client client;
     std::deque<std::string> outbox;
     std::unordered_map<std::string, Sent> pending;

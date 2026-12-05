@@ -11,7 +11,7 @@
 namespace fathomsign {
 
 inline const wchar_t* const kInstallFiles[] = {L"Fathom.exe", L"fathom.dll", L"fathom_sn1.dll", L"fathom_sotf.dll", L"fathom_ultrakill.dll", L"fathom_gd.dll",
-                                                L"fathom_bl3.dll", L"fathom_gtav.dll", L"fathom_cyberpunk.dll", L"fathom_fnaf1.dll", L"fathom_gorillatag.dll",
+                                                L"fathom_bl3.dll", L"fathom_gtav.dll", L"fathom_cyberpunk.dll", L"fathom_fnaf1.dll", L"fathom_gorillatag.dll", L"fathom_totf.dll",
                                                 L"fathom_mc.jar"};
 inline const wchar_t* const kSetupFile = L"FathomSetup.exe";
 

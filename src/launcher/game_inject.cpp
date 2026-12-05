@@ -29,13 +29,17 @@ std::string Narrow(const std::wstring& w) {
     return s;
 }
 
+bool IsExe(const Spec& s, const wchar_t* name) {
+    return _wcsicmp(name, s.exe) == 0 || (s.exe2 && _wcsicmp(name, s.exe2) == 0);
+}
+
 DWORD FindGame(const Spec& s) {
     DWORD pid = 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W pe{sizeof(pe)};
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-        if (_wcsicmp(pe.szExeFile, s.exe) == 0) {
+        if (IsExe(s, pe.szExeFile)) {
             pid = pe.th32ProcessID;
             break;
         }
@@ -72,7 +76,7 @@ std::wstring SteamFolder(const Spec& s) {
     for (const std::wstring& lib : launcher::SteamLibraries()) {
         fs::path dir = fs::path(lib) / L"steamapps" / L"common" / s.steamDir;
         std::error_code ec;
-        if (fs::exists(dir / s.exe, ec)) return dir.wstring();
+        if (fs::exists(dir / s.exe, ec) || (s.exe2 && fs::exists(dir / s.exe2, ec))) return dir.wstring();
     }
     return {};
 }
@@ -90,7 +94,7 @@ std::wstring OtherFolder(const Spec& s) {
         if (dir.empty()) return {};
         std::error_code ec;
         fs::path root(dir);
-        if (fs::exists(root / s.exe, ec)) return root.wstring();
+        if (fs::exists(root / s.exe, ec) || (s.exe2 && fs::exists(root / s.exe2, ec))) return root.wstring();
         fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
             std::error_code dc;
@@ -98,7 +102,7 @@ std::wstring OtherFolder(const Spec& s) {
                 if (it.depth() >= 4) it.disable_recursion_pending();
                 continue;
             }
-            if (_wcsicmp(it->path().filename().c_str(), s.exe) == 0) return it->path().parent_path().wstring();
+            if (IsExe(s, it->path().filename().c_str())) return it->path().parent_path().wstring();
         }
         return {};
     }
@@ -558,6 +562,15 @@ fs::path GtavMenu() {
     return out;
 }
 
+fs::path ThrillOfTheFightMenu() {
+    PWSTR local = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && local)
+        out = fs::path(local) / L"Fathom" / L"The Thrill of the Fight";
+    CoTaskMemFree(local);
+    return out;
+}
+
 fs::path GorillaTagMenu() {
     PWSTR local = nullptr;
     fs::path out;
@@ -568,6 +581,8 @@ fs::path GorillaTagMenu() {
 }
 
 fs::path GorillaTagSaves(const inject::Paths&) { return {}; }
+
+fs::path ThrillOfTheFightSaves(const inject::Paths&) { return {}; }
 
 fs::path CyberpunkSaves(const inject::Paths&) {
     PWSTR saved = nullptr;
@@ -639,6 +654,9 @@ const Spec kFnaf1{L"FiveNightsatFreddys.exe", L"Five Nights at Freddy's", L"fath
                   L"FiveNightsAtFreddys", Fnaf1Saves, nullptr, nullptr, nullptr, false, nullptr, true};
 const Spec kGorillaTag{L"Gorilla Tag.exe", L"Gorilla Tag", L"fathom_gorillatag.dll", L"fathom_gorillatag.run.dll", "Gorilla Tag", 1533390,
                        L"GorillaTag", GorillaTagSaves, nullptr, nullptr, GorillaTagMenu};
+const Spec kThrillOfTheFight{L"totf_oculus.exe", L"The Thrill of the Fight", L"fathom_totf.dll", L"fathom_totf.run.dll", "The Thrill of the Fight", 494150,
+                             L"TheThrillOfTheFight", ThrillOfTheFightSaves, nullptr, nullptr, ThrillOfTheFightMenu, false, nullptr, false,
+                             L"The Thrill of the Fight.exe"};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

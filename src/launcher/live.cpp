@@ -129,7 +129,7 @@ bool Take(std::future<T>& f, T& out) {
 
 void SetTextures(Textures t) { textures = std::move(t); }
 
-Game::Game(core::Model& model, const wchar_t* name) : m(model), exe(name ? name : L"") {
+Game::Game(core::Model& model, const wchar_t* name, const wchar_t* name2) : m(model), exe(name ? name : L""), exe2(name2 ? name2 : L"") {
     seq = (long long)flink::Now();
     for (core::Feature& f : m.features)
         f.apply = [this](core::Feature& x) {
@@ -1008,7 +1008,9 @@ void Game::Step(bool injected, ui::Menu& own, ui::Menu& shown, bool visible) {
     if (!since) since = now;
     if (!client.Connected() && injected && now >= retry) {
         retry = now + 1000;
-        if (client.Connect(flink::FindProcess(exe.c_str()))) {
+        unsigned long pid = flink::FindProcess(exe.c_str());
+        if (!pid && !exe2.empty()) pid = flink::FindProcess(exe2.c_str());
+        if (client.Connect(pid)) {
             Drop();
             fresh = true;
         }

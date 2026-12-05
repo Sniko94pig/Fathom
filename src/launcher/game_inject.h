@@ -22,6 +22,7 @@ struct Spec {
     bool battleye = false;
     const wchar_t* solo = nullptr;
     bool x86 = false;
+    const wchar_t* exe2 = nullptr;
 };
 
 extern const Spec kSubnautica;
@@ -33,6 +34,7 @@ extern const Spec kBorderlands3;
 extern const Spec kGtav;
 extern const Spec kCyberpunk;
 extern const Spec kGorillaTag;
+extern const Spec kThrillOfTheFight;
 
 bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);
