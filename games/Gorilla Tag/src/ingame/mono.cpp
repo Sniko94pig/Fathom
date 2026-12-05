@@ -318,6 +318,21 @@ Object* RawInvoke(Method* m, void* self, void** args, Object** exc) {
     }
 }
 
+void RawStatic(void (*fn)(VTable*, Field*, void*), VTable* vt, Field* f, void* p) {
+    __try {
+        fn(vt, f, p);
+    } __except (Watch()) {
+    }
+}
+
+Object* RawNew(Domain* d, Class* c) {
+    __try {
+        return api.object_new(d, c);
+    } __except (Watch()) {
+        return nullptr;
+    }
+}
+
 Object* Invoke(Method* m, void* self, void** args, bool* ok) {
     if (ok) *ok = false;
     if (!m || !loaded) return nullptr;
@@ -350,7 +365,7 @@ Object* Box(Class* valueClass, void* value) {
 
 Object* TypeObject(Class* c) { return c ? api.type_get_object(Dom(), api.class_get_type(c)) : nullptr; }
 
-Object* New(Class* c) { return c ? api.object_new(Dom(), c) : nullptr; }
+Object* New(Class* c) { return c ? RawNew(Dom(), c) : nullptr; }
 
 Object* NewString(const char* utf8) { return api.string_new(Dom(), utf8 ? utf8 : ""); }
 
@@ -370,20 +385,20 @@ int EnumValue(Class* enumClass, const char* name) {
     VTable* vt = api.class_vtable(Dom(), enumClass);
     if (!vt) return -1;
     int64_t v = 0;
-    api.field_static_get_value(vt, f, &v);
+    RawStatic(api.field_static_get_value, vt, f, &v);
     return (int)v;
 }
 
 void StaticGet(Class* c, Field* f, void* out) {
     if (!c || !f) return;
     VTable* vt = api.class_vtable(Dom(), c);
-    if (vt) api.field_static_get_value(vt, f, out);
+    if (vt) RawStatic(api.field_static_get_value, vt, f, out);
 }
 
 void StaticSet(Class* c, Field* f, void* in) {
     if (!c || !f) return;
     VTable* vt = api.class_vtable(Dom(), c);
-    if (vt) api.field_static_set_value(vt, f, in);
+    if (vt) RawStatic(api.field_static_set_value, vt, f, in);
 }
 
 void SetRef(Object* o, Field* f, Object* value) {
