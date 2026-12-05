@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -31,6 +32,8 @@ const char* kBallistics = "BulletBallistics";
 
 const float kPi = 3.14159265f;
 const float kAimRange = 150.0f;
+const float kAimNear = 10.0f;
+const float kAimFar = 500.0f;
 const float kAimMin = 0.5f;
 const float kAimCone = 30.0f;
 const float kRecoilLimit = 45.0f;
@@ -43,10 +46,17 @@ const double kScanEvery = 0.05;
 const double kKillHold = 0.25;
 const double kBusyWindow = 2.0;
 const double kRigRetry = 2.0;
+const float kNetDamage = 4096.0f;
+const float kNetWeight = 2048.0f;
+const float kNetVector = 1024.0f;
+const float kNetStatus = 1000.0f;
+const double kCreditLife = 20.0;
+const size_t kCreditMax = 1024;
 
 enum HeldKind { K_RANGED = 1, K_BOW = 2, K_THROWN = 4, K_ROPE = 8, K_MELEE = 16, K_FLASH = 32 };
-enum HookId { H_SPENT, H_BOW_SPENT, H_SHOOT, H_ARMOUR, H_COUNT };
+enum HookId { H_SPENT, H_BOW_SPENT, H_SHOOT, H_ARMOUR, H_IMPACT, H_COUNT };
 enum TargetKind { T_ACTOR, T_PLAYER };
+enum Due { D_NONE, D_SKIP, D_AFTER, D_INSTEAD };
 
 struct Refs {
     Class *localPlayer = nullptr, *inventory = nullptr, *itemInstance = nullptr, *held = nullptr, *ranged = nullptr, *bow = nullptr,
@@ -77,6 +87,19 @@ struct Refs {
            *vaDying = nullptr, *vtClass = nullptr, *vtFriendly = nullptr, *colBounds = nullptr;
     Method *animGetSpeed = nullptr, *animSetSpeed = nullptr, *animBone = nullptr, *beAttached = nullptr, *beControl = nullptr;
     Method *spent = nullptr, *bowSpent = nullptr, *shoot = nullptr, *armourCalc = nullptr;
+    Class *damageController = nullptr, *damageNode = nullptr, *bulletData = nullptr, *bullet = nullptr, *impactObject = nullptr,
+          *projectileImpact = nullptr, *rayHit = nullptr, *statusEffect = nullptr, *hitEvent = nullptr, *playerSetup = nullptr,
+          *impactData = nullptr;
+    Fld vaDmgCtrl, vaTags, dcNodes, dnName, dnProj, dnBlunt, dnSharp, dnArmour;
+    Fld biDamage, biWeight, piEffects, piDismember, seType, seLife, wBullet, wHandler, bhBullets, buId, ioBullet, bpDmgCtrl;
+    int bdSize = 0, bdVisual = -1, bdWeapon = -1, siWeapon = -1, siBullet = -1, siVelocity = -1, siScatter = -1;
+    Method *dnId = nullptr, *vaProcess = nullptr, *vaStimuli = nullptr, *vaSub = nullptr, *vaBehind = nullptr,
+           *vaDirection = nullptr, *lpStimuli = nullptr, *hitTransform = nullptr, *process = nullptr, *impactCtor = nullptr,
+           *dnImpact = nullptr;
+    Method *hitCreate = nullptr, *hitTarget = nullptr, *hitDamage = nullptr, *hitNode = nullptr, *hitWeight = nullptr,
+           *hitDirection = nullptr, *hitImpact = nullptr, *hitSub = nullptr, *hitVelocity = nullptr, *hitSender = nullptr,
+           *hitBehind = nullptr, *hitStatus = nullptr, *hitStatusTime = nullptr, *evSend = nullptr;
+    int impactProjectile = 1, shotNonLethal = 4, shotSpear = 5, onlyServer = 6, reliable = 2, tagInvincible = 39;
     int viewWorld = 2, aliveState = 0;
     int clsCannibal = 1, clsCreepy = 2, clsAnimal = 3;
     int friends[4] = {8, 9, 10, 100};
@@ -86,21 +109,25 @@ struct Refs {
 
 struct Support {
     bool ammo = false, reload = false, recoil = false, damage = false, aim = false, armour = false, flash = false, rate = false,
-         players = false;
+         players = false, credit = false, hostHit = false, guestHit = false, direct = false, playerHit = false;
 } support;
 
 using SpentFn = void (*)(Object*, const void*);
 using ShootFn = void (*)(Object*, const Vec3*, float, int32_t, const void*);
 using ArmourFn = float (*)(Object*, float, bool, const void*);
+using ProcessFn = void (*)(Object*, void*, Object*, const void*);
 
 SpentFn oSpent = nullptr;
 SpentFn oBowSpent = nullptr;
 ShootFn oShoot = nullptr;
 ArmourFn oArmour = nullptr;
+ProcessFn oProcess = nullptr;
 
-std::atomic<bool> ammoOn{false}, recoilOn{false}, aimOn{false}, armourOn{false};
-std::atomic<int> hooked{0}, blocked{0}, broken{0};
+std::atomic<bool> ammoOn{false}, recoilOn{false}, aimOn{false}, armourOn{false}, directOn{false}, guestOn{false}, wallsOn{false},
+    playersOn{false}, struck{false};
+std::atomic<int> hooked{0}, blocked{0}, broken{0}, owed{0};
 Object* armourSelf = nullptr;
+float aimRange = kAimRange;
 
 core::Model* model = nullptr;
 std::mutex* modelLock = nullptr;
@@ -176,7 +203,7 @@ struct ListShape {
     Class* cls = nullptr;
     int items = -1, size = -1;
 };
-ListShape shapes[4];
+ListShape shapes[8];
 
 struct Cand {
     Object* actor = nullptr;
@@ -546,7 +573,7 @@ bool Visible(Vec3 from, Vec3 to, float dist, int mask) {
 bool Consider(Cand& k, Vec3 pos, Vec3 fwd, float minCos) {
     Vec3 to = un::Sub(k.head, pos);
     float d = un::Len(to);
-    if (!(d >= kAimMin && d <= kAimRange)) return false;
+    if (!(d >= kAimMin && d <= aimRange)) return false;
     float cs = un::Dot(to, fwd) / d;
     if (!(cs >= minCos)) return false;
     k.dist = d;
@@ -638,10 +665,12 @@ void Scan(Object* rw, double now) {
         if (x.cosine != y.cosine) return x.cosine > y.cosine;
         return x.dist < y.dist;
     });
+    bool walls = wallsOn.load(std::memory_order_relaxed);
     for (size_t i = 0; i < cands.size() && i < 10; ++i) {
         const Cand& k = cands[i];
         bool body = false;
-        if (!Visible(pos, k.head, k.dist, mask)) {
+        bool through = walls && k.kind == T_ACTOR && un::Alive(un::Ref(k.actor, R.vaDmgCtrl));
+        if (!through && !Visible(pos, k.head, k.dist, mask)) {
             float bd = un::Dist(k.body, pos);
             if (un::Dist(k.body, k.head) < 0.05f || !(bd >= kAimMin) || !Visible(pos, k.body, bd, mask)) continue;
             body = true;
@@ -866,7 +895,7 @@ bool AimAt(Object* info, Vec3 origin, Vec3& out) {
     if (Fresh(actor, fresh)) head = fresh;
     else if (!target.hasHead) return false;
     float dist = un::Dist(head, origin);
-    if (!(dist >= 0.3f && dist <= kAimRange + 25.0f)) return false;
+    if (!(dist >= 0.3f && dist <= aimRange + 25.0f)) return false;
     float speed = un::Val<float>(info, R.biSpeed);
     if (speed > 1.0f) head = un::Add(head, un::Mul(target.vel, dist / speed));
     Vec3 to = un::Sub(head, origin);
@@ -905,7 +934,8 @@ bool LocalWeapon(Object* self, Object* ctrl) {
     return ctrl && held && ctrl == held;
 }
 
-bool Steer(Object* self, Vec3 in, Vec3& out) {
+bool Steer(Object* self, Vec3 in, Vec3& out, bool& aimed) {
+    aimed = false;
     bool aim = aimOn.load(std::memory_order_relaxed) && target.h != 0, recoil = recoilOn.load(std::memory_order_relaxed);
     if (!aim && !recoil) return false;
     if (!un::Alive(self) || un::Val<bool>(self, R.rwNpc)) return false;
@@ -922,26 +952,368 @@ bool Steer(Object* self, Vec3 in, Vec3& out) {
     Object* spawn = SpawnOf(self);
     Vec3 origin;
     if (!spawn || !Pos(spawn, origin)) return false;
-    if (aim && AimAt(info, origin, out)) return true;
+    if (aim && AimAt(info, origin, out)) {
+        aimed = true;
+        return true;
+    }
     return recoil && Straighten(self, info, scatter, spawn, origin, in, out);
 }
 
-bool SteerSafe(Object* self, const Vec3* in, Vec3* out) {
+bool SteerSafe(Object* self, const Vec3* in, Vec3* out, bool* aimed) {
     __try {
-        return Steer(self, *in, *out);
+        return Steer(self, *in, *out, *aimed);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
+struct Credit {
+    int id = 0;
+    Object* weapon = nullptr;
+    Object* actor = nullptr;
+    uint32_t h = 0;
+    LONGLONG until = 0;
+    bool player = false;
+};
+std::vector<Credit> credits;
+
+void DropCredit(size_t i) {
+    if (i >= credits.size()) return;
+    if (credits[i].h) il2::Unpin(credits[i].h);
+    credits.erase(credits.begin() + (std::ptrdiff_t)i);
+    owed.store((int)credits.size());
+}
+
+void ClearCredits() {
+    for (Credit& k : credits)
+        if (k.h) il2::Unpin(k.h);
+    credits.clear();
+    owed.store(0);
+}
+
+void PruneCredits() {
+    if (credits.empty()) return;
+    LONGLONG now = Ticks();
+    for (size_t i = credits.size(); i-- > 0;)
+        if (now > credits[i].until) DropCredit(i);
+}
+
+void ForgetCredit(int id, Object* weapon) {
+    for (size_t i = credits.size(); i-- > 0;)
+        if (credits[i].id == id && credits[i].weapon == weapon) DropCredit(i);
+}
+
+void AddCredit(int id, Object* weapon, Object* actor, bool player = false) {
+    ForgetCredit(id, weapon);
+    while (credits.size() >= kCreditMax) DropCredit(0);
+    Credit k;
+    k.id = id;
+    k.weapon = weapon;
+    k.actor = actor;
+    k.player = player;
+    k.h = il2::Weak(actor);
+    k.until = Ticks() + (LONGLONG)((double)tickRate * kCreditLife);
+    credits.push_back(k);
+    owed.store((int)credits.size());
+}
+
+Object* ProjectileOf(Object* self) {
+    Object* bi = un::Ref(self, R.wBullet);
+    if (!bi || !R.projectileInfo || !il2::IsSubclass(il2::ClassOf(bi), R.projectileInfo)) return nullptr;
+    return bi;
+}
+
+bool ShotId(Object* self, int& id) {
+    Object* handler = un::Ref(self, R.wHandler);
+    Object** items = nullptr;
+    int count = 0;
+    if (!un::Alive(handler) || !ListRead(un::Ref(handler, R.bhBullets), items, count) || !items) return false;
+    const unsigned char* base = (const unsigned char*)items;
+    for (int i = count - 1; i >= 0 && i >= count - 8; --i) {
+        const unsigned char* e = base + (size_t)i * (size_t)R.bdSize;
+        if (*(Object* const*)(e + R.bdWeapon) != self) continue;
+        Object* vb = *(Object* const*)(e + R.bdVisual);
+        if (!un::Alive(vb)) return false;
+        id = un::Val<int>(vb, R.buId);
+        return id != 0;
+    }
+    return false;
+}
+
+float NodeMult(Object* n, int type) {
+    float m = un::Val<float>(n, type == R.shotNonLethal ? R.dnBlunt : R.dnProj, 1.0f);
+    if (type == R.shotSpear) m = std::max(m, un::Val<float>(n, R.dnSharp));
+    return m;
+}
+
+Object* HeadNodeIn(Object* ctrl, int type, float& mult) {
+    mult = 0;
+    Object** items = nullptr;
+    int count = 0;
+    if (!un::Alive(ctrl) || !ListRead(un::Ref(ctrl, R.dcNodes), items, count) || !items) return nullptr;
+    std::vector<Object*> nodes(items, items + count);
+    Object *head = nullptr, *best = nullptr;
+    float headMult = 0, bestMult = 0;
+    for (Object* n : nodes) {
+        if (!un::Alive(n) || un::Val<bool>(n, R.dnArmour)) continue;
+        float m = NodeMult(n, type);
+        if (!std::isfinite(m) || m <= 0.0f) continue;
+        if (!best || m > bestMult) {
+            best = n;
+            bestMult = m;
+        }
+        if (head || !R.dnName) continue;
+        std::string s = il2::Str(un::Ref(n, R.dnName));
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+        if (s.find("head") != std::string::npos) {
+            head = n;
+            headMult = m;
+        }
+    }
+    if (head) {
+        mult = headMult;
+        return head;
+    }
+    mult = bestMult;
+    return best;
+}
+
+Object* HeadNode(Object* actor, int type, float& mult) { return HeadNodeIn(un::Ref(actor, R.vaDmgCtrl), type, mult); }
+
+Object* PlayerCtrl(Object* ent) {
+    Object* setup = R.playerSetup ? un::CompInChildren(ent, R.playerSetup, false) : nullptr;
+    Object* ctrl = setup ? un::Ref(setup, R.bpDmgCtrl) : nullptr;
+    return un::Alive(ctrl) ? ctrl : nullptr;
+}
+
+float ShotDamage(Object* self, Object* info) {
+    float raw = un::Val<float>(info, R.biDamage);
+    Object* data = un::Ref(self, R.rwItemData);
+    float mult = un::Alive(data) ? un::Val<float>(data, R.idAmmoMult, 1.0f) : 1.0f;
+    return raw * mult;
+}
+
+Object* PlayerStim() {
+    Object* s = R.lpStimuli ? un::Call(R.lpStimuli, nullptr) : nullptr;
+    return un::Alive(s) ? s : nullptr;
+}
+
+Vec3 NetClamp(Vec3 v) {
+    return {std::clamp(v.x, -kNetVector, kNetVector), std::clamp(v.y, -kNetVector, kNetVector), std::clamp(v.z, -kNetVector, kNetVector)};
+}
+
+bool ServerHit(Object* actor, Object* node, float damage, Object* info, int type, Vec3 vel, Vec3 sender, bool behind, int sub) {
+    Object* stim = PlayerStim();
+    if (!stim || !R.vaStimuli || !R.vaProcess) return false;
+    Object* effects = un::Ref(info, R.piEffects);
+    float weight = un::Val<float>(info, R.biWeight);
+    int impact = R.impactProjectile, none = 0;
+    bool no = false, yes = true;
+    bool ok = false;
+    Object* stimuli = un::Call(R.vaStimuli, nullptr, {node, &sender, &impact, &type, &none, &none, &vel, &weight, &no, effects, &no}, &ok);
+    if (!ok || !stimuli) return false;
+    void* args[17] = {stimuli, node, &damage, stim, &sender, &impact, &sub, effects, &vel, &weight, &no, &no, &no, &no, &behind, &yes, &no};
+    ok = false;
+    il2::Invoke(R.vaProcess, actor, args, &ok);
+    return ok;
+}
+
+bool SendShot(Object* actor, Object* node, float damage, Object* info, Vec3 vel, Vec3 sender, bool behind, int sub) {
+    Object* be = un::Comp(actor, R.boltEntity);
+    if (!un::Alive(be) || !un::CallBool(R.beAttached, be, {}, false)) return false;
+    bool ok = false;
+    Object* r = un::Call(R.dnId, node, {}, &ok);
+    if (!ok || !r) return false;
+    int nodeId = il2::Result<int>(r);
+    uint8_t targets = (uint8_t)R.onlyServer, mode = (uint8_t)R.reliable;
+    ok = false;
+    Object* ev = un::Call(R.hitCreate, nullptr, {&targets, &mode}, &ok);
+    if (!ok || !ev) return false;
+    float dmg = std::clamp(damage, 0.0f, kNetDamage);
+    float weight = std::clamp(un::Val<float>(info, R.biWeight), 0.0f, kNetWeight);
+    int impact = R.impactProjectile;
+    int dir = R.vaDirection ? un::CallInt(R.vaDirection, actor, {&vel}, 0) : 0;
+    Vec3 v = NetClamp(vel), s = NetClamp(sender);
+    un::Call(R.hitTarget, ev, {be});
+    un::Call(R.hitDamage, ev, {&dmg});
+    un::Call(R.hitNode, ev, {&nodeId});
+    un::Call(R.hitImpact, ev, {&impact});
+    if (R.hitSub) un::Call(R.hitSub, ev, {&sub});
+    if (R.hitWeight) un::Call(R.hitWeight, ev, {&weight});
+    if (R.hitDirection) un::Call(R.hitDirection, ev, {&dir});
+    if (R.hitVelocity) un::Call(R.hitVelocity, ev, {&v});
+    if (R.hitSender) un::Call(R.hitSender, ev, {&s});
+    if (R.hitBehind) un::Call(R.hitBehind, ev, {&behind});
+    Object** effects = nullptr;
+    int count = 0;
+    if (R.hitStatus && ListRead(un::Ref(info, R.piEffects), effects, count) && effects && count > 0 && effects[0]) {
+        int status = un::Val<int>(effects[0], R.seType);
+        float life = std::clamp(un::Val<float>(effects[0], R.seLife), 0.0f, kNetStatus);
+        un::Call(R.hitStatus, ev, {&status});
+        if (R.hitStatusTime) un::Call(R.hitStatusTime, ev, {&life});
+    }
+    ok = false;
+    un::Call(R.evSend, ev, {}, &ok);
+    return ok;
+}
+
+void StrikePlayer(Object* self) {
+    int id = 0;
+    if (!ShotId(self, id)) return;
+    ForgetCredit(id, self);
+    Object* ent = TargetObj();
+    Object* info = ProjectileOf(self);
+    if (!ent || !info) return;
+    float mult = 0;
+    if (!HeadNodeIn(PlayerCtrl(ent), un::Val<int>(info, R.piType, -1), mult)) return;
+    AddCredit(id, self, ent, true);
+}
+
+void Strike(Object* self, Vec3 dir) {
+    if (target.kind == T_PLAYER) {
+        StrikePlayer(self);
+        return;
+    }
+    Object* actor = TargetObj();
+    if (!actor || !un::Val<bool>(actor, R.vaDamage, true)) return;
+    Object* tags = un::Ref(actor, R.vaTags);
+    if (tags && R.tagInvincible >= 0 && il2::Length(tags) > (size_t)R.tagInvincible &&
+        ((const int8_t*)il2::Data(tags))[R.tagInvincible] > 0)
+        return;
+    Object* info = ProjectileOf(self);
+    if (!info) return;
+    int type = un::Val<int>(info, R.piType, -1);
+    float mult = 0;
+    Object* node = HeadNode(actor, type, mult);
+    float damage = ShotDamage(self, info) * mult;
+    if (!node || !std::isfinite(damage) || damage <= 0.0f) return;
+    int id = 0;
+    if (!ShotId(self, id)) return;
+    Object* cam = un::Static(R.lpCamTr);
+    Vec3 from, at;
+    if (!un::Alive(cam) || !Pos(cam, from) || !Pos(actor, at)) return;
+    Vec3 sender = un::Norm(un::Flat(un::Sub(from, at)));
+    float speed = un::Val<float>(info, R.biSpeed);
+    Vec3 vel = un::Mul(un::Norm(dir), speed > 1.0f ? speed : 1.0f);
+    bool behind = R.vaBehind && un::CallBool(R.vaBehind, actor, {&sender}, false);
+    int impact = R.impactProjectile, none = 0;
+    int sub = R.vaSub ? un::CallInt(R.vaSub, nullptr, {&impact, &none, &type, &none}, type) : type;
+    ForgetCredit(id, self);
+    bool done = guestOn.load(std::memory_order_relaxed) ? SendShot(actor, node, damage, info, vel, sender, behind, sub)
+                                                         : ServerHit(actor, node, damage, info, type, vel, sender, behind, sub);
+    if (!done) return;
+    AddCredit(id, self, actor);
+    struck.store(true);
+}
+
+void Settle(Object* self, Vec3 dir, bool aimed) {
+    bool player = target.kind == T_PLAYER;
+    if (aimed && target.h && (player ? playersOn : directOn).load(std::memory_order_relaxed)) {
+        Strike(self, dir);
+        return;
+    }
+    int id = 0;
+    if (!credits.empty() && ShotId(self, id)) ForgetCredit(id, self);
+}
+
+void SettleSafe(Object* self, const Vec3* dir, bool aimed) {
+    __try {
+        Settle(self, *dir, aimed);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 void HkShoot(Object* self, const Vec3* direction, float zeroAngle, int32_t uid, const void* mi) {
     Vec3 d;
+    bool aimed = false;
     if (direction && self && (aimOn.load(std::memory_order_relaxed) || recoilOn.load(std::memory_order_relaxed)) &&
-        SteerSafe(self, direction, &d)) {
+        SteerSafe(self, direction, &d, &aimed)) {
         oShoot(self, &d, zeroAngle, uid, mi);
+        SettleSafe(self, &d, aimed);
         return;
     }
     oShoot(self, direction, zeroAngle, uid, mi);
+    if (direction && self && owed.load(std::memory_order_relaxed) > 0) SettleSafe(self, direction, false);
+}
+
+int Owed(Object* self, void* info, Object** ent) {
+    int id = un::Val<int>(self, R.ioBullet);
+    Object* weapon = *(Object**)((unsigned char*)info + R.siWeapon);
+    size_t i = 0;
+    while (i < credits.size() && !(credits[i].id == id && credits[i].weapon == weapon)) ++i;
+    if (i == credits.size()) return D_NONE;
+    Object* actor = credits[i].actor;
+    bool player = credits[i].player;
+    if (il2::Pinned(credits[i].h) != actor) {
+        DropCredit(i);
+        return D_NONE;
+    }
+    if (player) DropCredit(i);
+    Object* hit = il2::Box(R.rayHit, info);
+    Object* t = hit ? un::Call(R.hitTransform, hit) : nullptr;
+    bool on = un::Alive(t) && un::CompInParent(t, player ? R.boltEntity : R.actor) == actor;
+    if (!player) return on ? D_SKIP : D_NONE;
+    *ent = actor;
+    return on ? D_INSTEAD : D_AFTER;
+}
+
+int OwedSafe(Object* self, void* info, Object** ent) {
+    __try {
+        return Owed(self, info, ent);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return D_NONE;
+    }
+}
+
+bool PlayerHit(Object* self, void* info, Object* ent) {
+    if (!un::Alive(self) || !un::Alive(ent) || (R.beAttached && !un::CallBool(R.beAttached, ent, {}, false))) return false;
+    const unsigned char* si = (const unsigned char*)info;
+    Object* bi = *(Object* const*)(si + R.siBullet);
+    Object* weapon = *(Object* const*)(si + R.siWeapon);
+    if (!bi || !il2::IsSubclass(il2::ClassOf(bi), R.projectileInfo) || !un::Alive(weapon)) return false;
+    int type = un::Val<int>(bi, R.piType, -1);
+    float mult = 0;
+    Object* node = HeadNodeIn(PlayerCtrl(ent), type, mult);
+    float raw = ShotDamage(weapon, bi);
+    if (!node || !std::isfinite(raw) || raw <= 0.0f) return false;
+    Vec3 iv = *(const Vec3*)(si + R.siVelocity);
+    float speed = un::Len(iv);
+    if (!std::isfinite(speed) || speed < 1.0f) speed = std::max(un::Val<float>(bi, R.biSpeed), 1.0f);
+    Object* cam = un::Static(R.lpCamTr);
+    Vec3 from, at;
+    Vec3 dir = un::Alive(cam) && Pos(cam, from) && Pos(node, at) ? un::Norm(un::Sub(at, from)) : un::Norm(iv);
+    Vec3 vel = un::Mul(dir, speed);
+    float weight = un::Val<float>(bi, R.biWeight);
+    float dismember = R.piDismember ? un::Val<float>(bi, R.piDismember) : 0.0f;
+    int scatter = R.siScatter >= 0 ? *(const int*)(si + R.siScatter) : 0;
+    Object* effects = un::Ref(bi, R.piEffects);
+    Object* data = il2::New(R.impactData);
+    if (!data) return false;
+    bool ok = false;
+    void* args[8] = {self, &type, &raw, &vel, &weight, &dismember, &scatter, effects};
+    il2::Invoke(R.impactCtor, data, args, &ok);
+    if (!ok) return false;
+    ok = false;
+    un::Call(R.dnImpact, node, {self, data}, &ok);
+    if (ok) struck.store(true);
+    return ok;
+}
+
+bool PlayerHitSafe(Object* self, void* info, Object* ent) {
+    __try {
+        return PlayerHit(self, info, ent);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void HkProcess(Object* self, void* info, Object* item, const void* mi) {
+    Object* ent = nullptr;
+    int due = owed.load(std::memory_order_relaxed) > 0 && self && info ? OwedSafe(self, info, &ent) : D_NONE;
+    if (due == D_SKIP) return;
+    if (due == D_INSTEAD && PlayerHitSafe(self, info, ent)) return;
+    oProcess(self, info, item, mi);
+    if (due == D_AFTER) PlayerHitSafe(self, info, ent);
 }
 
 bool SkipSpent(Object* self) {
@@ -1200,6 +1572,11 @@ void ReleaseAll() {
     recoilOn.store(false);
     aimOn.store(false);
     armourOn.store(false);
+    directOn.store(false);
+    wallsOn.store(false);
+    playersOn.store(false);
+    struck.store(false);
+    ClearCredits();
     armourSelf = nullptr;
     patch::Unscale(sAmmo, R.idAmmoMult);
     patch::Unscale(sMelee, R.wiDamage);
@@ -1235,8 +1612,10 @@ void Publish() {
     for (core::Feature& f : model->features) {
         int bit = 0;
         if (f.id == "unlimited_ammo") bit = 1 << H_SPENT;
-        else if (f.id == "no_recoil" || f.id == "silent_aim" || f.id == "aim_enemies" || f.id == "aim_animals" || f.id == "aim_players")
+        else if (f.id == "no_recoil" || f.id == "silent_aim" || f.id == "aim_enemies" || f.id == "aim_animals" || f.id == "aim_players" ||
+                 f.id == "aim_range")
             bit = 1 << H_SHOOT;
+        else if (f.id == "aim_walls") bit = (1 << H_SHOOT) | (1 << H_IMPACT);
         else if (f.id == "unbreakable_armor") bit = 1 << H_ARMOUR;
         if (!(fresh & bit)) continue;
         f.available = false;
@@ -1278,6 +1657,101 @@ bool Attach(int id, Method* m, void* detour, void** orig, const char* what) {
     }
     hooked.fetch_or(1 << id);
     return true;
+}
+
+int StructOffset(Class* c, const char* name) {
+    Fld f = un::F(c, name);
+    if (!f || f.isStatic) return -1;
+    return il2::IsValueType(c) ? f.off - (int)(2 * sizeof(void*)) : f.off;
+}
+
+void ResolveStrike() {
+    R.vaDmgCtrl = un::F(R.actor, "_damageController");
+    R.vaTags = un::F(R.actor, "_animStateTags");
+    R.tagInvincible = (int)il2::EnumValue(un::C(kVail, "Sons.Ai.Vail", "VailAnimStateTag"), "Invincible", 39);
+    R.damageController = un::C("Sons.Weapon", "Sons.Weapon", "DamageController");
+    R.dcNodes = un::F(R.damageController, "_damageNodes");
+    R.damageNode = un::C("Sons.Weapon", "Sons.Weapon", "DamageNode");
+    R.dnName = un::F(R.damageNode, "_name");
+    R.dnProj = un::F(R.damageNode, "_damageMultiplierProjectile");
+    R.dnBlunt = un::F(R.damageNode, "_damageMultiplierBlunt");
+    R.dnSharp = un::F(R.damageNode, "_damageMultiplierSharp");
+    R.dnArmour = un::F(R.damageNode, "_isArmour");
+    R.dnId = un::M(R.damageNode, "GetId", 0);
+    R.biDamage = un::F(R.bulletInfo, "muzzleDamage");
+    R.biWeight = un::F(R.bulletInfo, "weight");
+    R.piEffects = un::F(R.projectileInfo, "_statusEffects");
+    R.statusEffect = un::C("Sons.Gameplay.StatusEffects", "Sons.Gameplay", "StatusEffect");
+    R.seType = un::F(R.statusEffect, "_type");
+    R.seLife = un::F(R.statusEffect, "_lifeTime");
+    R.wBullet = un::F(R.weapon, "bulletInfo");
+    R.wHandler = un::F(R.weapon, "bulletHandler_");
+    R.bhBullets = un::F(R.bulletHandler, "Bullets");
+    R.bulletData = un::C(kBallistics, "Ballistics", "BulletData");
+    R.bdSize = R.bulletData ? il2::ValueSize(R.bulletData) : 0;
+    R.bdVisual = StructOffset(R.bulletData, "visualBullet");
+    R.bdWeapon = StructOffset(R.bulletData, "weapon");
+    Class* surface = un::C(kBallistics, "Ballistics", "SurfaceImpactInfo");
+    R.siWeapon = StructOffset(surface, "weapon");
+    R.siBullet = StructOffset(surface, "bulletInfo");
+    R.siVelocity = StructOffset(surface, "impactVelocity");
+    R.siScatter = StructOffset(surface, "scatterShotUid");
+    R.piDismember = un::F(R.projectileInfo, "_dismember");
+    R.playerSetup = un::C(kSons, "", "BoltPlayerSetup");
+    R.bpDmgCtrl = un::F(R.playerSetup, "_damageController");
+    R.impactData = un::C(kSons, "", "ProjectileImpactData");
+    R.impactCtor = un::M(R.impactData, ".ctor", 8);
+    R.dnImpact = un::M(R.damageNode, "OnImpact", 2);
+    R.bullet = un::C(kBallistics, "Ballistics", "Bullet");
+    R.buId = un::F(R.bullet, "<Id>k__BackingField");
+    R.impactObject = un::C(kBallistics, "Ballistics", "ImpactObject");
+    R.ioBullet = un::F(R.impactObject, "bulletId");
+    R.projectileImpact = un::C(kSons, "", "ProjectileImpactObject");
+    R.process = un::M(R.projectileImpact, "ProcessReceivers", 2);
+    R.rayHit = un::C("UnityEngine.PhysicsModule", "UnityEngine", "RaycastHit");
+    R.hitTransform = un::M(R.rayHit, "get_transform", 0);
+    R.vaProcess = un::M(R.actor, "ServerProcessImpact", 17);
+    R.vaStimuli = un::M(R.actor, "CreateStimuli", 11);
+    R.vaSub = un::M(R.actor, "GetSubImpactType", 4);
+    R.vaBehind = un::M(R.actor, "IsHitFromBehind", 1);
+    R.vaDirection = un::M(R.actor, "CalculateImpactDirection", 1);
+    R.lpStimuli = un::M(R.localPlayer, "get_PlayerStimuli", 0);
+    R.impactProjectile = (int)il2::EnumValue(un::C(kItems, "", "ImpactType"), "Projectile", 1);
+    Class* projectileType = un::C(kItems, "", "ImpactProjectileType");
+    R.shotNonLethal = (int)il2::EnumValue(projectileType, "NonLethal", 4);
+    R.shotSpear = (int)il2::EnumValue(projectileType, "Spear", 5);
+    R.hitEvent = un::C("bolt.user", "", "VailHitEvent");
+    if (R.hitEvent) {
+        R.hitCreate = un::M(R.hitEvent, "Create", std::vector<std::string>{"Bolt.GlobalTargets", "Bolt.ReliabilityModes"});
+        R.hitTarget = il2::Setter(R.hitEvent, "Target");
+        R.hitDamage = il2::Setter(R.hitEvent, "Damage");
+        R.hitNode = il2::Setter(R.hitEvent, "DamageNodeId");
+        R.hitWeight = il2::Setter(R.hitEvent, "Weight");
+        R.hitDirection = il2::Setter(R.hitEvent, "Direction");
+        R.hitImpact = il2::Setter(R.hitEvent, "ImpactType");
+        R.hitSub = il2::Setter(R.hitEvent, "SubImpactType");
+        R.hitVelocity = il2::Setter(R.hitEvent, "Velocity");
+        R.hitSender = il2::Setter(R.hitEvent, "SenderDir");
+        R.hitBehind = il2::Setter(R.hitEvent, "HitBehind");
+        R.hitStatus = il2::Setter(R.hitEvent, "StatusType");
+        R.hitStatusTime = il2::Setter(R.hitEvent, "StatusDuration");
+        R.evSend = un::M(R.hitEvent, "Send", 0);
+    }
+    R.onlyServer = (int)il2::EnumValue(un::C("bolt", "Bolt", "GlobalTargets"), "OnlyServer", 6);
+    R.reliable = (int)il2::EnumValue(un::C("bolt", "Bolt", "ReliabilityModes"), "ReliableOrdered", 2);
+
+    bool layout = R.bdSize > 0 && R.bdVisual >= 0 && R.bdVisual + 8 <= R.bdSize && R.bdWeapon >= 0 && R.bdWeapon + 8 <= R.bdSize &&
+                  R.siWeapon >= 0;
+    support.credit = il2::MethodPointer(R.process) && R.rayHit && R.hitTransform && layout && R.wBullet && R.wHandler &&
+                     R.bhBullets && R.buId && R.ioBullet && R.projectileInfo && R.biDamage && R.piType && R.rwItemData && R.idAmmoMult;
+    bool nodes = R.vaDmgCtrl && R.dcNodes && R.dnProj && R.dnArmour && R.vaDamage;
+    support.hostHit = nodes && R.vaProcess && R.vaStimuli && R.lpStimuli;
+    support.guestHit = nodes && R.dnId && R.boltEntity && R.beAttached && R.hitCreate && R.hitTarget && R.hitDamage && R.hitNode &&
+                       R.hitImpact && R.evSend;
+    support.direct = support.aim && support.credit && (support.hostHit || support.guestHit);
+    support.playerHit = support.aim && support.players && support.credit && R.boltEntity && R.playerSetup && R.bpDmgCtrl &&
+                        R.dcNodes && R.dnProj && R.dnArmour && R.impactData && R.impactCtor && R.dnImpact && R.siBullet >= 0 &&
+                        R.siVelocity >= 0 && R.biSpeed && R.biWeight && R.piEffects;
 }
 
 bool Resolve(std::string& err) {
@@ -1367,11 +1841,11 @@ bool Resolve(std::string& err) {
     R.projectileInfo = un::C(kItems, "", "ProjectileInfo");
     R.piType = un::F(R.projectileInfo, "_projectileType");
     Class* projectileType = un::C(kItems, "", "ImpactProjectileType");
-    for (const char* n : {"Bullet", "Arrow", "ShotgunBuckshot", "NonLethal", "HeavyBullet", "ShotgunSlug"}) {
+    for (const char* n : {"None", "Bullet", "Arrow", "ShotgunBuckshot", "NonLethal", "HeavyBullet", "ShotgunSlug"}) {
         long long v = il2::EnumValue(projectileType, n, -1);
         if (v >= 0) R.shotTypes.push_back((int)v);
     }
-    if (R.shotTypes.empty()) R.shotTypes = {1, 2, 3, 4, 6, 7};
+    if (R.shotTypes.empty()) R.shotTypes = {0, 1, 2, 3, 4, 6, 7};
     R.ballistics = un::C(kBallistics, "Ballistics", "BulletBallistics");
     R.zeroing = un::M(R.ballistics, "calculateZeroingAngle", 8);
     R.bulletHandler = un::C(kBallistics, "Ballistics", "BulletHandler");
@@ -1455,13 +1929,22 @@ bool Resolve(std::string& err) {
     support.rate = hands && R.ranged && R.rcFireDelay && R.rcNextFire;
     support.players = R.beAttached && R.trInstance && R.trEntities;
     if (!support.players) support.players = R.beAttached && R.mpEntities;
+    ResolveStrike();
 
     std::string off;
-    const std::pair<const char*, bool> parts[] = {{"unlimited ammo", support.ammo}, {"no reload", support.reload},
-                                                  {"no recoil", support.recoil},    {"weapon damage", support.damage},
-                                                  {"silent aim", support.aim},      {"unbreakable armor", support.armour},
-                                                  {"flashlight", support.flash},    {"fire rate", support.rate},
-                                                  {"silent aim on players", support.aim && support.players}};
+    const std::pair<const char*, bool> parts[] = {{"unlimited ammo", support.ammo},
+                                                  {"no reload", support.reload},
+                                                  {"no recoil", support.recoil},
+                                                  {"weapon damage", support.damage},
+                                                  {"silent aim", support.aim},
+                                                  {"unbreakable armor", support.armour},
+                                                  {"flashlight", support.flash},
+                                                  {"fire rate", support.rate},
+                                                  {"silent aim on players", support.aim && support.players},
+                                                  {"silent aim direct hits", support.direct},
+                                                  {"silent aim direct hits as host", support.direct && support.hostHit},
+                                                  {"silent aim direct hits as guest", support.direct && support.guestHit},
+                                                  {"silent aim direct hits on players", support.playerHit}};
     for (const auto& p : parts)
         if (!p.second) off += std::string(off.empty() ? "" : ", ") + p.first;
     if (!off.empty()) LOG("Combat cheats not available: %s", off.c_str());
@@ -1474,7 +1957,8 @@ bool Supported(const std::string& id) {
     if (id == "no_recoil") return support.recoil;
     if (id == "weapon_damage") return support.damage;
     if (id == "silent_aim") return support.aim;
-    if (id == "aim_enemies" || id == "aim_animals" || id == "aim_players") return support.aim;
+    if (id == "aim_enemies" || id == "aim_animals" || id == "aim_players" || id == "aim_range") return support.aim;
+    if (id == "aim_walls") return support.direct;
     if (id == "fire_rate") return support.rate;
     if (id == "unbreakable_armor") return support.armour;
     if (id == "unlimited_flashlight") return support.flash;
@@ -1508,6 +1992,15 @@ void Tick(const Ctx& c) {
     filter.enemies = c.s.On("aim_enemies");
     filter.animals = c.s.On("aim_animals");
     filter.players = c.s.On("aim_players");
+    aimRange = std::clamp(c.s.Value("aim_range", kAimRange), kAimNear, kAimFar);
+    bool guest = c.session == core::Session::Client;
+    bool direct = aim && support.direct && (live & (1 << H_IMPACT)) && (guest ? support.guestHit : support.hostHit);
+    guestOn.store(guest);
+    directOn.store(direct);
+    wallsOn.store(direct && c.s.On("aim_walls"));
+    playersOn.store(aim && support.playerHit && filter.players && (live & (1 << H_IMPACT)));
+    PruneCredits();
+    if (struck.exchange(false)) WarnAchievementsOnce();
 
     ammoOn.store(ammo);
     recoilOn.store(recoil);
@@ -1553,6 +2046,9 @@ bool Start(std::string& err) {
         !Attach(H_BOW_SPENT, R.bowSpent, (void*)&HkBowSpent, (void**)&oBowSpent, "BowWeaponController.OnAmmoSpent"))
         good = false;
     if ((support.recoil || support.aim) && !Attach(H_SHOOT, R.shoot, (void*)&HkShoot, (void**)&oShoot, "RangedWeapon.Shoot")) good = false;
+    if ((support.direct || support.playerHit) &&
+        !Attach(H_IMPACT, R.process, (void*)&HkProcess, (void**)&oProcess, "ProjectileImpactObject.ProcessReceivers"))
+        good = false;
     if (support.armour &&
         !Attach(H_ARMOUR, R.armourCalc, (void*)&HkArmour, (void**)&oArmour, "PlayerArmourSystem.CalculateRemainingDamageAfterArmourHit"))
         good = false;
