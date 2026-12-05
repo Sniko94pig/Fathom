@@ -8,6 +8,7 @@
 #include "vr/gfx.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <atomic>
 #include <filesystem>
 #include <memory>
@@ -41,24 +42,41 @@ fs::file_time_type FileTime(const std::wstring& path) {
     return ec ? fs::file_time_type::min() : t;
 }
 
-std::wstring ModuleFolder() {
-    wchar_t path[MAX_PATH * 2];
-    DWORD n = GetModuleFileNameW(self, path, MAX_PATH * 2);
-    std::wstring p(path, n < MAX_PATH * 2 ? n : 0);
-    size_t cut = p.find_last_of(L"\\/");
-    return cut == std::wstring::npos ? p : p.substr(0, cut);
+std::wstring LocalAppData() {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH * 2);
+    if (n && n < MAX_PATH * 2) return std::wstring(buf, n);
+    PWSTR known = nullptr;
+    std::wstring out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) && known) out = known;
+    CoTaskMemFree(known);
+    return out;
 }
 
 std::wstring MenuFolder() {
-    wchar_t buf[MAX_PATH * 2];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH * 2);
-    if (n && n < MAX_PATH * 2) {
-        fs::path p = fs::path(buf) / L"Fathom" / L"Gorilla Tag";
-        std::error_code ec;
-        fs::create_directories(p, ec);
-        if (fs::is_directory(p, ec)) return p.wstring();
-    }
-    return ModuleFolder();
+    std::wstring base = LocalAppData();
+    if (base.empty()) return {};
+    fs::path p = fs::path(base) / L"Fathom" / L"Gorilla Tag";
+    std::error_code ec;
+    fs::create_directories(p, ec);
+    return fs::is_directory(p, ec) ? p.wstring() : std::wstring();
+}
+
+bool WriteSettings(const std::wstring& path, const std::string& text) {
+    std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    bool ok = WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr) && wrote == text.size();
+    CloseHandle(h);
+    if (ok) ok = MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileW(tmp.c_str());
+    return ok;
+}
+
+std::string CurrentSettings() {
+    std::lock_guard<std::mutex> g(modelLock);
+    return core::SettingsText(model);
 }
 
 void LoadSettingsFile() {
@@ -120,10 +138,7 @@ bool Unload() {
         }
     }
     bool safe = gtgame::SafeToUnload() && WaitDrawn();
-    {
-        std::lock_guard<std::mutex> g(modelLock);
-        core::SaveSettings(model);
-    }
+    if (!WriteSettings(dir + L"\\settings.json", CurrentSettings())) LOG("could not save the settings");
     if (!WaitIdle()) {
         LOG("the file picker or a sound is still busy");
         safe = false;
@@ -156,6 +171,10 @@ void ReleaseProcess() {
 
 DWORD WINAPI MainThread(void*) {
     dir = MenuFolder();
+    if (dir.empty()) {
+        ReleaseProcess();
+        FreeLibraryAndExitThread(self, 0);
+    }
     slog::Open(dir + L"\\fathom.log");
     LOG("Fathom for Gorilla Tag starting");
     if (!WaitForGame()) {
@@ -196,33 +215,34 @@ DWORD WINAPI MainThread(void*) {
     }
 
     std::wstring settingsFile = dir + L"\\settings.json";
-    std::string lastText;
-    {
-        std::lock_guard<std::mutex> g(modelLock);
-        lastText = core::SettingsText(model);
-    }
+    std::string lastText = CurrentSettings();
     auto knownTime = FileTime(settingsFile);
     ULONGLONG lastSync = 0;
+    bool saveFailed = false;
     while (!unloadRequested) {
         Sleep(50);
         if (gtgame::UnloadWanted()) break;
         ULONGLONG now = GetTickCount64();
         if (now - lastSync < 500) continue;
         lastSync = now;
-        std::lock_guard<std::mutex> g(modelLock);
-        std::string text = core::SettingsText(model);
-        auto t = FileTime(settingsFile);
+        std::string text = CurrentSettings();
         if (text != lastText) {
-            core::SaveSettings(model);
+            bool saved = WriteSettings(settingsFile, text);
+            if (!saved && !saveFailed) LOG("could not save the settings");
+            saveFailed = !saved;
+            if (!saved) continue;
             lastText = text;
             knownTime = FileTime(settingsFile);
-        } else if (t != knownTime && t != fs::file_time_type::min()) {
-            LoadSettingsFile();
-            menu->SyncFromModel();
-            lastText = core::SettingsText(model);
-            knownTime = t;
-            LOG("settings reloaded from the app");
+            continue;
         }
+        auto t = FileTime(settingsFile);
+        if (t == knownTime || t == fs::file_time_type::min()) continue;
+        std::lock_guard<std::mutex> g(modelLock);
+        LoadSettingsFile();
+        menu->SyncFromModel();
+        lastText = core::SettingsText(model);
+        knownTime = t;
+        LOG("settings reloaded from the app");
     }
     if (Unload()) {
         ReleaseProcess();
