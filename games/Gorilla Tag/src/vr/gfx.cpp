@@ -159,8 +159,8 @@ void Teardown() {
 void Render() {
     if (stopped) return;
     if (stopWanted) {
-        Teardown();
         stopped = true;
+        Teardown();
         LOG("vr drawing switched off");
         return;
     }

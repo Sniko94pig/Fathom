@@ -13,6 +13,8 @@
 #include "vr/panel_ui.h"
 #include "vr/quad.h"
 #include "vr/sound.h"
+#include "imgui.h"
+#include "ui/ui.h"
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
@@ -109,6 +111,9 @@ int failDrain = -1;
 int panelId = -1, hudId = -1;
 un::Hold probe, panelTex, hudTex;
 bool vrEvents = false;
+std::atomic<bool> appAlone{false};
+ImGuiContext* appCtx = nullptr;
+ULONGLONG appLast = 0;
 
 un::Fn addWillRender("UnityEngine.Canvas", "add_willRenderCanvases", 1);
 un::Fn removeWillRender("UnityEngine.Canvas", "remove_willRenderCanvases", 1);
@@ -123,17 +128,20 @@ un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
 
 std::atomic<bool> broken{false};
 unsigned int faultCode = 0;
-bool faultInGame = false;
 
 int Filter(unsigned int code) {
     faultCode = code;
-    faultInGame = mono::InvokeDepth() > 0;
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+void CheckBroken() {
+    if (mono::GameFaulted() && !broken.exchange(true))
+        LOG("the error came from inside the game's own code, the menu stops touching the game until the game is restarted");
+}
+
 void Faulted() {
-    if (faults++ < 20) LOG("crash avoided in %s (code %08X)%s", faultWhere, faultCode, faultInGame ? " inside the game's own code" : "");
-    if (faultInGame && !broken.exchange(true)) LOG("the menu stops touching the game until the game is restarted");
+    if (faults++ < 20) LOG("crash avoided in %s (code %08X)", faultWhere, faultCode);
+    CheckBroken();
 }
 
 bool GuardResolve(const Group* g, bool* ok) {
@@ -344,31 +352,34 @@ bool SnapOn(const char* id, bool fallback) {
     return it != snap.on.end() ? it->second : fallback;
 }
 
-void HudBuild(int w, int h) {
-    if (modelLock && model && menu) {
-        std::lock_guard<std::mutex> g(*modelLock);
-        if (!greeted) {
-            greeted = true;
-            menu->Notify("Fathom loaded. Click the left stick to open the menu", ICON_CROSSHAIR);
-        }
-        std::vector<std::string> told;
-        std::string note;
-        {
-            std::lock_guard<std::mutex> q(qLock);
-            told.swap(notes);
-            note.swap(settingsNote);
-        }
-        for (const std::string& n : told) menu->Notify(n, ICON_INFO);
-        if (!note.empty()) menu->Notify(note, ICON_TRIANGLE_ALERT);
-        menu->open = false;
-        menu->uiScale = 1.6f;
-        menu->Frame();
-        allowOpen = menu->InGameAllowed();
-        if (model->requestUnload) {
-            model->requestUnload = false;
-            unloadWanted = true;
-        }
+void MenuFrame(bool greet) {
+    if (!modelLock || !model || !menu) return;
+    std::lock_guard<std::mutex> g(*modelLock);
+    if (greet && !greeted) {
+        greeted = true;
+        menu->Notify("Fathom loaded. Click the left stick to open the menu", ICON_CROSSHAIR);
     }
+    std::vector<std::string> told;
+    std::string note;
+    {
+        std::lock_guard<std::mutex> q(qLock);
+        told.swap(notes);
+        note.swap(settingsNote);
+    }
+    for (const std::string& n : told) menu->Notify(n, ICON_INFO);
+    if (!note.empty()) menu->Notify(note, ICON_TRIANGLE_ALERT);
+    menu->open = false;
+    menu->uiScale = 1.6f;
+    menu->Frame();
+    allowOpen = menu->InGameAllowed();
+    if (model->requestUnload) {
+        model->requestUnload = false;
+        unloadWanted = true;
+    }
+}
+
+void HudBuild(int w, int h) {
+    MenuFrame(true);
     gtesp::DrawHud(w, h);
 }
 
@@ -387,6 +398,8 @@ void VrFail(const std::string& why, bool d3d = false) {
     if (!vrgfx::Stopped()) {
         vrEvents = true;
         failDrain = 0;
+    } else {
+        appAlone = true;
     }
 }
 
@@ -510,6 +523,7 @@ void IssueEvent() {
         if (vrgfx::Stopped()) {
             vrEvents = false;
             failDrain = -1;
+            appAlone = true;
             return;
         }
         if (++failDrain == 3) vrgfx::Stop();
@@ -560,10 +574,12 @@ void Tick(int frame) {
 
 template <class F>
 void Step(F&& fn) {
+    if (broken) return;
     try {
         fn();
     } catch (...) {
         if (faults++ < 20) LOG("error while switching the modules off");
+        CheckBroken();
     }
 }
 
@@ -653,6 +669,7 @@ void __stdcall OnRender() {
     if (broken.load()) {
         if (st != 0) stop = 3;
         else ShowBroken();
+        appAlone = true;
         return;
     }
     inside = true;
@@ -844,5 +861,34 @@ void SetSettingsNote(const std::string& note) {
 }
 
 void Note(const std::string& text) { gt::Note(text); }
+
+void PumpApp(bool alone) {
+    if ((!alone && !appAlone.load()) || vrgfx::Queued() > 0 || !menu) return;
+    if (!appCtx) {
+        appCtx = ImGui::CreateContext();
+        ImGui::SetCurrentContext(appCtx);
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.LogFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.DisplaySize = ImVec2(1280.0f, 832.0f);
+        ui::LoadFonts();
+        appLast = GetTickCount64();
+        LOG("the Fathom app link keeps running without the VR menu");
+    }
+    ImGui::SetCurrentContext(appCtx);
+    ULONGLONG now = GetTickCount64();
+    ImGui::GetIO().DeltaTime = std::clamp((float)(now - appLast) / 1000.0f, 0.001f, 0.25f);
+    appLast = now;
+    ImGui::NewFrame();
+    MenuFrame(false);
+    ImGui::EndFrame();
+}
+
+void DropApp() {
+    if (!appCtx) return;
+    ImGui::DestroyContext(appCtx);
+    appCtx = nullptr;
+}
 
 }

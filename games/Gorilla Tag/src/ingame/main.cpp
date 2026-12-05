@@ -143,6 +143,7 @@ bool Unload() {
         LOG("the file picker or a sound is still busy");
         safe = false;
     }
+    gtgame::DropApp();
     if (safe) menu.reset();
     else LOG("the menu file stays loaded but does nothing until the game closes");
     if (monoThread) mono::Detach(monoThread);
@@ -201,7 +202,8 @@ DWORD WINAPI MainThread(void*) {
     }
 
     std::string err;
-    if (!gtgame::Start(err)) {
+    bool attached = gtgame::Start(err);
+    if (!attached) {
         LOG("could not connect: %s", err.c_str());
         std::lock_guard<std::mutex> g(modelLock);
         for (core::Feature& f : model.features) {
@@ -222,6 +224,7 @@ DWORD WINAPI MainThread(void*) {
     while (!unloadRequested) {
         Sleep(50);
         if (gtgame::UnloadWanted()) break;
+        gtgame::PumpApp(!attached);
         ULONGLONG now = GetTickCount64();
         if (now - lastSync < 500) continue;
         lastSync = now;

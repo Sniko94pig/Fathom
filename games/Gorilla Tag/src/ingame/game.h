@@ -20,5 +20,7 @@ bool UnloadWanted();
 void SetFolder(const std::wstring& dir);
 void SetSettingsNote(const std::string& note);
 void Note(const std::string& text);
+void PumpApp(bool alone);
+void DropApp();
 
 }

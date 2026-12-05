@@ -303,24 +303,26 @@ int ClassSize(Class* c) {
 
 const char* FieldName(Field* f) { return f && api.field_get_name ? api.field_get_name(f) : "?"; }
 
-thread_local int invokeDepth = 0;
+std::atomic<bool> gameFault{false};
 
-struct Depth {
-    Depth() { ++invokeDepth; }
-    ~Depth() { --invokeDepth; }
-    Depth(const Depth&) = delete;
-    Depth& operator=(const Depth&) = delete;
-};
+int Watch() {
+    gameFault = true;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+Object* RawInvoke(Method* m, void* self, void** args, Object** exc) {
+    __try {
+        return api.runtime_invoke(m, self, args, exc);
+    } __except (Watch()) {
+        return nullptr;
+    }
+}
 
 Object* Invoke(Method* m, void* self, void** args, bool* ok) {
     if (ok) *ok = false;
     if (!m || !loaded) return nullptr;
     Object* exc = nullptr;
-    Object* r = nullptr;
-    {
-        Depth d;
-        r = api.runtime_invoke(m, self, args, &exc);
-    }
+    Object* r = RawInvoke(m, self, args, &exc);
     if (exc) {
         int n;
         {
@@ -338,9 +340,7 @@ Object* Invoke(Method* m, void* self, void** args, bool* ok) {
     return r;
 }
 
-int InvokeDepth() { return invokeDepth; }
-
-void* Compile(Method* m) { return m && loaded && api.compile_method ? api.compile_method(m) : nullptr; }
+bool GameFaulted() { return gameFault.load(); }
 
 void* Unbox(Object* o) { return o ? api.object_unbox(o) : nullptr; }
 
