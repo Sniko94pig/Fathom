@@ -1168,9 +1168,9 @@ void Home::DrawGame() {
     else if (g.building) line = "The menu for this game is being built. Look at the modules on the left.";
     else if (!g.ready) line = "Coming soon. Fathom does not support this game yet.";
     else if (gtavGame && gtavBattlEye) line = "BattlEye is on. Turn it off in the Rockstar Games Launcher settings, then start GTA V again.";
-    else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In VR, press Y on the left controller to open the menu on your left hand.";
+    else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, Y on the left controller or " + openKey + " opens the menu on your left hand.";
     else if (gtGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Press Unload to take the menu out of the game.";
-    else if (gtGame && injected) line = "The menu is running. Press Y on the left controller in VR to open it on your left hand. Unload it in its Settings tab.";
+    else if (gtGame && injected) line = "The menu is running. Press Y on the left controller or " + openKey + " to open it on your left hand, " + unloadKey + " to unload it.";
     else if (injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, " + openKey + " opens the menu and " + unloadKey + " unloads it.";
     else if (injected && liveLinked) line = "Cheats work right here in the pages on the left. Press " + unloadKey + " in the game to unload the menu.";
     else if (injected) line = "The menu is running. Press " + openKey + " in the game to open it, " + unloadKey + " to unload it.";
@@ -1326,21 +1326,23 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     }
 
     if (vr) {
-        static const char* const kControls[][2] = {{"Y (left controller)", "Open or close the menu"},
-                                                   {"Right index finger", "Press buttons"},
-                                                   {"Right trigger", "Press while pointing (Hand pointer)"},
-                                                   {"Hold B", "Fly"},
-                                                   {"Hold a trigger", "Jetpack"},
-                                                   {"Hold grip", "Platforms"}};
+        const std::string kControls[][2] = {{"Y (left controller)", "Open or close the menu"},
+                                            {openKey, "Open or close, game window in front"},
+                                            {"Right index finger", "Press buttons"},
+                                            {unloadKey, "Unload, game window in front"},
+                                            {"Right trigger", "Press while pointing (Hand pointer)"},
+                                            {"Hold B", "Fly"},
+                                            {"Hold a trigger", "Jetpack"},
+                                            {"Hold grip", "Platforms"}};
         y += ch + S(16);
-        float vh = S(64) + S(28) * 3 + S(34);
+        float vh = S(64) + S(28) * 4 + S(34);
         Card(dl, ImVec2(o.x, y), ImVec2(o.x + w, y + vh));
-        Caption(dl, ImVec2(o.x + S(16), y + S(15)), "VR controls");
+        Caption(dl, ImVec2(o.x + S(16), y + S(15)), "Controls");
         float cw = std::floor((w - S(48)) * 0.5f);
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 8; ++i) {
             ImVec2 p(o.x + S(16) + (i % 2) * (cw + S(16)), y + S(46) + (i / 2) * S(28));
-            Text(dl, T().medium, 12.5f, p, White(0.55f), kControls[i][0]);
-            TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(140), p.y), cw - S(140), White(0.9f), kControls[i][1]);
+            Text(dl, T().medium, 12.5f, p, White(0.55f), kControls[i][0].c_str());
+            TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(140), p.y), cw - S(140), White(0.9f), kControls[i][1].c_str());
             dl->AddLine(ImVec2(p.x, p.y + S(22)), ImVec2(p.x + cw, p.y + S(22)), White(0.06f));
         }
         Icon(dl, ImVec2(o.x + S(24), y + vh - S(24)), S(14), Danger(), ICON_TRIANGLE_ALERT);

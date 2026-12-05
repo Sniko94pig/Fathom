@@ -377,7 +377,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         f.available = false;
         f.missing = "Turn this on inside the game. Cheats always start off.";
     }
-    gtModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGorillaTag, home.gtPaths); };
     loadChecked(gtModel, "Gorilla Tag");
     std::string gtLastText = core::SettingsText(gtModel, false);
     auto gtKnownTime = FileTime(gtSettingsPath);
