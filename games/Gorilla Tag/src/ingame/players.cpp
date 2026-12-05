@@ -3,11 +3,8 @@
 #include "ingame/gt.h"
 #include "ingame/picker.h"
 #include "ingame/roster.h"
+#include "ingame/soundpage.h"
 #include "ingame/worker.h"
-#include "ui/icons.h"
-#include "ui/ui.h"
-#include "vr/icons.h"
-#include "vr/panel_ui.h"
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
@@ -21,11 +18,12 @@ namespace {
 
 using gt::Ctx;
 using gt::World;
-using namespace ui;
 
-const char* const kIds[] = {"player_list", "invisibility", "sound_board", "sound_stop", "sound_import", "sound_volume", "leave_server"};
+const char* const kIds[] = {"player_list", "invisibility", "sound_board", "sound_stop", "sound_import", "sound_volume",
+                            "sound_hear", "sound_hear_volume", "leave_server"};
 const char* const kWarning = "Warning: can get you banned in public lobbies";
 const char* const kClipName = "Fathom Sound";
+const char* const kLocalName = "Fathom Sound Local";
 const double kRestartGap = 0.75;
 
 enum VoiceState { VoiceOk, VoiceNoRoom, VoiceOff, VoiceMuted, VoiceMissing };
@@ -50,11 +48,11 @@ struct Decoded {
 
 struct Playback {
     bool active = false;
-    un::Hold recorder, clip, clipWas, data;
-    int sourceWas = 0;
-    bool loopWas = false;
+    un::Hold recorder, clip, clipWas, data, local;
+    int sourceWas = 0, rate = 48000;
+    bool loopWas = false, hearWas = false;
     double started = 0.0, length = 0.0, volSince = 0.0;
-    float volume = -1.0f, volWant = -1.0f;
+    float volume = -1.0f, volWant = -1.0f, localVol = -1.0f;
     std::vector<float> samples;
     std::string name;
 };
@@ -78,6 +76,17 @@ un::Fd moderationMuted("GorillaTagger", "moderationMutedTime");
 un::Fn clipCreate("UnityEngine.AudioClip", "Create", {"System.String", "System.Int32", "System.Int32", "System.Int32", "System.Boolean"});
 un::Fn clipSetData("UnityEngine.AudioClip", "SetData", {"System.Single[]", "System.Int32"});
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
+un::Fn srcPlay("UnityEngine.AudioSource", "Play", 0);
+un::Fn srcStop("UnityEngine.AudioSource", "Stop", 0);
+un::Fn srcSetClip("UnityEngine.AudioSource", "set_clip", 1);
+un::Fn srcSetVolume("UnityEngine.AudioSource", "set_volume", 1);
+un::Fn srcSetTime("UnityEngine.AudioSource", "set_timeSamples", 1);
+un::Fn srcSetBlend("UnityEngine.AudioSource", "set_spatialBlend", 1);
+un::Fn srcSetLoop("UnityEngine.AudioSource", "set_loop", 1);
+un::Fn srcSetAwake("UnityEngine.AudioSource", "set_playOnAwake", 1);
+un::Fn srcSetPriority("UnityEngine.AudioSource", "set_priority", 1);
+un::Fn srcSetDoppler("UnityEngine.AudioSource", "set_dopplerLevel", 1);
+un::Fn srcBypassZones("UnityEngine.AudioSource", "set_bypassReverbZones", 1);
 
 std::mutex listLock;
 std::vector<Entry> entries;
@@ -112,7 +121,7 @@ struct PendingStop {
 };
 
 PendingStop pending;
-int soundPage = 0;
+un::Hold speakerGo, speakerSrc;
 
 std::wstring SoundFolder() { return gt::Folder() + L"\\sounds"; }
 
@@ -240,6 +249,109 @@ void Restart(mono::Object* rec) {
     lastRestart = Now();
 }
 
+bool BoardOk() {
+    return netRecorder.ok() && recSetSource.ok() && recSetClip.ok() && recRestart.ok() && clipCreate.ok() && clipSetData.ok();
+}
+
+bool HearOk() { return BoardOk() && srcPlay.ok() && srcStop.ok() && srcSetClip.ok() && srcSetVolume.ok(); }
+
+float HearVolume(const Ctx& c) { return std::clamp(c.value("sound_hear_volume", 80.0f), 0.0f, 100.0f) / 100.0f; }
+
+void DropSpeaker() {
+    un::Destroy(speakerGo.get());
+    speakerGo.reset();
+    speakerSrc.reset();
+}
+
+mono::Object* Speaker() {
+    mono::Object* src = speakerSrc.get();
+    if (un::Alive(src)) return src;
+    DropSpeaker();
+    mono::Object* go = un::NewGameObject("Fathom Sound Player");
+    if (!go) return nullptr;
+    int flags = 52;
+    setFlags.Call(go, {&flags});
+    src = un::AddComponent(go, un::Cls("UnityEngine.AudioSource"));
+    if (!src) {
+        un::Destroy(go);
+        return nullptr;
+    }
+    uint8_t no = 0, yes = 1;
+    float zero = 0.0f;
+    int prio = 0;
+    srcSetAwake.Call(src, {&no});
+    srcSetLoop.Call(src, {&no});
+    srcSetBlend.Call(src, {&zero});
+    srcSetDoppler.Call(src, {&zero});
+    srcBypassZones.Call(src, {&yes});
+    srcSetPriority.Call(src, {&prio});
+    speakerGo.set(go);
+    speakerSrc.set(src);
+    return src;
+}
+
+void StopLocal() {
+    mono::Object* clip = play.local.get();
+    if (!clip) return;
+    mono::Object* src = speakerSrc.get();
+    if (un::Alive(src)) {
+        srcStop.Call(src);
+        srcSetClip.Call(src, {nullptr});
+    }
+    un::Destroy(clip);
+    play.local.reset();
+    play.localVol = -1.0f;
+}
+
+void StartLocal(const Ctx& c) {
+    StopLocal();
+    if (!c.on("sound_hear") || play.samples.empty()) return;
+    int n = (int)play.samples.size(), ch = 1, rate = play.rate;
+    int at = std::max(0, (int)((c.now - play.started) * rate));
+    if (at >= n) return;
+    mono::Object* src = Speaker();
+    if (!src) return;
+    uint8_t stream = 0;
+    bool ok = false;
+    mono::Object* clip = clipCreate.Call(nullptr, {un::Str(kLocalName), &n, &ch, &rate, &stream}, &ok);
+    if (!ok || !un::Alive(clip)) return;
+    int flags = 52;
+    setFlags.Call(clip, {&flags});
+    if (!WriteClip(clip, play.data.get(), play.samples, 1.0f)) {
+        un::Destroy(clip);
+        return;
+    }
+    float vol = HearVolume(c);
+    srcSetClip.Call(src, {clip});
+    srcSetVolume.Call(src, {&vol});
+    srcPlay.Call(src);
+    if (at > 0) srcSetTime.Call(src, {&at});
+    play.local.set(clip);
+    play.localVol = vol;
+}
+
+void LocalTick(const Ctx& c) {
+    bool want = c.on("sound_hear");
+    if (want != play.hearWas) {
+        play.hearWas = want;
+        if (want) StartLocal(c);
+        else StopLocal();
+        return;
+    }
+    mono::Object* clip = play.local.get();
+    if (!clip) return;
+    mono::Object* src = speakerSrc.get();
+    if (!un::Alive(src) || !un::Alive(clip)) {
+        StopLocal();
+        return;
+    }
+    float vol = HearVolume(c);
+    if (std::fabs(vol - play.localVol) > 0.001f) {
+        srcSetVolume.Call(src, {&vol});
+        play.localVol = vol;
+    }
+}
+
 void FinishStop() {
     if (!pending.active) return;
     mono::Object* rec = pending.recorder.get();
@@ -249,6 +361,7 @@ void FinishStop() {
 }
 
 void StopPlayback(bool now = false) {
+    StopLocal();
     if (play.active) {
         mono::Object* rec = play.recorder.get();
         mono::Object* clip = play.clip.get();
@@ -344,6 +457,9 @@ void StartPlayback(const Ctx& c, const World& w, Decoded& d) {
     play.volSince = c.now;
     play.samples = std::move(d.samples);
     play.name = d.name;
+    play.rate = rate;
+    play.hearWas = c.on("sound_hear");
+    StartLocal(c);
     playingNow = true;
     {
         std::lock_guard<std::mutex> g(soundLock);
@@ -443,6 +559,7 @@ void SoundTick(const Ctx& c, const World& w) {
         StopPlayback();
         return;
     }
+    LocalTick(c);
     float vol = Volume(c);
     if (std::fabs(vol - play.volume) <= 0.02f) {
         play.volWant = play.volume;
@@ -492,8 +609,8 @@ bool Resolve() { return true; }
 bool Supported(const std::string& id) {
     if (id == "player_list" || id == "invisibility") return true;
     if (id == "leave_server") return leaveRoom.ok();
-    if (id == "sound_board" || id == "sound_stop" || id == "sound_import" || id == "sound_volume")
-        return netRecorder.ok() && recSetSource.ok() && recSetClip.ok() && recRestart.ok() && clipCreate.ok() && clipSetData.ok();
+    if (id == "sound_board" || id == "sound_stop" || id == "sound_import" || id == "sound_volume") return BoardOk();
+    if (id == "sound_hear" || id == "sound_hear_volume") return HearOk();
     return false;
 }
 
@@ -519,6 +636,7 @@ void Release(const Ctx&) {
     }
     StopPlayback(true);
     FinishStop();
+    DropSpeaker();
     std::lock_guard<std::mutex> g(listLock);
     entries.clear();
     listInRoom = false;
@@ -614,80 +732,17 @@ void PlayerPage(ImVec2 a, ImVec2 b) {
 }
 
 void SoundPage(ImVec2 a, ImVec2 b) {
-    std::vector<SoundFile> list;
-    std::string now;
+    soundpage::View v;
     {
         std::lock_guard<std::mutex> g(soundLock);
-        list = sounds;
-        now = playingName;
+        v.names.reserve(sounds.size());
+        for (const SoundFile& f : sounds) v.names.push_back(f.name);
+        v.playing = playingName;
     }
-    core::Model* m = vrui::Model();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    float x = a.x, y = a.y, w = b.x - a.x;
-    y += vrui::Banner(ImVec2(x, y), w, kWarning) + S(10);
-    int v = voice.load();
-    std::string status;
-    ImU32 sc = White(0.75f);
-    if (!now.empty()) {
-        status = "Playing " + now;
-        sc = IM_COL32(77, 219, 115, 255);
-    } else if (decoding.load()) {
-        status = "Loading the sound";
-    } else if (v != VoiceOk) {
-        status = VoiceText(v);
-        sc = White(0.55f);
-    } else {
-        status = "Pick a sound to play it in voice chat";
-    }
-    float bw = S(96), bh = S(32);
-    Icon(dl, ImVec2(x + S(12), y + bh * 0.5f), S(15), sc, now.empty() ? VRI_MUSIC : VRI_AUDIO_LINES);
-    TextFit(dl, T().medium, 13, ImVec2(x + S(28), y + bh * 0.5f - S(9)), w - bw * 2 - S(44), sc, status.c_str());
-    core::Feature* stop = m ? m->find("sound_stop") : nullptr;
-    core::Feature* imp = m ? m->find("sound_import") : nullptr;
-    if (Button("snd_import", "Import", ImVec2(b.x - bw * 2 - S(8), y), ImVec2(bw, bh), Btn::Ghost, VRI_UPLOAD, imp && imp->available) && imp)
-        vrui::Run(*imp);
-    if (Button("snd_stop", "Stop", ImVec2(b.x - bw, y), ImVec2(bw, bh), Btn::Danger, VRI_SQUARE, stop && stop->available) && stop)
-        vrui::Run(*stop);
-    y += bh + S(10);
-    core::Feature* vol = m ? m->find("sound_volume") : nullptr;
-    if (vol) {
-        vrui::FeatureRow(*vol, ImVec2(x, y), w);
-        y += vrui::RowHeight(*vol) + S(8);
-    }
-    core::Feature* board = m ? m->find("sound_board") : nullptr;
-    if (list.empty()) {
-        vrui::Empty(ImVec2(x, y), b, VRI_FILE_AUDIO, "No sounds yet. Press Import, or put mp3, wav or ogg files in the sounds folder");
-        return;
-    }
-    const int cols = 2;
-    float gap = S(8);
-    float cellH = S(38);
-    int rows = std::max(1, (int)((b.y - y - S(40)) / (cellH + gap)));
-    int per = rows * cols;
-    int pages = ((int)list.size() + per - 1) / per;
-    soundPage = std::clamp(soundPage, 0, std::max(0, pages - 1));
-    float cellW = (w - gap) / cols;
-    int first = soundPage * per;
-    for (int i = 0; i < per && first + i < (int)list.size(); ++i) {
-        int idx = first + i;
-        ImVec2 pos(x + (i % cols) * (cellW + gap), y + (i / cols) * (cellH + gap));
-        std::string label = std::to_string(idx + 1) + ". " + list[idx].name;
-        if (label.size() > 34) label = label.substr(0, 33) + "...";
-        std::string id = "snd_" + std::to_string(idx);
-        bool on = !now.empty() && list[idx].name == now;
-        if (Button(id.c_str(), label.c_str(), pos, ImVec2(cellW, cellH), on ? Btn::Primary : Btn::Tint, VRI_MUSIC, board && board->available) && board) {
-            board->inputs = {std::to_string(idx + 1)};
-            vrui::Run(*board);
-        }
-    }
-    if (pages > 1) {
-        float py = b.y - S(32);
-        std::string label = "Page " + std::to_string(soundPage + 1) + " of " + std::to_string(pages);
-        ImVec2 ts = Measure(T().medium, 12, label.c_str());
-        Text(dl, T().medium, 12, ImVec2(x + (w - ts.x) * 0.5f, py + S(6)), White(0.7f), label.c_str());
-        if (vrui::Step("snd_prev", VRI_CHEVRON_LEFT, ImVec2(x, py), ImVec2(S(60), S(30)), soundPage > 0)) --soundPage;
-        if (vrui::Step("snd_next", ICON_CHEVRON_RIGHT, ImVec2(b.x - S(60), py), ImVec2(S(60), S(30)), soundPage < pages - 1)) ++soundPage;
-    }
+    v.loading = decoding.load();
+    int vs = voice.load();
+    if (vs != VoiceOk) v.blocked = VoiceText(vs);
+    soundpage::Draw(a, b, v, kWarning);
 }
 
 }

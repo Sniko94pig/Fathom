@@ -1123,7 +1123,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
     h.status = [](bool& good) { return hud::Status(good); };
     h.pages = {{"player_list", "Player list", [](ImVec2 a, ImVec2 b) { gtplay::PlayerPage(a, b); }},
                {"sound_board", "Sound board", [](ImVec2 a, ImVec2 b) { gtplay::SoundPage(a, b); }}};
-    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume"};
+    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume"};
     h.keybinds = true;
     h.prefs.assign(std::begin(kPrefs), std::end(kPrefs));
     h.danger = {"leave_server"};

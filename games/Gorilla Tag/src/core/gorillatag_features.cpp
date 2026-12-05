@@ -60,6 +60,11 @@ Feature& Input(Model& m, Tab tab, const char* id, const char* label, const char*
     return f;
 }
 
+Feature& Personal(Feature& f) {
+    f.counts = false;
+    return f;
+}
+
 Feature& Option(Model& m, const char* id, const char* label, const char* hint) {
     Feature& f = Add(m, Tab::Settings, id, label, hint);
     f.group = "VR menu";
@@ -120,6 +125,8 @@ void BuildFeatures(Model& m) {
     Action(m, Players, "sound_import", "Import sounds", "Pick mp3, wav or ogg files on your PC", "Import");
     Action(m, Players, "sound_stop", "Stop sound", "Stops the sound that is playing", "Stop");
     Slider(m, Players, "sound_volume", "Sound volume", "How loud sounds play in voice chat", 0.0f, 100.0f, 80.0f, 5.0f, "%.0f%%");
+    Personal(Toggle(m, Players, "sound_hear", "Hear sounds yourself", "Plays each sound in your headset too")).on = true;
+    Personal(Slider(m, Players, "sound_hear_volume", "Your volume", "How loud sounds are for you, not voice chat", 0.0f, 100.0f, 80.0f, 5.0f, "%.0f%%"));
     Action(m, Players, "leave_server", "Leave server", "Leaves the room right away", "Leave");
 
     Option(m, "vr_sounds", "Press sound", "A click when you press a button");

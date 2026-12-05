@@ -19,6 +19,7 @@ add_library(fathom_gorillatag SHARED
   ${GT_SRC}/ingame/visual.cpp
   ${GT_SRC}/ingame/players.cpp
   ${GT_SRC}/ingame/roster.cpp
+  ${GT_SRC}/ingame/soundpage.cpp
   ${GT_SRC}/ingame/audio.cpp
   ${GT_SRC}/ingame/picker.cpp
   ${GT_SRC}/ingame/keys.cpp
