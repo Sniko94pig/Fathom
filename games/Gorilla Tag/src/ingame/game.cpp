@@ -208,6 +208,7 @@ void TakeSnap() {
     std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
     if (!g.owns_lock()) return;
     if (!pendingOff.empty()) ApplyOff();
+    model->inWorld = world.ready;
     for (const Feature& f : model->features) {
         bool live = f.available && !f.building;
         if (f.kind == Kind::Toggle) snap.on[f.id] = live && f.on;
