@@ -1345,8 +1345,8 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
             controls = {{unloadKey, "Unload, game window in front"}, {"Hold B", "Fly"}, {"Hold a trigger", "Jetpack"}, {"Hold grip", "Platforms"}};
         else if (inGameMenu)
             controls = {{"Y or menu button", "Open or close (menu button on Steam)"},
-                         {"Right glove", "Tap a button"},
-                         {"Right trigger", "Press while pointing (Hand pointer)"},
+                         {"Right glove", "Aim the beam or tap a button"},
+                         {"Right trigger", "Press where the beam points"},
                          {"Menu presses", "Never count as punches"},
                          {"Unload", "Settings tab on the board, or the app's Unload"}};
         else
