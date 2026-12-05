@@ -52,8 +52,8 @@ struct Playback {
     un::Hold recorder, clip, clipWas, data;
     int sourceWas = 0;
     bool loopWas = false;
-    double started = 0.0, length = 0.0, volumeAt = 0.0;
-    float volume = -1.0f;
+    double started = 0.0, length = 0.0, volSince = 0.0;
+    float volume = -1.0f, volWant = -1.0f;
     std::vector<float> samples;
     std::string name;
 };
@@ -104,6 +104,13 @@ float scanIn = 0.0f;
 bool folderMade = false;
 FILETIME folderTime{};
 double lastRestart = -10.0;
+
+struct PendingStop {
+    bool active = false;
+    un::Hold recorder, clip;
+};
+
+PendingStop pending;
 int soundPage = 0;
 
 std::wstring SoundFolder() { return gt::Folder() + L"\\sounds"; }
@@ -232,19 +239,35 @@ void Restart(mono::Object* rec) {
     lastRestart = Now();
 }
 
-void StopPlayback() {
+void FinishStop() {
+    if (!pending.active) return;
+    mono::Object* rec = pending.recorder.get();
+    if (un::Alive(rec)) Restart(rec);
+    un::Destroy(pending.clip.get());
+    pending = PendingStop{};
+}
+
+void StopPlayback(bool now = false) {
     if (play.active) {
         mono::Object* rec = play.recorder.get();
         mono::Object* clip = play.clip.get();
-        if (un::Alive(rec) && clip && recGetClip.Call(rec) == clip) {
+        bool ours = un::Alive(rec) && clip && recGetClip.Call(rec) == clip;
+        if (ours) {
             int src = play.sourceWas;
             recSetSource.Call(rec, {&src});
             recSetClip.Call(rec, {play.clipWas.get()});
             uint8_t loop = play.loopWas ? 1 : 0;
             recSetLoop.Call(rec, {&loop});
-            Restart(rec);
         }
-        un::Destroy(clip);
+        if (ours && !now && Now() - lastRestart < kRestartGap) {
+            FinishStop();
+            pending.recorder.set(rec);
+            pending.clip.set(clip);
+            pending.active = true;
+        } else {
+            if (ours) Restart(rec);
+            un::Destroy(clip);
+        }
     }
     play = Playback{};
     playingNow = false;
@@ -263,6 +286,7 @@ void TalkHint(mono::Object* rec) {
 float Volume(const Ctx& c) { return std::clamp(c.value("sound_volume", 80.0f), 0.0f, 100.0f) / 100.0f; }
 
 void StartPlayback(const Ctx& c, const World& w, Decoded& d) {
+    FinishStop();
     mono::Object* rec = nullptr;
     int v = VoiceNow(w, &rec);
     voice = v;
@@ -315,7 +339,8 @@ void StartPlayback(const Ctx& c, const World& w, Decoded& d) {
     play.started = c.now;
     play.length = (double)n / rate;
     play.volume = vol;
-    play.volumeAt = c.now;
+    play.volWant = vol;
+    play.volSince = c.now;
     play.samples = std::move(d.samples);
     play.name = d.name;
     playingNow = true;
@@ -418,10 +443,16 @@ void SoundTick(const Ctx& c, const World& w) {
         return;
     }
     float vol = Volume(c);
-    if (std::fabs(vol - play.volume) > 0.02f && c.now - play.volumeAt > 0.3) {
+    if (std::fabs(vol - play.volume) <= 0.02f) {
+        play.volWant = play.volume;
+        return;
+    }
+    if (std::fabs(vol - play.volWant) > 0.001f) {
+        play.volWant = vol;
+        play.volSince = c.now;
+    } else if (c.now - play.volSince >= 0.5) {
         WriteClip(play.clip.get(), play.data.get(), play.samples, vol);
         play.volume = vol;
-        play.volumeAt = c.now;
     }
 }
 
@@ -485,6 +516,7 @@ void Tick(const Ctx& c) {
     const World& w = *c.w;
     inRoom = w.inRoom;
     if (c.stopping) return;
+    if (pending.active && Now() - lastRestart >= kRestartGap) FinishStop();
     if (!w.ready) {
         if (play.active) StopPlayback();
         return;
@@ -499,7 +531,8 @@ void Release(const Ctx&) {
         std::lock_guard<std::mutex> g(decodeLock);
         decoded = Decoded{};
     }
-    StopPlayback();
+    StopPlayback(true);
+    FinishStop();
     std::lock_guard<std::mutex> g(listLock);
     entries.clear();
     listInRoom = false;
