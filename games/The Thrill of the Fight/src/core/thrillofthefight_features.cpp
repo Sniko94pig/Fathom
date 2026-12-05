@@ -23,9 +23,14 @@ Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* l
     f.id = id;
     f.label = label;
     f.hint = hint;
-    f.building = true;
     m.features.push_back(std::move(f));
     return m.features.back();
+}
+
+void Option(Model& m, const char* id, const char* label, const char* hint) {
+    Feature& f = Add(m, Tab::Settings, "VR menu", id, label, hint);
+    f.counts = false;
+    f.on = true;
 }
 
 void Toggle(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
@@ -54,7 +59,7 @@ void Action(Model& m, Tab tab, const char* group, const char* id, const char* la
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(18);
+    m.features.reserve(21);
     m.tabs = {Fight, Defense, Spam, World, Tab::Settings};
     m.plainTabs = {Spam};
     m.tabLabels = {{Fight, "Fight", ICON_ZAP},
@@ -82,6 +87,10 @@ void BuildFeatures(Model& m) {
     Slider(m, World, "World", "game_speed", "Game speed", "Slower or faster fights", 0.1f, 2.0f, 1.0f, 0.05f, "%.2fx");
     Slider(m, World, "World", "height", "Height", "Makes you taller or smaller", 0.5f, 2.0f, 1.0f, 0.05f, "%.2fx");
     Toggle(m, World, "World", "mute_crowd", "Mute crowd", "The crowd goes silent");
+
+    Option(m, "vr_sounds", "Press sound", "A click when you press a button");
+    Option(m, "vr_haptics", "Press buzz", "A small buzz when you press a button");
+    Option(m, "vr_ray", "Hand pointer", "Point your right glove, then pull the right trigger");
 
     m.gameName = "The Thrill of the Fight";
     m.keyOpen = ImGuiKey_RightShift;
