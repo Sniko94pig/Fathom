@@ -1048,6 +1048,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
             launcher::live::Game* shownLive = sn2 ? &sn2Live : sn1Open ? &sn1Live : sotfOpen ? &sotfLive : ukOpen ? &ukLive : gdOpen ? &gdLive : bl3Open ? &bl3Live : gtavOpen ? &gtavLive : cpOpen ? &cpLive : fnafOpen ? &fnafLive : gtOpen ? &gtLive : nullptr;
             home.liveLinked = shownLive && shownLive->Linked();
+            home.canUnload = shownLive && shownLive->CanUnload();
+            if (home.unloadNow)
+            {
+                home.unloadNow = false;
+                if (home.canUnload)
+                {
+                    shownLive->Unload();
+                    menu.Notify("Unloading the menu from the game", ICON_X);
+                }
+            }
             home.inGameMenu = loader.s.inGameMenu;
             if (home.liveLinked && !(gtavOpen && home.gtavBattlEye))
             {

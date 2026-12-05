@@ -1169,7 +1169,7 @@ void Home::DrawGame() {
     else if (!g.ready) line = "Coming soon. Fathom does not support this game yet.";
     else if (gtavGame && gtavBattlEye) line = "BattlEye is on. Turn it off in the Rockstar Games Launcher settings, then start GTA V again.";
     else if (gtGame && injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In VR, click the left stick to open the menu on your left hand.";
-    else if (gtGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Turn on the in-game menu in Settings to unload it in VR.";
+    else if (gtGame && injected && liveLinked) line = "Cheats work right here in the pages on the left. Press Unload to take the menu out of the game.";
     else if (gtGame && injected) line = "The menu is running. Click the left stick in VR to open it on your left hand. Unload it in its Settings tab.";
     else if (injected && liveLinked && inGameMenu) line = "Cheats work right here in the pages on the left. In the game, " + openKey + " opens the menu and " + unloadKey + " unloads it.";
     else if (injected && liveLinked) line = "Cheats work right here in the pages on the left. Press " + unloadKey + " in the game to unload the menu.";
@@ -1178,10 +1178,12 @@ void Home::DrawGame() {
     else line = "Start the game first, then press Inject.";
     ImVec2 ns = MeasureUpper(T().semibold, 32, g.name);
     Upper(dl, T().semibold, 32, ImVec2(a.x + S(28), b.y - S(50) - ns.y), White(0.98f), g.name);
-    Text(dl, T().regular, 13, ImVec2(a.x + S(28), b.y - S(40)), White(0.8f), line.c_str(), w - S(280));
+    bool unloadButton = !mc && g.ready && injected && liveLinked && canUnload && !busy;
+    Text(dl, T().regular, 13, ImVec2(a.x + S(28), b.y - S(40)), White(0.8f), line.c_str(), w - S(unloadButton ? 440.0f : 280.0f));
 
     ImVec2 bs(S(196), S(50));
     ImVec2 bp(b.x - S(28) - bs.x, b.y - S(28) - bs.y);
+    if (unloadButton && Button("unload", "Unload", ImVec2(bp.x - S(12) - S(140), bp.y), ImVec2(S(140), bs.y), Btn::Ghost, ICON_X, true)) unloadNow = true;
     if (mc) {
         if (mcBusy) Button("main", mcStep.c_str(), bp, bs, Btn::Primary, ICON_REFRESH_CW, false);
         else if (mcLinked) Button("main", "Connected", bp, bs, Btn::Tint, ICON_CHECK, false);

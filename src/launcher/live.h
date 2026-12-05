@@ -33,6 +33,8 @@ public:
     void Pump(bool injected, ui::Menu& own, ui::Menu& shown, bool visible);
     bool Linked() const { return linked; }
     bool Waiting() const;
+    bool CanUnload() const { return linked && unloadable; }
+    void Unload();
 
 private:
     struct Sent {
@@ -97,7 +99,7 @@ private:
     std::string state;
     long long seq = 0, ack = 0;
     uint64_t retry = 0, beat = 0, since = 0, seen = 0, mirrored = 0;
-    bool linked = false, fresh = false;
+    bool linked = false, fresh = false, unloadable = false;
     int mode = -1;
 
     bool pages = false, saved = false, sheetsOk = false;

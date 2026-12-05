@@ -146,6 +146,10 @@ Game::Game(core::Model& model, const wchar_t* name) : m(model), exe(name ? name 
 
 bool Game::Waiting() const { return linked && beat && flink::Now() > beat + 3000; }
 
+void Game::Unload() {
+    if (CanUnload()) Send({{"op", "unload"}});
+}
+
 long long Game::Send(json c) {
     if (!linked) return 0;
     c["s"] = ++seq;
@@ -276,6 +280,7 @@ void Game::Offline(int next) {
         if (f.counts && f.kind == core::Kind::Slider) f.value = f.def;
     }
     m.inWorld = false;
+    unloadable = false;
     m.session = core::Session::Solo;
     m.guestCheats = false;
     m.legit = false;
@@ -939,6 +944,7 @@ void Game::Mirror(uint64_t now) {
     }
     bool pg = j.contains("pg");
     m.inWorld = Flag(j, "world", false);
+    unloadable = Flag(j, "ul", false);
     m.session = (core::Session)std::clamp((int)Whole(j, "session", 0), 0, 2);
     m.guestCheats = Flag(j, "guest", false);
     m.legit = Flag(j, "legit", false);

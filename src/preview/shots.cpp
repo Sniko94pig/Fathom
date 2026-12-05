@@ -1294,7 +1294,8 @@ int main(int argc, char** argv) {
              home.gtPaths.log = home.gtPaths.folder + L"\\fathom.log";
              home.gtState = inject::GameState::Injected;
              home.liveLinked = true;
-             home.inGameMenu = true;
+             home.canUnload = true;
+             home.inGameMenu = false;
              u.embedded = true;
              u.remote = true;
              u.backName = "All games";

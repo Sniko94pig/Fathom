@@ -282,7 +282,8 @@ std::string Menu::LiveState(long long ack) const {
               {"legit", m.legit},
               {"tier", m.legitTier},
               {"f", fs},
-              {"pg", 1}};
+              {"pg", 1},
+              {"ul", true}};
     const LiveHost* L = live.get();
     if (L && L->catGen) j["cat"] = json::array({L->catGen, L->catSize});
     if (!m.adaptations.empty()) {
@@ -599,6 +600,11 @@ void Menu::RemoteCommand(const std::string& line) {
         live->viewAdapt = flag("adapt", false);
         live->viewLegit = flag("legit", false);
         live->viewSheet = (int)std::clamp<long long>(whole("sheet", -1), -1, 4096);
+        return;
+    }
+    if (op == "unload") {
+        m.requestUnload = true;
+        closing = true;
         return;
     }
     echo = true;
