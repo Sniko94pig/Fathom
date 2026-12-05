@@ -49,10 +49,10 @@ void BuildFeatures(Model& m) {
     m.tabs = {Movement, Tab::Settings};
     m.tabLabels = {{Movement, "Movement", ICON_ZAP}};
 
-    Toggle(m, Movement, "Private rooms only", "fly", "Fly", "Fly around the map. Only works in a private room");
-    Slider(m, Movement, "Private rooms only", "jump_power", "Jump power", "How far your arms push you. Only works in a private room", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
-    Toggle(m, Movement, "Private rooms only", "long_arms", "Long arms", "Your arms reach further. Only works in a private room");
-    Toggle(m, Movement, "Private rooms only", "noclip", "Noclip", "Go through walls and trees. Only works in a private room");
+    Toggle(m, Movement, "Warning: can get you banned in public lobbies", "fly", "Fly", "Fly around the map in any room");
+    Slider(m, Movement, "Warning: can get you banned in public lobbies", "jump_power", "Jump power", "How far your arms push you in any room", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "Warning: can get you banned in public lobbies", "long_arms", "Long arms", "Your arms reach further in any room");
+    Toggle(m, Movement, "Warning: can get you banned in public lobbies", "noclip", "Noclip", "Go through walls and trees in any room");
 
     m.gameName = "Gorilla Tag";
     m.keyOpen = ImGuiKey_RightShift;
