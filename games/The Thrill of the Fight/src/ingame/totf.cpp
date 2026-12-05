@@ -447,6 +447,8 @@ void StayDown(Object* boxer, bool on) {
     if (boxerStay.Get<uint8_t>(boxer, 0) != want) boxerStay.Set<uint8_t>(boxer, want);
 }
 
+bool StayingDown(Object* boxer) { return un::Alive(boxer) && boxerStay.ok() && boxerStay.Get<uint8_t>(boxer, 0) != 0; }
+
 void LetUp(Object* boxer) {
     if (!un::Alive(boxer)) return;
     StayDown(boxer, false);

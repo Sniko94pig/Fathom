@@ -65,7 +65,7 @@ void InstantKo(const Ctx& c) {
         else if (k != e && k == actionStay.get()) koStay.reset();
         else if (k != e) LetUp(koStay, w);
     }
-    if (e && w.enemyDown && !koStay.held()) {
+    if (e && w.enemyDown && !koStay.held() && !tt::StayingDown(e)) {
         tt::StayDown(e, true);
         koStay.set(e);
     }
@@ -228,8 +228,10 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
         return;
     }
     if (w.enemyDown) {
-        tt::StayDown(e, true);
-        actionStay.set(e);
+        if (!tt::StayingDown(e) || koStay.get() == e) {
+            tt::StayDown(e, true);
+            actionStay.set(e);
+        }
         c.Note("Your opponent stays down");
         return;
     }
@@ -242,8 +244,10 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
     bool landed = tt::Hit(w, true, kHit, !c.handBusy);
     if (outCold.Get<float>(e) == 0.0f) outCold.Set<float>(e, saved);
     if (tt::IsDown(e)) {
-        tt::StayDown(e, true);
-        actionStay.set(e);
+        if (!tt::StayingDown(e) || koStay.get() == e) {
+            tt::StayDown(e, true);
+            actionStay.set(e);
+        }
     } else {
         c.Note(landed ? "Your opponent could not be knocked out right now" : "The knock out did not land, try again");
     }
