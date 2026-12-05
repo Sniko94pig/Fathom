@@ -423,7 +423,7 @@ void VrSetup() {
         return;
     }
     if (!vrgfx::Stopped() && panelId >= 0) {
-        Object* pt = vrq::ExternalTexture(1280, 832, vrgfx::Srv(panelId));
+        Object* pt = vrq::ExternalTexture(vrpanel::Config{}.texW, vrpanel::Config{}.texH, vrgfx::Srv(panelId));
         Object* ht = vrq::ExternalTexture(2048, 2048, vrgfx::Srv(hudId));
         if (!pt || !ht) {
             un::Destroy(pt);
@@ -474,7 +474,7 @@ void VrSetup() {
     un::Destroy(probe.get());
     probe.reset();
     hudId = vrgfx::Add(2048, 2048, [](int w, int h) { HudBuild(w, h); });
-    panelId = vrgfx::Add(1280, 832, [](int w, int h) { vrui::Draw(w, h); });
+    panelId = vrgfx::Add(vrpanel::Config{}.texW, vrpanel::Config{}.texH, [](int w, int h) { vrui::Draw(w, h); });
     if (panelId < 0 || hudId < 0) {
         VrFail("the menu textures could not be made");
         return;

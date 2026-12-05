@@ -35,9 +35,9 @@ struct Feedback {
 };
 
 struct Config {
-    int texW = 1280;
-    int texH = 832;
-    float width = 0.30f;
+    int texW = 896;
+    int texH = 1216;
+    float width = 0.24f;
     int layer = 0;
     int target = -1;
 };
