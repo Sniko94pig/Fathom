@@ -5,6 +5,7 @@
 #include "vr/icons.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -43,6 +44,8 @@ bool tabSet = false;
 std::string page;
 int lastKey = -1000;
 double unloadArmed = -100.0;
+
+double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 ImGuiID repeatId = 0;
 double repeatNext = 0.0;
 
@@ -395,7 +398,7 @@ void SettingsPage(ImVec2 a, ImVec2 b) {
             Notify("Everything switched off", ICON_X);
         }
         ry += S(40);
-        double now = ImGui::GetTime();
+        double now = Seconds();
         bool armed = now - unloadArmed < 3.0;
         if (ui::Button("unload", armed ? "Press again to unload" : "Unload Fathom", ImVec2(a.x + S(16), ry), ImVec2(bw, S(34)), Btn::Danger,
                        VRI_LOG_OUT)) {

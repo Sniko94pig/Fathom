@@ -32,7 +32,6 @@ struct Feedback {
     bool opened = false;
     bool closed = false;
     bool refused = false;
-    bool touched = false;
 };
 
 struct Config {

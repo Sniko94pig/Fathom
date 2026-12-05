@@ -250,6 +250,7 @@ Feedback Update(const Input& in) {
         if (fingerHover) {
             if (mode == Mode::Ray) {
                 rayDown = false;
+                down = false;
                 LaserShow(false);
             }
             mode = Mode::Finger;
