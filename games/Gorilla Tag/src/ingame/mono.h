@@ -50,6 +50,7 @@ int ClassSize(Class* c);
 const char* FieldName(Field* f);
 
 Object* Invoke(Method* m, void* self, void** args, bool* ok = nullptr);
+int InvokeDepth();
 void* Compile(Method* m);
 void* Unbox(Object* o);
 Object* Box(Class* valueClass, void* value);

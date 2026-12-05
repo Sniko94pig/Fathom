@@ -85,7 +85,6 @@ std::string settingsNote;
 
 std::atomic<int> stop{0};
 std::atomic<int> ticking{0};
-std::atomic<ULONGLONG> lastTick{0};
 std::atomic<bool> subscribed{false};
 std::atomic<bool> unloadWanted{false};
 std::atomic<bool> allowOpen{true};
@@ -106,6 +105,7 @@ float lastRealtime = -1.0f;
 Vr vr = Vr::Off;
 int vrTries = 0;
 int vrDesktopWait = 0;
+int failDrain = -1;
 int panelId = -1, hudId = -1;
 un::Hold probe, panelTex, hudTex;
 bool vrEvents = false;
@@ -120,11 +120,20 @@ un::Fn texCtor("UnityEngine.Texture2D", ".ctor", {"System.Int32", "System.Int32"
 un::Fn texApply("UnityEngine.Texture2D", "Apply", 0);
 un::Fn texNative("UnityEngine.Texture", "GetNativeTexturePtr", 0);
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
-un::Fn unscaledDelta("UnityEngine.Time", "get_unscaledDeltaTime", 0);
+
+std::atomic<bool> broken{false};
+unsigned int faultCode = 0;
+bool faultInGame = false;
 
 int Filter(unsigned int code) {
-    if (faults++ < 20) LOG("crash avoided in %s (code %08X)", faultWhere, code);
+    faultCode = code;
+    faultInGame = mono::InvokeDepth() > 0;
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void Faulted() {
+    if (faults++ < 20) LOG("crash avoided in %s (code %08X)%s", faultWhere, faultCode, faultInGame ? " inside the game's own code" : "");
+    if (faultInGame && !broken.exchange(true)) LOG("the menu stops touching the game until the game is restarted");
 }
 
 bool GuardResolve(const Group* g, bool* ok) {
@@ -132,6 +141,7 @@ bool GuardResolve(const Group* g, bool* ok) {
         *ok = g->resolve();
         return true;
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
         *ok = false;
         return false;
     }
@@ -141,6 +151,7 @@ bool GuardSupported(const Group* g, const std::string* id) {
     __try {
         return g->supported(*id);
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
         return false;
     }
 }
@@ -150,6 +161,7 @@ bool GuardTick(const Group* g, const Ctx* c) {
         g->tick(*c);
         return true;
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
         return false;
     }
 }
@@ -159,6 +171,7 @@ bool GuardRelease(const Group* g, const Ctx* c) {
         g->release(*c);
         return true;
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
         return false;
     }
 }
@@ -168,6 +181,7 @@ bool GuardAction(const Group* g, const Job* j, const Ctx* c) {
         g->action(j->id, j->inputs, *c);
         return true;
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
         return false;
     }
 }
@@ -245,6 +259,7 @@ Ctx MakeCtx(const Snap& s, bool stopping) {
 
 void ReleaseGroups(const Ctx& c) {
     for (Slot& sl : slots) {
+        if (broken) return;
         if (!sl.ok) continue;
         faultWhere = sl.g->name;
         if (GuardRelease(sl.g, &c)) continue;
@@ -261,6 +276,7 @@ void Drop(Slot& sl, const Ctx& c) {
     faultWhere = sl.g->name;
     if (!GuardRelease(sl.g, &c)) LOG("%s could not switch everything off", sl.g->name);
     for (const std::string& id : featureIds) {
+        if (broken) return;
         faultWhere = sl.g->name;
         bool mine = GuardSupported(sl.g, &id);
         if (mine) pendingOff.push_back({id, "Switched off after an error in the game"});
@@ -271,6 +287,7 @@ void Drop(Slot& sl, const Ctx& c) {
 
 void TickGroups(const Ctx& c) {
     for (Slot& sl : slots) {
+        if (broken) return;
         if (!sl.ok) continue;
         faultWhere = sl.g->name;
         if (!GuardTick(sl.g, &c)) ++sl.faults;
@@ -289,6 +306,7 @@ void RunActions(const std::vector<Job>& todo, const Ctx& c) {
     for (const Job& j : todo) {
         bool any = false;
         for (Slot& sl : slots) {
+            if (broken) return;
             if (!Owns(sl, j.id)) continue;
             any = true;
             faultWhere = sl.g->name;
@@ -304,7 +322,7 @@ void RunActions(const std::vector<Job>& todo, const Ctx& c) {
 
 void DropFaulty(const Ctx& c) {
     for (Slot& sl : slots)
-        if (sl.ok && sl.faults >= kMaxFaults) Drop(sl, c);
+        if (!broken && sl.ok && sl.faults >= kMaxFaults) Drop(sl, c);
 }
 
 void Transitions(const Ctx& c) {
@@ -358,11 +376,18 @@ void MarkDrawnUnavailable(const char* why) {
     for (const char* id : kDrawn) pendingOff.push_back({id, why});
 }
 
-void VrFail(const std::string& why) {
+void VrRelease();
+
+void VrFail(const std::string& why, bool d3d = false) {
     vr = Vr::Failed;
     LOG("the VR menu is not available: %s", why.c_str());
-    MarkDrawnUnavailable("Needs the game to run with Direct3D 11");
+    MarkDrawnUnavailable(d3d ? "Needs the game to run with Direct3D 11" : "Needs the VR menu, which could not start");
     Note("The VR menu could not start, use the Fathom app");
+    VrRelease();
+    if (!vrgfx::Stopped()) {
+        vrEvents = true;
+        failDrain = 0;
+    }
 }
 
 void VrSetup() {
@@ -371,7 +396,7 @@ void VrSetup() {
         int type = deviceType.Val<int>(nullptr, {}, -1);
         if (type != 2) {
             LOG("the game draws with graphics API %d, not Direct3D 11", type);
-            VrFail("the game does not run with Direct3D 11");
+            VrFail("the game does not run with Direct3D 11", true);
             return;
         }
         vr = Vr::Waiting;
@@ -433,8 +458,8 @@ void VrSetup() {
     }
     un::Destroy(probe.get());
     probe.reset();
-    panelId = vrgfx::Add(1280, 832, [](int w, int h) { vrui::Draw(w, h); });
     hudId = vrgfx::Add(2048, 2048, [](int w, int h) { HudBuild(w, h); });
+    panelId = vrgfx::Add(1280, 832, [](int w, int h) { vrui::Draw(w, h); });
     if (panelId < 0 || hudId < 0) {
         VrFail("the menu textures could not be made");
         return;
@@ -444,6 +469,10 @@ void VrSetup() {
 
 void VrTick(const Ctx& c) {
     if (vr != Vr::Ready) return;
+    if (vrgfx::Failed()) {
+        VrFail("the menu drawing stopped after an error");
+        return;
+    }
     if (!hud::Alive()) hud::SetTexture(hudTex.get(), 2048, 2048);
     vrpanel::Input in;
     const World& w = world;
@@ -477,6 +506,14 @@ void VrTick(const Ctx& c) {
 
 void IssueEvent() {
     if (!vrEvents) return;
+    if (failDrain >= 0) {
+        if (vrgfx::Stopped()) {
+            vrEvents = false;
+            failDrain = -1;
+            return;
+        }
+        if (++failDrain == 3) vrgfx::Stop();
+    }
     void* cb = vrgfx::Callback();
     int id = vrgfx::EventId();
     vrgfx::Queue(1);
@@ -500,7 +537,6 @@ void VrRelease() {
 
 void Tick(int frame) {
     (void)frame;
-    lastTick = GetTickCount64();
     TakeSnap();
     bool full = ++fullRead >= 15;
     if (full) fullRead = 0;
@@ -510,9 +546,14 @@ void Tick(int frame) {
     VrSetup();
     Transitions(c);
     VrTick(c);
+    c.handBusy = vrpanel::HandBusy();
+    if (broken) return;
     TickGroups(c);
+    if (broken) return;
     RunActions(todo, c);
+    if (broken) return;
     DropFaulty(c);
+    if (broken) return;
     for (const std::string& m : un::TakeMissing()) LOG("not found in the game: %s", m.c_str());
     IssueEvent();
 }
@@ -540,19 +581,20 @@ bool Unsubscribe() {
 }
 
 void StopFrame() {
-    lastTick = GetTickCount64();
     Snap off = OffSnap();
     Step([&] { Read(world, true); });
     Ctx c;
     Step([&] { c = MakeCtx(off, true); });
     Step([&] { ReleaseGroups(c); });
     Step([&] { VrRelease(); });
+    Step([&] { gt::Forget(); });
 }
 
 void SafeTick(int fc) {
     __try {
         Tick(fc);
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
     }
 }
 
@@ -560,6 +602,7 @@ void SafeStop() {
     __try {
         StopFrame();
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
     }
 }
 
@@ -567,6 +610,7 @@ void SafeIssue() {
     __try {
         IssueEvent();
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
     }
 }
 
@@ -574,7 +618,21 @@ bool SafeUnsubscribe() {
     __try {
         return Unsubscribe();
     } __except (Filter(GetExceptionCode())) {
+        Faulted();
         return false;
+    }
+}
+
+void ShowBroken() {
+    static bool shown = false;
+    if (shown || !modelLock || !model) return;
+    std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
+    if (!g.owns_lock()) return;
+    shown = true;
+    for (Feature& f : model->features) {
+        if (IsPref(f.id)) continue;
+        f.available = false;
+        f.missing = "Stopped after an error. Restart the game to use it again";
     }
 }
 
@@ -592,6 +650,11 @@ void Detach() {
 void __stdcall OnRender() {
     int st = stop.load();
     if (st == 2 || st == 3 || inside) return;
+    if (broken.load()) {
+        if (st != 0) stop = 3;
+        else ShowBroken();
+        return;
+    }
     inside = true;
     ticking.fetch_add(1);
     if (st == 1) {
@@ -770,8 +833,6 @@ void RequestStop() {
 bool Stopped() { return (stop.load() == 2 || stop.load() == 3) && ticking.load() == 0; }
 
 bool SafeToUnload() { return stop.load() == 2 && (!vrEvents || vrgfx::Stopped()); }
-
-bool Ticking() { return GetTickCount64() - lastTick.load() < 2000; }
 
 bool UnloadWanted() { return unloadWanted.load(); }
 

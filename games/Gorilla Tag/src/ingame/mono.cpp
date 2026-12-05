@@ -303,11 +303,24 @@ int ClassSize(Class* c) {
 
 const char* FieldName(Field* f) { return f && api.field_get_name ? api.field_get_name(f) : "?"; }
 
+thread_local int invokeDepth = 0;
+
+struct Depth {
+    Depth() { ++invokeDepth; }
+    ~Depth() { --invokeDepth; }
+    Depth(const Depth&) = delete;
+    Depth& operator=(const Depth&) = delete;
+};
+
 Object* Invoke(Method* m, void* self, void** args, bool* ok) {
     if (ok) *ok = false;
     if (!m || !loaded) return nullptr;
     Object* exc = nullptr;
-    Object* r = api.runtime_invoke(m, self, args, &exc);
+    Object* r = nullptr;
+    {
+        Depth d;
+        r = api.runtime_invoke(m, self, args, &exc);
+    }
     if (exc) {
         int n;
         {
@@ -324,6 +337,8 @@ Object* Invoke(Method* m, void* self, void** args, bool* ok) {
     if (ok) *ok = true;
     return r;
 }
+
+int InvokeDepth() { return invokeDepth; }
 
 void* Compile(Method* m) { return m && loaded && api.compile_method ? api.compile_method(m) : nullptr; }
 

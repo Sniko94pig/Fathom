@@ -41,17 +41,13 @@ bool imguiReady = false;
 std::atomic<bool> failed{false};
 std::atomic<bool> stopWanted{false};
 std::atomic<bool> stopped{false};
-std::atomic<ULONGLONG> lastRender{0};
 std::atomic<int> queued{0};
-std::string failReason;
 LARGE_INTEGER freq{}, last{};
 int faults = 0;
+unsigned int faultCode = 0;
 
 void Fail(const char* why) {
-    if (!failed.exchange(true)) {
-        failReason = why;
-        LOG("vr drawing stopped: %s", why);
-    }
+    if (!failed.exchange(true)) LOG("vr drawing stopped: %s", why);
 }
 
 template <class T>
@@ -169,7 +165,6 @@ void Render() {
         return;
     }
     if (failed || !device) return;
-    lastRender = GetTickCount64();
     if (!immediate) device->GetImmediateContext(&immediate);
     if (!immediate) {
         Fail("no drawing context");
@@ -186,15 +181,20 @@ void Render() {
 }
 
 int Filter(unsigned int code) {
-    if (faults++ < 10) LOG("vr drawing error avoided (code %08X)", code);
+    faultCode = code;
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void Faulted() {
+    if (faults++ < 10) LOG("vr drawing error avoided (code %08X)", faultCode);
+    Fail("an error while drawing");
 }
 
 void SafeRender() {
     __try {
         Render();
     } __except (Filter(GetExceptionCode())) {
-        Fail("an error while drawing");
+        Faulted();
     }
 }
 
@@ -295,11 +295,7 @@ void* Callback() { return (void*)&OnEvent; }
 
 int EventId() { return kEvent; }
 
-bool Rendering() { return GetTickCount64() - lastRender.load() < 1500; }
-
 bool Failed() { return failed.load(); }
-
-std::string FailReason() { return failReason; }
 
 void Stop() { stopWanted = true; }
 

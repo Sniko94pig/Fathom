@@ -172,7 +172,7 @@ bool Fn::Bool(void* self, std::initializer_list<void*> args, bool fallback) {
 }
 
 bool Fd::ok() {
-    if (tried) return f != nullptr && off >= 0;
+    if (tried) return f != nullptr && (off >= 0 || isStatic);
     tried = true;
     Class* c = Cls(cls);
     if (!c) return false;
