@@ -28,6 +28,7 @@ struct GloveState {
 };
 
 Fd fistCooldown("TotF.PlayerFist", "collisionCooldownCounter");
+Fd drift("TotF.PlayerController", "<driftProtection>k__BackingField");
 Fn analyticsGet("UnityEngine.Analytics.Analytics", "get_enabled", 0);
 Fn analyticsSet("UnityEngine.Analytics.Analytics", "set_enabled", 1);
 
@@ -64,6 +65,8 @@ bool calibrationOk = false;
 un::Hold guarded;
 float savedFloats[kFloats] = {};
 int savedInts[kInts] = {};
+un::Hold driftOwner;
+int driftSaved = 0;
 bool analyticsKnown = false;
 bool analyticsWas = true;
 int analyticsCheck = 0;
@@ -137,6 +140,24 @@ void KeepCooldown(mono::Object* fist, float atLeast) {
     if (fistCooldown.Get<float>(fist) < atLeast) fistCooldown.Set<float>(fist, atLeast);
 }
 
+void DriftBack() {
+    mono::Object* p = driftOwner.get();
+    if (un::Alive(p) && drift.Get<int>(p) == 0 && driftSaved != 0) drift.Set<int>(p, driftSaved);
+    driftOwner.reset();
+}
+
+void Drift(const Ctx& c) {
+    mono::Object* p = c.w->player;
+    bool want = drift.ok() && p && (gloves[0].active || gloves[1].active);
+    if (driftOwner.held() && (!want || driftOwner.get() != p)) DriftBack();
+    if (!want) return;
+    if (!driftOwner.held()) {
+        driftSaved = drift.Get<int>(p);
+        driftOwner.set(p);
+    }
+    if (drift.Get<int>(p) != 0) drift.Set<int>(p, 0);
+}
+
 void ReleaseGloves() {
     for (int i = 0; i < 2; ++i) {
         tt::GloveRestore(i);
@@ -192,6 +213,7 @@ bool Resolve() {
     for (Fd& f : calInts) calibrationOk = f.ok() && calibrationOk;
     if (!calibrationOk) LOG("punch calibration fields not found, modules that change punches cannot pause it");
     fistCooldown.ok();
+    if (!drift.ok()) LOG("drift protection field not found, moved gloves may be pulled back when it is on");
     return true;
 }
 
@@ -213,12 +235,14 @@ void Glove(int hand, Vec3 target, int priority, bool noHit) {
 void Tick(const Ctx& c) {
     if (c.stopping) return;
     TickGloves(c);
+    Drift(c);
     Guard(c);
     Analytics(c);
 }
 
 void Release(const Ctx& c) {
     ReleaseGloves();
+    DriftBack();
     busyUntil = 0.0;
     Unguard();
     if (c.stopping) AnalyticsBack();

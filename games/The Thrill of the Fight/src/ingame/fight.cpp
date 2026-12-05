@@ -34,7 +34,6 @@ Fd zoneModifier("TotF.HitZone", "modifier");
 Fd zoneLeniency("TotF.HitZone", "leniency");
 Fd zoneFor("TotF.HitZone", "forHurtboxType");
 Fd zoneExtents("TotF.HitZone", "checkBoxExtents");
-Fd drift("TotF.PlayerController", "<driftProtection>k__BackingField");
 
 bool koOk = false, chinOk = false, zonesOk = false, hitsOk = false, reachOk = false;
 Scaled koState, chinState;
@@ -42,8 +41,6 @@ tt::Settle chinSettle;
 un::Hold koStay, actionStay;
 std::vector<Zone> zones;
 un::Hold zoneOwner;
-un::Hold driftOwner;
-int driftSaved = 0;
 float auraTimer = 0.0f;
 bool auraRight = false;
 
@@ -157,24 +154,11 @@ void Aura(const Ctx& c) {
     tt::Hit(w, true, kHit, auraRight && !c.handBusy);
 }
 
-void DriftBack() {
-    Object* p = driftOwner.get();
-    if (un::Alive(p) && drift.Get<int>(p) == 0 && driftSaved != 0) drift.Set<int>(p, driftSaved);
-    driftOwner.reset();
-}
-
 void Reach(const Ctx& c) {
     const World& w = *c.w;
     float mult = std::clamp(c.value("arm_extender", 1.0f), 1.0f, 3.0f);
-    bool on = reachOk && !c.stopping && mult > 1.001f && w.ready && w.player;
-    Object* p = on ? w.player : nullptr;
-    if (driftOwner.held() && driftOwner.get() != p) DriftBack();
+    bool on = reachOk && !c.stopping && mult > 1.001f && w.ready;
     if (!on) return;
-    if (!driftOwner.held()) {
-        driftSaved = drift.Get<int>(p);
-        driftOwner.set(p);
-    }
-    if (drift.Get<int>(p) != 0) drift.Set<int>(p, 0);
     Vec3 fwd = un::Rotate(w.headRot, Vec3{0, 0, 1});
     fwd.y = 0.0f;
     fwd = un::Norm(fwd);
@@ -198,7 +182,7 @@ bool Resolve() {
     koOk = outCold.ok();
     chinOk = chin.ok();
     zonesOk = zonesFd.ok() && zoneModifier.ok() && zoneLeniency.ok() && zoneFor.ok() && zoneExtents.ok();
-    reachOk = drift.ok() && tt::GlovesReady();
+    reachOk = tt::GlovesReady();
     return koOk || chinOk || zonesOk || hitsOk || reachOk;
 }
 
@@ -227,7 +211,6 @@ void Release(const Ctx& c) {
     LetUp(koStay, w.fight);
     LetUp(actionStay, w.fight);
     ZonesOff();
-    DriftBack();
     auraTimer = 0.0f;
 }
 
