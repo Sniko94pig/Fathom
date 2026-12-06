@@ -32,6 +32,7 @@ const Color kAccent{1.0f, 0.30f, 0.325f, 1.0f};
 const Color kTeamRed{1.0f, 0.16f, 0.20f, 1.0f};
 const Color kTeamGreen{0.18f, 1.0f, 0.38f, 1.0f};
 const int kCopyQueue = 3990;
+const int kLineQueue = 4000;
 const float kRange = 250.0f;
 const float kThin = 0.0045f;
 
@@ -93,6 +94,10 @@ vrq::Quad sorQuad, modeQuad, rings[2];
 un::Hold lineMat;
 Quat hudRot;
 bool hudInit = false;
+un::Hold seeShader;
+bool seeColored = false;
+bool noShaderLogged = false;
+float shaderTried = -10.0f;
 float copyCheck = 0.0f;
 
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
@@ -116,8 +121,10 @@ un::Fn smrSetRoot("UnityEngine.SkinnedMeshRenderer", "set_rootBone", 1);
 un::Fn smrBounds("UnityEngine.SkinnedMeshRenderer", "get_localBounds", 0);
 un::Fn smrSetBounds("UnityEngine.SkinnedMeshRenderer", "set_localBounds", 1);
 un::Fn meshSubs("UnityEngine.Mesh", "get_subMeshCount", 0);
-un::Fn matCtor("UnityEngine.Material", ".ctor", {"UnityEngine.Material"});
+un::Fn shaderFind("UnityEngine.Shader", "Find", {"System.String"});
+un::Fn matCtor("UnityEngine.Material", ".ctor", {"UnityEngine.Shader"});
 un::Fn matColor("UnityEngine.Material", "SetColor", {"System.String", "UnityEngine.Color"});
+un::Fn matFloat("UnityEngine.Material", "SetFloat", {"System.String", "System.Single"});
 un::Fn matQueue("UnityEngine.Material", "set_renderQueue", 1);
 un::Fn arraySet("System.Array", "SetValue", {"System.Object", "System.Int32"});
 
@@ -165,15 +172,52 @@ ImU32 U32(const Color& c, float a = 1.0f) {
 
 Vec3 Flat(Vec3 v) { return un::Norm(Vec3{v.x, 0.0f, v.z}); }
 
-mono::Object* CloneMaterial(mono::Object* base) {
+mono::Object* FindShader(const char* name) {
+    bool ok = false;
+    mono::Object* s = shaderFind.Call(nullptr, {un::Str(name)}, &ok);
+    return ok && un::Alive(s) ? s : nullptr;
+}
+
+mono::Object* SeeShader() {
+    mono::Object* s = seeShader.get();
+    if (un::Alive(s)) return s;
+    seeShader.reset();
+    float now = un::Realtime();
+    if (now >= shaderTried && now - shaderTried < 2.0f) return nullptr;
+    shaderTried = now;
+    s = FindShader("GUI/Text Shader");
+    seeColored = !s;
+    if (!s) s = FindShader("Hidden/Internal-Colored");
+    if (!s) {
+        if (!noShaderLogged) LOG("no shader that draws through walls was found");
+        noShaderLogged = true;
+        return nullptr;
+    }
+    seeShader.set(s);
+    return s;
+}
+
+mono::Object* SeeThrough(int queue) {
     mono::Class* mc = un::Cls("UnityEngine.Material");
-    if (!base || !mc) return nullptr;
+    mono::Object* shader = mc ? SeeShader() : nullptr;
+    if (!shader) return nullptr;
+    bool colored = seeColored;
     mono::Object* m = mono::New(mc);
     bool ok = false;
-    if (m) matCtor.Call(m, {base}, &ok);
-    if (!ok || !un::Alive(m)) return nullptr;
+    if (m) matCtor.Call(m, {shader}, &ok);
+    if (!ok || !un::Alive(m)) {
+        un::Destroy(m);
+        return nullptr;
+    }
     int flags = 52;
     setFlags.Call(m, {&flags});
+    if (colored) {
+        float always = 8.0f, off = 0.0f;
+        matFloat.Call(m, {un::Str("_ZTest"), &always});
+        matFloat.Call(m, {un::Str("_ZWrite"), &off});
+        matFloat.Call(m, {un::Str("_Cull"), &off});
+    }
+    matQueue.Call(m, {&queue});
     return m;
 }
 
@@ -192,11 +236,16 @@ void DropLineMaterial() {
     lineMat.reset();
 }
 
+void ForgetShader() {
+    seeShader.reset();
+    shaderTried = -10.0f;
+}
+
 mono::Object* LineMaterial() {
     mono::Object* m = lineMat.get();
     if (un::Alive(m)) return m;
     lineMat.reset();
-    m = CloneMaterial(vrq::OnTopMaterial());
+    m = SeeThrough(kLineQueue);
     if (m) lineMat.set(m);
     return m;
 }
@@ -265,7 +314,8 @@ void SetLine(Line& l, const char* name, const Vec3* pts, int n, Color col, float
 
 bool LinesOk() {
     return un::Cls("UnityEngine.LineRenderer") && un::Cls("UnityEngine.Vector3") && lineCount.ok() && linePositions.ok() && lineStartWidth.ok() &&
-           lineEndWidth.ok() && lineStartColor.ok() && lineEndColor.ok() && lineWorld.ok() && rendMaterial.ok() && matCtor.ok();
+           lineEndWidth.ok() && lineStartColor.ok() && lineEndColor.ok() && lineWorld.ok() && rendMaterial.ok() && matCtor.ok() && shaderFind.ok() &&
+           matQueue.ok();
 }
 
 void DropVis(RigVis& v) {
@@ -321,10 +371,8 @@ mono::Object* CopyTint(Copy& x, Color tint) {
     mono::Object* m = x.mat.get();
     if (!un::Alive(m)) {
         x.mat.reset();
-        m = CloneMaterial(vrq::OnTopMaterial());
+        m = SeeThrough(kCopyQueue);
         if (!m) return nullptr;
-        int queue = kCopyQueue;
-        matQueue.Call(m, {&queue});
         x.mat.set(m);
         x.tint = {-1, -1, -1, -1};
     }
@@ -452,7 +500,7 @@ void CopiesTick(const Ctx& c, const World& w, bool on, bool chams) {
 }
 
 bool CopiesOk() {
-    return getShared.ok() && setShared.ok() && matCtor.ok() && matColor.ok() && matQueue.ok() && arraySet.ok() && rigMainSkin.ok() &&
+    return getShared.ok() && setShared.ok() && matCtor.ok() && shaderFind.ok() && matColor.ok() && matQueue.ok() && arraySet.ok() && rigMainSkin.ok() &&
            smrSetMesh.ok() && smrSetBones.ok() && smrSetRoot.ok() && smrMesh.ok() && smrBones.ok() && rendEnabled.ok();
 }
 
@@ -639,6 +687,7 @@ void Tick(const Ctx& c) {
         DropAllVis();
         DropCopies();
         DropLineMaterial();
+        ForgetShader();
         std::lock_guard<std::mutex> g(pubLock);
         pub = Pub{};
         return;
@@ -732,6 +781,7 @@ void Release(const Ctx&) {
     DropAllVis();
     DropCopies();
     DropLineMaterial();
+    ForgetShader();
     colorsOn = false;
     std::lock_guard<std::mutex> g(pubLock);
     pub = Pub{};
