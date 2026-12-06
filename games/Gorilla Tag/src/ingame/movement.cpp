@@ -137,7 +137,9 @@ struct Platform {
     un::Hold go;
     bool held = false;
     bool apart = false;
+    bool placed = false;
     int collider = 0;
+    Vec3 spot;
 };
 Platform platforms[2];
 un::Hold platformMat;
@@ -424,6 +426,7 @@ void DropPlatform(Platform& p) {
     p.go.reset();
     p.held = false;
     p.apart = false;
+    p.placed = false;
     p.collider = 0;
 }
 
@@ -484,7 +487,8 @@ void PlatformTick(const Ctx& c, const World& w) {
         float grip = i == 0 ? w.lGrip : w.rGrip;
         bool want = on && h.valid && !sticks[i].held && !sticks[i].used && (p.held ? (grip > 0.4f && !HeldItem(i)) : (grip > 0.6f && !GameGrip(i)));
         if (want && !p.held) {
-            mono::Object* go = Slab(w, BelowHand(w, h.pos));
+            Vec3 at = BelowHand(w, h.pos);
+            mono::Object* go = Slab(w, at);
             if (!go) continue;
             mono::Class* cc = un::Cls("UnityEngine.Collider");
             mono::Object* col = cc ? un::GetComponent(go, cc) : nullptr;
@@ -492,12 +496,15 @@ void PlatformTick(const Ctx& c, const World& w) {
             p.go.set(go);
             p.held = true;
             p.apart = false;
+            p.spot = at;
+            p.placed = un::Finite(at);
         } else if (!want && p.held) {
             DropPlatform(p);
         } else if (p.held && !un::Alive(p.go.get())) {
             p.go.reset();
             p.held = false;
             p.apart = false;
+            p.placed = false;
             p.collider = 0;
         }
         if (!p.held || !stickyOn) continue;
@@ -505,7 +512,12 @@ void PlatformTick(const Ctx& c, const World& w) {
         Vec3 at = BelowHand(w, h.pos);
         if (!un::Alive(go) || !un::Finite(at)) continue;
         KeepApart(w, p);
-        un::SetPosition(go, at);
+        if (!p.placed) {
+            p.spot = at;
+            p.placed = true;
+        }
+        p.spot = {at.x, std::max(p.spot.y, at.y), at.z};
+        un::SetPosition(go, p.spot);
     }
 }
 
