@@ -113,7 +113,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");
     Toggle(m, Visuals, "skeleton", "Skeleton ESP", "Each gorilla's body and arms, through walls");
     Toggle(m, Visuals, "player_info", "Player info", "Name, user ID and more over each gorilla");
-    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, red or green glow, even through walls");
+    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, and red or green chams through walls");
     Toggle(m, Visuals, "sor", "SOR", "Safe or not, meters to the nearest tagger");
     Toggle(m, Visuals, "xray", "X-ray vision", "See every gorilla through walls and the map");
     Toggle(m, Visuals, "rainbow_sky", "Rainbow sky", "Rainbow colors in the sky, only for you");
