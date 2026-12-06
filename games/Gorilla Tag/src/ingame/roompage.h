@@ -9,7 +9,7 @@ inline constexpr size_t kMaxCode = 10;
 
 struct View {
     bool inRoom = false;
-    std::string room, joining, blocked, saved;
+    std::string room, joining, blocked;
 };
 
 std::string Clean(const std::string& raw);

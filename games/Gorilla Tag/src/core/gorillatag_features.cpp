@@ -138,8 +138,8 @@ void BuildFeatures(Model& m) {
     Personal(Toggle(m, Players, "sound_hear", "Hear sounds yourself", "Plays each sound in your headset too")).on = true;
     Personal(Slider(m, Players, "sound_hear_volume", "Your volume", "How loud sounds are for you, not voice chat", 0.0f, 100.0f, 80.0f, 5.0f, "%.0f%%"));
     Input(m, Players, "join_room", "Join room", "Joins a room by its code, like the room computer", "Room code", "Join");
-    Toggle(m, Players, "auto_join", "Auto join", "Joins your last room code when the game starts");
     Action(m, Players, "leave_server", "Leave server", "Leaves the room right away", "Leave");
+    Toggle(m, Players, "auto_join", "Auto join", "Joins a new public room right after you leave");
     Input(m, Players, "name_changer", "Name changer", "Changes your name, like the room computer", "New name", "Set");
 
     Option(m, "vr_sounds", "Press sound", "A click when you press a button");

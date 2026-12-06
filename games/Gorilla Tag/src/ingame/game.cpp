@@ -467,7 +467,7 @@ void Panic(Feature& ff) {
     core::DisableAll(*model);
     {
         std::lock_guard<std::mutex> q(qLock);
-        if (queued.size() < 16) queued.push_back({"leave_server", {}});
+        if (queued.size() < 16) queued.push_back({"leave_server", {"panic"}});
     }
     closePanel = true;
     ff.result = "Everything off. " + gtplay::Result("leave_server", {});
@@ -1129,7 +1129,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
                {"sound_board", "Sound board", [](ImVec2 a, ImVec2 b) { gtplay::SoundPage(a, b); }},
                {"join_room", "Join room", [](ImVec2 a, ImVec2 b) { gtroom::RoomPage(a, b); }},
                {"name_changer", "Name changer", [](ImVec2 a, ImVec2 b) { gtname::NamePage(a, b); }}};
-    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume", "auto_join"};
+    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume"};
     h.keybinds = true;
     h.prefs.assign(std::begin(kPrefs), std::end(kPrefs));
     h.danger = {"leave_server"};

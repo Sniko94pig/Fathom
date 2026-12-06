@@ -136,7 +136,6 @@ float Keys(const char* prefix, ImVec2 at, float w, std::string& text, size_t mos
 void Draw(ImVec2 a, ImVec2 b, const View& v) {
     core::Model* m = vrui::Model();
     core::Feature* join = m ? m->find("join_room") : nullptr;
-    core::Feature* autoJoin = m ? m->find("auto_join") : nullptr;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float x = a.x, y = a.y, w = b.x - a.x;
     if (join && join->inputs.empty()) join->inputs = {""};
@@ -156,13 +155,6 @@ void Draw(ImVec2 a, ImVec2 b, const View& v) {
     if (Button("rk_join", "Join", ImVec2(x + clearW + S(8), y), ImVec2(b.x - x - clearW - S(8), bh), Btn::Primary, ICON_GLOBE, usable && !code.empty()) &&
         join)
         vrui::Run(*join);
-    y += bh + S(12);
-    if (!autoJoin) return;
-    vrui::FeatureRow(*autoJoin, ImVec2(x, y), w);
-    y += vrui::RowHeight(*autoJoin) + S(8);
-    if (!autoJoin->on || autoJoin->building || !autoJoin->available) return;
-    std::string note = v.saved.empty() ? std::string("Press Join once to pick the room for Auto join") : "Joins room " + v.saved + " when the game starts";
-    TextFit(dl, T().medium, 12, ImVec2(x + S(12), y + S(2)), w - S(24), White(0.5f), note.c_str());
 }
 
 }
