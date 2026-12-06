@@ -149,12 +149,10 @@ un::Fn sphereRadius("UnityEngine.SphereCollider", "get_radius", 0);
 un::Fn sphereCenter("UnityEngine.SphereCollider", "get_center", 0);
 un::Fn capRadius("UnityEngine.CapsuleCollider", "get_radius", 0);
 un::Fn capHeight("UnityEngine.CapsuleCollider", "get_height", 0);
-un::Fn capCenter("UnityEngine.CapsuleCollider", "get_center", 0);
-un::Fn capDir("UnityEngine.CapsuleCollider", "get_direction", 0);
 un::Fn toWorld("UnityEngine.Transform", "TransformPoint", {"UnityEngine.Vector3"});
 un::Fn checkSphere("UnityEngine.Physics", "CheckSphere", {"UnityEngine.Vector3", "System.Single", "System.Int32", "UnityEngine.QueryTriggerInteraction"});
-un::Fn checkCapsule("UnityEngine.Physics", "CheckCapsule",
-                    {"UnityEngine.Vector3", "UnityEngine.Vector3", "System.Single", "System.Int32", "UnityEngine.QueryTriggerInteraction"});
+un::Fn playerDown("GorillaLocomotion.GTPlayerTransform", "get_Down", 0);
+un::Fn netInRoom("NetworkSystem", "get_InRoom", 0);
 
 struct FlyState {
     bool active = false;
@@ -178,7 +176,7 @@ struct NoclipState {
     un::Hold player, head, body;
     bool holding = false;
     bool gravityWas = false;
-    double holdSince = 0.0;
+    double stuckSince = -1.0;
 } noclip;
 
 struct Platform {
@@ -502,6 +500,10 @@ void StepTick(const Ctx& c, const World& w) {
     float lowest = tapVolume.ok() ? tapVolume.Val<float>(w.tagger, {}, 0.1f) : 0.1f;
     if (!std::isfinite(lowest)) lowest = 0.1f;
     float tapSpeed = std::clamp(StepRandom(0.6f, 1.4f), std::clamp(lowest, 0.1f, 1.0f), 2.0f);
+    if (!w.net || netInRoom.ValV<uint8_t>(w.net) == 0) {
+        steps.next = -1.0;
+        return;
+    }
     if (!SendStep(w, sound, hand == 0, tapSpeed, dir)) {
         steps.next = now + 1.0;
         return;
@@ -534,25 +536,44 @@ bool Overlaps(Vec3 at, float radius, int mask) {
     return checkSphere.Bool(nullptr, {&at, &radius, &mask, &q}, true);
 }
 
+Vec3 DownDir() {
+    Vec3 d = playerDown.ok() ? playerDown.Val<Vec3>(nullptr, {}, Vec3{0.0f, -1.0f, 0.0f}) : Vec3{0.0f, -1.0f, 0.0f};
+    float l = un::Len(d);
+    return un::Finite(d) && l > 0.5f ? un::Mul(d, 1.0f / l) : Vec3{0.0f, -1.0f, 0.0f};
+}
+
+bool RayHits(Vec3 from, Vec3 dir, float range, int mask) {
+    Hit h;
+    int q = kQueryIgnoreTriggers;
+    bool ok = false;
+    mono::Object* r = raycast.Call(nullptr, {&from, &dir, &h, &range, &mask, &q}, &ok);
+    return ok && mono::Result<uint8_t>(r) != 0;
+}
+
+bool UnderMap(const World& w, Vec3 at, Vec3 down, int mask) {
+    float far = 300.0f * w.scale;
+    if (RayHits(at, down, far, mask)) return false;
+    return RayHits(un::Sub(at, un::Mul(down, far)), down, far, mask);
+}
+
 bool NoclipClear(const World& w) {
     mono::Object* head = noclip.head.get();
     mono::Object* body = noclip.body.get();
     int mask = noclip.mask;
-    int q = kQueryIgnoreTriggers;
+    Vec3 down = DownDir();
+    Vec3 eye = w.headPos;
     if (un::Alive(head)) {
         Vec3 c = sphereCenter.ok() ? sphereCenter.Val<Vec3>(head) : Vec3{};
         float r = sphereRadius.Val<float>(head, {}, 0.14f) * Biggest(un::LossyScale(head)) * 1.05f;
-        if (Overlaps(WorldPoint(head, c), r, mask)) return false;
+        eye = WorldPoint(head, c);
+        if (Overlaps(eye, r, mask)) return false;
     }
     if (un::Alive(body)) {
         float s = Biggest(un::LossyScale(body));
-        float r = capRadius.Val<float>(body, {}, 0.2f) * s * 1.05f;
-        float half = std::max(0.0f, capHeight.Val<float>(body, {}, 1.0f) * s * 0.5f - r);
-        int dir = capDir.ok() ? capDir.Val<int>(body, {}, 1) : 1;
-        Vec3 axis = dir == 0 ? un::Right(body) : dir == 2 ? un::Forward(body) : un::Up(body);
-        Vec3 mid = WorldPoint(body, capCenter.Val<Vec3>(body));
-        Vec3 a = un::Add(mid, un::Mul(axis, half)), b = un::Sub(mid, un::Mul(axis, half));
-        if (checkCapsule.Bool(nullptr, {&a, &b, &r, &mask, &q}, true)) return false;
+        float r = capRadius.Val<float>(body, {}, 0.2f) * s * 0.75f;
+        float half = capHeight.Val<float>(body, {}, 1.0f) * s * 0.5f;
+        Vec3 top = un::Sub(un::Position(body), un::Mul(down, half));
+        if (Overlaps(top, r, mask)) return false;
     }
     float reach = minCast.ok() ? minCast.Get<float>(w.player, 0.03f) : 0.03f;
     float r = (std::clamp(reach, 0.0f, 0.2f) + 0.03f) * w.scale;
@@ -561,7 +582,7 @@ bool NoclipClear(const World& w) {
         mono::Object* tr = controller.Call(w.player, {&left});
         if (un::Alive(tr) && Overlaps(un::Position(tr), r, mask)) return false;
     }
-    return true;
+    return un::Finite(eye) && !UnderMap(w, eye, down, mask);
 }
 
 bool NoclipEnter(const World& w) {
@@ -575,11 +596,12 @@ bool NoclipEnter(const World& w) {
     noclip.player.set(w.player);
     noclip.head.set(head);
     noclip.body.set(body);
+    noclip.active = true;
+    noclip.holding = false;
+    noclip.stuckSince = -1.0;
     walkLayers.Set<int>(w.player, 0);
     SetExclude(head, noclip.headWas | mask);
     SetExclude(body, noclip.bodyWas | mask);
-    noclip.active = true;
-    noclip.holding = false;
     return true;
 }
 
@@ -596,6 +618,7 @@ void NoclipRestore() {
     noclip.body.reset();
     noclip.active = false;
     noclip.holding = false;
+    noclip.stuckSince = -1.0;
 }
 
 void NoclipTick(const Ctx& c, const World& w, Motion& m) {
@@ -613,20 +636,27 @@ void NoclipTick(const Ctx& c, const World& w, Motion& m) {
             Gravity(noclip.gravityWas);
         noclip.holding = false;
     }
-    if (want) return;
+    if (want) {
+        noclip.stuckSince = -1.0;
+        return;
+    }
     if (c.stopping || NoclipClear(w)) {
         NoclipRestore();
         return;
+    }
+    if (c.on("fly") && c.on("noclip")) {
+        noclip.stuckSince = -1.0;
+    } else {
+        if (noclip.stuckSince < 0.0 || c.now < noclip.stuckSince) noclip.stuckSince = c.now;
+        if (c.now - noclip.stuckSince > kNoclipHold) {
+            NoclipRestore();
+            return;
+        }
     }
     if (moving) return;
     if (!noclip.holding) {
         noclip.gravityWas = gravityGet.Bool(nullptr);
         noclip.holding = true;
-        noclip.holdSince = c.now;
-    }
-    if (!c.on("fly") && (c.now - noclip.holdSince > kNoclipHold || c.now < noclip.holdSince)) {
-        NoclipRestore();
-        return;
     }
     Gravity(true);
     m.Put(Vec3{});
@@ -1900,11 +1930,12 @@ bool Supported(const std::string& id) {
     if (!Has(id)) return false;
     if (id == "fly") return gravitySet.ok() && gravityGet.ok() && setVelocity.ok();
     if (id == "jetpack") return setVelocity.ok();
-    if (id == "fly_steps") return myRigView.ok() && photonView.ok() && sendRpc.ok() && packDir.ok() && arraySet.ok() && lastTapSound.ok();
+    if (id == "fly_steps")
+        return myRigView.ok() && photonView.ok() && sendRpc.ok() && packDir.ok() && arraySet.ok() && lastTapSound.ok() && netInRoom.ok();
     if (id == "noclip")
         return gravitySet.ok() && gravityGet.ok() && setVelocity.ok() && walkLayers.ok() && headCol.ok() && bodyCol.ok() && excludeGet.ok() &&
-               excludeSet.ok() && resetHands.ok() && controller.ok() && sphereRadius.ok() && capRadius.ok() && capHeight.ok() && capCenter.ok() &&
-               toWorld.ok() && checkSphere.ok() && checkCapsule.ok();
+               excludeSet.ok() && resetHands.ok() && controller.ok() && sphereRadius.ok() && capRadius.ok() && capHeight.ok() && toWorld.ok() &&
+               checkSphere.ok() && raycast.ok();
     if (id == "platforms") return primitive.ok();
     if (id == "sticky_platforms") return primitive.ok();
     if (id == "wall_climb") return CanStick() && tapData.ok() && overlap.ok();
