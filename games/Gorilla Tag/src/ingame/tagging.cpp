@@ -13,7 +13,7 @@ using gt::Rig;
 using gt::World;
 using un::Vec3;
 
-const char* const kIds[] = {"tag_aura", "tag_aura_range", "reach", "flick_tag"};
+const char* const kIds[] = {"tag_aura", "tag_aura_range", "reach", "flick_tag", "flick_left", "flick_right", "flick_speed", "flick_range", "flick_aim", "flick_trigger"};
 
 un::Fn tryToTag("GorillaTagger", "TryToTag",
                 {"VRRig", "UnityEngine.Vector3", "System.Boolean", "System.Boolean", "System.Single", "NetPlayer&", "NetPlayer&"});
@@ -101,6 +101,38 @@ void TrackHands(const Ctx& c, const World& w) {
 
 bool TagMode(const World& w) { return w.inRoom && w.game && TagType(w.modeType); }
 
+struct Flick {
+    bool hand[2] = {true, true};
+    bool trigger = false;
+    float speed = 3.0f, range = 2.0f, cone = 0.906f;
+};
+
+Flick FlickSettings(const Ctx& c, float s) {
+    Flick f;
+    f.hand[0] = c.on("flick_left");
+    f.hand[1] = c.on("flick_right");
+    f.trigger = c.on("flick_trigger");
+    f.speed = std::clamp(c.value("flick_speed", 3.0f), 1.5f, 6.0f) * s;
+    f.range = std::clamp(c.value("flick_range", 2.0f), 0.5f, 2.0f) * s;
+    f.cone = std::cos(std::clamp(c.value("flick_aim", 25.0f), 10.0f, 45.0f) * 3.14159265f / 180.0f);
+    return f;
+}
+
+bool Flicked(const Ctx& c, const World& w, const Flick& f, int i, Vec3 hit, float fromHead) {
+    const gt::Hand* hands[2] = {&w.left, &w.right};
+    const float triggers[2] = {w.lTrigger, w.rTrigger};
+    const Track& t = tracks[i];
+    if (!f.hand[i] || !t.have || !hands[i]->valid || fromHead > f.range) return false;
+    if (i == 1 && c.handBusy) return false;
+    if (f.trigger && triggers[i] < 0.5f) return false;
+    float speed = un::Len(t.vel);
+    if (speed < f.speed) return false;
+    Vec3 to = un::Sub(hit, hands[i]->pos);
+    float d = un::Len(to);
+    if (d > 3.0f * w.scale || d < 1e-3f) return false;
+    return un::Dot(un::Mul(t.vel, 1.0f / speed), un::Mul(to, 1.0f / d)) > f.cone;
+}
+
 }
 
 bool Resolve() { return tryToTag.ok() && localTag.ok() && reportTag.ok() && modeActive.ok() && managerType.ok() && netLocal.ok() && maxDistance.ok(); }
@@ -127,6 +159,7 @@ void Tick(const Ctx& c) {
     float most = MostDistance(w.tagger) * std::sqrt(s) * 0.97f;
     if (most <= 0.0f) return;
     float range = std::clamp(c.value("tag_aura_range", 1.2f), 0.5f, 2.0f) * s;
+    Flick fl = FlickSettings(c, s);
     const gt::Hand* hands[2] = {&w.left, &w.right};
     for (const Rig& r : w.rigs) {
         if (r.local || !r.owner) continue;
@@ -144,14 +177,7 @@ void Tick(const Ctx& c) {
             }
         }
         for (int i = 0; i < 2 && !go && flick; ++i) {
-            const Track& t = tracks[i];
-            if (!t.have || !hands[i]->valid) continue;
-            float speed = un::Len(t.vel);
-            if (speed < 3.0f * s) continue;
-            Vec3 to = un::Sub(hit, hands[i]->pos);
-            float d = un::Len(to);
-            if (d > 3.0f * s || d < 1e-3f) continue;
-            if (un::Dot(un::Mul(t.vel, 1.0f / speed), un::Mul(to, 1.0f / d)) > 0.906f) {
+            if (Flicked(c, w, fl, i, hit, fromHead)) {
                 go = true;
                 left = i == 0;
             }

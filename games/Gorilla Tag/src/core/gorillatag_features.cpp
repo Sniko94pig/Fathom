@@ -84,7 +84,7 @@ Feature& OptionSlider(Model& m, const char* id, const char* label, const char* h
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(48);
+    m.features.reserve(64);
     m.tabs = {Movement, Tagging, Visuals, Players, Tab::Settings};
     m.plainTabs = {Players};
     m.tabLabels = {{Movement, "Movement", ICON_ZAP}, {Tagging, "Tag", ICON_CROSSHAIR}, {Visuals, "Visuals", ICON_EYE}, {Players, "Players", ICON_USERS}};
@@ -108,6 +108,13 @@ void BuildFeatures(Model& m) {
     Toggle(m, Tagging, "reach_visual", "Reach visualizer", "A ring around each hand shows your reach");
     Slider(m, Tagging, "reach_opacity", "Visualizer opacity", "How strong the reach ring shows", 10.0f, 100.0f, 40.0f, 10.0f, "%.0f%%");
     Toggle(m, Tagging, "flick_tag", "Flick tag", "Flick your hand at a player to tag them");
+    Personal(Toggle(m, Tagging, "flick_left", "Flick with left hand", "Swing your left hand to flick tag")).on = true;
+    Personal(Toggle(m, Tagging, "flick_right", "Flick with right hand", "Swing your right hand to flick tag")).on = true;
+    Personal(Slider(m, Tagging, "flick_speed", "Flick speed", "How fast you swing your hand, lower is easier", 1.5f, 6.0f, 3.0f, 0.5f, "%.1f m/s"));
+    Personal(Slider(m, Tagging, "flick_range", "Flick range", "How far away they can be, 2 m is the most", 0.5f, 2.0f, 2.0f, 0.1f, "%.1f m"));
+    Personal(Slider(m, Tagging, "flick_aim", "Flick aim help", "How far off your swing can aim, wider is easier", 10.0f, 45.0f, 25.0f, 5.0f,
+                    "%.0f\xC2\xB0"));
+    Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks only count while that hand's trigger is held");
 
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
     Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");
