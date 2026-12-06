@@ -149,12 +149,12 @@ std::string Check(const World& w, mono::Object* comp, const std::string& name, d
     return {};
 }
 
-void Set(const Ctx& c, const World& w, const std::string& name, const std::string& said) {
+void Set(const Ctx& c, const World& w, const std::string& name) {
     mono::Object* comp = computerInst.Static();
     double now = Clock();
     std::string no = Check(w, comp, name, now);
     if (!no.empty()) {
-        if (no != said) c.Note(no);
+        c.Note(no);
         return;
     }
     mono::Object* s = un::Str(name.c_str());
@@ -268,6 +268,10 @@ void Tick(const Ctx& c) {
 
 void Release(const Ctx&) {
     std::lock_guard<std::mutex> g(lock);
+    if (!setting.empty()) {
+        waitUntil = Clock() + kLostWait;
+        waitWhy = "The last name check did not finish, wait two minutes";
+    }
     setting.clear();
     told.clear();
 }
@@ -283,11 +287,12 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
         said = told;
         told.clear();
     }
+    if (!said.empty() && said != "Checking the name " + name) return;
     if (!no.empty()) {
-        if (no != said) c.Note(no);
+        c.Note(no);
         return;
     }
-    Set(c, *c.w, name, said);
+    Set(c, *c.w, name);
 }
 
 std::string Result(const std::string& id, const std::vector<std::string>& in) {
