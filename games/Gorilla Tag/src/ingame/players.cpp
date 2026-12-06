@@ -664,11 +664,10 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
             pickNote = std::move(note);
         });
     } else if (id == "leave_server") {
-        gtroom::Leaving(c, !in.empty() && in[0] == "panic");
-        if (!w.inRoom || !w.net) return;
+        if (!gtroom::Leaving(c, !in.empty() && in[0] == "panic")) return;
         StopPlayback();
         bool ok = false;
-        leaveRoom.CallV(w.net, {}, &ok);
+        if (w.net) leaveRoom.CallV(w.net, {}, &ok);
         if (ok) return;
         gtroom::LeaveFailed();
         gt::Note("Could not leave the room");

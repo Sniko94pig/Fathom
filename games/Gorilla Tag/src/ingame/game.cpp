@@ -1129,7 +1129,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
                {"sound_board", "Sound board", [](ImVec2 a, ImVec2 b) { gtplay::SoundPage(a, b); }},
                {"join_room", "Join room", [](ImVec2 a, ImVec2 b) { gtroom::RoomPage(a, b); }},
                {"name_changer", "Name changer", [](ImVec2 a, ImVec2 b) { gtname::NamePage(a, b); }}};
-    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume"};
+    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume", "auto_join"};
     h.keybinds = true;
     h.prefs.assign(std::begin(kPrefs), std::end(kPrefs));
     h.danger = {"leave_server"};

@@ -136,6 +136,7 @@ float Keys(const char* prefix, ImVec2 at, float w, std::string& text, size_t mos
 void Draw(ImVec2 a, ImVec2 b, const View& v) {
     core::Model* m = vrui::Model();
     core::Feature* join = m ? m->find("join_room") : nullptr;
+    core::Feature* autoJoin = m ? m->find("auto_join") : nullptr;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float x = a.x, y = a.y, w = b.x - a.x;
     if (join && join->inputs.empty()) join->inputs = {""};
@@ -155,6 +156,8 @@ void Draw(ImVec2 a, ImVec2 b, const View& v) {
     if (Button("rk_join", "Join", ImVec2(x + clearW + S(8), y), ImVec2(b.x - x - clearW - S(8), bh), Btn::Primary, ICON_GLOBE, usable && !code.empty()) &&
         join)
         vrui::Run(*join);
+    y += bh + S(12);
+    if (autoJoin) vrui::FeatureRow(*autoJoin, ImVec2(x, y), w);
 }
 
 }

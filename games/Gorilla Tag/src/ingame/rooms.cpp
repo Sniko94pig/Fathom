@@ -37,7 +37,12 @@ un::Fn kidAllowed("KIDManager", "HasPermissionToUseFeature", 1);
 un::Fd ctrlInst("GorillaNetworking.PhotonNetworkController", "Instance");
 un::Fd ctrlTrigger("GorillaNetworking.PhotonNetworkController", "currentJoinTrigger");
 un::Fd ctrlPrivate("GorillaNetworking.PhotonNetworkController", "privateTrigger");
+un::Fd ctrlCode("GorillaNetworking.PhotonNetworkController", "customRoomID");
+un::Fn ctrlClear("GorillaNetworking.PhotonNetworkController", "ClearDeferredJoin", 0);
 un::Fn boxTriggered("GorillaNetworking.GorillaNetworkJoinTrigger", "OnBoxTriggered", 0);
+un::Fn partyInst("GorillaTagScripts.FriendshipGroupDetection", "get_Instance", 0);
+un::Fn partyIn("GorillaTagScripts.FriendshipGroupDetection", "get_IsInParty", 0);
+un::Fd netInst("NetworkSystem", "Instance");
 un::Fn netState("NetworkSystem", "get_netState", 0);
 un::Fn netRoom("NetworkSystem", "get_RoomName", 0);
 un::Fn netPrivate("NetworkSystem", "get_SessionIsPrivate", 0);
@@ -59,7 +64,7 @@ struct AutoJoin {
     std::string left;
     int tries = 0;
     double since = 0.0, idleSince = -1.0, gap = 0.0;
-    bool connecting = false, refused = false, stopped = false, drop = false;
+    bool out = false, connecting = false, foreign = false, refused = false;
 } aj;
 
 int Allowed(int feature) {
@@ -100,26 +105,70 @@ std::string RoomName(const World& w) {
     return ok && s ? mono::Str(s) : std::string();
 }
 
-bool Private(const World& w) { return w.inRoom && w.net && netPrivate.ValV<uint8_t>(w.net, {}, 1) != 0; }
-
 mono::Object* Live(mono::Object* o) { return un::Alive(o) ? o : nullptr; }
 
-mono::Object* UsedTrigger() {
-    mono::Object* ctrl = Live(ctrlInst.Static());
+mono::Object* Net() { return Live(netInst.Static()); }
+
+int LiveState() {
+    mono::Object* n = Net();
+    return n ? netState.ValV<int>(n, {}, -1) : -1;
+}
+
+std::string LiveRoom() {
+    mono::Object* n = Net();
+    if (!n) return {};
+    bool ok = false;
+    mono::Object* s = netRoom.CallV(n, {}, &ok);
+    return ok && s ? mono::Str(s) : std::string();
+}
+
+bool LivePrivate() {
+    mono::Object* n = Net();
+    return !n || netPrivate.ValV<uint8_t>(n, {}, 1) != 0;
+}
+
+bool LeaveNow() {
+    mono::Object* n = Net();
+    bool ok = false;
+    if (n) netLeave.CallV(n, {}, &ok);
+    return ok;
+}
+
+mono::Object* Ctrl() { return Live(ctrlInst.Static()); }
+
+mono::Object* ZoneTrigger() {
+    mono::Object* ctrl = Ctrl();
     mono::Object* cur = ctrl ? Live(ctrlTrigger.Ref(ctrl)) : nullptr;
     mono::Object* priv = ctrl ? Live(ctrlPrivate.Ref(ctrl)) : nullptr;
     return cur && cur != priv ? cur : nullptr;
 }
 
+bool CodeJoining() {
+    mono::Object* ctrl = Ctrl();
+    mono::Object* cur = ctrl ? Live(ctrlTrigger.Ref(ctrl)) : nullptr;
+    return cur && cur == Live(ctrlPrivate.Ref(ctrl));
+}
+
+bool JoinedByCode(const std::string& name) {
+    mono::Object* ctrl = Ctrl();
+    mono::Object* s = ctrl ? ctrlCode.Ref(ctrl) : nullptr;
+    return !name.empty() && s && mono::Str(s) == name;
+}
+
+void ClearDeferred() {
+    mono::Object* ctrl = Ctrl();
+    if (ctrl) ctrlClear.Call(ctrl);
+}
+
+bool InParty() {
+    bool ok = false;
+    mono::Object* p = partyInst.Call(nullptr, {}, &ok);
+    return ok && un::Alive(p) && partyIn.Val<uint8_t>(p, {}, 1) != 0;
+}
+
 bool Refused() {
     mono::Object* comp = Live(computerInst.Static());
     return comp && notAllowed.ok() && notAllowed.Get<uint8_t>(comp) != 0;
-}
-
-bool LeaveRoom(const World& w) {
-    bool ok = false;
-    if (w.net) netLeave.CallV(w.net, {}, &ok);
-    return ok;
 }
 
 void StopAuto() {
@@ -129,7 +178,16 @@ void StopAuto() {
     aj.tries = 0;
     aj.since = 0.0;
     aj.idleSince = -1.0;
-    aj.connecting = aj.refused = aj.stopped = aj.drop = false;
+    aj.out = aj.connecting = aj.foreign = aj.refused = false;
+}
+
+void Halt() {
+    if (aj.phase == Phase::Joining && !aj.foreign) {
+        int ns = LiveState();
+        if (ns == kNetConnecting) LeaveNow();
+        else if (ns == kNetIdle) ClearDeferred();
+    }
+    StopAuto();
 }
 
 void Again(const Ctx& c) {
@@ -137,21 +195,7 @@ void Again(const Ctx& c) {
     aj.since = c.now;
     aj.idleSince = -1.0;
     aj.gap = kRetryGap;
-    aj.connecting = false;
-}
-
-void CancelAuto(const Ctx& c, const World& w, bool quiet) {
-    if (aj.phase == Phase::Off) return;
-    if (aj.phase == Phase::Joining && NetState(w) == kNetConnecting) {
-        LeaveRoom(w);
-        StopAuto();
-    } else if (aj.phase == Phase::Joining) {
-        aj.drop = true;
-        aj.stopped = true;
-    } else {
-        StopAuto();
-    }
-    if (!quiet) c.Note("Auto join stopped");
+    aj.out = aj.connecting = aj.foreign = false;
 }
 
 void Fire(const Ctx& c) {
@@ -161,47 +205,44 @@ void Fire(const Ctx& c) {
         StopAuto();
         return;
     }
+    if (InParty()) {
+        c.Note("Auto join doesn't join while you're in a party");
+        StopAuto();
+        return;
+    }
     aj.refused = Refused();
-    aj.connecting = false;
-    bool ok = false;
-    boxTriggered.CallV(t, {}, &ok);
-    ++aj.tries;
+    aj.connecting = aj.foreign = false;
     aj.phase = Phase::Joining;
     aj.since = c.now;
+    ++aj.tries;
+    bool ok = false;
+    boxTriggered.CallV(t, {}, &ok);
     if (!ok) {
         c.Note("Auto join could not start a join");
-        StopAuto();
+        Halt();
         return;
     }
     LOG("auto join: joining a public room, try %d of %d", aj.tries, kTries);
     if (aj.tries == 1) c.Note("Auto join: joining a new public room");
 }
 
-void Arrive(const Ctx& c, const World& w) {
-    mono::Object* used = UsedTrigger();
-    if (Private(w) || !used || used != aj.trigger.get()) {
+void Arrive(const Ctx& c, const std::string& name) {
+    if (aj.foreign || LivePrivate()) {
         StopAuto();
         return;
     }
     if (!aj.refused && Refused()) {
+        c.Note("Auto join: the game did not allow a room here");
         StopAuto();
         return;
     }
-    std::string name = RoomName(w);
-    if (name.empty()) return;
-    bool old = name == aj.left;
-    if (!aj.drop && !old) {
-        if (!aj.stopped) c.Note("Auto join: you're in a new public room");
+    if (name != aj.left) {
+        c.Note("Auto join: you're in a new public room");
         StopAuto();
         return;
     }
-    if (!LeaveRoom(w)) {
+    if (!LeaveNow()) {
         c.Note("Could not leave the room");
-        StopAuto();
-        return;
-    }
-    if (aj.drop || aj.stopped) {
-        if (old && !aj.drop) c.Note("That was the room you left, so Auto join left it");
         StopAuto();
         return;
     }
@@ -215,67 +256,63 @@ void Arrive(const Ctx& c, const World& w) {
 }
 
 void Ended(const Ctx& c) {
-    bool quiet = aj.drop || aj.stopped;
-    if (!aj.refused && Refused()) {
-        if (!quiet) c.Note("Auto join: the game did not allow a room here");
+    if (aj.foreign) {
         StopAuto();
         return;
     }
-    if (!aj.connecting) {
-        if (!quiet) c.Note("Auto join: the game did not start a join here");
-        StopAuto();
-        return;
-    }
-    if (quiet) {
-        StopAuto();
-        return;
-    }
-    if (aj.tries >= kTries) {
-        c.Note("Auto join could not get a new room, walk through the join tunnel");
-        StopAuto();
-        return;
-    }
-    Again(c);
+    if (!aj.refused && Refused()) c.Note("Auto join: the game did not allow a room here");
+    else if (!aj.connecting) c.Note("Auto join: the game did not start a join here");
+    else c.Note("Auto join could not get a new room, walk through the join tunnel");
+    Halt();
 }
 
 void AutoTick(const Ctx& c, const World& w) {
     if (aj.phase == Phase::Off || !w.ready) return;
-    bool want = c.on("auto_join");
-    int ns = NetState(w);
+    if (!c.on("auto_join")) {
+        Halt();
+        return;
+    }
+    int ns = LiveState();
     bool late = c.now < aj.since;
     if (aj.phase == Phase::Wait) {
-        late = late || c.now - aj.since > kLeaveWait;
-        if (!want) {
+        if (ns == kNetInGame && aj.out) {
             StopAuto();
             return;
         }
-        if (w.inRoom) {
-            if (late || RoomName(w) != aj.left) StopAuto();
+        if (late || c.now - aj.since > kLeaveWait) {
+            c.Note("Auto join stopped: the game did not finish leaving");
+            StopAuto();
+            return;
+        }
+        if (ns == kNetInGame) return;
+        aj.out = true;
+        if (ns == kNetConnecting) {
+            StopAuto();
             return;
         }
         if (ns != kNetIdle) {
             aj.idleSince = -1.0;
-            if (late) {
-                c.Note("Auto join stopped: the game did not finish leaving");
-                StopAuto();
-            }
             return;
         }
         if (aj.idleSince < 0.0 || c.now < aj.idleSince) aj.idleSince = c.now;
         if (c.now - aj.idleSince >= aj.gap) Fire(c);
         return;
     }
-    late = late || c.now - aj.since > kArriveWait;
-    if (!want) aj.stopped = true;
-    if (ns == kNetConnecting) aj.connecting = true;
-    if (w.inRoom) {
-        if (late) StopAuto();
-        else Arrive(c, w);
+    if (ns == kNetConnecting) {
+        if (CodeJoining()) aj.foreign = true;
+        else aj.connecting = true;
+    }
+    if (ns == kNetInGame) {
+        std::string name = LiveRoom();
+        if (!name.empty()) Arrive(c, name);
         return;
     }
-    bool over = ns == kNetIdle && (aj.connecting || c.now - aj.since > kStartWait);
-    if (late) StopAuto();
-    else if (over) Ended(c);
+    if (late || c.now - aj.since > kArriveWait) {
+        c.Note("Auto join stopped: the join took too long");
+        Halt();
+        return;
+    }
+    if (ns == kNetIdle && (aj.connecting || aj.foreign || c.now - aj.since > kStartWait)) Ended(c);
 }
 
 bool Join(const Ctx& c, const World& w, const std::string& code, bool quiet) {
@@ -291,6 +328,7 @@ bool Join(const Ctx& c, const World& w, const std::string& code, bool quiet) {
     }
     mono::Object* s = un::Str(code.c_str());
     if (!s) return false;
+    Halt();
     fullAtJoin = Full(comp);
     roomToJoin.SetRef(comp, s);
     bool ok = false;
@@ -314,8 +352,8 @@ bool Supported(const std::string& id) {
     if (id == "join_room")
         return computerInst.ok() && roomToJoin.ok() && checkName.ok() && screenState.ok() && kidAllowed.ok() && netState.ok() && netRoom.ok();
     if (id == "auto_join")
-        return ctrlInst.ok() && ctrlTrigger.ok() && ctrlPrivate.ok() && boxTriggered.ok() && netState.ok() && netRoom.ok() && netPrivate.ok() &&
-               netLeave.ok();
+        return ctrlInst.ok() && ctrlTrigger.ok() && ctrlPrivate.ok() && ctrlCode.ok() && ctrlClear.ok() && boxTriggered.ok() && partyInst.ok() &&
+               partyIn.ok() && netInst.ok() && netState.ok() && netRoom.ok() && netPrivate.ok() && netLeave.ok();
     return false;
 }
 
@@ -358,7 +396,7 @@ void Tick(const Ctx& c) {
 }
 
 void Release(const Ctx&) {
-    StopAuto();
+    Halt();
     std::lock_guard<std::mutex> g(lock);
     joining.clear();
     blocked.clear();
@@ -370,7 +408,6 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
     if (id != "join_room" || !c.w) return;
     std::string code = roompage::Clean(in.empty() ? std::string() : in[0]);
     if (!roompage::Valid(code)) return;
-    CancelAuto(c, *c.w, true);
     bool told = false;
     {
         std::lock_guard<std::mutex> g(lock);
@@ -392,28 +429,43 @@ std::string Result(const std::string& id, const std::vector<std::string>& in) {
     return "Joining room " + code;
 }
 
-void Leaving(const Ctx& c, bool panic) {
-    if (!c.w) return;
-    const World& w = *c.w;
-    if (panic || !w.inRoom) {
-        CancelAuto(c, w, panic);
-        return;
+bool Leaving(const Ctx& c, bool panic) {
+    int ns = LiveState();
+    std::string name = ns == kNetInGame ? LiveRoom() : std::string();
+    bool inRoom = !name.empty();
+    if (panic || !inRoom) {
+        bool was = aj.phase != Phase::Off;
+        Halt();
+        if (was && !panic) c.Note("Auto join stopped");
+        return inRoom;
     }
     StopAuto();
-    if (!c.on("auto_join")) return;
-    std::string name = RoomName(w);
-    if (name.empty()) return;
-    mono::Object* used = UsedTrigger();
-    if (Private(w) || !used) {
-        c.Note("Auto join only follows public rooms you walked into");
-        return;
+    if (!c.on("auto_join")) return true;
+    if (LivePrivate()) {
+        c.Note("Auto join doesn't follow private rooms");
+        return true;
+    }
+    if (JoinedByCode(name)) {
+        c.Note("Auto join doesn't follow rooms joined by code");
+        return true;
+    }
+    if (InParty()) {
+        c.Note("Auto join doesn't join while you're in a party");
+        return true;
+    }
+    mono::Object* t = ZoneTrigger();
+    if (!t) {
+        c.Note("Auto join could not find the join tunnel for this place");
+        return true;
     }
     aj.phase = Phase::Wait;
-    aj.trigger.set(used);
+    aj.trigger.set(t);
     aj.left = name;
     aj.since = c.now;
     aj.idleSince = -1.0;
     aj.gap = kFirstGap;
+    aj.out = false;
+    return true;
 }
 
 void LeaveFailed() { StopAuto(); }

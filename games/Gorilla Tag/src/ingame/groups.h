@@ -76,7 +76,7 @@ std::string Result(const std::string& id, const std::vector<std::string>& in);
 void RoomPage(ImVec2 a, ImVec2 b);
 void SetCode(const std::string& code);
 std::string Code();
-void Leaving(const gt::Ctx& c, bool panic);
+bool Leaving(const gt::Ctx& c, bool panic);
 void LeaveFailed();
 
 }
