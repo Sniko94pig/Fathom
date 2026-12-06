@@ -93,8 +93,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
     Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a red platform under that hand");
     Toggle(m, Movement, "sticky_platforms", "Sticky platforms", "Hold grip, a platform stays under that hand");
-    Toggle(m, Movement, "wall_climb", "Wall climb", "Hold grip on a wall, your hand sticks");
-    Toggle(m, Movement, "tree_climb", "Tree climb", "Hold grip on a tree, your hand sticks");
+    Toggle(m, Movement, "wall_climb", "Wall climb", "Hold grip, hands grab walls by themselves");
+    Toggle(m, Movement, "tree_climb", "Tree climb", "Hold grip, hands grab trees by themselves");
     Toggle(m, Movement, "auto_branch", "Auto branch", "Swings you from branch to branch");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
     Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");

@@ -146,8 +146,14 @@ struct Stick {
     bool down = false;
     bool waiting = false;
     bool held = false;
+    bool used = false;
+    bool free = false;
+    bool relOk = false;
     float probe = 0.0f;
+    float rise = 0.0f;
+    float dy = 0.0f;
     uint64_t order = 0;
+    Vec3 rel, letGo;
     un::Hold anchor, spot, grabber, player;
 };
 Stick sticks[2];
@@ -476,7 +482,7 @@ void PlatformTick(const Ctx& c, const World& w) {
         Platform& p = platforms[i];
         const gt::Hand& h = i == 0 ? w.left : w.right;
         float grip = i == 0 ? w.lGrip : w.rGrip;
-        bool want = on && h.valid && !sticks[i].held && (p.held ? (grip > 0.4f && !HeldItem(i)) : (grip > 0.6f && !GameGrip(i)));
+        bool want = on && h.valid && !sticks[i].held && !sticks[i].used && (p.held ? (grip > 0.4f && !HeldItem(i)) : (grip > 0.6f && !GameGrip(i)));
         if (want && !p.held) {
             mono::Object* go = Slab(w, BelowHand(w, h.pos));
             if (!go) continue;
@@ -835,7 +841,8 @@ void KeepStick(const World& w, int i) {
     if (!active) {
         want = hand;
     } else {
-        Vec3 gap = un::Sub(at, hand);
+        if (std::fabs(s.dy) < 0.25f * w.scale) want.y -= 0.5f * s.dy;
+        Vec3 gap = un::Sub(want, hand);
         float most = 8.5f * w.scale * FixedStep();
         float len = un::Len(gap);
         if (len > most) want = un::Add(hand, un::Mul(gap, most / len));
@@ -843,11 +850,43 @@ void KeepStick(const World& w, int i) {
     if (un::Dist(want, at) > 1e-5f) un::SetPosition(go, want);
 }
 
+void Track(const World& w, int i, float dt) {
+    Stick& s = sticks[i];
+    s.dy = 0.0f;
+    Vec3 rel{};
+    bool ok = false;
+    if (w.player && w.rb && controller.ok()) {
+        uint8_t left = i == 0 ? 1 : 0;
+        mono::Object* ctl = controller.Call(w.player, {&left});
+        if (un::Alive(ctl)) {
+            rel = un::Sub(un::Position(ctl), un::Position(w.rb));
+            ok = un::Finite(rel);
+        }
+    }
+    if (ok && s.relOk && un::Dist(rel, s.rel) < 0.25f * w.scale) {
+        s.dy = rel.y - s.rel.y;
+        if (dt > 1e-4f) s.rise += (s.dy / dt - s.rise) * (1.0f - std::exp(-dt / 0.08f));
+    } else {
+        s.rise = 0.0f;
+        if (ok && s.relOk) s.letGo = un::Add(s.letGo, un::Sub(rel, s.rel));
+    }
+    s.rel = rel;
+    s.relOk = ok;
+}
+
+void Free(int i) {
+    Stick& s = sticks[i];
+    s.free = true;
+    s.waiting = false;
+    s.letGo = s.rel;
+}
+
 void StickTick(const Ctx& c, const World& w, const Touches& t) {
     bool wallOn = c.on("wall_climb"), treeOn = c.on("tree_climb");
     bool frozen = w.player && frozenFlag.Get<uint8_t>(w.player) != 0;
     bool live = !c.stopping && w.ready && w.player && !fly.active && !frozen && (wallOn || treeOn) && CanStick() && !GameClimbing();
     int budget = 4;
+    for (int i = 0; i < 2; ++i) Track(w, i, c.dt);
     for (int i = 0; i < 2; ++i) {
         Stick& s = sticks[i];
         float grip = i == 0 ? w.lGrip : w.rGrip;
@@ -857,23 +896,38 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
         if (!live || !s.down) {
             if (s.held) EndStick(i);
             s.waiting = false;
+            s.free = false;
+            s.used = false;
             continue;
         }
         if (s.held) {
             KeepStick(w, i);
+            if (!s.held) Free(i);
             continue;
         }
         if (press) {
             s.waiting = true;
+            s.free = false;
+            s.probe = 0.0f;
+        } else if (s.free && s.relOk && un::Dist(s.rel, s.letGo) >= 0.1f * w.scale) {
+            s.free = false;
+            s.waiting = true;
             s.probe = 0.0f;
         }
-        if (!s.waiting || GameGrip(i)) continue;
+        if (!s.waiting || GameGrip(i) || HeldItem(i)) continue;
+        if (s.used && s.rise > 0.5f * w.scale) continue;
         mono::Object* grabber = GrabberOf(i);
         if (!grabber) continue;
         s.probe -= c.dt;
         bool scan = press || s.probe <= 0.0f;
         if (scan) s.probe = 0.05f;
-        if (Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget) && StartStick(w, i)) s.waiting = false;
+        if (!Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget) || !StartStick(w, i)) continue;
+        s.waiting = false;
+        s.used = true;
+        if (sticks[1 - i].held) {
+            EndStick(1 - i);
+            Free(1 - i);
+        }
     }
 }
 
@@ -1601,8 +1655,7 @@ void Release(const Ctx& c) {
     jetRamp = 0.0f;
     for (int i = 0; i < 2; ++i) {
         EndStick(i);
-        sticks[i].down = false;
-        sticks[i].waiting = false;
+        sticks[i] = Stick{};
     }
     for (Platform& p : platforms) DropPlatform(p);
     un::Destroy(platformMat.get());
