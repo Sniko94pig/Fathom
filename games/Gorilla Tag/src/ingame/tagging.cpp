@@ -24,6 +24,7 @@ un::Fn modeActive("GorillaGameModes.GameMode", "get_ActiveGameMode", 0);
 un::Fn managerType("GorillaGameManager", "GameType", 0);
 un::Fd netInstance("NetworkSystem", "Instance");
 un::Fn netLocal("NetworkSystem", "get_LocalPlayer", 0);
+un::Fd turnParent("GorillaLocomotion.GTPlayer", "turnParent");
 
 struct Recent {
     int actor;
@@ -39,23 +40,7 @@ struct Track {
 std::vector<Recent> recent;
 std::deque<double> sent;
 Track tracks[2];
-Vec3 lastLook;
-bool haveLook = false;
-
-bool Snapped(const World& w) {
-    Vec3 f = w.headValid ? un::Rotate(w.headRot, {0.0f, 0.0f, 1.0f}) : Vec3{};
-    f.y = 0.0f;
-    float l = un::Len(f);
-    if (!un::Finite(f) || l < 0.3f) {
-        haveLook = false;
-        return true;
-    }
-    f = un::Mul(f, 1.0f / l);
-    bool turned = haveLook && un::Dot(f, lastLook) < 0.94f;
-    lastLook = f;
-    haveLook = true;
-    return turned;
-}
+un::Quat frameRot;
 
 bool CanSend(int actor, double now) {
     while (!sent.empty() && now - sent.front() > 1.0) sent.pop_front();
@@ -99,17 +84,20 @@ bool Tag(const World& w, const Rig& r, Vec3 hitPos, bool leftHand, double now) {
 
 void TrackHands(const Ctx& c, const World& w) {
     const gt::Hand* hands[2] = {&w.left, &w.right};
-    Vec3 root = w.player ? un::Position(w.player) : Vec3{};
-    bool rooted = w.player && un::Finite(root);
-    bool turned = Snapped(w);
+    mono::Object* base = w.player ? turnParent.Ref(w.player) : nullptr;
+    bool framed = un::Alive(base);
+    Vec3 origin = framed ? un::Position(base) : Vec3{};
+    frameRot = framed ? un::Rotation(base) : un::Quat{};
+    framed = framed && un::Finite(origin);
+    un::Quat back = un::Inverse(frameRot);
     for (int i = 0; i < 2; ++i) {
         Track& t = tracks[i];
-        if (!hands[i]->valid || !rooted || turned) {
+        Vec3 rel = framed && hands[i]->valid ? un::Rotate(back, un::Sub(hands[i]->pos, origin)) : Vec3{};
+        if (!framed || !hands[i]->valid || !un::Finite(rel)) {
             t.have = false;
             t.vel = {};
             continue;
         }
-        Vec3 rel = un::Sub(hands[i]->pos, root);
         if (t.have && c.dt > 1e-4f) {
             Vec3 v = un::Mul(un::Sub(rel, t.last), 1.0f / c.dt);
             t.vel = un::Finite(v) && un::Len(v) <= 20.0f * w.scale ? un::Lerp(t.vel, v, 0.5f) : Vec3{};
@@ -147,7 +135,7 @@ bool Flicked(const Ctx& c, const World& w, const Flick& f, int i, Vec3 hit, floa
     if (!f.hand[i] || !t.have || !hands[i]->valid || fromHead > f.range) return false;
     if (i == 1 && c.handBusy) return false;
     if (f.trigger && triggers[i] < 0.5f) return false;
-    Vec3 swing = t.vel;
+    Vec3 swing = un::Rotate(frameRot, t.vel);
     float speed = un::Len(swing);
     if (!un::Finite(swing) || speed < f.speed || speed > 20.0f * w.scale) return false;
     Vec3 to = un::Sub(hit, hands[i]->pos);
@@ -162,7 +150,7 @@ bool Resolve() { return tryToTag.ok() && localTag.ok() && reportTag.ok() && mode
 
 bool Supported(const std::string& id) {
     for (const char* k : kIds)
-        if (id == k) return Resolve();
+        if (id == k) return Resolve() && (id.rfind("flick", 0) != 0 || turnParent.ok());
     return false;
 }
 
