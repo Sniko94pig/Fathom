@@ -146,7 +146,7 @@ void BuildFeatures(Model& m) {
     Option(m, "vr_haptics", "Press buzz", "A small buzz when you press a button");
     Option(m, "vr_ray", "Hand pointer", "Point, then pull the right trigger");
     Option(m, "leave_hold", "Hold to leave", "Hold every button to leave the room");
-    OptionSlider(m, "leave_time", "Hold time", "How long to hold every button", 1.0f, 2.0f, 1.5f, 0.5f, "%.1f s");
+    OptionSlider(m, "leave_time", "Hold time", "How long to hold every button", 0.5f, 1.0f, 0.5f, 0.25f, "%.2f s");
 
     m.gameName = "Gorilla Tag";
     m.keyOpen = ImGuiKey_RightShift;
