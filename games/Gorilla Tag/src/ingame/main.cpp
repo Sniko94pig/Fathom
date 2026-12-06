@@ -86,10 +86,23 @@ std::string CurrentSettings() {
 
 std::wstring OwnFile() { return dir + L"\\panel.json"; }
 
+nlohmann::json remembered = nlohmann::json::object();
+
+bool Kept(const core::Feature& f) { return f.counts && !f.building && (f.kind == core::Kind::Toggle || f.kind == core::Kind::Slider); }
+
 std::string OwnText() {
     nlohmann::json j = nlohmann::json::object();
-    for (const core::Feature& f : model.features)
+    nlohmann::json mods = nlohmann::json::object();
+    for (const core::Feature& f : model.features) {
         if (!f.counts && f.kind == core::Kind::Slider) j[f.id] = f.value;
+        if (!Kept(f)) continue;
+        if (f.available) remembered[f.id] = f.kind == core::Kind::Toggle ? nlohmann::json(f.on) : nlohmann::json(f.value);
+        auto it = remembered.find(f.id);
+        if (it != remembered.end()) mods[f.id] = *it;
+    }
+    j["modules"] = std::move(mods);
+    std::string room = gtroom::Code();
+    if (!room.empty()) j["room"] = room;
     return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
@@ -132,6 +145,47 @@ void LoadSettingsFile() {
     if (note.empty()) return;
     LOG("%s", note.c_str());
     gtgame::SetSettingsNote(note);
+}
+
+int RestoreModules() {
+    std::ifstream in(fs::path(OwnFile()), std::ios::binary);
+    if (!in) return 0;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    int back = 0;
+    try {
+        nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return 0;
+        auto mods = j.find("modules");
+        if (mods != j.end() && mods->is_object()) {
+            remembered = *mods;
+            for (core::Feature& f : model.features) {
+                if (!Kept(f)) continue;
+                auto v = mods->find(f.id);
+                if (v == mods->end()) continue;
+                if (f.kind == core::Kind::Toggle && v->is_boolean()) {
+                    core::SetFeature(model, f, v->get<bool>());
+                    if (f.on && v->get<bool>()) ++back;
+                } else if (f.kind == core::Kind::Slider && v->is_number()) {
+                    float x = v->get<float>();
+                    if (!std::isfinite(x)) continue;
+                    if (f.step > 0.0f) x = std::round(x / f.step) * f.step;
+                    core::SetValue(model, f, x);
+                }
+            }
+        }
+        auto room = j.find("room");
+        if (room != j.end() && room->is_string()) {
+            gtroom::SetCode(room->get<std::string>());
+            std::string code = gtroom::Code();
+            core::Feature* join = model.find("join_room");
+            if (join && !code.empty()) {
+                if (join->inputs.empty()) join->inputs = {""};
+                join->inputs[0] = code;
+            }
+        }
+    } catch (...) {
+    }
+    return back;
 }
 
 bool WaitForGame() {
@@ -246,6 +300,11 @@ DWORD WINAPI MainThread(void*) {
         menu = std::make_unique<ui::Menu>(model);
         gtgame::Wire(model, modelLock, menu.get());
         LoadSettingsFile();
+        int back = RestoreModules();
+        if (back > 0) {
+            LOG("%d modules switched back on from last time", back);
+            gtgame::Note(back == 1 ? std::string("1 module from last time is back on") : std::to_string(back) + " modules from last time are back on");
+        }
         lastOwn = OwnText();
         menu->SyncFromModel();
         menu->open = false;
