@@ -619,7 +619,7 @@ bool GamemodeColors() { return colorsOn.load(); }
 bool Resolve() { return vrq::Resolve(); }
 
 bool Supported(const std::string& id) {
-    if (id == "xray" || id == "gamemode") return CopiesOk();
+    if (id == "xray") return CopiesOk();
     if (id == "tracers") return LinesOk();
     if (id == "skeleton")
         return LinesOk() && un::Cls("GorillaIK") && trPose.ok() && ikHead.ok() && ikBody.ok() && ikLeftUpper.ok() && ikLeftLower.ok() &&
@@ -643,7 +643,7 @@ void Tick(const Ctx& c) {
         pub = Pub{};
         return;
     }
-    CopiesTick(c, w, xray || gm, gm);
+    CopiesTick(c, w, (xray || gm) && !c.on("no_render") && CopiesOk(), gm);
     bool drawn = hud::Texture() && hud::CurrentLayer() >= 0 && w.headValid;
     Pub next;
     next.box = esp && drawn;
