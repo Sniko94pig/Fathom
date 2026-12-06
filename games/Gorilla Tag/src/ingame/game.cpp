@@ -57,7 +57,7 @@ const Group kGroups[] = {
 };
 
 const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray", "leave_hold", "leave_time"};
-const char* const kDrawn[] = {"esp", "player_info", "gamemode", "sor", "reach_visual", "reach_opacity", "no_render"};
+const char* const kDrawn[] = {"esp", "tracers", "skeleton", "player_info", "gamemode", "sor", "reach_visual", "reach_opacity", "no_render"};
 const int kMaxFaults = 25;
 
 struct Slot {

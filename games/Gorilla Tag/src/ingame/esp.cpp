@@ -25,7 +25,7 @@ using un::Color;
 using un::Quat;
 using un::Vec3;
 
-const char* const kIds[] = {"esp", "player_info", "gamemode", "sor", "xray", "reach_visual", "reach_opacity"};
+const char* const kIds[] = {"esp", "player_info", "gamemode", "sor", "xray", "tracers", "skeleton", "reach_visual", "reach_opacity"};
 
 const Color kRed{0.94f, 0.27f, 0.30f, 1.0f};
 const Color kGreen{0.30f, 0.86f, 0.45f, 1.0f};
@@ -34,6 +34,7 @@ const Color kGlowRed{1.0f, 0.16f, 0.20f, 0.92f};
 const Color kGlowGreen{0.18f, 1.0f, 0.38f, 0.92f};
 const int kGlowSize = 128;
 const float kRange = 250.0f;
+const float kThin = 0.0045f;
 
 struct Card {
     bool used = false;
@@ -59,8 +60,17 @@ struct Pub {
     bool ring = false;
 };
 
+struct Line {
+    un::Hold go, lr, pts;
+    int count = 0;
+    float w0 = -1.0f, w1 = -1.0f;
+    Color col{-1, -1, -1, -1};
+};
+
 struct RigVis {
     vrq::Quad box, card, glow;
+    Line tracer, arms, spine;
+    un::Hold ik;
     int slot = -1;
     bool seen = false;
 };
@@ -81,7 +91,7 @@ std::atomic<bool> colorsOn{false};
 std::unordered_map<mono::Object*, RigVis> vis;
 std::unordered_map<mono::Object*, Xray> xrays;
 vrq::Quad sorQuad, modeQuad, rings[2];
-un::Hold glowTex;
+un::Hold glowTex, lineMat;
 bool glowFailed = false;
 Quat hudRot;
 bool hudInit = false;
@@ -101,6 +111,7 @@ un::Fn rendEnabled("UnityEngine.Renderer", "get_enabled", 0);
 un::Fn rendShadows("UnityEngine.Renderer", "set_shadowCastingMode", 1);
 un::Fn rendReceive("UnityEngine.Renderer", "set_receiveShadows", 1);
 un::Fn rendOcclusion("UnityEngine.Renderer", "set_allowOcclusionWhenDynamic", 1);
+un::Fn rendMaterial("UnityEngine.Renderer", "set_sharedMaterial", 1);
 un::Fn getShared("UnityEngine.Renderer", "get_sharedMaterials", 0);
 un::Fn setShared("UnityEngine.Renderer", "set_sharedMaterials", 1);
 un::Fn smrMesh("UnityEngine.SkinnedMeshRenderer", "get_sharedMesh", 0);
@@ -116,6 +127,26 @@ un::Fn matCtor("UnityEngine.Material", ".ctor", {"UnityEngine.Material"});
 un::Fn matColor("UnityEngine.Material", "SetColor", {"System.String", "UnityEngine.Color"});
 un::Fn arraySet("System.Array", "SetValue", {"System.Object", "System.Int32"});
 
+un::Fn lineCount("UnityEngine.LineRenderer", "set_positionCount", 1);
+un::Fn linePositions("UnityEngine.LineRenderer", "SetPositions", {"UnityEngine.Vector3[]"});
+un::Fn lineStartWidth("UnityEngine.LineRenderer", "set_startWidth", 1);
+un::Fn lineEndWidth("UnityEngine.LineRenderer", "set_endWidth", 1);
+un::Fn lineStartColor("UnityEngine.LineRenderer", "set_startColor", 1);
+un::Fn lineEndColor("UnityEngine.LineRenderer", "set_endColor", 1);
+un::Fn lineWorld("UnityEngine.LineRenderer", "set_useWorldSpace", 1);
+un::Fn lineCaps("UnityEngine.LineRenderer", "set_numCapVertices", 1);
+un::Fn lineCorners("UnityEngine.LineRenderer", "set_numCornerVertices", 1);
+
+un::Fd ikHead("GorillaIK", "headBone");
+un::Fd ikBody("GorillaIK", "bodyBone");
+un::Fd ikLeftUpper("GorillaIK", "leftUpperArm");
+un::Fd ikLeftLower("GorillaIK", "leftLowerArm");
+un::Fd ikLeftHand("GorillaIK", "leftHand");
+un::Fd ikRightUpper("GorillaIK", "rightUpperArm");
+un::Fd ikRightLower("GorillaIK", "rightLowerArm");
+un::Fd ikRightHand("GorillaIK", "rightHand");
+un::Fn trPose("UnityEngine.Transform", "GetPositionAndRotation", {"UnityEngine.Vector3&", "UnityEngine.Quaternion&"});
+
 bool Same(const Color& a, const Color& b) {
     return std::fabs(a.r - b.r) < 0.004f && std::fabs(a.g - b.g) < 0.004f && std::fabs(a.b - b.b) < 0.004f && std::fabs(a.a - b.a) < 0.004f;
 }
@@ -128,6 +159,12 @@ Color Bright(Color c, float a) {
 Color Tint(const World& w, const Rig& r, bool gm, Color plain) {
     if (gm) return w.tagGame && r.tagged ? kRed : kGreen;
     return plain;
+}
+
+Color TeamColor(const World& w, const Rig& r, float a) {
+    Color c = w.tagGame && r.tagged ? kGlowRed : kGlowGreen;
+    c.a = a;
+    return c;
 }
 
 ImU32 U32(const Color& c, float a = 1.0f) {
@@ -149,10 +186,105 @@ mono::Object* CopyMaterial(mono::Object* base) {
     return m;
 }
 
+void DropLine(Line& l) {
+    un::Destroy(l.go.get());
+    l.go.reset();
+    l.lr.reset();
+    l.pts.reset();
+    l.count = 0;
+    l.w0 = l.w1 = -1.0f;
+    l.col = {-1, -1, -1, -1};
+}
+
+void DropLineMaterial() {
+    un::Destroy(lineMat.get());
+    lineMat.reset();
+}
+
+mono::Object* LineMaterial() {
+    mono::Object* m = lineMat.get();
+    if (un::Alive(m)) return m;
+    lineMat.reset();
+    m = CopyMaterial(vrq::OnTopMaterial());
+    if (m) lineMat.set(m);
+    return m;
+}
+
+bool MakeLine(Line& l, const char* name) {
+    if (un::Alive(l.go.get()) && un::Alive(l.lr.get())) return true;
+    DropLine(l);
+    mono::Class* lc = un::Cls("UnityEngine.LineRenderer");
+    mono::Object* mat = LineMaterial();
+    int layer = hud::CurrentLayer();
+    if (!lc || !mat || layer < 0) return false;
+    mono::Object* go = un::NewGameObject(name);
+    if (!go) return false;
+    int flags = 52;
+    setFlags.Call(go, {&flags});
+    l.go.set(go);
+    un::SetLayer(go, layer);
+    mono::Object* lr = un::AddComponent(go, lc);
+    if (!lr) {
+        DropLine(l);
+        return false;
+    }
+    l.lr.set(lr);
+    rendMaterial.Call(lr, {mat});
+    int off = 0, caps = 3, corners = 2;
+    uint8_t no = 0, yes = 1;
+    rendShadows.Call(lr, {&off});
+    rendReceive.Call(lr, {&no});
+    rendOcclusion.Call(lr, {&no});
+    lineWorld.Call(lr, {&yes});
+    lineCaps.Call(lr, {&caps});
+    lineCorners.Call(lr, {&corners});
+    return true;
+}
+
+void SetLine(Line& l, const char* name, const Vec3* pts, int n, Color col, float w0, float w1) {
+    if (!MakeLine(l, name)) return;
+    mono::Object* lr = l.lr.get();
+    mono::Object* arr = l.pts.get();
+    if (n != l.count || !arr) {
+        mono::Class* vc = un::Cls("UnityEngine.Vector3");
+        arr = vc ? mono::NewArray(vc, (size_t)n) : nullptr;
+        if (!arr) return;
+        l.pts.set(arr);
+        lineCount.Call(lr, {&n});
+        l.count = n;
+    }
+    Vec3* data = (Vec3*)mono::Data(arr, (int)sizeof(Vec3));
+    if (!data) return;
+    for (int i = 0; i < n; ++i) data[i] = pts[i];
+    linePositions.Call(lr, {arr});
+    if (!Same(col, l.col)) {
+        lineStartColor.Call(lr, {&col});
+        lineEndColor.Call(lr, {&col});
+        l.col = col;
+    }
+    if (std::fabs(w0 - l.w0) > 0.03f * l.w0) {
+        lineStartWidth.Call(lr, {&w0});
+        l.w0 = w0;
+    }
+    if (std::fabs(w1 - l.w1) > 0.03f * l.w1) {
+        lineEndWidth.Call(lr, {&w1});
+        l.w1 = w1;
+    }
+}
+
+bool LinesOk() {
+    return un::Cls("UnityEngine.LineRenderer") && un::Cls("UnityEngine.Vector3") && lineCount.ok() && linePositions.ok() && lineStartWidth.ok() &&
+           lineEndWidth.ok() && lineStartColor.ok() && lineEndColor.ok() && lineWorld.ok() && rendMaterial.ok() && matCtor.ok();
+}
+
 void DropVis(RigVis& v) {
     v.box.Destroy();
     v.card.Destroy();
     v.glow.Destroy();
+    DropLine(v.tracer);
+    DropLine(v.arms);
+    DropLine(v.spine);
+    v.ik.reset();
     v.slot = -1;
 }
 
@@ -417,6 +549,56 @@ void Glow(RigVis& v, const Rig& r, const World& w, bool want) {
     v.glow.Show(true);
 }
 
+void Tracer(RigVis& v, const Rig& r, const World& w, bool want) {
+    if (!want) {
+        DropLine(v.tracer);
+        return;
+    }
+    float s = w.scale;
+    Vec3 pts[2] = {un::Add(w.headPos, un::Rotate(w.headRot, Vec3{0.0f, -0.30f * s, 0.55f * s})), un::Sub(r.head, Vec3{0.0f, 0.30f * r.scale, 0.0f})};
+    float w0 = kThin * un::Dist(w.headPos, pts[0]);
+    float w1 = std::max(w0, kThin * un::Dist(w.headPos, pts[1]));
+    SetLine(v.tracer, "Fathom Tracer", pts, 2, TeamColor(w, r, 0.85f), w0, w1);
+}
+
+mono::Object* Ik(RigVis& v, const Rig& r) {
+    mono::Object* ik = v.ik.get();
+    if (un::Alive(ik)) return ik;
+    v.ik.reset();
+    ik = un::GetComponent(r.rig, un::Cls("GorillaIK"));
+    if (ik) v.ik.set(ik);
+    return ik;
+}
+
+bool Bone(un::Fd& f, mono::Object* ik, Vec3& out) {
+    mono::Object* t = f.Ref(ik);
+    if (!un::Alive(t)) return false;
+    Quat rot;
+    bool ok = false;
+    trPose.Call(t, {&out, &rot}, &ok);
+    return ok && un::Finite(out);
+}
+
+void Skeleton(RigVis& v, const Rig& r, const World& w, bool want) {
+    mono::Object* ik = want ? Ik(v, r) : nullptr;
+    Vec3 head, body, lu, ll, lh, ru, rl, rh;
+    bool ok = ik && Bone(ikHead, ik, head) && Bone(ikBody, ik, body) && Bone(ikLeftUpper, ik, lu) && Bone(ikLeftLower, ik, ll) &&
+              Bone(ikLeftHand, ik, lh) && Bone(ikRightUpper, ik, ru) && Bone(ikRightLower, ik, rl) && Bone(ikRightHand, ik, rh);
+    if (!ok) {
+        DropLine(v.arms);
+        DropLine(v.spine);
+        if (!want) v.ik.reset();
+        return;
+    }
+    float rs = r.scale;
+    float width = std::max(kThin * r.dist, 0.006f * rs);
+    Color col = TeamColor(w, r, 0.95f);
+    Vec3 arms[6] = {lh, ll, lu, ru, rl, rh};
+    Vec3 spine[3] = {un::Add(head, Vec3{0.0f, 0.18f * rs, 0.0f}), head, body};
+    SetLine(v.arms, "Fathom Skeleton", arms, 6, col, width, width);
+    SetLine(v.spine, "Fathom Skeleton", spine, 3, col, width, width);
+}
+
 bool Ensure(vrq::Quad& q, const char* name, const hud::Tile& t, int order) {
     if (q.Alive()) return true;
     mono::Object* tex = hud::Texture();
@@ -527,6 +709,10 @@ bool Supported(const std::string& id) {
     if (id == "xray")
         return getShared.ok() && setShared.ok() && matCtor.ok() && arraySet.ok() && rigMainSkin.ok() && smrSetMesh.ok() && smrSetBones.ok() &&
                smrSetRoot.ok() && smrMesh.ok() && smrBones.ok() && rendEnabled.ok();
+    if (id == "tracers") return LinesOk();
+    if (id == "skeleton")
+        return LinesOk() && un::Cls("GorillaIK") && trPose.ok() && ikHead.ok() && ikBody.ok() && ikLeftUpper.ok() && ikLeftLower.ok() &&
+               ikLeftHand.ok() && ikRightUpper.ok() && ikRightLower.ok() && ikRightHand.ok();
     for (const char* k : kIds)
         if (id == k) return true;
     return false;
@@ -536,11 +722,13 @@ void Tick(const Ctx& c) {
     if (!c.w) return;
     const World& w = *c.w;
     bool esp = c.on("esp"), info = c.on("player_info"), gm = c.on("gamemode"), sor = c.on("sor"), xray = c.on("xray");
+    bool tracers = c.on("tracers"), bones = c.on("skeleton");
     colorsOn = gm;
     if (c.stopping || !w.ready) {
         DropAllVis();
         XrayClear();
         DropGlowTexture();
+        DropLineMaterial();
         std::lock_guard<std::mutex> g(pubLock);
         pub = Pub{};
         return;
@@ -570,6 +758,8 @@ void Tick(const Ctx& c) {
             float rs = r.scale;
             bool inRange = r.dist <= kRange * s;
             Glow(v, r, w, gm && inRange);
+            Tracer(v, r, w, tracers && inRange);
+            Skeleton(v, r, w, bones && inRange);
             if (next.box && inRange) {
                 if (Ensure(v.box, "Fathom Box", hud::kBox, 20)) {
                     Vec3 center = un::Sub(r.head, Vec3{0.0f, 0.32f * rs, 0.0f});
@@ -618,6 +808,7 @@ void Tick(const Ctx& c) {
         it = vis.erase(it);
     }
     if (!gm && glowTex.held()) DropGlowTexture();
+    if (!tracers && !bones && lineMat.held()) DropLineMaterial();
     if (drawn && (next.sor || next.mode)) hud::Follow(hudRot, hudInit, w, c.dt, 3.0f);
     if (next.sor) HeadQuad(sorQuad, "Fathom SOR", hud::kSor, {0.0f, 0.118f, 0.8f}, 0.23f, w);
     else if (sorQuad.Alive()) sorQuad.Destroy();
@@ -633,6 +824,7 @@ void Release(const Ctx&) {
     DropAllVis();
     XrayClear();
     DropGlowTexture();
+    DropLineMaterial();
     colorsOn = false;
     std::lock_guard<std::mutex> g(pubLock);
     pub = Pub{};

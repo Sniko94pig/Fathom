@@ -110,6 +110,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Tagging, "flick_tag", "Flick tag", "Flick your hand at a player to tag them");
 
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
+    Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");
+    Toggle(m, Visuals, "skeleton", "Skeleton ESP", "Each gorilla's body and arms, through walls");
     Toggle(m, Visuals, "player_info", "Player info", "Name, user ID and more over each gorilla");
     Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, tagged gorillas glow red, others green");
     Toggle(m, Visuals, "sor", "SOR", "Safe or not, meters to the nearest tagger");
