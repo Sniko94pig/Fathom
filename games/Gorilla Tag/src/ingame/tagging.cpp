@@ -39,6 +39,23 @@ struct Track {
 std::vector<Recent> recent;
 std::deque<double> sent;
 Track tracks[2];
+Vec3 lastLook;
+bool haveLook = false;
+
+bool Snapped(const World& w) {
+    Vec3 f = w.headValid ? un::Rotate(w.headRot, {0.0f, 0.0f, 1.0f}) : Vec3{};
+    f.y = 0.0f;
+    float l = un::Len(f);
+    if (!un::Finite(f) || l < 0.3f) {
+        haveLook = false;
+        return true;
+    }
+    f = un::Mul(f, 1.0f / l);
+    bool turned = haveLook && un::Dot(f, lastLook) < 0.94f;
+    lastLook = f;
+    haveLook = true;
+    return turned;
+}
 
 bool CanSend(int actor, double now) {
     while (!sent.empty() && now - sent.front() > 1.0) sent.pop_front();
@@ -82,16 +99,20 @@ bool Tag(const World& w, const Rig& r, Vec3 hitPos, bool leftHand, double now) {
 
 void TrackHands(const Ctx& c, const World& w) {
     const gt::Hand* hands[2] = {&w.left, &w.right};
+    Vec3 root = w.player ? un::Position(w.player) : Vec3{};
+    bool rooted = w.player && un::Finite(root);
+    bool turned = Snapped(w);
     for (int i = 0; i < 2; ++i) {
         Track& t = tracks[i];
-        if (!hands[i]->valid || !w.headValid) {
+        if (!hands[i]->valid || !rooted || turned) {
             t.have = false;
+            t.vel = {};
             continue;
         }
-        Vec3 rel = un::Sub(hands[i]->pos, w.headPos);
+        Vec3 rel = un::Sub(hands[i]->pos, root);
         if (t.have && c.dt > 1e-4f) {
             Vec3 v = un::Mul(un::Sub(rel, t.last), 1.0f / c.dt);
-            t.vel = un::Finite(v) ? un::Lerp(t.vel, v, 0.5f) : Vec3{};
+            t.vel = un::Finite(v) && un::Len(v) <= 20.0f * w.scale ? un::Lerp(t.vel, v, 0.5f) : Vec3{};
         } else {
             t.vel = {};
         }
