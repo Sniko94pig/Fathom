@@ -406,13 +406,13 @@ void LeaveTick(const Ctx& c) {
         return;
     }
     if (leaveHold.done || !w.inRoom || !SnapOn("leave_hold", true)) return;
-    float need = std::clamp(SnapValue("leave_time", 4.0f), 1.0f, 10.0f);
+    float need = std::clamp(SnapValue("leave_time", 1.5f), 1.0f, 2.0f);
     bool haptics = SnapOn("vr_haptics", true);
     leaveHold.held += c.dt;
     if (leaveHold.held < need) {
-        int whole = (int)leaveHold.held;
-        if (whole > leaveHold.ticks) {
-            leaveHold.ticks = whole;
+        int half = (int)(leaveHold.held * 2.0f);
+        if (half > leaveHold.ticks) {
+            leaveHold.ticks = half;
             if (haptics) Buzz(0.2f, 0.05f);
         }
         if (!leaveHold.told && leaveHold.held >= 0.5f) {
