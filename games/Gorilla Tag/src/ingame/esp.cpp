@@ -97,6 +97,7 @@ bool hudInit = false;
 un::Hold seeShader;
 bool seeColored = false;
 bool noShaderLogged = false;
+bool noShaderTold = false;
 float shaderTried = -10.0f;
 float copyCheck = 0.0f;
 
@@ -202,6 +203,7 @@ mono::Object* SeeThrough(int queue) {
     mono::Object* shader = mc ? SeeShader() : nullptr;
     if (!shader) return nullptr;
     bool colored = seeColored;
+    if (colored && !matFloat.ok()) return nullptr;
     mono::Object* m = mono::New(mc);
     bool ok = false;
     if (m) matCtor.Call(m, {shader}, &ok);
@@ -213,9 +215,14 @@ mono::Object* SeeThrough(int queue) {
     setFlags.Call(m, {&flags});
     if (colored) {
         float always = 8.0f, off = 0.0f;
-        matFloat.Call(m, {un::Str("_ZTest"), &always});
-        matFloat.Call(m, {un::Str("_ZWrite"), &off});
-        matFloat.Call(m, {un::Str("_Cull"), &off});
+        bool zt = false, zw = false, cu = false;
+        matFloat.Call(m, {un::Str("_ZTest"), &always}, &zt);
+        matFloat.Call(m, {un::Str("_ZWrite"), &off}, &zw);
+        matFloat.Call(m, {un::Str("_Cull"), &off}, &cu);
+        if (!zt || !zw || !cu) {
+            un::Destroy(m);
+            return nullptr;
+        }
     }
     matQueue.Call(m, {&queue});
     return m;
@@ -766,6 +773,10 @@ void Tick(const Ctx& c) {
         it = vis.erase(it);
     }
     if (!tracers && !bones && lineMat.held()) DropLineMaterial();
+    if (noShaderLogged && !noShaderTold) {
+        noShaderTold = true;
+        c.Note("Tracers, Skeleton ESP, X-ray and the chams can't show: the game's see-through shader is missing");
+    }
     if (drawn && (next.sor || next.mode)) hud::Follow(hudRot, hudInit, w, c.dt, 3.0f);
     if (next.sor) HeadQuad(sorQuad, "Fathom SOR", hud::kSor, {0.0f, 0.118f, 0.8f}, 0.23f, w);
     else if (sorQuad.Alive()) sorQuad.Destroy();
