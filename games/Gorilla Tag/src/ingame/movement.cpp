@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -57,8 +58,11 @@ struct Touches {
     bool Any() const { return on[0] || on[1]; }
 };
 
-const char* const kIds[] = {"fly",         "jetpack", "platforms", "sticky_platforms", "wall_climb",  "tree_climb",
-                            "auto_branch", "no_slip", "long_arms", "player_speed",     "legit_speed", "jump_power"};
+const char* const kIds[] = {"fly",         "jetpack", "fly_steps", "platforms",    "sticky_platforms", "wall_climb", "tree_climb",
+                            "auto_branch", "no_slip", "long_arms", "player_speed", "legit_speed",      "jump_power"};
+const int kStepSounds[] = {0, 7, 8, 9, 14, 31, 32, 94, 99, 189, 197, 198};
+const int kRpcOthers = 1;
+const int kModeAmbush = 4;
 const int kHeader = (int)(2 * sizeof(void*));
 
 un::Fd jumpMult("GorillaLocomotion.GTPlayer", "_jumpMultiplier");
@@ -125,6 +129,16 @@ un::Fd headCol("GorillaLocomotion.GTPlayer", "headCollider");
 un::Fd bodyCol("GorillaLocomotion.GTPlayer", "bodyCollider");
 un::Fn ignorePair("UnityEngine.Physics", "IgnoreCollision", {"UnityEngine.Collider", "UnityEngine.Collider", "System.Boolean"});
 un::Fn fixedStep("UnityEngine.Time", "get_fixedDeltaTime", 0);
+un::Fn myRigView("GorillaTagger", "get_myVRRig", 0);
+un::Fn photonView("NetworkView", "get_GetView", 0);
+un::Fn sendRpc("Photon.Pun.PhotonView", "RPC", {"System.String", "Photon.Pun.RpcTarget", "System.Object[]"});
+un::Fn packDir("Utils", "PackVector3ToLong", {"UnityEngine.Vector3"});
+un::Fn arraySet("System.Array", "SetValue", {"System.Object", "System.Int32"});
+un::Fn tapLocal("VRRig", "PlayHandTapLocal", {"System.Int32", "System.Boolean", "System.Single"});
+un::Fn tapVolume("GorillaTagger", "get_DefaultHandTapVolume", 0);
+un::Fd lastTapSound("GorillaTagger", "audioClipIndex");
+un::Fd speedToVolume("VRRig", "handSpeedToVolumeModifier");
+un::Fd overlayFlag("GorillaLocomotion.GTPlayer", "inOverlay");
 
 struct FlyState {
     bool active = false;
@@ -132,6 +146,15 @@ struct FlyState {
 } fly;
 
 float jetRamp = 0.0f;
+
+struct StepState {
+    double next = -1.0;
+    double lastAny = -1000.0;
+    double lastHand[2] = {-1000.0, -1000.0};
+    int hand = 0;
+    std::deque<double> sent;
+    uint32_t seed = 0x9E3779B9u;
+} steps;
 
 struct Platform {
     un::Hold go;
@@ -350,6 +373,120 @@ void JetTick(const Ctx& c, const World& w, Motion& m, bool combo) {
     v = ClampLen(v, std::max(13.0f * s, un::Len(m.v)));
     if (v.y > 9.0f * s && v.y > m.v.y) v.y = std::max(m.v.y, 9.0f * s);
     m.Put(v);
+}
+
+float StepRandom(float lo, float hi) {
+    uint32_t& x = steps.seed;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return lo + (hi - lo) * (float)(x & 0xFFFFFF) / 16777216.0f;
+}
+
+int StepSound(const World& w) {
+    int i = lastTapSound.ok() ? lastTapSound.Get<int>(w.tagger, 0) : 0;
+    for (int k : kStepSounds)
+        if (k == i) return i;
+    return 0;
+}
+
+mono::Object* Boxed(const char* cls, void* v) {
+    mono::Class* k = un::Cls(cls);
+    return k ? mono::Box(k, v) : nullptr;
+}
+
+bool SendStep(const World& w, int sound, bool left, float speed, Vec3 dir) {
+    mono::Object* nv = myRigView.Call(w.tagger);
+    mono::Object* view = un::Alive(nv) ? photonView.Call(nv) : nullptr;
+    if (!un::Alive(view)) return false;
+    bool ok = false;
+    mono::Object* packedBox = packDir.Call(nullptr, {&dir}, &ok);
+    if (!ok || !packedBox) return false;
+    int64_t packed = mono::Result<int64_t>(packedBox, 0);
+    mono::Class* objCls = un::Cls("System.Object");
+    mono::Object* args = objCls ? mono::NewArray(objCls, 6) : nullptr;
+    if (!args) return false;
+    uint8_t down = 1, isLeft = left ? 1 : 0;
+    int stilt = -1;
+    mono::Object* stiltBox = Boxed("GorillaLocomotion.StiltID", &stilt);
+    if (!stiltBox) stiltBox = Boxed("System.Int32", &stilt);
+    mono::Object* items[6] = {Boxed("System.Int32", &sound), Boxed("System.Boolean", &down),  Boxed("System.Boolean", &isLeft),
+                              stiltBox,                      Boxed("System.Single", &speed), Boxed("System.Int64", &packed)};
+    for (int i = 0; i < 6; ++i) {
+        bool set = false;
+        if (items[i]) arraySet.Call(args, {items[i], &i}, &set);
+        if (!set) return false;
+    }
+    int target = kRpcOthers;
+    sendRpc.Call(view, {un::Str("OnHandTapRPC"), &target, args}, &ok);
+    return ok;
+}
+
+void PlayStep(const World& w, int sound, bool left) {
+    if (!w.rig || !tapLocal.ok()) return;
+    float vol = 0.05f;
+    if (tapVolume.ok() && speedToVolume.ok()) {
+        float v = tapVolume.Val<float>(w.tagger, {}, 0.1f) * speedToVolume.Get<float>(w.rig, 0.5f);
+        if (std::isfinite(v)) vol = v;
+    }
+    vol = std::clamp(vol, 0.0f, 0.2f);
+    uint8_t isLeft = left ? 1 : 0;
+    tapLocal.Call(w.rig, {&sound, &isLeft, &vol});
+}
+
+bool StepsAllowed(const Ctx& c, const World& w) {
+    if (c.stopping || !c.on("fly_steps") || !w.ready || !w.inRoom || !w.tagger || !w.player) return false;
+    if (!fly.active && jetRamp <= 0.0f) return false;
+    if (frozenFlag.ok() && frozenFlag.Get<uint8_t>(w.player) != 0) return false;
+    if (overlayFlag.ok() && overlayFlag.Get<uint8_t>(w.player) != 0) return false;
+    if (w.modeType == kModeAmbush && w.meTagged) return false;
+    return !Touching(w, true) && !Touching(w, false);
+}
+
+void StepTick(const Ctx& c, const World& w) {
+    double now = c.now;
+    if (!StepsAllowed(c, w)) {
+        steps.next = -1.0;
+        return;
+    }
+    Vec3 v = w.velocity;
+    float speed = un::Len(v);
+    if (!un::Finite(v) || speed < 1.0f * w.scale || v.y < -0.8f * speed) {
+        steps.next = -1.0;
+        return;
+    }
+    if (steps.next < 0.0 || now < steps.lastAny) {
+        steps.seed ^= (uint32_t)(now * 1000.0) | 1u;
+        steps.next = now + StepRandom(0.15f, 0.3f);
+        return;
+    }
+    if (now < steps.next) return;
+    while (!steps.sent.empty() && now - steps.sent.front() > 1.0) steps.sent.pop_front();
+    if (steps.sent.size() >= 4 || now - steps.lastAny < 0.25) return;
+    int hand = steps.hand;
+    if (now - steps.lastHand[hand] < 0.5) hand = 1 - hand;
+    if (now - steps.lastHand[hand] < 0.5) return;
+    bool climbing = v.y > 0.6f * speed;
+    Vec3 dir{0.0f, -1.0f, 0.0f};
+    if (climbing) {
+        Vec3 fwd = Flat(un::Rotate(w.headRot, {0, 0, 1}));
+        dir = un::Len(fwd) > 0.5f ? fwd : Vec3{0.0f, 0.0f, 1.0f};
+    }
+    int sound = StepSound(w);
+    float lowest = tapVolume.ok() ? tapVolume.Val<float>(w.tagger, {}, 0.1f) : 0.1f;
+    if (!std::isfinite(lowest)) lowest = 0.1f;
+    float tapSpeed = std::clamp(StepRandom(0.6f, 1.4f), std::clamp(lowest, 0.1f, 1.0f), 2.0f);
+    if (!SendStep(w, sound, hand == 0, tapSpeed, dir)) {
+        steps.next = now + 1.0;
+        return;
+    }
+    PlayStep(w, sound, hand == 0);
+    steps.sent.push_back(now);
+    steps.lastAny = now;
+    steps.lastHand[hand] = now;
+    steps.hand = 1 - hand;
+    float gap = climbing ? StepRandom(0.45f, 0.7f) : StepRandom(0.3f, 0.45f);
+    steps.next = now + gap * StepRandom(0.85f, 1.15f);
 }
 
 mono::Object* PlatformMaterial() {
@@ -1620,6 +1757,7 @@ bool Supported(const std::string& id) {
     if (!Has(id)) return false;
     if (id == "fly") return gravitySet.ok() && gravityGet.ok() && setVelocity.ok();
     if (id == "jetpack") return setVelocity.ok();
+    if (id == "fly_steps") return myRigView.ok() && photonView.ok() && sendRpc.ok() && packDir.ok() && arraySet.ok() && lastTapSound.ok();
     if (id == "platforms") return primitive.ok();
     if (id == "sticky_platforms") return primitive.ok();
     if (id == "wall_climb") return CanStick() && tapData.ok() && overlap.ok();
@@ -1649,6 +1787,7 @@ void Tick(const Ctx& c) {
     FlyTick(c, w, m, combo);
     StickTick(c, w, t);
     JetTick(c, w, m, combo);
+    StepTick(c, w);
     PlatformTick(c, w);
     BranchTick(c, w, t, m);
     if (m.set) SetVel(w, m.v);
@@ -1665,6 +1804,7 @@ void Release(const Ctx& c) {
         Gravity(fly.gravityWas);
     }
     jetRamp = 0.0f;
+    steps.next = -1.0;
     for (int i = 0; i < 2; ++i) {
         EndStick(i);
         sticks[i] = Stick{};
