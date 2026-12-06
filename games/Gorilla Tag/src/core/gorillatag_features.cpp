@@ -92,6 +92,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "fly", "Fly", "Hold B to fly where your right hand points");
     Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
     Toggle(m, Movement, "fly_steps", "Fly step sounds", "Others hear you walk and climb while you fly");
+    Toggle(m, Movement, "noclip", "Noclip", "Fly goes through walls and floors");
     Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a red platform under that hand");
     Toggle(m, Movement, "sticky_platforms", "Sticky platforms", "Hold grip, push down on it to climb higher");
     Toggle(m, Movement, "wall_climb", "Wall climb", "Hold grip, hands grab walls by themselves");
