@@ -5,6 +5,7 @@
 #include "ui/ui.h"
 #include "vr/panel_ui.h"
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 
@@ -25,6 +26,10 @@ const int kKidNames = 1;
 const double kCheckGap = 0.25;
 const double kWait = 15.0;
 const double kCooldown = 10.0;
+const double kLimitWait = 60.0;
+const double kLostWait = 120.0;
+const double kStuck = 6.0;
+const char* const kReset = "gorilla";
 
 un::Fd computerInst("GorillaNetworking.GorillaComputer", "instance");
 un::Fd inited("GorillaNetworking.GorillaComputer", "initialized");
@@ -47,16 +52,15 @@ un::Fd authInst("GorillaNetworking.PlayFabAuthenticator", "instance");
 un::Fn loggedIn("PlayFab.PlayFabCloudScriptAPI", "IsEntityLoggedIn", 0);
 
 std::mutex lock;
-std::string mine, setting, blocked = "Wait until the game is online";
-double sentAt = 0.0, lastSent = -1000.0, nextCheck = 0.0;
+std::string mine, setting, blocked = "Wait until the game is online", waitWhy, told;
+double sentAt = 0.0, lastSent = -1000.0, waitUntil = -1000.0;
+double nextCheck = -1.0, loadingSince = -1.0;
+bool stuck = false;
+
+double Clock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 std::string Upper(std::string s) {
     for (char& ch : s) ch = (char)std::toupper((unsigned char)ch);
-    return s;
-}
-
-std::string Lower(std::string s) {
-    for (char& ch : s) ch = (char)std::tolower((unsigned char)ch);
     return s;
 }
 
@@ -98,28 +102,45 @@ std::string Nick(const World& w) {
     return ok && s ? mono::Str(s) : std::string();
 }
 
-std::string Why(const World& w, mono::Object* comp) {
+std::string Why(const World& w, mono::Object* comp, bool kid) {
+    if (!w.ready) return "Wait until the game has loaded";
     if (!un::Alive(comp) || !inited.Get<uint8_t>(comp)) return "The room computer is not loaded yet";
     if (!Online(w)) return "Wait until the game is online";
     if (Failed(comp)) return "The room computer shows an error";
-    int k = Allowed(kKidNames);
-    if (k < 0) return "Wait until the game is online";
-    if (!k) return "Your account settings don't allow custom names";
+    if (kid) {
+        int k = Allowed(kKidNames);
+        if (k < 0) return "Wait until the game is online";
+        if (!k) return "Your account settings don't allow custom names";
+    }
     if (!tagsOn.Bool(comp)) return "Turn on name tags on the room computer first";
     int st = State(comp);
     if (st == kWarning) return "Type YES on the room computer's name screen first";
-    if (st == kLoading) return "The room computer is busy, try again in a moment";
+    if (st == kLoading) return stuck ? "Press up or down on the room computer first" : "The room computer is busy, try again in a moment";
     return {};
 }
 
+std::string Waiting(double now) {
+    if (now < waitUntil) return waitWhy;
+    if (now >= lastSent && now - lastSent < kCooldown) return "Wait a few seconds before the next name";
+    return {};
+}
+
+std::string Refusal(const std::string& name, double now) {
+    if (!setting.empty()) return "Still checking the name " + setting;
+    if (!blocked.empty()) return blocked;
+    if (mine == name) return "Your name is already " + name;
+    return Waiting(now);
+}
+
 std::string Check(const World& w, mono::Object* comp, const std::string& name, double now) {
-    std::string no = Why(w, comp);
+    std::string no = Why(w, comp, true);
     if (!no.empty()) return no;
     if (Text(savedName, comp) == name) return "Your name is already " + name;
     {
         std::lock_guard<std::mutex> g(lock);
         if (!setting.empty()) return "Still checking the name " + setting;
-        if (now >= lastSent && now - lastSent < kCooldown) return "Wait a few seconds before the next name";
+        no = Waiting(now);
+        if (!no.empty()) return no;
     }
     bool ok = false;
     mono::Object* r = nameAllowed.Call(comp, {un::Str(name.c_str())}, &ok);
@@ -128,11 +149,12 @@ std::string Check(const World& w, mono::Object* comp, const std::string& name, d
     return {};
 }
 
-void Set(const Ctx& c, const World& w, const std::string& name) {
+void Set(const Ctx& c, const World& w, const std::string& name, const std::string& said) {
     mono::Object* comp = computerInst.Static();
-    std::string no = Check(w, comp, name, c.now);
+    double now = Clock();
+    std::string no = Check(w, comp, name, now);
     if (!no.empty()) {
-        c.Note(no);
+        if (no != said) c.Note(no);
         return;
     }
     mono::Object* s = un::Str(name.c_str());
@@ -156,25 +178,29 @@ void Set(const Ctx& c, const World& w, const std::string& name) {
     LOG("changing the player name");
     std::lock_guard<std::mutex> g(lock);
     setting = name;
-    sentAt = c.now;
-    lastSent = c.now;
+    sentAt = now;
+    lastSent = now;
 }
 
-std::string Outcome(const World& w, mono::Object* comp, const std::string& name, double now, double sent, bool& done) {
+std::string Outcome(const World& w, mono::Object* comp, const std::string& name, double now, double sent, bool& done, double& hold, std::string& why) {
     done = true;
     if (Text(savedName, comp) == name) {
         std::string nick = Nick(w);
         if (!nick.empty() && nick != name) return "The name " + name + " is saved and shows after a restart";
         return "Your name is now " + name;
     }
-    if (Lower(Text(currentName, comp)) == "gorilla") {
-        if (State(comp) == kWarning) return "The game refused " + name + ", type YES on the room computer";
-        return "The game refused the name " + name;
+    if (Text(currentName, comp) == kReset) return "The game refused " + name + " and reset your name";
+    if (Limited(comp)) {
+        hold = kLimitWait;
+        why = "Too many name checks, wait a minute";
+        return "Too many name checks, wait a minute and try again";
     }
-    if (Limited(comp)) return "Too many name checks, wait a minute and try again";
     if (Failed(comp)) return "The room computer shows an error";
-    if (State(comp) != kLoading) return "Could not check the name, try again later";
-    if (now - sent > kWait || now < sent) return "No answer about the name, try again later";
+    if (State(comp) != kLoading || now - sent > kWait || now < sent) {
+        hold = kLostWait;
+        why = "The last name check did not finish, wait two minutes";
+        return "Could not check the name " + name + ", try again in two minutes";
+    }
     done = false;
     return {};
 }
@@ -203,11 +229,10 @@ bool Supported(const std::string& id) {
 void Tick(const Ctx& c) {
     if (!c.w || c.stopping) return;
     const World& w = *c.w;
-    if (c.now < nextCheck && c.now >= nextCheck - 5.0) return;
-    nextCheck = c.now + kCheckGap;
+    double now = Clock();
+    if (now < nextCheck) return;
+    nextCheck = now + kCheckGap;
     mono::Object* comp = computerInst.Static();
-    std::string why = w.ready ? Why(w, comp) : std::string("Wait until the game has loaded");
-    std::string now = Text(savedName, comp);
     std::string busy;
     double sent = 0.0;
     {
@@ -215,14 +240,28 @@ void Tick(const Ctx& c) {
         busy = setting;
         sent = sentAt;
     }
-    std::string note;
+    if (State(comp) == kLoading && busy.empty()) {
+        if (loadingSince < 0.0) loadingSince = now;
+        stuck = now - loadingSince > kStuck;
+    } else {
+        loadingSince = -1.0;
+        stuck = false;
+    }
+    std::string why = Why(w, comp, false);
+    std::string have = Text(savedName, comp);
+    std::string note, holdWhy;
+    double hold = 0.0;
     bool done = false;
-    if (!busy.empty()) note = Outcome(w, comp, busy, c.now, sent, done);
+    if (!busy.empty()) note = Outcome(w, comp, busy, now, sent, done, hold, holdWhy);
     {
         std::lock_guard<std::mutex> g(lock);
         blocked = why;
-        mine = now;
+        mine = have;
         if (done) setting.clear();
+        if (hold > 0.0) {
+            waitUntil = now + hold;
+            waitWhy = holdWhy;
+        }
     }
     if (done && !note.empty()) c.Note(note);
 }
@@ -230,13 +269,25 @@ void Tick(const Ctx& c) {
 void Release(const Ctx&) {
     std::lock_guard<std::mutex> g(lock);
     setting.clear();
+    told.clear();
 }
 
 void Action(const std::string& id, const std::vector<std::string>& in, const Ctx& c) {
     if (id != "name_changer" || !c.w) return;
     std::string name = roompage::Clean(in.empty() ? std::string() : in[0]);
     if (!roompage::Valid(name, kMaxName)) return;
-    Set(c, *c.w, name);
+    std::string no, said;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        no = Refusal(name, Clock());
+        said = told;
+        told.clear();
+    }
+    if (!no.empty()) {
+        if (no != said) c.Note(no);
+        return;
+    }
+    Set(c, *c.w, name, said);
 }
 
 std::string Result(const std::string& id, const std::vector<std::string>& in) {
@@ -246,10 +297,9 @@ std::string Result(const std::string& id, const std::vector<std::string>& in) {
     if (name.size() > kMaxName) return "Names are at most 12 letters and numbers";
     if (!roompage::Valid(name, kMaxName)) return "Names only use letters and numbers";
     std::lock_guard<std::mutex> g(lock);
-    if (!setting.empty()) return "Still checking the name " + setting;
-    if (!blocked.empty()) return blocked;
-    if (mine == name) return "Your name is already " + name;
-    return "Checking the name " + name;
+    std::string no = Refusal(name, Clock());
+    told = no.empty() ? "Checking the name " + name : no;
+    return told;
 }
 
 void NamePage(ImVec2 a, ImVec2 b) {
@@ -258,7 +308,7 @@ void NamePage(ImVec2 a, ImVec2 b) {
         std::lock_guard<std::mutex> g(lock);
         now = mine;
         busy = setting;
-        no = blocked;
+        no = blocked.empty() ? Waiting(Clock()) : blocked;
     }
     core::Model* m = vrui::Model();
     core::Feature* f = m ? m->find("name_changer") : nullptr;
@@ -277,7 +327,7 @@ void NamePage(ImVec2 a, ImVec2 b) {
     y += roompage::Keys("nk", ImVec2(x, y), w, typed, kMaxName, usable) + ui::S(12);
     if (f && typed != name) f->inputs[0] = typed;
     float bh = ui::S(46), clearW = std::floor((w - ui::S(8)) / 3);
-    bool canSet = usable && !name.empty() && busy.empty();
+    bool canSet = usable && !name.empty() && busy.empty() && no.empty() && name != now;
     if (ui::Button("nk_clear", "Clear", ImVec2(x, y), ImVec2(clearW, bh), ui::Btn::Ghost, ICON_X, usable && !name.empty()) && f) f->inputs[0].clear();
     if (ui::Button("nk_set", "Set name", ImVec2(x + clearW + ui::S(8), y), ImVec2(b.x - x - clearW - ui::S(8), bh), ui::Btn::Primary, ICON_CHECK, canSet) && f)
         vrui::Run(*f);

@@ -300,6 +300,8 @@ DWORD WINAPI MainThread(void*) {
         menu = std::make_unique<ui::Menu>(model);
         gtgame::Wire(model, modelLock, menu.get());
         LoadSettingsFile();
+        if (core::Feature* typed = model.find("name_changer"))
+            for (std::string& s : typed->inputs) s.clear();
         int back = RestoreModules();
         if (back > 0) {
             LOG("%d modules switched back on from last time", back);

@@ -1102,11 +1102,13 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
             std::string id = f.id;
             const Group* g = sl->g;
             f.apply = [id, g](Feature& ff) {
+                ff.result = g->result ? g->result(id, ff.inputs) : std::string();
                 {
                     std::lock_guard<std::mutex> q(qLock);
                     if (queued.size() < 16) queued.push_back({id, ff.inputs});
                 }
-                ff.result = g->result ? g->result(id, ff.inputs) : std::string();
+                if (id == "name_changer")
+                    for (std::string& s : ff.inputs) s.clear();
             };
         } else {
             f.apply = none;
