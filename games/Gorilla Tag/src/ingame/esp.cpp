@@ -2,6 +2,7 @@
 #include "ingame/gt.h"
 #include "ingame/hud.h"
 #include "ingame/hud_draw.h"
+#include "ingame/log.h"
 #include "ui/ui.h"
 #include "vr/quad.h"
 #include <algorithm>
@@ -64,9 +65,18 @@ struct Xray {
     bool seen = false;
 };
 
+struct Coat {
+    un::Hold rend, saved;
+    std::vector<un::Hold> mats;
+    std::vector<int> ids;
+    bool had = false;
+    bool looked = false;
+    bool painted = false;
+};
+
 struct Paint {
-    un::Hold body;
-    Color color{-1, -1, -1, -1};
+    Coat coats[2];
+    bool aimed = false;
     bool seen = false;
 };
 
@@ -86,6 +96,7 @@ Quat hudRot;
 bool hudInit = false;
 float xrayCheck = 0.0f;
 float paintCheck = 0.0f;
+bool paintLogged = false;
 
 un::Fd rigMainSkin("VRRig", "mainSkin");
 un::Fd rigBody("VRRig", "bodyRenderer");
@@ -109,12 +120,14 @@ un::Fn matColor("UnityEngine.Material", "SetColor", {"System.String", "UnityEngi
 un::Fn arraySet("System.Array", "SetValue", {"System.Object", "System.Int32"});
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
 un::Fn blockCtor("UnityEngine.MaterialPropertyBlock", ".ctor", 0);
-un::Fn blockColor("UnityEngine.MaterialPropertyBlock", "SetColor", {"System.String", "UnityEngine.Color"});
 un::Fn blockClear("UnityEngine.MaterialPropertyBlock", "Clear", 0);
+un::Fn blockColorId("UnityEngine.MaterialPropertyBlock", "SetColor", {"System.Int32", "UnityEngine.Color"});
 un::Fn setBlock("UnityEngine.Renderer", "SetPropertyBlock", {"UnityEngine.MaterialPropertyBlock"});
+un::Fn getBlock("UnityEngine.Renderer", "GetPropertyBlock", {"UnityEngine.MaterialPropertyBlock"});
 un::Fn hasBlock("UnityEngine.Renderer", "HasPropertyBlock", 0);
-un::Fn rendMaterial("UnityEngine.Renderer", "get_sharedMaterial", 0);
 un::Fn matHas("UnityEngine.Material", "HasProperty", {"System.String"});
+un::Fn matMainId("UnityEngine.Material", "GetFirstPropertyNameIdByAttribute", 1);
+un::Fn propId("UnityEngine.Shader", "PropertyToID", {"System.String"});
 
 const char* const kColorNames[] = {"_BaseColor", "_Color"};
 
@@ -324,53 +337,112 @@ void XrayTick(const Ctx& c, const World& w, bool on, bool gm) {
     }
 }
 
+mono::Object* NewBlock() {
+    mono::Class* bc = un::Cls("UnityEngine.MaterialPropertyBlock");
+    mono::Object* b = bc ? mono::New(bc) : nullptr;
+    bool ok = false;
+    if (b) blockCtor.Call(b, {}, &ok);
+    return ok ? b : nullptr;
+}
+
 mono::Object* Block() {
     mono::Object* b = block.get();
     if (b) return b;
-    mono::Class* bc = un::Cls("UnityEngine.MaterialPropertyBlock");
-    if (!bc) return nullptr;
-    b = mono::New(bc);
-    bool ok = false;
-    if (b) blockCtor.Call(b, {}, &ok);
-    if (!ok) return nullptr;
-    block.set(b);
+    b = NewBlock();
+    if (b) block.set(b);
     return b;
 }
 
+void AddIds(std::vector<int>& ids, mono::Object* mat) {
+    auto add = [&](int id) {
+        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    };
+    int main = 256;
+    add(matMainId.Val<int>(mat, {&main}, -1));
+    for (const char* name : kColorNames) {
+        mono::Object* s = un::Str(name);
+        if (matHas.Bool(mat, {s})) add(propId.Val<int>(nullptr, {s}, -1));
+    }
+}
+
+void Look(Coat& t, mono::Object* r) {
+    t.looked = true;
+    mono::Object* arr = getShared.Call(r);
+    std::vector<mono::Object*> items = arr ? un::ArrayItems(arr) : std::vector<mono::Object*>{};
+    bool same = items.size() == t.mats.size();
+    for (size_t i = 0; same && i < items.size(); ++i) same = items[i] == t.mats[i].get();
+    if (same) return;
+    t.mats.clear();
+    t.ids.clear();
+    for (mono::Object* m : items) {
+        t.mats.emplace_back();
+        t.mats.back().set(m);
+        if (un::Alive(m)) AddIds(t.ids, m);
+    }
+}
+
+void Restore(Coat& t) {
+    mono::Object* r = t.rend.get();
+    if (t.painted && un::Alive(r)) setBlock.Call(r, {t.had ? t.saved.get() : nullptr});
+    t.rend.reset();
+    t.saved.reset();
+    t.mats.clear();
+    t.ids.clear();
+    t.had = false;
+    t.looked = false;
+    t.painted = false;
+}
+
+void Aim(Coat& t, mono::Object* rend) {
+    if (!rend) return;
+    t.had = hasBlock.Bool(rend);
+    if (t.had) {
+        mono::Object* s = NewBlock();
+        if (!s) {
+            t.had = false;
+            return;
+        }
+        getBlock.Call(rend, {s});
+        t.saved.set(s);
+    }
+    t.rend.set(rend);
+}
+
+void Dye(Coat& t, const Color& col, bool check) {
+    mono::Object* r = t.rend.get();
+    if (!r) return;
+    if (!un::Alive(r)) {
+        Restore(t);
+        return;
+    }
+    if (check || !t.looked) Look(t, r);
+    mono::Object* b = t.ids.empty() ? nullptr : Block();
+    if (!b) return;
+    blockClear.Call(b);
+    getBlock.Call(r, {b});
+    Color c = col;
+    for (int id : t.ids) {
+        int k = id;
+        blockColorId.Call(b, {&k, &c});
+    }
+    setBlock.Call(r, {b});
+    t.painted = true;
+}
+
+mono::Object* Skin(const Rig& r, mono::Object* body) {
+    mono::Object* s = rigMainSkin.Ref(r.rig);
+    if (!un::Alive(s) || s == body || !rendEnabled.Bool(s) || !un::ActiveInHierarchy(s)) return nullptr;
+    return s;
+}
+
 void Unpaint(Paint& p) {
-    mono::Object* body = p.body.get();
-    if (un::Alive(body)) setBlock.Call(body, {nullptr});
-    p.body.reset();
-    p.color = {-1, -1, -1, -1};
+    for (Coat& t : p.coats) Restore(t);
+    p.aimed = false;
 }
 
 void UnpaintAll() {
     for (auto& [k, p] : paints) Unpaint(p);
     paints.clear();
-}
-
-bool PaintBody(Paint& p, mono::Object* body, Color col) {
-    if (p.body.get() != body && hasBlock.Bool(body)) return false;
-    mono::Object* m = rendMaterial.Call(body);
-    mono::Object* b = Block();
-    if (!un::Alive(m) || !b) return false;
-    blockClear.Call(b);
-    int found = 0;
-    for (const char* name : kColorNames) {
-        if (!matHas.Bool(m, {un::Str(name)})) continue;
-        blockColor.Call(b, {un::Str(name), &col});
-        ++found;
-    }
-    if (!found) {
-        if (p.body.held()) Unpaint(p);
-        return false;
-    }
-    bool ok = false;
-    setBlock.Call(body, {b}, &ok);
-    if (!ok) return false;
-    p.body.set(body);
-    p.color = col;
-    return true;
 }
 
 void PaintTick(const Ctx& c, const World& w, bool on) {
@@ -386,12 +458,23 @@ void PaintTick(const Ctx& c, const World& w, bool on) {
         if (r.local) continue;
         Paint& p = paints[r.rig];
         p.seen = true;
-        mono::Object* body = Body(r);
-        bool moved = p.body.get() != body;
-        if (moved && p.body.held()) Unpaint(p);
-        if (!body) continue;
+        if (check || !p.aimed) {
+            mono::Object* body = Body(r);
+            mono::Object* skin = Skin(r, body);
+            if (!p.aimed || p.coats[0].rend.get() != body || p.coats[1].rend.get() != skin) {
+                Unpaint(p);
+                Aim(p.coats[0], body);
+                Aim(p.coats[1], skin);
+            }
+            p.aimed = true;
+        }
         Color col = w.tagGame && r.tagged ? kRed : kGreen;
-        if (check || (!moved && !Same(p.color, col))) PaintBody(p, body, col);
+        for (Coat& t : p.coats) Dye(t, col, check);
+        if (!paintLogged) {
+            paintLogged = true;
+            LOG("gamemode colors: body %s, %d color slots, the game's own color block %s", p.coats[0].rend.held() ? "found" : "missing",
+                (int)(p.coats[0].ids.size() + p.coats[1].ids.size()), p.coats[0].had || p.coats[1].had ? "kept" : "not there");
+        }
     }
     for (auto it = paints.begin(); it != paints.end();) {
         if (it->second.seen) {
