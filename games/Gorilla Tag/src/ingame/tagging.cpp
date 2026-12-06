@@ -84,17 +84,18 @@ void TrackHands(const Ctx& c, const World& w) {
     const gt::Hand* hands[2] = {&w.left, &w.right};
     for (int i = 0; i < 2; ++i) {
         Track& t = tracks[i];
-        if (!hands[i]->valid) {
+        if (!hands[i]->valid || !w.headValid) {
             t.have = false;
             continue;
         }
+        Vec3 rel = un::Sub(hands[i]->pos, w.headPos);
         if (t.have && c.dt > 1e-4f) {
-            Vec3 v = un::Mul(un::Sub(hands[i]->pos, t.last), 1.0f / c.dt);
+            Vec3 v = un::Mul(un::Sub(rel, t.last), 1.0f / c.dt);
             t.vel = un::Finite(v) ? un::Lerp(t.vel, v, 0.5f) : Vec3{};
         } else {
             t.vel = {};
         }
-        t.last = hands[i]->pos;
+        t.last = rel;
         t.have = true;
     }
 }
@@ -125,7 +126,7 @@ bool Flicked(const Ctx& c, const World& w, const Flick& f, int i, Vec3 hit, floa
     if (!f.hand[i] || !t.have || !hands[i]->valid || fromHead > f.range) return false;
     if (i == 1 && c.handBusy) return false;
     if (f.trigger && triggers[i] < 0.5f) return false;
-    Vec3 swing = un::Sub(t.vel, w.velocity);
+    Vec3 swing = t.vel;
     float speed = un::Len(swing);
     if (!un::Finite(swing) || speed < f.speed || speed > 20.0f * w.scale) return false;
     Vec3 to = un::Sub(hit, hands[i]->pos);
