@@ -20,6 +20,7 @@ const double kSettle = 4.0;
 const double kRetry = 20.0;
 const int kTries = 3;
 const double kJoinWait = 15.0;
+const double kWindow = 120.0;
 
 un::Fd computerInst("GorillaNetworking.GorillaComputer", "instance");
 un::Fd roomToJoin("GorillaNetworking.GorillaComputer", "roomToJoin");
@@ -31,15 +32,17 @@ un::Fn screenState("GorillaNetworking.GorillaComputer", "get_currentState", 0);
 un::Fn kidAllowed("KIDManager", "HasPermissionToUseFeature", 1);
 un::Fn netState("NetworkSystem", "get_netState", 0);
 un::Fn netRoom("NetworkSystem", "get_RoomName", 0);
+un::Fn netPrivate("NetworkSystem", "get_SessionIsPrivate", 0);
 
 std::mutex lock;
 std::string saved, joining, blocked, room;
 bool inRoomNow = false;
 
-double joinedAt = 0.0, nextCheck = 0.0, readySince = -1.0, lastTry = -1000.0;
-bool everInRoom = false;
+double joinedAt = 0.0, nextCheck = 0.0, readySince = -1.0, lastTry = -1000.0, windowStart = -1.0;
 bool fullAtJoin = false;
+bool autoDone = false, autoPending = false;
 int tries = 0;
+std::string autoFrom;
 std::string why = "Wait until the game is online";
 
 int Allowed(int feature) {
@@ -78,6 +81,8 @@ std::string RoomName(const World& w) {
     return ok && s ? mono::Str(s) : std::string();
 }
 
+bool Private(const World& w) { return w.inRoom && w.net && netPrivate.ValV<uint8_t>(w.net, {}, 1) != 0; }
+
 bool Join(const Ctx& c, const World& w, const std::string& code, bool quiet) {
     mono::Object* comp = computerInst.Static();
     std::string no = Why(w, comp, true);
@@ -107,21 +112,41 @@ bool Join(const Ctx& c, const World& w, const std::string& code, bool quiet) {
 }
 
 void AutoJoin(const Ctx& c, const World& w) {
-    std::string code;
-    {
-        std::lock_guard<std::mutex> g(lock);
-        code = saved;
+    if (autoDone || !w.ready) return;
+    if (windowStart < 0.0 || c.now < windowStart) windowStart = c.now;
+    if (tries == 0 && c.now - windowStart > kWindow) {
+        autoDone = true;
+        return;
     }
-    bool can = c.on("auto_join") && !everInRoom && tries < kTries && w.ready && !w.inRoom && why.empty() && roompage::Valid(code);
-    if (!can) {
+    if (!why.empty() || autoPending) {
         readySince = -1.0;
         return;
     }
-    if (readySince < 0.0) readySince = c.now;
-    if (c.now - readySince < kSettle || c.now - lastTry < kRetry) return;
+    if (readySince < 0.0 || c.now < readySince) readySince = c.now;
+    if (c.now - readySince < kSettle) return;
+    if (c.now >= lastTry && c.now - lastTry < kRetry) return;
+    std::string code;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        if (!joining.empty()) return;
+        code = saved;
+    }
+    std::string here = RoomName(w);
+    bool stop = !c.on("auto_join") || !roompage::Valid(code) || tries >= kTries || (w.inRoom && here == code);
+    if (tries == 0)
+        stop = stop || Private(w);
+    else
+        stop = stop || (w.inRoom && here != autoFrom);
+    if (stop) {
+        autoDone = true;
+        return;
+    }
+    if (tries == 0) autoFrom = here;
     lastTry = c.now;
     ++tries;
-    if (Join(c, w, code, true)) c.Note("Auto join: joining room " + code);
+    if (!Join(c, w, code, true)) return;
+    autoPending = true;
+    c.Note("Auto join: joining room " + code);
 }
 
 }
@@ -136,7 +161,6 @@ bool Supported(const std::string& id) {
 void Tick(const Ctx& c) {
     if (!c.w || c.stopping) return;
     const World& w = *c.w;
-    if (w.inRoom) everInRoom = true;
     if (c.now >= nextCheck || c.now < nextCheck - 5.0) {
         nextCheck = c.now + kCheckGap;
         mono::Object* comp = computerInst.Static();
@@ -145,6 +169,7 @@ void Tick(const Ctx& c) {
         std::string wanted = Wanted(comp);
         bool full = Full(comp);
         std::string note;
+        bool ended = false, refused = false;
         {
             std::lock_guard<std::mutex> g(lock);
             blocked = why;
@@ -152,18 +177,23 @@ void Tick(const Ctx& c) {
             room = name;
             if (!joining.empty()) {
                 if (w.inRoom && name == joining) {
-                    joining.clear();
+                    ended = true;
                 } else if (wanted.empty() && un::Alive(comp)) {
                     note = "Room code " + joining + " was not accepted";
-                    joining.clear();
+                    ended = refused = true;
                 } else if (full && !fullAtJoin) {
                     note = "Room " + joining + " is full";
-                    joining.clear();
+                    ended = true;
                 } else if (c.now - joinedAt > kJoinWait || c.now < joinedAt) {
                     note = "Could not join room " + joining;
-                    joining.clear();
+                    ended = true;
                 }
+                if (ended) joining.clear();
             }
+        }
+        if (ended && autoPending) {
+            autoPending = false;
+            if (refused) autoDone = true;
         }
         if (!note.empty()) c.Note(note);
     }
@@ -182,6 +212,8 @@ void Action(const std::string& id, const std::vector<std::string>& in, const Ctx
     if (id != "join_room" || !c.w) return;
     std::string code = roompage::Clean(in.empty() ? std::string() : in[0]);
     if (!roompage::Valid(code)) return;
+    autoDone = true;
+    autoPending = false;
     bool told = false;
     {
         std::lock_guard<std::mutex> g(lock);
