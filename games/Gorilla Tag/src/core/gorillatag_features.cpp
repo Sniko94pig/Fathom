@@ -119,7 +119,6 @@ void BuildFeatures(Model& m) {
 
     Action(m, Players, "panic", "Panic", "Turns everything off and leaves the room", "Panic").confirm = true;
     Action(m, Players, "player_list", "Player list", "Name, user ID and tagged for everyone", "Open");
-    Toggle(m, Players, "invisibility", "Invisibility", "Other players can't see you").building = true;
     Input(m, Players, "sound_board", "Sound board", "Play sounds in voice chat", "Sound number or name", "Play");
     Action(m, Players, "sound_import", "Import sounds", "Pick mp3, wav or ogg files on your PC", "Import");
     Action(m, Players, "sound_stop", "Stop sound", "Stops the sound that is playing", "Stop");

@@ -19,8 +19,8 @@ namespace {
 using gt::Ctx;
 using gt::World;
 
-const char* const kIds[] = {"player_list", "invisibility", "sound_board", "sound_stop", "sound_import", "sound_volume",
-                            "sound_hear", "sound_hear_volume", "leave_server"};
+const char* const kIds[] = {"player_list", "sound_board", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume",
+                            "leave_server"};
 const char* const kWarning = "Warning: can get you banned in public lobbies";
 const char* const kClipName = "Fathom Sound";
 const char* const kLocalName = "Fathom Sound Local";
@@ -607,7 +607,7 @@ ImU32 Col(const un::Color& c, float a = 1.0f) {
 bool Resolve() { return true; }
 
 bool Supported(const std::string& id) {
-    if (id == "player_list" || id == "invisibility") return true;
+    if (id == "player_list") return true;
     if (id == "leave_server") return leaveRoom.ok();
     if (id == "sound_board" || id == "sound_stop" || id == "sound_import" || id == "sound_volume") return BoardOk();
     if (id == "sound_hear" || id == "sound_hear_volume") return HearOk();
