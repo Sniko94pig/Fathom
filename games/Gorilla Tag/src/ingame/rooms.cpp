@@ -143,10 +143,10 @@ mono::Object* ZoneTrigger() {
     return cur && cur != priv ? cur : nullptr;
 }
 
-bool CodeJoining() {
+bool Ours() {
     mono::Object* ctrl = Ctrl();
     mono::Object* cur = ctrl ? Live(ctrlTrigger.Ref(ctrl)) : nullptr;
-    return cur && cur == Live(ctrlPrivate.Ref(ctrl));
+    return cur && cur == aj.trigger.get();
 }
 
 bool JoinedByCode(const std::string& name) {
@@ -184,7 +184,7 @@ void StopAuto() {
 void Halt() {
     if (aj.phase == Phase::Joining && !aj.foreign) {
         int ns = LiveState();
-        if (ns == kNetConnecting) LeaveNow();
+        if (ns == kNetConnecting && (aj.connecting || Ours())) LeaveNow();
         else if (ns == kNetIdle) ClearDeferred();
     }
     StopAuto();
@@ -298,9 +298,9 @@ void AutoTick(const Ctx& c, const World& w) {
         if (c.now - aj.idleSince >= aj.gap) Fire(c);
         return;
     }
-    if (ns == kNetConnecting) {
-        if (CodeJoining()) aj.foreign = true;
-        else aj.connecting = true;
+    if (ns == kNetConnecting && !aj.connecting && !aj.foreign) {
+        if (Ours()) aj.connecting = true;
+        else aj.foreign = true;
     }
     if (ns == kNetInGame) {
         std::string name = LiveRoom();
@@ -431,8 +431,7 @@ std::string Result(const std::string& id, const std::vector<std::string>& in) {
 
 bool Leaving(const Ctx& c, bool panic) {
     int ns = LiveState();
-    std::string name = ns == kNetInGame ? LiveRoom() : std::string();
-    bool inRoom = !name.empty();
+    bool inRoom = ns >= 0 ? ns == kNetInGame : (c.w && c.w->inRoom);
     if (panic || !inRoom) {
         bool was = aj.phase != Phase::Off;
         Halt();
@@ -441,6 +440,8 @@ bool Leaving(const Ctx& c, bool panic) {
     }
     StopAuto();
     if (!c.on("auto_join")) return true;
+    std::string name = LiveRoom();
+    if (name.empty()) return true;
     if (LivePrivate()) {
         c.Note("Auto join doesn't follow private rooms");
         return true;
