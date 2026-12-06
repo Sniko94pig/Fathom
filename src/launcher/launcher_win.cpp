@@ -376,7 +376,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : gtModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game. The modules you had on come back on when you inject.";
     }
     loadChecked(gtModel, "Gorilla Tag");
     std::string gtLastText = core::SettingsText(gtModel, false);
