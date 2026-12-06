@@ -568,28 +568,30 @@ Spot NoclipSpot(const World& w) {
     int mask = noclip.mask;
     Vec3 down = DownDir();
     Vec3 eye = w.headPos;
+    bool inside = false;
     if (un::Alive(head)) {
         Vec3 c = sphereCenter.ok() ? sphereCenter.Val<Vec3>(head) : Vec3{};
         float r = sphereRadius.Val<float>(head, {}, 0.14f) * Biggest(un::LossyScale(head)) * 1.05f;
         eye = WorldPoint(head, c);
-        if (Overlaps(eye, r, mask)) return Spot::Inside;
+        inside = Overlaps(eye, r, mask);
     }
-    if (un::Alive(body)) {
+    if (!inside && un::Alive(body)) {
         float s = Biggest(un::LossyScale(body));
         float r = capRadius.Val<float>(body, {}, 0.2f) * s * 0.75f;
         float half = capHeight.Val<float>(body, {}, 1.0f) * s * 0.5f;
         Vec3 top = un::Sub(un::Position(body), un::Mul(down, half));
-        if (Overlaps(top, r, mask)) return Spot::Inside;
+        inside = Overlaps(top, r, mask);
     }
     float reach = minCast.ok() ? minCast.Get<float>(w.player, 0.03f) : 0.03f;
     float r = (std::clamp(reach, 0.0f, 0.2f) + 0.03f) * w.scale;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 2 && !inside; ++i) {
         uint8_t left = i == 0 ? 1 : 0;
         mono::Object* tr = controller.Call(w.player, {&left});
-        if (un::Alive(tr) && Overlaps(un::Position(tr), r, mask)) return Spot::Inside;
+        inside = un::Alive(tr) && Overlaps(un::Position(tr), r, mask);
     }
     if (!un::Finite(eye)) return Spot::Inside;
-    return UnderMap(w, eye, down, mask) ? Spot::Under : Spot::Clear;
+    if (UnderMap(w, eye, down, mask)) return Spot::Under;
+    return inside ? Spot::Inside : Spot::Clear;
 }
 
 bool NoclipEnter(const World& w) {
@@ -664,6 +666,13 @@ void NoclipTick(const Ctx& c, const World& w, Motion& m) {
         if (want) NoclipEnter(w);
         return;
     }
+    if (noclip.holding && moving) {
+        if (fly.active)
+            fly.gravityWas = noclip.gravityWas;
+        else
+            Gravity(noclip.gravityWas);
+        noclip.holding = false;
+    }
     if (noclip.settling) {
         if (want) {
             NoclipUnsettle();
@@ -674,13 +683,6 @@ void NoclipTick(const Ctx& c, const World& w, Motion& m) {
             if (noclip.holding) HoldStill(m);
             return;
         }
-    }
-    if (noclip.holding && moving) {
-        if (fly.active)
-            fly.gravityWas = noclip.gravityWas;
-        else
-            Gravity(noclip.gravityWas);
-        noclip.holding = false;
     }
     if (want) {
         noclip.stuckSince = -1.0;
