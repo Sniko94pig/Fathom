@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace gtesp {
 
@@ -23,11 +25,14 @@ using un::Color;
 using un::Quat;
 using un::Vec3;
 
-const char* const kIds[] = {"esp", "player_info", "gamemode", "sor", "xray", "reach_visual", "reach_opacity"};
+const char* const kIds[] = {"esp", "player_info", "gamemode", "sor", "reach_visual", "reach_opacity"};
 
 const Color kRed{0.94f, 0.27f, 0.30f, 1.0f};
 const Color kGreen{0.30f, 0.86f, 0.45f, 1.0f};
 const Color kAccent{1.0f, 0.30f, 0.325f, 1.0f};
+const Color kGlowRed{1.0f, 0.16f, 0.20f, 0.92f};
+const Color kGlowGreen{0.18f, 1.0f, 0.38f, 0.92f};
+const int kGlowSize = 128;
 
 struct Card {
     bool used = false;
@@ -54,95 +59,31 @@ struct Pub {
 };
 
 struct RigVis {
-    vrq::Quad box, card;
+    vrq::Quad box, card, glow;
     int slot = -1;
     bool seen = false;
-};
-
-struct Xray {
-    un::Hold source, go, smr, mesh, mat;
-    Color tint{-1, -1, -1, -1};
-    bool seen = false;
-};
-
-struct Coat {
-    un::Hold rend, saved;
-    std::vector<un::Hold> mats;
-    std::vector<int> ids;
-    bool had = false;
-    bool looked = false;
-    bool painted = false;
-};
-
-struct Paint {
-    Coat coats[2];
-    bool aimed = false;
-    bool seen = false;
-};
-
-struct Box {
-    Vec3 center, extents;
 };
 
 std::mutex pubLock;
 Pub pub;
 std::atomic<bool> colorsOn{false};
 std::unordered_map<mono::Object*, RigVis> vis;
-std::unordered_map<mono::Object*, Xray> xrays;
-std::unordered_map<mono::Object*, Paint> paints;
-un::Hold block;
 vrq::Quad sorQuad, modeQuad, rings[2];
+un::Hold glowTex;
+bool glowFailed = false;
 Quat hudRot;
 bool hudInit = false;
-float xrayCheck = 0.0f;
-float paintCheck = 0.0f;
-bool paintLogged = false;
 
-un::Fd rigMainSkin("VRRig", "mainSkin");
-un::Fd rigBody("VRRig", "bodyRenderer");
-un::Fn activeBody("GorillaBodyRenderer", "get_ActiveBody", 0);
-un::Fn rendEnabled("UnityEngine.Renderer", "get_enabled", 0);
-un::Fn rendShadows("UnityEngine.Renderer", "set_shadowCastingMode", 1);
-un::Fn rendReceive("UnityEngine.Renderer", "set_receiveShadows", 1);
-un::Fn getShared("UnityEngine.Renderer", "get_sharedMaterials", 0);
-un::Fn setShared("UnityEngine.Renderer", "set_sharedMaterials", 1);
-un::Fn smrMesh("UnityEngine.SkinnedMeshRenderer", "get_sharedMesh", 0);
-un::Fn smrSetMesh("UnityEngine.SkinnedMeshRenderer", "set_sharedMesh", 1);
-un::Fn smrBones("UnityEngine.SkinnedMeshRenderer", "get_bones", 0);
-un::Fn smrSetBones("UnityEngine.SkinnedMeshRenderer", "set_bones", 1);
-un::Fn smrRoot("UnityEngine.SkinnedMeshRenderer", "get_rootBone", 0);
-un::Fn smrSetRoot("UnityEngine.SkinnedMeshRenderer", "set_rootBone", 1);
-un::Fn smrBounds("UnityEngine.SkinnedMeshRenderer", "get_localBounds", 0);
-un::Fn smrSetBounds("UnityEngine.SkinnedMeshRenderer", "set_localBounds", 1);
-un::Fn meshSubs("UnityEngine.Mesh", "get_subMeshCount", 0);
-un::Fn matCtor("UnityEngine.Material", ".ctor", {"UnityEngine.Material"});
-un::Fn matColor("UnityEngine.Material", "SetColor", {"System.String", "UnityEngine.Color"});
-un::Fn arraySet("System.Array", "SetValue", {"System.Object", "System.Int32"});
 un::Fn setFlags("UnityEngine.Object", "set_hideFlags", 1);
-un::Fn blockCtor("UnityEngine.MaterialPropertyBlock", ".ctor", 0);
-un::Fn blockClear("UnityEngine.MaterialPropertyBlock", "Clear", 0);
-un::Fn blockColorId("UnityEngine.MaterialPropertyBlock", "SetColor", {"System.Int32", "UnityEngine.Color"});
-un::Fn setBlock("UnityEngine.Renderer", "SetPropertyBlock", {"UnityEngine.MaterialPropertyBlock"});
-un::Fn getBlock("UnityEngine.Renderer", "GetPropertyBlock", {"UnityEngine.MaterialPropertyBlock"});
-un::Fn hasBlock("UnityEngine.Renderer", "HasPropertyBlock", 0);
-un::Fn matHas("UnityEngine.Material", "HasProperty", {"System.String"});
-un::Fn matMainId("UnityEngine.Material", "GetFirstPropertyNameIdByAttribute", 1);
-un::Fn propId("UnityEngine.Shader", "PropertyToID", {"System.String"});
-
-const char* const kColorNames[] = {"_BaseColor", "_Color"};
-
-bool Same(const Color& a, const Color& b) {
-    return std::fabs(a.r - b.r) < 0.004f && std::fabs(a.g - b.g) < 0.004f && std::fabs(a.b - b.b) < 0.004f && std::fabs(a.a - b.a) < 0.004f;
-}
+un::Fn texCtor("UnityEngine.Texture2D", ".ctor", {"System.Int32", "System.Int32", "UnityEngine.TextureFormat", "System.Boolean"});
+un::Fn texLoad("UnityEngine.Texture2D", "LoadRawTextureData", {"System.IntPtr", "System.Int32"});
+un::Fn texApply("UnityEngine.Texture2D", "Apply", {"System.Boolean", "System.Boolean"});
+un::Fn texWrap("UnityEngine.Texture", "set_wrapMode", 1);
+un::Fn texFilter("UnityEngine.Texture", "set_filterMode", 1);
 
 Color Bright(Color c, float a) {
     auto f = [](float v) { return std::clamp(v * 0.7f + 0.3f, 0.0f, 1.0f); };
     return {f(c.r), f(c.g), f(c.b), a};
-}
-
-Color Tint(const World& w, const Rig& r, bool gm, Color plain) {
-    if (gm) return w.tagGame && r.tagged ? kRed : kGreen;
-    return plain;
 }
 
 ImU32 U32(const Color& c, float a = 1.0f) {
@@ -155,6 +96,7 @@ Vec3 Flat(Vec3 v) { return un::Norm(Vec3{v.x, 0.0f, v.z}); }
 void DropVis(RigVis& v) {
     v.box.Destroy();
     v.card.Destroy();
+    v.glow.Destroy();
     v.slot = -1;
 }
 
@@ -168,328 +110,92 @@ void DropAllVis() {
     hudInit = false;
 }
 
-mono::Object* MaterialArray(const std::vector<mono::Object*>& items) {
-    mono::Class* mc = un::Cls("UnityEngine.Material");
-    mono::Object* arr = mc ? mono::NewArray(mc, items.size()) : nullptr;
-    if (!arr) return nullptr;
-    for (size_t i = 0; i < items.size(); ++i) {
-        int idx = (int)i;
-        bool ok = false;
-        arraySet.Call(arr, {items[i], &idx}, &ok);
-        if (!ok) return nullptr;
-    }
-    return arr;
+void DropGlowTexture() {
+    un::Destroy(glowTex.get());
+    glowTex.reset();
+    glowFailed = false;
 }
 
-void XrayRemove(Xray& x) {
-    un::Destroy(x.go.get());
-    un::Destroy(x.mat.get());
-    x.source.reset();
-    x.go.reset();
-    x.smr.reset();
-    x.mesh.reset();
-    x.mat.reset();
-    x.tint = {-1, -1, -1, -1};
-}
-
-void XrayClear() {
-    for (auto& [k, x] : xrays) XrayRemove(x);
-    xrays.clear();
-}
-
-mono::Object* XrayMaterial(Xray& x, Color tint) {
-    mono::Object* m = x.mat.get();
-    if (!un::Alive(m)) {
-        x.mat.reset();
-        mono::Object* base = vrq::OnTopMaterial();
-        mono::Class* mc = un::Cls("UnityEngine.Material");
-        if (!base || !mc) return nullptr;
-        m = mono::New(mc);
-        bool ok = false;
-        if (m) matCtor.Call(m, {base}, &ok);
-        if (!ok || !un::Alive(m)) return nullptr;
-        int flags = 52;
-        setFlags.Call(m, {&flags});
-        x.mat.set(m);
-        x.tint = {-1, -1, -1, -1};
-    }
-    if (!Same(x.tint, tint)) {
-        matColor.Call(m, {un::Str("_Color"), &tint});
-        x.tint = tint;
-    }
-    return m;
-}
-
-bool AllOurs(mono::Object* arr, mono::Object* m) {
-    std::vector<mono::Object*> items = un::ArrayItems(arr);
-    if (items.empty()) return false;
-    for (mono::Object* o : items)
-        if (o != m) return false;
-    return true;
-}
-
-mono::Object* Body(const Rig& r) {
-    mono::Object* body = rigBody.Ref(r.rig);
-    mono::Object* src = nullptr;
-    if (un::Alive(body)) {
-        bool ok = false;
-        src = activeBody.Call(body, {}, &ok);
-        if (!ok) return nullptr;
-    } else {
-        src = rigMainSkin.Ref(r.rig);
-    }
-    if (!un::Alive(src) || !rendEnabled.Bool(src) || !un::ActiveInHierarchy(src)) return nullptr;
-    return src;
-}
-
-bool XraySync(Xray& x, mono::Object* src, bool force) {
-    mono::Object* smr = x.smr.get();
-    mono::Object* m = x.mat.get();
-    mono::Object* mesh = smrMesh.Call(src);
-    if (!un::Alive(smr) || !m || !un::Alive(mesh)) return false;
-    if (force || mesh != x.mesh.get()) {
-        smrSetMesh.Call(smr, {mesh});
-        smrSetBones.Call(smr, {smrBones.Call(src)});
-        smrSetRoot.Call(smr, {smrRoot.Call(src)});
-        Box b = smrBounds.Val<Box>(src);
-        smrSetBounds.Call(smr, {&b});
-        x.mesh.set(mesh);
-        force = true;
-    }
-    if (force || !AllOurs(getShared.Call(smr), m)) {
-        int n = std::clamp(meshSubs.Val<int>(mesh, {}, 1), 1, 16);
-        mono::Object* arr = MaterialArray(std::vector<mono::Object*>((size_t)n, m));
-        if (arr) setShared.Call(smr, {arr});
-    }
-    return true;
-}
-
-bool XrayBuild(Xray& x, mono::Object* src) {
-    mono::Class* sc = un::Cls("UnityEngine.SkinnedMeshRenderer");
-    if (!sc || !un::Alive(smrMesh.Call(src))) return false;
-    mono::Object* go = un::NewGameObject("Fathom Xray");
-    if (!go) return false;
-    int flags = 52;
-    setFlags.Call(go, {&flags});
-    x.go.set(go);
-    un::SetParent(go, src, false);
-    un::SetLocalPosition(go, {});
-    un::SetLocalRotation(go, {});
-    un::SetLocalScale(go, {1, 1, 1});
-    int layer = hud::CurrentLayer();
-    un::SetLayer(go, layer >= 0 ? layer : un::Layer(src));
-    mono::Object* smr = un::AddComponent(go, sc);
-    if (!smr) return false;
-    x.smr.set(smr);
-    int off = 0;
-    rendShadows.Call(smr, {&off});
-    uint8_t no = 0;
-    rendReceive.Call(smr, {&no});
-    x.source.set(src);
-    return XraySync(x, src, true);
-}
-
-void XrayApply(const Rig& r, Color tint, bool check) {
-    Xray& x = xrays[r.rig];
-    x.seen = true;
-    mono::Object* src = Body(r);
-    bool built = x.go.held() && un::Alive(x.go.get()) && un::Alive(x.smr.get());
-    if (!src || (built && x.source.get() != src)) {
-        if (x.go.held() || x.mat.held()) XrayRemove(x);
-        return;
-    }
-    if (!built) {
-        if (!check) return;
-        if (x.go.held() || x.mat.held()) XrayRemove(x);
-        if (!XrayMaterial(x, tint) || !XrayBuild(x, src)) XrayRemove(x);
-        return;
-    }
-    XrayMaterial(x, tint);
-    if (!check) return;
-    int layer = hud::CurrentLayer();
-    mono::Object* go = x.go.get();
-    if (layer >= 0 && un::Layer(go) != layer) un::SetLayer(go, layer);
-    XraySync(x, src, false);
-}
-
-void XrayTick(const Ctx& c, const World& w, bool on, bool gm) {
-    if (!on) {
-        if (!xrays.empty()) XrayClear();
-        return;
-    }
-    xrayCheck -= c.dt;
-    bool check = xrayCheck <= 0.0f;
-    if (check) xrayCheck = 0.5f;
-    for (auto& [k, x] : xrays) x.seen = false;
-    for (const Rig& r : w.rigs) {
-        if (r.local) continue;
-        Color col = Tint(w, r, gm, Bright(r.color, 0.42f));
-        col.a = 0.42f;
-        XrayApply(r, col, check);
-    }
-    for (auto it = xrays.begin(); it != xrays.end();) {
-        if (it->second.seen) {
-            ++it;
-            continue;
-        }
-        XrayRemove(it->second);
-        it = xrays.erase(it);
-    }
-}
-
-mono::Object* NewBlock() {
-    mono::Class* bc = un::Cls("UnityEngine.MaterialPropertyBlock");
-    mono::Object* b = bc ? mono::New(bc) : nullptr;
+mono::Object* MakeGlowTexture() {
+    mono::Class* tc = un::Cls("UnityEngine.Texture2D");
+    if (!tc || !texCtor.ok() || !texLoad.ok() || !texApply.ok()) return nullptr;
+    mono::Object* t = mono::New(tc);
+    int w = kGlowSize, h = kGlowSize, format = 4;
+    uint8_t mips = 0;
     bool ok = false;
-    if (b) blockCtor.Call(b, {}, &ok);
-    return ok ? b : nullptr;
-}
-
-mono::Object* Block() {
-    mono::Object* b = block.get();
-    if (b) return b;
-    b = NewBlock();
-    if (b) block.set(b);
-    return b;
-}
-
-void AddIds(std::vector<int>& ids, mono::Object* mat) {
-    auto add = [&](int id) {
-        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
-    };
-    int main = 256;
-    add(matMainId.Val<int>(mat, {&main}, -1));
-    for (const char* name : kColorNames) {
-        mono::Object* s = un::Str(name);
-        if (matHas.Bool(mat, {s})) add(propId.Val<int>(nullptr, {s}, -1));
-    }
-}
-
-void Look(Coat& t, mono::Object* r) {
-    t.looked = true;
-    mono::Object* arr = getShared.Call(r);
-    std::vector<mono::Object*> items = arr ? un::ArrayItems(arr) : std::vector<mono::Object*>{};
-    bool same = items.size() == t.mats.size();
-    for (size_t i = 0; same && i < items.size(); ++i) same = items[i] == t.mats[i].get();
-    if (same) return;
-    t.mats.clear();
-    t.ids.clear();
-    for (mono::Object* m : items) {
-        t.mats.emplace_back();
-        t.mats.back().set(m);
-        if (un::Alive(m)) AddIds(t.ids, m);
-    }
-}
-
-void Restore(Coat& t) {
-    mono::Object* r = t.rend.get();
-    if (t.painted && un::Alive(r)) setBlock.Call(r, {t.had ? t.saved.get() : nullptr});
-    t.rend.reset();
-    t.saved.reset();
-    t.mats.clear();
-    t.ids.clear();
-    t.had = false;
-    t.looked = false;
-    t.painted = false;
-}
-
-void Aim(Coat& t, mono::Object* rend) {
-    if (!rend) return;
-    t.had = hasBlock.Bool(rend);
-    if (t.had) {
-        mono::Object* s = NewBlock();
-        if (!s) {
-            t.had = false;
-            return;
+    if (t) texCtor.Call(t, {&w, &h, &format, &mips}, &ok);
+    if (!ok || !un::Alive(t)) return nullptr;
+    int flags = 52;
+    setFlags.Call(t, {&flags});
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float nx = (x + 0.5f) / (w * 0.5f) - 1.0f, ny = (y + 0.5f) / (h * 0.5f) - 1.0f;
+            float q = std::max(0.0f, 1.0f - (nx * nx + ny * ny));
+            uint8_t* p = &px[((size_t)y * w + x) * 4];
+            p[0] = p[1] = p[2] = 255;
+            p[3] = (uint8_t)std::lround(std::clamp(q * q * q, 0.0f, 1.0f) * 255.0f);
         }
-        getBlock.Call(rend, {s});
-        t.saved.set(s);
+    void* data = px.data();
+    int size = (int)px.size();
+    texLoad.Call(t, {&data, &size}, &ok);
+    if (ok) {
+        int clamp = 1, bilinear = 1;
+        texWrap.Call(t, {&clamp});
+        texFilter.Call(t, {&bilinear});
+        uint8_t update = 0, unreadable = 1;
+        texApply.Call(t, {&update, &unreadable}, &ok);
     }
-    t.rend.set(rend);
+    if (!ok) {
+        un::Destroy(t);
+        return nullptr;
+    }
+    return t;
 }
 
-void Dye(Coat& t, const Color& col, bool check) {
-    mono::Object* r = t.rend.get();
-    if (!r) return;
-    if (!un::Alive(r)) {
-        Restore(t);
-        return;
+mono::Object* GlowTexture() {
+    mono::Object* t = glowTex.get();
+    if (un::Alive(t)) return t;
+    glowTex.reset();
+    if (glowFailed) return nullptr;
+    t = MakeGlowTexture();
+    if (!t) {
+        glowFailed = true;
+        LOG("the gamemode glow could not be made");
+        return nullptr;
     }
-    if (check || !t.looked) Look(t, r);
-    mono::Object* b = t.ids.empty() ? nullptr : Block();
-    if (!b) return;
-    blockClear.Call(b);
-    getBlock.Call(r, {b});
-    Color c = col;
-    for (int id : t.ids) {
-        int k = id;
-        blockColorId.Call(b, {&k, &c});
-    }
-    setBlock.Call(r, {b});
-    t.painted = true;
-}
-
-mono::Object* Skin(const Rig& r, mono::Object* body) {
-    mono::Object* s = rigMainSkin.Ref(r.rig);
-    if (!un::Alive(s) || s == body || !rendEnabled.Bool(s) || !un::ActiveInHierarchy(s)) return nullptr;
-    return s;
-}
-
-void Unpaint(Paint& p) {
-    for (Coat& t : p.coats) Restore(t);
-    p.aimed = false;
-}
-
-void UnpaintAll() {
-    for (auto& [k, p] : paints) Unpaint(p);
-    paints.clear();
-}
-
-void PaintTick(const Ctx& c, const World& w, bool on) {
-    if (!on) {
-        if (!paints.empty()) UnpaintAll();
-        return;
-    }
-    paintCheck -= c.dt;
-    bool check = paintCheck <= 0.0f;
-    if (check) paintCheck = 0.5f;
-    for (auto& [k, p] : paints) p.seen = false;
-    for (const Rig& r : w.rigs) {
-        if (r.local) continue;
-        Paint& p = paints[r.rig];
-        p.seen = true;
-        if (check || !p.aimed) {
-            mono::Object* body = Body(r);
-            mono::Object* skin = Skin(r, body);
-            if (!p.aimed || p.coats[0].rend.get() != body || p.coats[1].rend.get() != skin) {
-                Unpaint(p);
-                Aim(p.coats[0], body);
-                Aim(p.coats[1], skin);
-            }
-            p.aimed = true;
-        }
-        Color col = w.tagGame && r.tagged ? kRed : kGreen;
-        for (Coat& t : p.coats) Dye(t, col, check);
-        if (!paintLogged) {
-            paintLogged = true;
-            LOG("gamemode colors: body %s, %d color slots, the game's own color block %s", p.coats[0].rend.held() ? "found" : "missing",
-                (int)(p.coats[0].ids.size() + p.coats[1].ids.size()), p.coats[0].had || p.coats[1].had ? "kept" : "not there");
-        }
-    }
-    for (auto it = paints.begin(); it != paints.end();) {
-        if (it->second.seen) {
-            ++it;
-            continue;
-        }
-        Unpaint(it->second);
-        it = paints.erase(it);
-    }
+    glowTex.set(t);
+    return t;
 }
 
 void Face(vrq::Quad& q, Vec3 pos, const World& w) {
     Vec3 fwd = un::Sub(pos, w.headPos);
     if (un::Len(fwd) < 1e-3f) fwd = {0, 0, 1};
     q.SetPose(pos, un::LookRotation(fwd, {0, 1, 0}));
+}
+
+void Glow(RigVis& v, const Rig& r, const World& w, bool want) {
+    if (!want) {
+        if (v.glow.Alive()) v.glow.Destroy();
+        return;
+    }
+    if (!v.glow.Alive()) {
+        mono::Object* tex = GlowTexture();
+        int layer = hud::CurrentLayer();
+        if (!tex || layer < 0 || !v.glow.Create("Fathom Glow", layer, tex, false, 10)) return;
+        v.glow.SetUv({0, 0, 1, 1});
+    }
+    float rs = r.scale, s = w.scale;
+    Vec3 center = un::Sub(r.head, Vec3{0.0f, 0.30f * rs, 0.0f});
+    Vec3 away = un::Sub(center, w.headPos);
+    float d = un::Len(away);
+    Vec3 dir = d > 1e-3f ? un::Mul(away, 1.0f / d) : Vec3{0, 0, 1};
+    Color col = w.tagGame && r.tagged ? kGlowRed : kGlowGreen;
+    col.a *= std::clamp((d - 0.4f * s) / (1.6f * s), 0.35f, 1.0f);
+    v.glow.SetSize(1.7f * rs, 2.0f * rs);
+    v.glow.SetColor(col);
+    Face(v.glow, un::Add(center, un::Mul(dir, 0.22f * rs)), w);
+    v.glow.Show(true);
 }
 
 bool Ensure(vrq::Quad& q, const char* name, const hud::Tile& t, int order) {
@@ -599,9 +305,6 @@ bool GamemodeColors() { return colorsOn.load(); }
 bool Resolve() { return vrq::Resolve(); }
 
 bool Supported(const std::string& id) {
-    if (id == "xray")
-        return getShared.ok() && setShared.ok() && matCtor.ok() && arraySet.ok() && rigMainSkin.ok() && smrSetMesh.ok() && smrSetBones.ok() &&
-               smrSetRoot.ok() && smrMesh.ok() && smrBones.ok() && rendEnabled.ok();
     for (const char* k : kIds)
         if (id == k) return true;
     return false;
@@ -610,18 +313,14 @@ bool Supported(const std::string& id) {
 void Tick(const Ctx& c) {
     if (!c.w) return;
     const World& w = *c.w;
-    bool esp = c.on("esp"), info = c.on("player_info"), gm = c.on("gamemode"), sor = c.on("sor"), xray = c.on("xray");
+    bool esp = c.on("esp"), info = c.on("player_info"), gm = c.on("gamemode"), sor = c.on("sor");
     colorsOn = gm;
     if (c.stopping || !w.ready) {
         DropAllVis();
-        XrayClear();
-        UnpaintAll();
         std::lock_guard<std::mutex> g(pubLock);
         pub = Pub{};
         return;
     }
-    XrayTick(c, w, xray, gm);
-    PaintTick(c, w, gm);
     bool drawn = hud::Texture() && hud::CurrentLayer() >= 0 && w.headValid;
     Pub next;
     next.box = esp && drawn;
@@ -644,6 +343,7 @@ void Tick(const Ctx& c) {
             RigVis& v = vis[r.rig];
             v.seen = true;
             float rs = r.scale;
+            Glow(v, r, w, gm && r.dist <= 250.0f * s);
             if (next.box && r.dist <= 250.0f * s) {
                 if (Ensure(v.box, "Fathom Box", hud::kBox, 20)) {
                     Vec3 center = un::Sub(r.head, Vec3{0.0f, 0.32f * rs, 0.0f});
@@ -691,6 +391,7 @@ void Tick(const Ctx& c) {
         DropVis(it->second);
         it = vis.erase(it);
     }
+    if (!gm && glowTex.held()) DropGlowTexture();
     if (drawn && (next.sor || next.mode)) hud::Follow(hudRot, hudInit, w, c.dt, 3.0f);
     if (next.sor) HeadQuad(sorQuad, "Fathom SOR", hud::kSor, {0.0f, 0.118f, 0.8f}, 0.23f, w);
     else if (sorQuad.Alive()) sorQuad.Destroy();
@@ -704,9 +405,7 @@ void Tick(const Ctx& c) {
 
 void Release(const Ctx&) {
     DropAllVis();
-    XrayClear();
-    UnpaintAll();
-    block.reset();
+    DropGlowTexture();
     colorsOn = false;
     std::lock_guard<std::mutex> g(pubLock);
     pub = Pub{};
