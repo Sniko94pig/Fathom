@@ -384,8 +384,9 @@ void FlyTick(const Ctx& c, const World& w, Motion& m, bool combo) {
 void JetTick(const Ctx& c, const World& w, Motion& m, bool combo) {
     float trig = 0.0f;
     if (!c.stopping && c.on("jetpack") && w.ready && w.rb && !fly.active && !combo && !sticks[0].held && !sticks[1].held) {
-        trig = w.lTrigger;
-        if (!c.handBusy) trig = std::max(trig, w.rTrigger);
+        float right = c.handBusy ? 0.0f : w.rTrigger;
+        bool flicking = c.on("flick_tag") && c.on("flick_trigger");
+        trig = flicking ? std::min(w.lTrigger, right) : std::max(w.lTrigger, right);
     }
     bool firing = trig > 0.2f;
     jetRamp = firing ? std::min(1.0f, jetRamp + c.dt / 0.35f) : 0.0f;

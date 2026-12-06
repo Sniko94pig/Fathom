@@ -116,7 +116,7 @@ void BuildFeatures(Model& m) {
     Personal(Slider(m, Tagging, "flick_range", "Flick range", "How far away they can be, 2 m is the most", 0.5f, 2.0f, 2.0f, 0.1f, "%.1f m"));
     Personal(Slider(m, Tagging, "flick_aim", "Flick aim help", "How far off your swing can aim, wider is easier", 10.0f, 45.0f, 25.0f, 5.0f,
                     "%.0f\xC2\xB0"));
-    Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks only count while that hand's trigger is held");
+    Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks need that trigger held, Jetpack then needs both");
 
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
     Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");

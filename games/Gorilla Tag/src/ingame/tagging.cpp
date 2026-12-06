@@ -125,12 +125,13 @@ bool Flicked(const Ctx& c, const World& w, const Flick& f, int i, Vec3 hit, floa
     if (!f.hand[i] || !t.have || !hands[i]->valid || fromHead > f.range) return false;
     if (i == 1 && c.handBusy) return false;
     if (f.trigger && triggers[i] < 0.5f) return false;
-    float speed = un::Len(t.vel);
-    if (speed < f.speed) return false;
+    Vec3 swing = un::Sub(t.vel, w.velocity);
+    float speed = un::Len(swing);
+    if (!un::Finite(swing) || speed < f.speed || speed > 20.0f * w.scale) return false;
     Vec3 to = un::Sub(hit, hands[i]->pos);
     float d = un::Len(to);
     if (d > 3.0f * w.scale || d < 1e-3f) return false;
-    return un::Dot(un::Mul(t.vel, 1.0f / speed), un::Mul(to, 1.0f / d)) > f.cone;
+    return un::Dot(un::Mul(swing, 1.0f / speed), un::Mul(to, 1.0f / d)) > f.cone;
 }
 
 }
