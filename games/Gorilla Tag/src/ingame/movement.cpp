@@ -176,8 +176,14 @@ struct NoclipState {
     un::Hold player, head, body;
     bool holding = false;
     bool gravityWas = false;
+    bool settling = false;
+    bool told = false;
+    int settleFrame = -1;
+    double settleAt = 0.0;
     double stuckSince = -1.0;
 } noclip;
+
+enum class Spot { Clear, Inside, Under };
 
 struct Platform {
     un::Hold go;
@@ -551,12 +557,12 @@ bool RayHits(Vec3 from, Vec3 dir, float range, int mask) {
 }
 
 bool UnderMap(const World& w, Vec3 at, Vec3 down, int mask) {
-    float far = 300.0f * w.scale;
-    if (RayHits(at, down, far, mask)) return false;
-    return RayHits(un::Sub(at, un::Mul(down, far)), down, far, mask);
+    float depth = 300.0f * w.scale;
+    if (RayHits(at, down, depth, mask)) return false;
+    return RayHits(un::Sub(at, un::Mul(down, depth)), down, depth, mask);
 }
 
-bool NoclipClear(const World& w) {
+Spot NoclipSpot(const World& w) {
     mono::Object* head = noclip.head.get();
     mono::Object* body = noclip.body.get();
     int mask = noclip.mask;
@@ -566,23 +572,24 @@ bool NoclipClear(const World& w) {
         Vec3 c = sphereCenter.ok() ? sphereCenter.Val<Vec3>(head) : Vec3{};
         float r = sphereRadius.Val<float>(head, {}, 0.14f) * Biggest(un::LossyScale(head)) * 1.05f;
         eye = WorldPoint(head, c);
-        if (Overlaps(eye, r, mask)) return false;
+        if (Overlaps(eye, r, mask)) return Spot::Inside;
     }
     if (un::Alive(body)) {
         float s = Biggest(un::LossyScale(body));
         float r = capRadius.Val<float>(body, {}, 0.2f) * s * 0.75f;
         float half = capHeight.Val<float>(body, {}, 1.0f) * s * 0.5f;
         Vec3 top = un::Sub(un::Position(body), un::Mul(down, half));
-        if (Overlaps(top, r, mask)) return false;
+        if (Overlaps(top, r, mask)) return Spot::Inside;
     }
     float reach = minCast.ok() ? minCast.Get<float>(w.player, 0.03f) : 0.03f;
     float r = (std::clamp(reach, 0.0f, 0.2f) + 0.03f) * w.scale;
     for (int i = 0; i < 2; ++i) {
         uint8_t left = i == 0 ? 1 : 0;
         mono::Object* tr = controller.Call(w.player, {&left});
-        if (un::Alive(tr) && Overlaps(un::Position(tr), r, mask)) return false;
+        if (un::Alive(tr) && Overlaps(un::Position(tr), r, mask)) return Spot::Inside;
     }
-    return un::Finite(eye) && !UnderMap(w, eye, down, mask);
+    if (!un::Finite(eye)) return Spot::Inside;
+    return UnderMap(w, eye, down, mask) ? Spot::Under : Spot::Clear;
 }
 
 bool NoclipEnter(const World& w) {
@@ -598,6 +605,8 @@ bool NoclipEnter(const World& w) {
     noclip.body.set(body);
     noclip.active = true;
     noclip.holding = false;
+    noclip.settling = false;
+    noclip.told = false;
     noclip.stuckSince = -1.0;
     walkLayers.Set<int>(w.player, 0);
     SetExclude(head, noclip.headWas | mask);
@@ -611,14 +620,40 @@ void NoclipRestore() {
     if (alive && walkLayers.Get<int>(player, -1) == 0) walkLayers.Set<int>(player, noclip.mask);
     SetExclude(noclip.head.get(), noclip.headWas);
     SetExclude(noclip.body.get(), noclip.bodyWas);
-    if (alive) resetHands.Call(player);
+    if (alive && !noclip.settling) resetHands.Call(player);
     if (noclip.holding) Gravity(noclip.gravityWas);
     noclip.player.reset();
     noclip.head.reset();
     noclip.body.reset();
     noclip.active = false;
     noclip.holding = false;
+    noclip.settling = false;
+    noclip.told = false;
+    noclip.settleFrame = -1;
     noclip.stuckSince = -1.0;
+}
+
+void NoclipSettle(int frame, double now) {
+    mono::Object* player = noclip.player.get();
+    if (un::Alive(player)) {
+        if (walkLayers.Get<int>(player, -1) == 0) walkLayers.Set<int>(player, noclip.mask);
+        resetHands.Call(player);
+    }
+    noclip.settling = true;
+    noclip.settleFrame = frame;
+    noclip.settleAt = now;
+}
+
+void NoclipUnsettle() {
+    mono::Object* player = noclip.player.get();
+    if (un::Alive(player) && walkLayers.Get<int>(player, -1) == noclip.mask) walkLayers.Set<int>(player, 0);
+    noclip.settling = false;
+    noclip.settleFrame = -1;
+}
+
+void HoldStill(Motion& m) {
+    Gravity(true);
+    m.Put(Vec3{});
 }
 
 void NoclipTick(const Ctx& c, const World& w, Motion& m) {
@@ -629,6 +664,17 @@ void NoclipTick(const Ctx& c, const World& w, Motion& m) {
         if (want) NoclipEnter(w);
         return;
     }
+    if (noclip.settling) {
+        if (want) {
+            NoclipUnsettle();
+        } else if (c.stopping || c.frame != noclip.settleFrame || c.now - noclip.settleAt > 0.1 || c.now < noclip.settleAt) {
+            NoclipRestore();
+            return;
+        } else {
+            if (noclip.holding) HoldStill(m);
+            return;
+        }
+    }
     if (noclip.holding && moving) {
         if (fly.active)
             fly.gravityWas = noclip.gravityWas;
@@ -638,14 +684,26 @@ void NoclipTick(const Ctx& c, const World& w, Motion& m) {
     }
     if (want) {
         noclip.stuckSince = -1.0;
+        noclip.told = false;
         return;
     }
-    if (c.stopping || NoclipClear(w)) {
+    if (c.stopping) {
         NoclipRestore();
         return;
     }
-    if (c.on("fly") && c.on("noclip")) {
+    Spot at = NoclipSpot(w);
+    if (at == Spot::Clear) {
+        NoclipSettle(c.frame, c.now);
+        if (noclip.holding) HoldStill(m);
+        return;
+    }
+    bool both = c.on("fly") && c.on("noclip");
+    if (both || at == Spot::Under) {
         noclip.stuckSince = -1.0;
+        if (!both && !noclip.told) {
+            noclip.told = true;
+            c.Note(c.on("fly") ? "You're under the map: hold B to fly up" : "You're under the map: turn Fly on and hold B to fly up");
+        }
     } else {
         if (noclip.stuckSince < 0.0 || c.now < noclip.stuckSince) noclip.stuckSince = c.now;
         if (c.now - noclip.stuckSince > kNoclipHold) {
@@ -658,8 +716,7 @@ void NoclipTick(const Ctx& c, const World& w, Motion& m) {
         noclip.gravityWas = gravityGet.Bool(nullptr);
         noclip.holding = true;
     }
-    Gravity(true);
-    m.Put(Vec3{});
+    HoldStill(m);
 }
 
 mono::Object* PlatformMaterial() {
