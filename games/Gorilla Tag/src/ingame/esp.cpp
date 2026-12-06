@@ -68,9 +68,13 @@ struct Line {
 };
 
 struct RigVis {
-    vrq::Quad box, card, glow;
+    vrq::Quad box, card, glow, wall;
     Line tracer, arms, spine;
     un::Hold ik;
+    float wallCheck = -1.0f;
+    int wallVotes = 0;
+    bool wallKnown = false;
+    bool hidden = false;
     int slot = -1;
     bool seen = false;
 };
@@ -146,6 +150,9 @@ un::Fd ikRightUpper("GorillaIK", "rightUpperArm");
 un::Fd ikRightLower("GorillaIK", "rightLowerArm");
 un::Fd ikRightHand("GorillaIK", "rightHand");
 un::Fn trPose("UnityEngine.Transform", "GetPositionAndRotation", {"UnityEngine.Vector3&", "UnityEngine.Quaternion&"});
+
+un::Fn lineCast("UnityEngine.Physics", "Linecast", {"UnityEngine.Vector3", "UnityEngine.Vector3", "System.Int32", "UnityEngine.QueryTriggerInteraction"});
+un::Fd walkLayers("GorillaLocomotion.GTPlayer", "locomotionEnabledLayers");
 
 bool Same(const Color& a, const Color& b) {
     return std::fabs(a.r - b.r) < 0.004f && std::fabs(a.g - b.g) < 0.004f && std::fabs(a.b - b.b) < 0.004f && std::fabs(a.a - b.a) < 0.004f;
@@ -281,10 +288,15 @@ void DropVis(RigVis& v) {
     v.box.Destroy();
     v.card.Destroy();
     v.glow.Destroy();
+    v.wall.Destroy();
     DropLine(v.tracer);
     DropLine(v.arms);
     DropLine(v.spine);
     v.ik.reset();
+    v.wallCheck = -1.0f;
+    v.wallVotes = 0;
+    v.wallKnown = false;
+    v.hidden = false;
     v.slot = -1;
 }
 
@@ -525,28 +537,57 @@ void Face(vrq::Quad& q, Vec3 pos, const World& w) {
     q.SetPose(pos, un::LookRotation(fwd, {0, 1, 0}));
 }
 
-void Glow(RigVis& v, const Rig& r, const World& w, bool want) {
+bool Blocked(Vec3 from, Vec3 to, int mask) {
+    if (!mask) return false;
+    int trig = 1;
+    return lineCast.Bool(nullptr, {&from, &to, &mask, &trig});
+}
+
+void Glow(RigVis& v, const Rig& r, const World& w, bool want, int mask, float dt, int n) {
     if (!want) {
         if (v.glow.Alive()) v.glow.Destroy();
+        if (v.wall.Alive()) v.wall.Destroy();
+        v.wallCheck = -1.0f;
+        v.wallVotes = 0;
+        v.wallKnown = false;
+        v.hidden = false;
         return;
-    }
-    if (!v.glow.Alive()) {
-        mono::Object* tex = GlowTexture();
-        int layer = hud::CurrentLayer();
-        if (!tex || layer < 0 || !v.glow.Create("Fathom Glow", layer, tex, false, 10)) return;
-        v.glow.SetUv({0, 0, 1, 1});
     }
     float rs = r.scale, s = w.scale;
     Vec3 center = un::Sub(r.head, Vec3{0.0f, 0.30f * rs, 0.0f});
+    if (v.wallCheck < 0.0f) v.wallCheck = 0.02f * (float)(n % 5);
+    v.wallCheck -= dt;
+    if (v.wallCheck <= 0.0f) {
+        v.wallCheck = std::max(v.wallCheck + 0.1f, 0.01f);
+        bool blocked = Blocked(w.headPos, center, mask) && Blocked(w.headPos, r.head, mask);
+        if (!v.wallKnown) {
+            v.hidden = blocked;
+            v.wallKnown = true;
+        } else if (blocked == v.hidden) {
+            v.wallVotes = 0;
+        } else if (++v.wallVotes >= 2) {
+            v.hidden = blocked;
+            v.wallVotes = 0;
+        }
+    }
+    vrq::Quad& q = v.hidden ? v.wall : v.glow;
+    vrq::Quad& other = v.hidden ? v.glow : v.wall;
+    if (other.Alive()) other.Show(false);
+    if (!q.Alive()) {
+        mono::Object* tex = GlowTexture();
+        int layer = hud::CurrentLayer();
+        if (!tex || layer < 0 || !q.Create(v.hidden ? "Fathom Glow Wall" : "Fathom Glow", layer, tex, v.hidden, 10)) return;
+        q.SetUv({0, 0, 1, 1});
+    }
     Vec3 away = un::Sub(center, w.headPos);
     float d = un::Len(away);
     Vec3 dir = d > 1e-3f ? un::Mul(away, 1.0f / d) : Vec3{0, 0, 1};
     Color col = w.tagGame && r.tagged ? kGlowRed : kGlowGreen;
     col.a *= std::clamp((d - 0.4f * s) / (1.6f * s), 0.35f, 1.0f);
-    v.glow.SetSize(1.7f * rs, 2.0f * rs);
-    v.glow.SetColor(col);
-    Face(v.glow, un::Add(center, un::Mul(dir, 0.22f * rs)), w);
-    v.glow.Show(true);
+    q.SetSize(1.7f * rs, 2.0f * rs);
+    q.SetColor(col);
+    Face(q, un::Add(center, un::Mul(dir, 0.22f * rs)), w);
+    q.Show(true);
 }
 
 void Tracer(RigVis& v, const Rig& r, const World& w, bool want) {
@@ -750,6 +791,11 @@ void Tick(const Ctx& c) {
     std::vector<const Rig*> order;
     AssignSlots(w, info && drawn, order);
     float s = w.scale;
+    int mask = 0;
+    if (gm && drawn && w.player && lineCast.ok()) {
+        mask = walkLayers.Get<int>(w.player, 0);
+        if (!mask) mask = 0x0C000201;
+    }
     if (drawn) {
         for (const Rig& r : w.rigs) {
             if (r.local) continue;
@@ -757,7 +803,7 @@ void Tick(const Ctx& c) {
             v.seen = true;
             float rs = r.scale;
             bool inRange = r.dist <= kRange * s;
-            Glow(v, r, w, gm && inRange);
+            Glow(v, r, w, gm && inRange, mask, c.dt, (int)(&r - w.rigs.data()));
             Tracer(v, r, w, tracers && inRange);
             Skeleton(v, r, w, bones && inRange);
             if (next.box && inRange) {
