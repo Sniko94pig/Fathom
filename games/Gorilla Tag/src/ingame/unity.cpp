@@ -18,7 +18,8 @@ std::unordered_set<std::string> told;
 const char* kSearch[] = {"Assembly-CSharp",          "UnityEngine.CoreModule", "UnityEngine.PhysicsModule", "UnityEngine.UI",
                          "UnityEngine.UIModule",     "UnityEngine.AudioModule", "UnityEngine.XRModule",     "UnityEngine.InputLegacyModule",
                          "UnityEngine.TextRenderingModule", "PhotonVoice",      "PhotonVoice.API",          "PhotonVoice.PUN",
-                         "Photon3Unity3D",           "PhotonRealtime",         "PhotonUnityNetworking",    "mscorlib"};
+                         "Photon3Unity3D",           "PhotonRealtime",         "PhotonUnityNetworking",    "PlayFab",
+                         "mscorlib"};
 
 mono::Image* Img(const char* assembly) {
     if (!assembly || !*assembly) return nullptr;

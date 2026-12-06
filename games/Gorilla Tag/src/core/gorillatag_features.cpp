@@ -138,6 +138,7 @@ void BuildFeatures(Model& m) {
     Input(m, Players, "join_room", "Join room", "Joins a room by its code, like the room computer", "Room code", "Join");
     Toggle(m, Players, "auto_join", "Auto join", "Joins your last room code when the game starts");
     Action(m, Players, "leave_server", "Leave server", "Leaves the room right away", "Leave");
+    Input(m, Players, "name_changer", "Name changer", "Changes your name, like the room computer", "New name", "Set");
 
     Option(m, "vr_sounds", "Press sound", "A click when you press a button");
     Option(m, "vr_haptics", "Press buzz", "A small buzz when you press a button");

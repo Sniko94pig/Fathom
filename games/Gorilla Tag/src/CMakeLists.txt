@@ -22,6 +22,7 @@ add_library(fathom_gorillatag SHARED
   ${GT_SRC}/ingame/soundpage.cpp
   ${GT_SRC}/ingame/rooms.cpp
   ${GT_SRC}/ingame/roompage.cpp
+  ${GT_SRC}/ingame/names.cpp
   ${GT_SRC}/ingame/audio.cpp
   ${GT_SRC}/ingame/picker.cpp
   ${GT_SRC}/ingame/keys.cpp
