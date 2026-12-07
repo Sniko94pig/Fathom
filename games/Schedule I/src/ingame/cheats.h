@@ -1,0 +1,88 @@
+#pragma once
+#include "core/model.h"
+#include "ingame/il2cpp.h"
+#include "ingame/unity.h"
+#include <functional>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+
+namespace schedule1 {
+
+struct Snap {
+    std::unordered_map<std::string, bool> on;
+    std::unordered_map<std::string, float> value;
+    bool menuOpen = false;
+    bool menuFocused = false;
+    bool mapVisible = false;
+
+    bool On(const char* id) const {
+        auto it = on.find(id);
+        return it != on.end() && it->second;
+    }
+    float Value(const char* id, float fallback = 1.0f) const {
+        auto it = value.find(id);
+        return it != value.end() ? it->second : fallback;
+    }
+};
+
+struct Ctx {
+    const Snap& s;
+    const Snap& prev;
+    il2::Object* player = nullptr;
+    bool inWorld = false;
+    bool stopping = false;
+    core::Session session = core::Session::Solo;
+    double now = 0;
+    float dt = 0;
+    bool cheats = true;
+    bool others = false;
+};
+
+struct Group {
+    const char* name = "";
+    bool (*resolve)(std::string& err) = nullptr;
+    bool (*supported)(const std::string& id) = nullptr;
+    void (*tick)(const Ctx& c) = nullptr;
+    bool (*action)(const std::string& id, const Ctx& c) = nullptr;
+    void (*release)(const Ctx& c) = nullptr;
+    void (*wire)(core::Model& m, std::mutex& lock) = nullptr;
+    bool (*start)(std::string& err) = nullptr;
+};
+
+struct InHook {
+    InHook();
+    ~InHook();
+};
+
+void Note(const std::string& text);
+bool GameFocused();
+bool KeyDown(int vk);
+const std::wstring& Folder();
+il2::Object* LocalPlayer();
+il2::Object* PlayerMovementOf(il2::Object* player);
+il2::Object* PlayerCameraObj();
+bool Teleport(un::Vec3 pos, bool keepCar, std::string& where);
+void Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);
+bool AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then);
+void Warn(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
+bool NoLimits();
+int SpawnCap(int wanted, int alive, int perClick, int total);
+bool InWorldNow();
+bool AloneNow();
+bool Hook(il2::Method* m, void* detour, void** orig, const char* what, std::string* why = nullptr);
+void Broken(const std::string& id, const std::string& why);
+il2::Method* StaticMethod(il2::Class* c, const char* name, int args);
+il2::Object* Singleton(il2::Class* c);
+
+const Group& PlayerGroup();
+const Group& MoneyGroup();
+const Group& ProductionGroup();
+const Group& WorldGroup();
+const Group& VehicleGroup();
+const Group& WeaponGroup();
+const Group& EspGroup();
+const Group& SpawnGroup();
+const Group& MapGroup();
+
+}
