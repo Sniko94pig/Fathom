@@ -70,8 +70,10 @@ bool CanTeleport();
 bool CarSideSpot(un::Vec3 target, un::Vec3& out);
 int RemoveSpawnedCars(int& skipped);
 void CarMarkers(std::vector<core::Marker>& out);
-void Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);
-bool AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then);
+enum class Asked { Done, Later, Asking, Failed };
+
+bool Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);
+Asked AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then);
 void Warn(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
 bool NoLimits();
 int SpawnCap(int wanted, int alive, int perClick, int total);

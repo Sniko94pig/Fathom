@@ -257,17 +257,22 @@ void Wire(core::Model& m, std::mutex&) {
         }
         bool capped = amount > kMaxAdd;
         amount = std::min(amount, kMaxAdd);
-        auto later = std::make_shared<bool>(false);
-        auto run = [amount, later] {
-            bool say = *later;
-            Queue("add_cash", [amount, say](const Ctx&) { AddCash(amount, say); });
+        auto inside = std::make_shared<bool>(true);
+        auto queued = std::make_shared<bool>(false);
+        auto run = [amount, inside, queued] {
+            bool say = !*inside;
+            *queued = Queue("add_cash", [amount, say](const Ctx&) { AddCash(amount, say); });
+            if (!*queued && say) Note("Too much at once, try again in a moment");
         };
-        bool now = AskOnce("add_cash", "Add cash?",
-                           "Cash you add stays in your save and can't be taken back. Your saves are backed up first.", run);
-        if (!now) *later = true;
+        Asked how = AskOnce("add_cash", "Add cash?",
+                            "Cash you add stays in your save and can't be taken back. Your saves are backed up first.", run);
+        *inside = false;
         std::string sum = "$" + std::to_string(amount);
-        if (!now) row.result = "Confirm to add " + sum;
-        else row.result = capped ? "Added " + sum + ", the most at once" : "Added " + sum + " cash";
+        if (*queued) row.result = capped ? "Added " + sum + ", the most at once" : "Added " + sum + " cash";
+        else if (how == Asked::Asking) row.result = "Confirm to add " + sum;
+        else if (how == Asked::Later) row.result = "Adding " + sum + " after the save backup";
+        else if (how == Asked::Failed) row.result = "Backup failed, nothing was added";
+        else row.result = "Too much at once, try again in a moment";
     };
 }
 

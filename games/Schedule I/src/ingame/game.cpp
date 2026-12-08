@@ -7,9 +7,11 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <unordered_set>
 
 namespace schedule1 {
@@ -63,6 +65,10 @@ std::unordered_set<std::string> sessionOk;
 std::vector<std::string> restoreCounts;
 bool dontAskLoaded = false;
 bool backedUp = false;
+bool backupClosed = false;
+std::future<std::string> backupJob;
+std::unordered_set<std::string> heldIds;
+std::vector<std::function<void()>> waiting;
 
 struct AskSpec {
     const char* id;
@@ -110,12 +116,12 @@ struct WorldRefs {
     Fld movementInst;
     Class* camera = nullptr;
     Fld cameraInst;
-    Method *setCanLook = nullptr, *getCanLook = nullptr;
+    Method *setCanLook = nullptr, *getCanLook = nullptr, *uiCount = nullptr;
     Class* loadMgr = nullptr;
     Fld loadInst, loading;
     Method *isServer = nullptr, *isClient = nullptr;
     Class* lobby = nullptr;
-    Method* inLobby = nullptr;
+    Method* lobbyPlayers = nullptr;
 } W;
 
 using TickFn = void (*)(const void*);
@@ -166,16 +172,53 @@ void SaveDontAsk() {
     }
 }
 
-bool BackupOnce() {
-    if (backedUp || !model || !model->backupSaves || !model->lastBackup.empty()) return true;
-    std::string path = model->backupSaves();
-    if (path.empty()) {
+bool BackedUp() { return backedUp || !model || !model->backupSaves || !model->lastBackup.empty(); }
+
+bool StartBackup() {
+    if (backupJob.valid()) return true;
+    if (backupClosed) return false;
+    auto backup = model->backupSaves;
+    try {
+        backupJob = std::async(std::launch::async, [backup] { return backup(); });
+    } catch (...) {
         Note("Backup failed, nothing was changed");
         return false;
     }
+    Note("Backing up your saves first\xe2\x80\xa6");
+    return true;
+}
+
+Asked AfterBackup(const std::function<void()>& fn) {
+    if (BackedUp()) {
+        fn();
+        return Asked::Done;
+    }
+    if (!StartBackup()) return Asked::Failed;
+    waiting.push_back(fn);
+    return Asked::Later;
+}
+
+void PumpBackup() {
+    if (!backupJob.valid() || backupJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    std::string path;
+    try {
+        path = backupJob.get();
+    } catch (...) {
+        path.clear();
+    }
+    std::unordered_set<std::string> ids;
+    ids.swap(heldIds);
+    std::vector<std::function<void()>> fns;
+    fns.swap(waiting);
+    if (path.empty()) {
+        for (const std::string& id : ids)
+            if (Feature* f = model->find(id)) core::SetFeature(*model, *f, false);
+        Note("Backup failed, nothing was changed");
+        return;
+    }
     model->lastBackup = path;
     backedUp = true;
-    return true;
+    for (const auto& fn : fns) fn();
 }
 
 const AskSpec* SpecFor(const std::string& id) {
@@ -213,10 +256,13 @@ void ToggleAsk(Feature& f) {
     if (!a) return;
     if (!f.on) {
         if (a->every) sessionOk.erase(a->id);
+        heldIds.erase(f.id);
         return;
     }
     if (!asker || Confirmed(*a)) {
-        if (!a->every && !BackupOnce()) f.on = false;
+        if (a->every || BackedUp()) return;
+        if (StartBackup()) heldIds.insert(f.id);
+        else f.on = false;
         return;
     }
     f.on = false;
@@ -294,6 +340,7 @@ Snap TakeSnap() {
     if (!droppedPending.empty()) ApplyDropped();
     ApplyBroken();
     GateAsks();
+    PumpBackup();
     if (sessionKnown && model->session != lastSession) model->session = lastSession;
     model->guestCheats = false;
     ApplyGuest(sessionKnown && lastSession == core::Session::Client);
@@ -302,7 +349,7 @@ Snap TakeSnap() {
     bool allowed = model->cheatsAllowed();
     for (const Feature& f : model->features) {
         bool live = f.available && !f.building && allowed;
-        if (f.kind == core::Kind::Toggle) s.on[f.id] = live && f.on;
+        if (f.kind == core::Kind::Toggle) s.on[f.id] = live && f.on && !heldIds.count(f.id);
         else if (f.kind == core::Kind::Slider) s.value[f.id] = live ? f.value : f.def;
     }
     limitsOff = s.On("no_limits");
@@ -323,10 +370,10 @@ core::Session DetectSession(bool& others) {
     return others ? core::Session::Host : core::Session::Solo;
 }
 
-bool InLobby() {
-    if (!W.lobby || !W.inLobby) return false;
+bool LobbyOthers() {
+    if (!W.lobby || !W.lobbyPlayers) return false;
     Object* lb = Singleton(W.lobby);
-    return lb && un::CallBool(W.inLobby, lb);
+    return lb && un::CallInt(W.lobbyPlayers, lb) > 1;
 }
 
 void PublishSession(core::Session s) {
@@ -378,18 +425,30 @@ void MenuInput(bool stopping) {
         }
         return;
     }
-    if (lookTaken) {
-        lookTaken = false;
-        Object* cam = CameraObj();
-        if (cam && W.setCanLook) {
-            bool yes = true;
-            un::Call(W.setCanLook, cam, {&yes});
-        }
+    bool took = lookTaken, freed = cursorFreed;
+    lookTaken = false;
+    cursorFreed = false;
+    if (!took && !freed) return;
+    Object* cam = CameraObj();
+    int lock = lockWas;
+    bool visible = visibleWas, look = took;
+    int screens = cam && W.uiCount ? un::CallInt(W.uiCount, cam, {}, -1) : -1;
+    if (!cam) {
+        lock = 0;
+        visible = true;
+        look = false;
+    } else if (screens >= 0) {
+        lock = screens == 0 ? 1 : 0;
+        visible = screens > 0;
+        look = took && screens == 0;
     }
-    if (cursorFreed) {
-        cursorFreed = false;
-        if (un::E.cursorSetLock) un::Call(un::E.cursorSetLock, nullptr, {&lockWas});
-        if (un::E.cursorSetVisible) un::Call(un::E.cursorSetVisible, nullptr, {&visibleWas});
+    if (look && W.setCanLook) {
+        bool yes = true;
+        un::Call(W.setCanLook, cam, {&yes});
+    }
+    if (freed) {
+        if (un::E.cursorSetLock) un::Call(un::E.cursorSetLock, nullptr, {&lock});
+        if (un::E.cursorSetVisible) un::Call(un::E.cursorSetVisible, nullptr, {&visible});
     }
 }
 
@@ -496,7 +555,7 @@ void Tick() {
     bool others = false;
     core::Session session = DetectSession(others);
     PublishSession(session);
-    aloneFlag = !others && !InLobby();
+    aloneFlag = !others && !LobbyOthers();
     bool cheats = session != core::Session::Client;
     if (!cheats) s = OffSnap(s);
     Object* player = LocalPlayer();
@@ -583,9 +642,11 @@ void Note(const std::string& text) {
     if (notes.size() < 32) notes.push_back(text);
 }
 
-void Queue(const std::string& id, const std::function<void(const Ctx&)>& fn) {
+bool Queue(const std::string& id, const std::function<void(const Ctx&)>& fn) {
     std::lock_guard<std::mutex> g(qLock);
-    if (jobs.size() < 64) jobs.push_back({id, fn});
+    if (jobs.size() >= 64) return false;
+    jobs.push_back({id, fn});
+    return true;
 }
 
 void Broken(const std::string& id, const std::string& why) {
@@ -593,20 +654,17 @@ void Broken(const std::string& id, const std::string& why) {
     brokenPending.push_back({id, why});
 }
 
-bool AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then) {
+Asked AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then) {
     LoadDontAsk();
-    if (dontAsk.count(key) || !asker) {
-        if (BackupOnce()) then();
-        return true;
-    }
+    if (dontAsk.count(key) || !asker) return AfterBackup(then);
     std::string k = key;
     std::function<void()> fn = then;
     asker(title, body, "OK, don't ask again", [k, fn] {
         dontAsk.insert(k);
         SaveDontAsk();
-        if (BackupOnce()) fn();
+        AfterBackup(fn);
     });
-    return false;
+    return Asked::Asking;
 }
 
 void Warn(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
@@ -725,6 +783,7 @@ bool Prepare(std::string& err) {
         W.cameraInst = un::F(W.camera, "instance");
         W.setCanLook = un::M(W.camera, "SetCanLook", 1);
         W.getCanLook = il2::Getter(W.camera, "CanLook");
+        W.uiCount = un::M(W.camera, "get_ActiveUIElementCount", 0);
     }
     W.loadMgr = un::C("Assembly-CSharp", "ScheduleOne.Persistence", "LoadManager");
     if (W.loadMgr) {
@@ -736,7 +795,7 @@ bool Prepare(std::string& err) {
         W.isClient = il2::FindStaticMethod(finder, "get_IsClient", 0);
     }
     W.lobby = un::C("Assembly-CSharp", "ScheduleOne.Networking", "Lobby");
-    W.inLobby = W.lobby ? un::M(W.lobby, "get_IsInLobby", 0) : nullptr;
+    W.lobbyPlayers = W.lobby ? un::M(W.lobby, "get_PlayerCount", 0) : nullptr;
     if (slots.empty()) {
         for (const Group* g : {&PlayerGroup(), &MoneyGroup(), &ProductionGroup(), &WorldGroup(), &VehicleGroup(), &WeaponGroup(),
                                &EspGroup(), &SpawnGroup(), &MapGroup()}) {
@@ -827,6 +886,18 @@ void RequestStop() {
 bool Stopped() { return stop.load() >= 2 && ticking.load() == 0; }
 
 bool SafeToUnload() { return stop.load() == 2; }
+
+void FinishBackup() {
+    std::future<std::string> job;
+    if (modelLock) {
+        std::lock_guard<std::mutex> g(*modelLock);
+        backupClosed = true;
+        job = std::move(backupJob);
+    }
+    if (!job.valid()) return;
+    LOG("waiting for the save backup to finish");
+    job.wait();
+}
 
 bool Idle() { return inHook.load() == 0; }
 

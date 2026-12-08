@@ -47,22 +47,30 @@ EndFn oEndOfDay = nullptr;
 
 bool Inst(const Fld& f) { return f && !f.isStatic; }
 
+struct WorkCheck {
+    Object* self;
+    bool unpaid;
+    WorkCheck(Object* s, bool u) : self(s), unpaid(u) {
+        if (unpaid) un::SetVal<bool>(self, R.paid, true);
+        ++endOverride;
+    }
+    ~WorkCheck() {
+        --endOverride;
+        if (unpaid) un::SetVal<bool>(self, R.paid, false);
+    }
+};
+
 bool HookEndOfDay(Object* self, const void* mi) {
     InHook h;
-    if (endOverride > 0) return false;
+    if (allDay.load() && endOverride > 0) return false;
     return oEndOfDay(self, mi);
 }
 
 bool HookCanWork(Object* self, const void* mi) {
     InHook h;
     if (!allDay.load() || !self || !Inst(R.paid)) return oCanWork(self, mi);
-    bool paid = un::Val<bool>(self, R.paid, true);
-    if (!paid) un::SetVal<bool>(self, R.paid, true);
-    ++endOverride;
-    bool ok = oCanWork(self, mi);
-    --endOverride;
-    if (!paid) un::SetVal<bool>(self, R.paid, false);
-    return ok;
+    WorkCheck check(self, !un::Val<bool>(self, R.paid, true));
+    return oCanWork(self, mi);
 }
 
 Method* TimePassOf(Object* o, Class* base) {

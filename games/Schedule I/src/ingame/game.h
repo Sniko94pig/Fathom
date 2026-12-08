@@ -15,6 +15,7 @@ bool Start(std::string& err);
 void RequestStop();
 bool Stopped();
 bool SafeToUnload();
+void FinishBackup();
 bool Idle();
 std::vector<std::string> TakeNotes();
 void SetMenu(bool open, bool focused);

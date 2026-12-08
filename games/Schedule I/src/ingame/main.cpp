@@ -146,6 +146,7 @@ bool Unload() {
             LOG("waiting for the game to draw a frame so the cheats can be switched off");
         }
     }
+    s1game::FinishBackup();
     bool safe = s1game::SafeToUnload();
     if (!safe) LOG("the menu file stays loaded but does nothing until the game closes");
     {
