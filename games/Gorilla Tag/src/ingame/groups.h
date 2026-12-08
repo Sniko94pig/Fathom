@@ -18,12 +18,19 @@ std::string Result(const std::string& id, const std::vector<std::string>& in);
 
 namespace gttag {
 
+struct Beam {
+    bool show = false;
+    bool locked = false;
+    un::Vec3 from, to;
+};
+
 bool Resolve();
 bool Supported(const std::string& id);
 void Tick(const gt::Ctx& c);
 void Release(const gt::Ctx& c);
 void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
 std::string Result(const std::string& id, const std::vector<std::string>& in);
+Beam GunBeam();
 
 }
 

@@ -65,6 +65,11 @@ Feature& Personal(Feature& f) {
     return f;
 }
 
+Feature& Building(Feature& f) {
+    f.building = true;
+    return f;
+}
+
 Feature& Option(Model& m, const char* id, const char* label, const char* hint) {
     Feature& f = Add(m, Tab::Settings, id, label, hint);
     f.group = "VR menu";
@@ -116,6 +121,9 @@ void BuildFeatures(Model& m) {
     Personal(Slider(m, Tagging, "flick_aim", "Flick aim help", "How far off your swing can aim, wider is easier", 10.0f, 45.0f, 25.0f, 5.0f,
                     "%.0f\xC2\xB0"));
     Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks need that trigger held, Jetpack then needs both");
+    Toggle(m, Tagging, "tp_tag_gun", "Teleport tag gun", "Hold right grip to aim, trigger teleports and tags");
+    Building(Toggle(m, Tagging, "tag_gun", "Tag gun", "Tags from far away, the room's master blocks it"));
+    Toggle(m, Tagging, "tag_all", "Tag all", "Teleports behind each player and tags them");
 
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
     Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");

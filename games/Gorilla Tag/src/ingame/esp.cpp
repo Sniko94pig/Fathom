@@ -335,6 +335,19 @@ void DropVis(RigVis& v) {
     v.slot = -1;
 }
 
+Line gunLine;
+
+void GunTick(const World& w) {
+    gttag::Beam b = gttag::GunBeam();
+    if (!b.show || hud::CurrentLayer() < 0 || !LinesOk() || !un::Finite(b.from) || !un::Finite(b.to)) {
+        if (gunLine.go.held()) DropLine(gunLine);
+        return;
+    }
+    Vec3 pts[2] = {b.from, b.to};
+    Color col = b.locked ? Color{0.35f, 1.0f, 0.45f, 0.95f} : Color{1.0f, 1.0f, 1.0f, 0.55f};
+    SetLine(gunLine, "Fathom Gun", pts, 2, col, 0.012f * w.scale, 0.006f * w.scale);
+}
+
 void DropAllVis() {
     for (auto& [k, v] : vis) DropVis(v);
     vis.clear();
@@ -692,6 +705,7 @@ void Tick(const Ctx& c) {
     colorsOn = gm;
     if (c.stopping || !w.ready) {
         DropAllVis();
+        DropLine(gunLine);
         DropCopies();
         DropLineMaterial();
         ForgetShader();
@@ -772,7 +786,8 @@ void Tick(const Ctx& c) {
         DropVis(it->second);
         it = vis.erase(it);
     }
-    if (!tracers && !bones && lineMat.held()) DropLineMaterial();
+    GunTick(w);
+    if (!tracers && !bones && !gunLine.go.held() && lineMat.held()) DropLineMaterial();
     if (noShaderLogged && !noShaderTold) {
         noShaderTold = true;
         c.Note("Tracers, Skeleton ESP, X-ray and the chams can't show: the game's see-through shader is missing");
@@ -790,6 +805,7 @@ void Tick(const Ctx& c) {
 
 void Release(const Ctx&) {
     DropAllVis();
+    DropLine(gunLine);
     DropCopies();
     DropLineMaterial();
     ForgetShader();
