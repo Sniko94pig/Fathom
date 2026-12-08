@@ -46,6 +46,7 @@ std::string GameFor(const std::string& prefix, std::string& note) {
     if (prefix == "Cyberpunk2077") return "Cyberpunk 2077";
     if (prefix == "FiveNightsAtFreddys") return "Five Nights at Freddy's";
     if (prefix == "TheThrillOfTheFight") return "The Thrill of the Fight";
+    if (prefix == "ScheduleI") return "Schedule I";
     if (prefix.rfind("Revive", 0) == 0) {
         note = "Before a revive";
         return "Sons of the Forest";

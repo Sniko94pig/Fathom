@@ -227,6 +227,13 @@ fs::path SotfSaves(const inject::Paths&) {
     return fs::path(buf) / L"AppData" / L"LocalLow" / L"Endnight" / L"SonsOfTheForest" / L"Saves";
 }
 
+fs::path S1Saves(const inject::Paths&) {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH * 2);
+    if (!n || n >= MAX_PATH * 2) return {};
+    return fs::path(buf) / L"AppData" / L"LocalLow" / L"TVGS" / L"Schedule I" / L"Saves";
+}
+
 fs::path UkSaves(const inject::Paths& p) { return fs::path(p.win64) / L"Saves"; }
 
 fs::path GdSaves(const inject::Paths&) {
@@ -571,6 +578,15 @@ fs::path ThrillOfTheFightMenu() {
     return out;
 }
 
+fs::path ScheduleIMenu() {
+    PWSTR local = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && local)
+        out = fs::path(local) / L"Fathom" / L"Schedule I";
+    CoTaskMemFree(local);
+    return out;
+}
+
 fs::path GorillaTagMenu() {
     PWSTR local = nullptr;
     fs::path out;
@@ -727,6 +743,8 @@ const Spec kGorillaTag{L"Gorilla Tag.exe", L"Gorilla Tag", L"fathom_gorillatag.d
 const Spec kThrillOfTheFight{L"totf_oculus.exe", L"The Thrill of the Fight", L"fathom_totf.dll", L"fathom_totf.run.dll", "The Thrill of the Fight", 494150,
                              L"TheThrillOfTheFight", ThrillOfTheFightSaves, nullptr, nullptr, ThrillOfTheFightMenu, false, nullptr, false,
                              L"The Thrill of the Fight.exe"};
+const Spec kScheduleI{L"Schedule I.exe", L"Schedule I", L"fathom_schedule1.dll", L"fathom_schedule1.run.dll", "Schedule I", 3164500, L"ScheduleI", S1Saves,
+                      nullptr, nullptr, ScheduleIMenu};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

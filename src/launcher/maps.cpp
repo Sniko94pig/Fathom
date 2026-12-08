@@ -7,6 +7,7 @@
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -104,6 +105,38 @@ void SeaColor(float h, float* c) {
     while (i < 4 && d > stops[i + 1][0]) ++i;
     float t = std::clamp((d - stops[i][0]) / (stops[i + 1][0] - stops[i][0]), 0.0f, 1.0f);
     for (int k = 0; k < 3; ++k) c[k] = stops[i][k + 1] + (stops[i + 1][k + 1] - stops[i][k + 1]) * t;
+}
+
+bool LoadS1(const fs::path& folder, Image& img) {
+    std::string data = ReadAll(folder / L"map.png");
+    if (data.empty() || !Decode(data.data(), data.size(), img)) return false;
+    std::ifstream in(folder / L"map.txt");
+    std::string line;
+    int w = 0, h = 0, pts = 0;
+    double u[2] = {}, v[2] = {}, x[2] = {}, y[2] = {};
+    while (std::getline(in, line)) {
+        if (sscanf_s(line.c_str(), "size %d %d", &w, &h) == 2) continue;
+        double a, b, c, d;
+        if (pts < 2 && sscanf_s(line.c_str(), "point %lf %lf %lf %lf", &a, &b, &c, &d) == 4) {
+            u[pts] = a;
+            v[pts] = b;
+            x[pts] = c;
+            y[pts] = d;
+            ++pts;
+        }
+    }
+    SetWorld(ScheduleI, 0, 0, 0, 0);
+    if (pts == 2 && std::fabs(u[1] - u[0]) > 1 && std::fabs(v[1] - v[0]) > 1) {
+        if (w <= 0 || h <= 0) {
+            w = img.width;
+            h = img.height;
+        }
+        double sx = (x[1] - x[0]) / (u[1] - u[0]), sy = (y[1] - y[0]) / (v[1] - v[0]);
+        double x0 = x[0] - u[0] * sx, x1 = x[0] + (w - u[0]) * sx;
+        double top = y[0] - v[0] * sy, bottom = y[0] + (h - v[0]) * sy;
+        SetWorld(ScheduleI, (float)x0, (float)-bottom, (float)x1, (float)-top);
+    }
+    return true;
 }
 
 bool ComposeSn2(const fs::path& folder, Image& img) {
@@ -242,6 +275,10 @@ void Run(Request r) {
         } else if (g == GrandTheftAutoV) {
             if (LoadBundled(kGtavPicture, img)) img.note = "The whole map of Los Santos and Blaine County, for Story Mode.";
             else img.note = "The map could not be opened.";
+        } else if (g == ScheduleI) {
+            if (!r.found[g]) img.note = "Schedule I is not installed on this PC.";
+            else if (LoadS1(r.folder[g], img)) img.note = "The game's own phone map, saved by the Fathom menu.";
+            else img.note = "Inject the Fathom menu into Schedule I once, and the map shows here.";
         } else if (g == SonsOfTheForest) {
             if (LoadBundled(kSonsPicture, img)) img.note = "The whole island, drawn from the game's terrain.";
             else img.note = "The map could not be opened.";

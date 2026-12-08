@@ -25,6 +25,7 @@
 #include "core/fnaf1_features.h"
 #include "core/gorillatag_features.h"
 #include "core/thrillofthefight_features.h"
+#include "core/schedule1_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
 #include "ui/ui.h"
@@ -1163,18 +1164,54 @@ int main(int argc, char** argv) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "schedule1") == 0) s.build(m);
+             schedule1::BuildFeatures(m);
+             Live(m, {}, {});
              home.game = launcher::FindGame("schedule1");
+             home.installed.assign(launcher::Games().size(), false);
+             home.installedWith.assign(launcher::Games().size(), nullptr);
+             home.installed[home.game] = true;
+             home.installedWith[home.game] = "Installed with Steam";
+             home.s1Paths.found = true;
+             home.s1Paths.win64 = L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Schedule I";
+             home.s1Paths.folder = L"C:\\Fathom\\Schedule I";
+             home.s1Paths.dll = home.s1Paths.folder + L"\\fathom_schedule1.dll";
+             home.s1Paths.settings = home.s1Paths.folder + L"\\settings.json";
+             home.s1Paths.log = home.s1Paths.folder + L"\\fathom.log";
+             home.canUnload = true;
+             home.inGameMenu = true;
+             home.s1State = inject::GameState::Injected;
+             home.liveLinked = true;
              u.embedded = true;
+             u.remote = true;
              u.backName = "All games";
              u.onBack = [] {};
              u.homeName = "Schedule I";
              u.homePage = [] { home.Draw(); };
              u.homeIcon = ICON_PLAY;
              u.onHome = true;
-             u.status = "Being built";
-             u.statusGood = false;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"98-launcher-schedule1-player", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             schedule1::BuildFeatures(m);
+             Live(m, {"god_mode", "unlimited_stamina"}, {});
+             home.game = launcher::FindGame("schedule1");
+             home.s1State = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Schedule I";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Survival;
+             u.status = "Linked to the game";
+             u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
         {"89-launcher-fnaf1", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

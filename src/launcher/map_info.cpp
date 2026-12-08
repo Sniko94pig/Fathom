@@ -1,6 +1,7 @@
 #include "launcher/maps.h"
 #include "ui/icons.h"
 #include "maps/places.h"
+#include <mutex>
 
 namespace launcher::maps {
 
@@ -65,7 +66,7 @@ const Sheet* Sheets(int game, int& count) {
 const char* Axis(int game) { return game == Subnautica2 || game == GrandTheftAutoV ? "Y" : "Z"; }
 
 const char* Title(int game) {
-    static const char* names[Count] = {"Subnautica", "Subnautica 2", "Sons of the Forest", "Borderlands 3", "Grand Theft Auto V"};
+    static const char* names[Count] = {"Subnautica", "Subnautica 2", "Sons of the Forest", "Borderlands 3", "Grand Theft Auto V", "Schedule I"};
     return game >= 0 && game < Count ? names[game] : "";
 }
 
@@ -94,7 +95,30 @@ const Kind* Kinds(int game, int& count) {
     return nullptr;
 }
 
+std::mutex worldLock;
+float liveWorld[Count][4] = {};
+bool liveSet[Count] = {};
+
+void SetWorld(int game, float x0, float z0, float x1, float z1) {
+    if (game < 0 || game >= Count) return;
+    std::lock_guard<std::mutex> l(worldLock);
+    liveWorld[game][0] = x0;
+    liveWorld[game][1] = z0;
+    liveWorld[game][2] = x1;
+    liveWorld[game][3] = z1;
+    liveSet[game] = x1 != x0 && z1 != z0;
+}
+
 bool World(int game, float& x0, float& z0, float& x1, float& z1) {
+    if (game == ScheduleI) {
+        std::lock_guard<std::mutex> l(worldLock);
+        if (!liveSet[game]) return false;
+        x0 = liveWorld[game][0];
+        z0 = liveWorld[game][1];
+        x1 = liveWorld[game][2];
+        z1 = liveWorld[game][3];
+        return true;
+    }
     if (game == Subnautica2) {
         x0 = -3886.9f;
         x1 = -800.6f;

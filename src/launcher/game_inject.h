@@ -35,6 +35,7 @@ extern const Spec kGtav;
 extern const Spec kCyberpunk;
 extern const Spec kGorillaTag;
 extern const Spec kThrillOfTheFight;
+extern const Spec kScheduleI;
 
 bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);

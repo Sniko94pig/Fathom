@@ -55,7 +55,7 @@ const std::vector<GameDef>& Games() {
         {"reddead2", "Red Dead Redemption 2", 1174180, "RDR2", false},
         {"rvthereyet", "RV There Yet?", 3949040, "RV", false},
         {"satisfactory", "Satisfactory", 526870, "SAT", false},
-        {"schedule1", "Schedule I", 3164500, "S1", false, true},
+        {"schedule1", "Schedule I", 3164500, "S1", true},
         {"sideeffects", "Side Effects", 3799100, "SE", false, true},
         {"skyrimse", "Skyrim Special Edition", 489830, "TES", false},
         {"sonsoftheforest", "Sons of the Forest", 1326470, "SOF", true},

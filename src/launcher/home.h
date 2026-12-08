@@ -47,6 +47,8 @@ struct Home {
     inject::GameState gtState = inject::GameState::NotRunning;
     inject::Paths totfPaths;
     inject::GameState totfState = inject::GameState::NotRunning;
+    inject::Paths s1Paths;
+    inject::GameState s1State = inject::GameState::NotRunning;
     bool findHook = false;
     bool busy = false;
     bool injectNow = false;
@@ -99,11 +101,11 @@ struct Home {
     bool mapSheetOpen = false;
     std::string mapStatus[maps::Count];
     float mapZoom[maps::Count] = {};
-    float mapCx[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
-    float mapCy[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    float mapCx[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    float mapCy[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
     bool mapHidden[maps::Count][8] = {};
-    bool mapAreaNames[maps::Count] = {true, true, true, true, true};
-    int mapPick[maps::Count] = {-1, -1, -1, -1, -1};
+    bool mapAreaNames[maps::Count] = {true, true, true, true, true, true};
+    int mapPick[maps::Count] = {-1, -1, -1, -1, -1, -1};
     float mapFly[maps::Count] = {};
     float mapFlyU[maps::Count] = {};
     float mapFlyV[maps::Count] = {};
