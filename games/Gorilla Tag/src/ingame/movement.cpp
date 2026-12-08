@@ -32,10 +32,6 @@ struct Bounds {
     Vec3 center, extents;
 };
 
-struct Ray {
-    Vec3 origin, dir;
-};
-
 struct Motion {
     Vec3 v;
     bool set = false;
@@ -58,8 +54,8 @@ struct Touches {
     bool Any() const { return on[0] || on[1]; }
 };
 
-const char* const kIds[] = {"fly",        "jetpack",     "fly_steps", "noclip",   "platforms", "sticky_platforms", "wall_climb",
-                            "tree_climb", "auto_branch", "no_slip",   "long_arms", "player_speed", "legit_speed",  "jump_power"};
+const char* const kIds[] = {"fly",        "jetpack", "fly_steps", "noclip",       "platforms",   "sticky_platforms", "wall_climb",
+                            "tree_climb", "no_slip", "long_arms", "player_speed", "legit_speed", "jump_power"};
 const int kQueryIgnoreTriggers = 1;
 const double kNoclipHold = 4.0;
 const int kStepSounds[] = {0, 7, 8, 9, 14, 31, 32, 94, 99, 189, 197, 198};
@@ -99,8 +95,6 @@ un::Fn overlap("UnityEngine.Physics", "OverlapSphere", {"UnityEngine.Vector3", "
 un::Fn raycast("UnityEngine.Physics", "Raycast",
                {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32", "UnityEngine.QueryTriggerInteraction"});
 un::Fn colliderBounds("UnityEngine.Collider", "get_bounds", 0);
-un::Fn closestPoint("UnityEngine.Collider", "ClosestPoint", 1);
-un::Fn colliderRay("UnityEngine.Collider", "Raycast", {"UnityEngine.Ray", "UnityEngine.RaycastHit&", "System.Single"});
 un::Fn meshConvex("UnityEngine.MeshCollider", "get_convex", 0);
 un::Fn hitCollider("UnityEngine.RaycastHit", "get_collider", 0);
 un::Fn parentOf("UnityEngine.Transform", "get_parent", 0);
@@ -153,6 +147,11 @@ un::Fn toWorld("UnityEngine.Transform", "TransformPoint", {"UnityEngine.Vector3"
 un::Fn checkSphere("UnityEngine.Physics", "CheckSphere", {"UnityEngine.Vector3", "System.Single", "System.Int32", "UnityEngine.QueryTriggerInteraction"});
 un::Fn playerDown("GorillaLocomotion.GTPlayerTransform", "get_Down", 0);
 un::Fn netInRoom("NetworkSystem", "get_InRoom", 0);
+un::Fn sphereCast("UnityEngine.Physics", "SphereCast",
+                  {"UnityEngine.Vector3", "System.Single", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32",
+                   "UnityEngine.QueryTriggerInteraction"});
+un::Fd preHold("GorillaLocomotion.GTPlayer", "lastPreHandholdVelocity");
+un::Fd preHold2("GorillaLocomotion.GTPlayer", "secondLastPreHandholdVelocity");
 
 struct FlyState {
     bool active = false;
@@ -200,45 +199,20 @@ struct Stick {
     bool down = false;
     bool waiting = false;
     bool held = false;
+    bool active = false;
     bool used = false;
     bool free = false;
     bool relOk = false;
+    bool bodyOk = false;
     float probe = 0.0f;
     float rise = 0.0f;
     float dy = 0.0f;
     uint64_t order = 0;
-    Vec3 rel, letGo;
+    Vec3 rel, letGo, lastBody, vel;
     un::Hold anchor, spot, grabber, player;
 };
 Stick sticks[2];
 uint64_t stickOrder = 0;
-
-struct Pick {
-    bool have = false;
-    int id = 0;
-    Vec3 point;
-};
-
-struct BranchState {
-    Pick target;
-    float scanIn = 0.0f;
-    float hold = 0.0f;
-    float armedFor = 0.0f;
-    bool armed = false;
-    bool waitRelease = false;
-    bool flying = false;
-    float air = 0.0f;
-    float lost = 0.0f;
-    bool contact = false;
-    Vec3 lastPoint;
-    int lastId = 0;
-    int grab = 0;
-    bool grabTree = false;
-    bool grabBranchy = false;
-    std::string grabMat;
-    bool logged = false;
-    double nextLog = 0.0;
-} branch;
 
 struct ColliderKinds {
     bool tried = false;
@@ -899,13 +873,6 @@ void Kinds() {
     kinds.mesh = un::Cls("UnityEngine.MeshCollider");
 }
 
-bool ClosestWorks(mono::Object* col) {
-    Kinds();
-    if ((kinds.box && un::IsA(col, kinds.box)) || (kinds.sphere && un::IsA(col, kinds.sphere)) || (kinds.capsule && un::IsA(col, kinds.capsule)))
-        return true;
-    return kinds.mesh && un::IsA(col, kinds.mesh) && meshConvex.Bool(col);
-}
-
 mono::Object* MaterialList(mono::Object* player) {
     if (!player || !matDatas.ok() || !soDatas.ok()) return nullptr;
     mono::Object* so = matDatas.Ref(player);
@@ -968,8 +935,6 @@ bool BranchShape(const Surface& sf) {
     if (sf.blocked || sf.trunkName) return false;
     return e[0] < 0.45f && e[1] < 0.9f && e[2] > 0.8f;
 }
-
-bool Targetable(const Surface& sf) { return sf.tree || (sf.treeMats && sf.mats == 1 && !sf.blocked) || BranchShape(sf); }
 
 const Surface* SurfaceOf(mono::Object* col, int id, int& budget) {
     if (id == 0) return nullptr;
@@ -1063,8 +1028,6 @@ void ClassifyTouches(const World& w, Touches& t) {
         t.branchy[i] = t.tree[i] || BranchShape(*sf);
     }
 }
-
-bool Holding() { return sticks[0].held || sticks[1].held; }
 
 bool CanStick() {
     return addHold.ok() && removeHold.ok() && interactor.ok() && leftClimber.ok() && rightClimber.ok() && climberGrabber.ok();
@@ -1166,17 +1129,31 @@ bool StartStick(const World& w, int i) {
     s.grabber.set(grabber);
     s.player.set(w.player);
     s.held = true;
+    s.active = true;
     s.order = ++stickOrder;
+    const Stick& other = sticks[1 - i];
+    s.bodyOk = other.held && other.bodyOk;
+    s.lastBody = other.lastBody;
+    s.vel = s.bodyOk ? other.vel : Vec3{};
     gt::Vibrate(i == 0, 0.15f, 0.03f);
     return true;
 }
 
-void EndStick(int i) {
+void Fling(mono::Object* p, const Stick& s, float scale) {
+    if (!s.active || !s.bodyOk || !preHold.ok() || !preHold2.ok()) return;
+    Vec3 v = ClampLen(s.vel, 5.5f * scale);
+    if (!un::Finite(v)) return;
+    preHold.Set<Vec3>(p, v);
+    preHold2.Set<Vec3>(p, v);
+}
+
+void EndStick(int i, const World* fling = nullptr) {
     Stick& s = sticks[i];
     if (s.held) {
         mono::Object* p = s.player.get();
         mono::Object* g = s.grabber.get();
         if (un::Alive(p) && SafeToRemove(p, g, s.spot.get())) {
+            if (fling && !sticks[1 - i].held) Fling(p, s, fling->scale);
             uint8_t left = i == 0 ? 1 : 0;
             removeHold.Call(p, {g, &left});
         }
@@ -1187,6 +1164,9 @@ void EndStick(int i) {
     s.grabber.reset();
     s.player.reset();
     s.held = false;
+    s.active = false;
+    s.bodyOk = false;
+    s.vel = {};
     s.order = 0;
 }
 
@@ -1217,18 +1197,55 @@ void KeepStick(const World& w, int i) {
         return;
     }
     const Stick& other = sticks[1 - i];
-    bool active = known ? a.held == spot : (!other.held || s.order > other.order);
+    s.active = known ? a.held == spot : (!other.held || s.order > other.order);
     Vec3 want = at;
-    if (!active) {
+    if (!s.active) {
         want = hand;
     } else {
-        if (std::fabs(s.dy) < 0.25f * w.scale) want.y -= 0.5f * s.dy;
-        Vec3 gap = un::Sub(want, hand);
+        Vec3 gap = un::Sub(at, hand);
         float most = 8.5f * w.scale * FixedStep();
         float len = un::Len(gap);
         if (len > most) want = un::Add(hand, un::Mul(gap, most / len));
     }
     if (un::Dist(want, at) > 1e-5f) un::SetPosition(go, want);
+}
+
+Vec3 HeadClear(const World& w, Vec3 move) {
+    float len = un::Len(move);
+    mono::Object* head = w.player ? headCol.Ref(w.player) : nullptr;
+    if (len < 1e-5f || !sphereCast.ok() || !un::Alive(head)) return move;
+    Vec3 from = un::Position(head);
+    float r = sphereRadius.Val<float>(head, {}, 0.1f) * 0.9f * w.scale;
+    if (!un::Finite(from) || !std::isfinite(r) || r <= 0.0f) return move;
+    Vec3 dir = un::Mul(move, 1.0f / len);
+    Hit h;
+    int mask = WalkMask(w);
+    int q = kQueryIgnoreTriggers;
+    bool ok = false;
+    mono::Object* res = sphereCast.Call(nullptr, {&from, &r, &dir, &h, &len, &mask, &q}, &ok);
+    if (!ok || mono::Result<uint8_t>(res) == 0 || Mine(h.collider) || !std::isfinite(h.distance)) return move;
+    return un::Mul(dir, std::clamp(h.distance - 0.01f * w.scale, 0.0f, len));
+}
+
+void Follow(const World& w, int i, float dt) {
+    Stick& s = sticks[i];
+    mono::Object* go = s.anchor.get();
+    mono::Object* g = s.grabber.get();
+    if (!s.held || !s.active || !w.player || !un::Alive(go) || !un::Alive(g)) return;
+    Vec3 move = un::Sub(un::Position(go), un::Position(g));
+    Vec3 body = un::Position(w.player);
+    if (!un::Finite(move) || !un::Finite(body)) return;
+    move = HeadClear(w, ClampLen(move, 0.12f * w.scale));
+    if (un::Len(move) > 1e-5f) {
+        body = un::Add(body, move);
+        un::SetPosition(w.player, body);
+    }
+    if (s.bodyOk && dt > 1e-4f && dt < 0.1f) {
+        Vec3 v = un::Mul(un::Sub(body, s.lastBody), 1.0f / dt);
+        if (un::Finite(v)) s.vel = un::Lerp(s.vel, v, Ease(dt, 20.0f));
+    }
+    s.lastBody = body;
+    s.bodyOk = true;
 }
 
 void Track(const World& w, int i, float dt) {
@@ -1275,7 +1292,7 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
         s.down = was ? grip > 0.4f : grip > 0.6f;
         bool press = s.down && !was;
         if (!live || !s.down) {
-            if (s.held) EndStick(i);
+            if (s.held) EndStick(i, live ? &w : nullptr);
             s.waiting = false;
             s.free = false;
             s.used = false;
@@ -1284,6 +1301,7 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
         if (s.held) {
             KeepStick(w, i);
             if (!s.held) Free(i);
+            else Follow(w, i, c.dt);
             continue;
         }
         if (press) {
@@ -1301,7 +1319,7 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
         if (!grabber) continue;
         s.probe -= c.dt;
         bool scan = press || s.probe <= 0.0f;
-        if (scan) s.probe = 0.05f;
+        if (scan) s.probe = 0.02f;
         if (!Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget) || !StartStick(w, i)) continue;
         s.waiting = false;
         s.used = true;
@@ -1310,468 +1328,6 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
             Free(1 - i);
         }
     }
-}
-
-Vec3 InBox(Vec3 p, const Bounds& b) {
-    return {std::clamp(p.x, b.center.x - b.extents.x, b.center.x + b.extents.x), std::clamp(p.y, b.center.y - b.extents.y, b.center.y + b.extents.y),
-            std::clamp(p.z, b.center.z - b.extents.z, b.center.z + b.extents.z)};
-}
-
-bool SurfacePoint(const World& w, mono::Object* col, const Bounds& b, Vec3 probe, Vec3& out) {
-    if (closestPoint.ok() && ClosestWorks(col)) {
-        out = closestPoint.Val<Vec3>(col, {&probe});
-        return un::Finite(out);
-    }
-    if (!colliderRay.ok()) return false;
-    Vec3 axis{};
-    if (b.extents.x >= b.extents.y && b.extents.x >= b.extents.z)
-        axis.x = b.extents.x;
-    else if (b.extents.y >= b.extents.z)
-        axis.y = b.extents.y;
-    else
-        axis.z = b.extents.z;
-    Vec3 aims[5] = {InBox(probe, b), b.center, un::Add(b.center, un::Mul(axis, 0.5f)), un::Sub(b.center, un::Mul(axis, 0.5f)),
-                    InBox(un::Sub(probe, Vec3{0.0f, 0.5f * w.scale, 0.0f}), b)};
-    bool found = false;
-    float best = 1e9f;
-    for (Vec3 aim : aims) {
-        Vec3 d = un::Sub(aim, w.headPos);
-        float len = un::Len(d);
-        if (len < 1e-3f) continue;
-        Ray r{w.headPos, un::Mul(d, 1.0f / len)};
-        Hit h;
-        float range = len + 2.0f * un::Len(b.extents);
-        bool ok = false;
-        mono::Object* res = colliderRay.Call(col, {&r, &h, &range}, &ok);
-        if (!ok || mono::Result<uint8_t>(res) == 0 || !un::Finite(h.point)) continue;
-        float gap = un::Dist(h.point, probe);
-        if (gap < best) {
-            best = gap;
-            out = h.point;
-            found = true;
-        }
-    }
-    return found;
-}
-
-float Ground(const World& w, Vec3 from, int ignore) {
-    Vec3 down{0, -1, 0};
-    int mask = WalkMask(w);
-    int trig = 1;
-    float top = from.y;
-    for (int k = 0; k < 3; ++k) {
-        Hit h;
-        float range = 30.0f;
-        bool ok = false;
-        mono::Object* r = raycast.Call(nullptr, {&from, &down, &h, &range, &mask, &trig}, &ok);
-        if (!ok || mono::Result<uint8_t>(r) == 0) return 1e9f;
-        if (h.collider != ignore) return top - h.point.y;
-        from = un::Sub(h.point, Vec3{0.0f, 0.02f, 0.0f});
-    }
-    return 1e9f;
-}
-
-struct Avoid {
-    Vec3 p[4];
-    int ids[4] = {0, 0, 0, 0};
-    int n = 0;
-    void Add(Vec3 at, int id) {
-        if (n >= 4) return;
-        p[n] = at;
-        ids[n] = id;
-        ++n;
-    }
-    bool Close(Vec3 q, float r) const {
-        for (int i = 0; i < n; ++i)
-            if (un::Dist(q, p[i]) < r) return true;
-        return false;
-    }
-    bool Holds(int id) const {
-        for (int i = 0; i < n; ++i)
-            if (id != 0 && ids[i] == id) return true;
-        return false;
-    }
-};
-
-struct Seen {
-    int id = 0;
-    std::string name, type;
-    Vec3 extents;
-    int layer = -1;
-    float score = 0.0f, dist = 0.0f;
-    const char* why = nullptr;
-};
-
-struct Diag {
-    int colliders = 0, rays = 0, hits = 0, pending = 0, hidden = 0;
-    std::vector<Seen> picks, rejects;
-};
-
-bool PlayerLayer(int layer) {
-    switch (layer) {
-    case 7:
-    case 8:
-    case 10:
-    case 13:
-    case 14:
-    case 16:
-    case 21:
-    case 24:
-    case 25:
-        return true;
-    default:
-        return false;
-    }
-}
-
-void Record(Diag* dg, int id, const Surface& sf, float score, float dist, const char* why) {
-    if (!dg) return;
-    if (PlayerLayer(sf.layer)) {
-        ++dg->hidden;
-        return;
-    }
-    if (dg->picks.size() + dg->rejects.size() > 400) return;
-    Seen e;
-    e.id = id;
-    e.name = sf.name;
-    e.type = sf.type;
-    e.extents = sf.extents;
-    e.layer = sf.layer;
-    e.score = score;
-    e.dist = dist;
-    e.why = why;
-    (why ? dg->rejects : dg->picks).push_back(std::move(e));
-}
-
-const char* Judge(const World& w, Vec3 p, Vec3 dir, const Avoid& av, float& score, float& dist) {
-    float s = w.scale;
-    Vec3 d = un::Sub(p, w.headPos);
-    dist = un::Len(d);
-    score = 0.0f;
-    if (!un::Finite(p)) return "bad point";
-    if (dist < 1.2f * s) return "too close";
-    if (dist > 6.5f * s) return "too far";
-    if (p.y < w.headPos.y - 2.5f * s) return "too low";
-    if (p.y > w.headPos.y + 2.0f * s) return "too high";
-    float ahead = un::Dot(Flat(d), dir);
-    if (ahead < 0.2f) return "behind";
-    if (av.Close(p, 1.3f * s)) return "just left";
-    score = ahead * 2.0f - std::fabs(dist - 3.0f * s) * 0.5f - std::fabs(p.y - w.headPos.y) * 0.4f;
-    return nullptr;
-}
-
-float Bonus(const Surface& sf) {
-    float b = 0.0f;
-    if (sf.tree || sf.treeMats) b += 0.8f;
-    if (sf.branchName) b += 0.5f;
-    if (sf.trunkName) b -= 1.0f;
-    if (!sf.tree && !sf.treeMats && !sf.branchName) b -= 0.5f;
-    return b;
-}
-
-void Scan(const World& w, Vec3 dir, const Avoid& av, Diag* dg) {
-    branch.target = Pick{};
-    dir = Flat(dir);
-    if (un::Len(dir) < 0.5f) return;
-    float s = w.scale;
-    int mask = WalkMask(w);
-    int budget = dg ? 64 : 24;
-    float best = -1e9f;
-    Pick pick;
-    auto consider = [&](int id, Vec3 p, float bonus, const Surface& sf) {
-        float score = 0.0f, dist = 0.0f;
-        const char* why = Judge(w, p, dir, av, score, dist);
-        if (!why) {
-            score += bonus;
-            if ((dg || score > best) && Ground(w, un::Sub(p, Vec3{0.0f, 0.05f * s, 0.0f}), id) < 1.5f * s) why = "near ground";
-        }
-        Record(dg, id, sf, score, dist, why);
-        if (why || score <= best) return;
-        best = score;
-        pick.have = true;
-        pick.id = id;
-        pick.point = p;
-    };
-    Vec3 center = un::Add(w.headPos, un::Mul(dir, 3.0f * s));
-    float radius = 4.0f * s;
-    int ignore = 1;
-    bool ok = false;
-    mono::Object* arr = overlap.Call(nullptr, {&center, &radius, &mask, &ignore}, &ok);
-    std::vector<mono::Object*> cols;
-    if (ok && arr) cols = un::ArrayItems(arr);
-    if (dg) dg->colliders = (int)cols.size();
-    Vec3 probe = un::Add(w.headPos, un::Mul(dir, 2.5f * s));
-    int checked = 0;
-    for (mono::Object* col : cols) {
-        if (checked >= 64) break;
-        if (!un::Alive(col)) continue;
-        ++checked;
-        int id = un::InstanceId(col);
-        if (Mine(id)) continue;
-        const Surface* sf = SurfaceOf(col, id, budget);
-        if (!sf) {
-            if (dg) ++dg->pending;
-            continue;
-        }
-        bool target = Targetable(*sf);
-        float big = Largest(*sf);
-        if (!target || big > 9.0f || (av.Holds(id) && big < 4.0f * s)) {
-            if (dg) {
-                Bounds b = colliderBounds.Val<Bounds>(col);
-                const char* why = !target ? "not a branch" : big > 9.0f ? "large, rays only" : "holding it";
-                Record(dg, id, *sf, 0.0f, un::Dist(w.headPos, b.center), why);
-            }
-            continue;
-        }
-        Bounds b = colliderBounds.Val<Bounds>(col);
-        Vec3 p;
-        if (!SurfacePoint(w, col, b, probe, p)) {
-            Record(dg, id, *sf, 0.0f, un::Dist(w.headPos, b.center), "no surface point");
-            continue;
-        }
-        consider(id, p, Bonus(*sf), *sf);
-    }
-    static const float kYaw[] = {-0.6f, -0.3f, 0.0f, 0.3f, 0.6f};
-    static const float kPitch[] = {-0.5f, -0.2f, 0.1f, 0.4f};
-    float heading = std::atan2(dir.x, dir.z);
-    Vec3 from = w.headPos;
-    float range = 6.5f * s;
-    int trig = 1;
-    for (float pitch : kPitch)
-        for (float yaw : kYaw) {
-            float a = heading + yaw;
-            Vec3 d{std::sin(a) * std::cos(pitch), std::sin(pitch), std::cos(a) * std::cos(pitch)};
-            Hit h;
-            bool rok = false;
-            mono::Object* r = raycast.Call(nullptr, {&from, &d, &h, &range, &mask, &trig}, &rok);
-            if (dg) ++dg->rays;
-            if (!rok || mono::Result<uint8_t>(r) == 0) continue;
-            if (dg) ++dg->hits;
-            int id = h.collider;
-            if (id == 0 || Mine(id)) continue;
-            auto it = surf.byId.find(id);
-            const Surface* sf = it != surf.byId.end() ? &it->second : nullptr;
-            if (!sf && hitCollider.ok()) {
-                Hit hc = h;
-                sf = SurfaceOf(hitCollider.Call(&hc), id, budget);
-            }
-            if (!sf) {
-                if (dg) ++dg->pending;
-                continue;
-            }
-            if (!Targetable(*sf)) {
-                Record(dg, id, *sf, 0.0f, h.distance, "not a branch");
-                continue;
-            }
-            if (h.normal.y < -0.5f) {
-                Record(dg, id, *sf, 0.0f, h.distance, "underside");
-                continue;
-            }
-            if (av.Holds(id) && Largest(*sf) < 4.0f * s) {
-                Record(dg, id, *sf, 0.0f, h.distance, "holding it");
-                continue;
-            }
-            consider(id, h.point, Bonus(*sf) + std::clamp(h.normal.y, -0.5f, 1.0f) * 0.6f, *sf);
-        }
-    branch.target = pick;
-}
-
-std::string Clean(const std::string& raw, size_t most) {
-    std::string out;
-    for (char ch : raw) {
-        if (out.size() >= most) break;
-        unsigned char u = (unsigned char)ch;
-        out += (u >= 0x20 && u < 0x7f && ch != '|' && ch != ';') ? ch : '_';
-    }
-    return out;
-}
-
-std::string LogName(const World& w, const std::string& raw) {
-    std::string low = Lowered(raw);
-    bool hide = Contains(low, "player") || Contains(low, "vrrig");
-    for (const gt::Rig& r : w.rigs) {
-        if (hide) break;
-        std::string n = Lowered(r.name), u = Lowered(r.userId);
-        if (n.size() >= 3 && Contains(low, n.c_str())) hide = true;
-        if (u.size() >= 6 && Contains(low, u.c_str())) hide = true;
-    }
-    if (hide) return "(hidden)";
-    std::string out = Clean(raw, 40);
-    return out.empty() ? "(unnamed)" : out;
-}
-
-std::string Describe(const World& w, const Seen& e) {
-    std::string name = LogName(w, e.name);
-    std::string type = Clean(e.type, 32);
-    std::string layer = e.layer >= 0 && e.layer < 32 ? Clean(un::LayerName(e.layer), 24) : std::string("?");
-    char buf[256];
-    if (e.why)
-        std::snprintf(buf, sizeof(buf), "%s [%s, ext %.1f %.1f %.1f, layer %d %s, %s]", name.c_str(), type.c_str(), e.extents.x, e.extents.y,
-                      e.extents.z, e.layer, layer.c_str(), e.why);
-    else
-        std::snprintf(buf, sizeof(buf), "%s [%s, ext %.1f %.1f %.1f, layer %d %s, score %.2f]", name.c_str(), type.c_str(), e.extents.x,
-                      e.extents.y, e.extents.z, e.layer, layer.c_str(), e.score);
-    return buf;
-}
-
-std::string Top(const World& w, std::vector<Seen>& list, bool picks) {
-    if (picks)
-        std::sort(list.begin(), list.end(), [](const Seen& a, const Seen& b) { return a.score > b.score; });
-    else
-        std::sort(list.begin(), list.end(), [](const Seen& a, const Seen& b) { return a.dist < b.dist; });
-    std::string out;
-    std::vector<int> used;
-    for (const Seen& e : list) {
-        if (used.size() >= 5) break;
-        if (std::find(used.begin(), used.end(), e.id) != used.end()) continue;
-        used.push_back(e.id);
-        if (!out.empty()) out += " | ";
-        out += Describe(w, e);
-    }
-    return out.empty() ? std::string("none") : out;
-}
-
-void Report(const World& w, Diag& dg, bool first) {
-    char head[256];
-    std::snprintf(head, sizeof(head), "auto branch: %s, %d colliders near, %d of %d rays hit, %d not read yet, %s", first ? "started scanning" : "scan",
-                  dg.colliders, dg.hits, dg.rays, dg.pending, branch.target.have ? "target found" : "no target");
-    std::string line = head;
-    auto it = branch.grab ? surf.byId.find(branch.grab) : surf.byId.end();
-    if (it != surf.byId.end() && !PlayerLayer(it->second.layer)) {
-        line += "; last grab: " + LogName(w, it->second.name) + " [" + Clean(it->second.type, 32) + (branch.grabTree ? ", tree" : ", not tree") +
-                (branch.grabBranchy ? ", branch-like" : "") + (branch.grabMat.empty() ? std::string() : ", material " + Clean(branch.grabMat, 24)) + "]";
-    }
-    line += "; candidates: " + Top(w, dg.picks, true);
-    line += "; rejected: " + Top(w, dg.rejects, false);
-    if (dg.hidden > 0) line += "; " + std::to_string(dg.hidden) + " player objects skipped";
-    LOG("%s", line.c_str());
-}
-
-void RunScan(const Ctx& c, const World& w, Vec3 dir, const Avoid& av) {
-    bool due = c.now >= branch.nextLog;
-    Diag dg;
-    Scan(w, dir, av, due ? &dg : nullptr);
-    if (!due) return;
-    Report(w, dg, !branch.logged);
-    branch.logged = true;
-    branch.nextLog = c.now + 10.0;
-}
-
-Vec3 Launch(const World& w, Vec3 to) {
-    float s = w.scale;
-    Vec3 d = un::Sub(to, w.headPos);
-    float horiz = std::sqrt(d.x * d.x + d.z * d.z);
-    float t = std::clamp(horiz / (5.5f * s), 0.35f, 1.0f);
-    float g = 9.81f * s;
-    Vec3 v{d.x / t, d.y / t + 0.5f * g * t, d.z / t};
-    return ClampLen(v, 9.0f * s);
-}
-
-Vec3 AimPoint(const World& w) {
-    float s = w.scale;
-    Vec3 toMe = Flat(un::Sub(w.headPos, branch.target.point));
-    return un::Add(un::Add(branch.target.point, Vec3{0.0f, 0.3f * s, 0.0f}), un::Mul(toMe, 0.3f * s));
-}
-
-void BranchTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
-    bool on = !c.stopping && c.on("auto_branch") && w.ready && w.rb && !fly.active && !Holding();
-    if (!on) {
-        branch = BranchState{};
-        return;
-    }
-    float s = w.scale;
-    Avoid av;
-    if (t.Any()) {
-        branch.air = 0.0f;
-        branch.flying = false;
-        bool grip = false;
-        for (int i = 0; i < 2; ++i) {
-            if (!t.on[i] || !t.real[i]) continue;
-            int id = t.hit[i].collider;
-            av.Add(t.hit[i].point, id);
-            branch.contact = true;
-            branch.lastPoint = t.hit[i].point;
-            branch.lastId = id;
-            branch.grab = id;
-            branch.grabTree = t.tree[i];
-            branch.grabBranchy = t.branchy[i];
-            branch.grabMat = t.material[i];
-            if (t.branchy[i] || (branch.target.have && id == branch.target.id)) grip = true;
-        }
-        if (!grip || branch.waitRelease) {
-            branch.hold = 0.0f;
-            branch.armed = false;
-            branch.armedFor = 0.0f;
-            return;
-        }
-        bool first = branch.hold < 0.1f;
-        branch.hold += c.dt;
-        if (branch.hold < 0.1f) return;
-        if (first) branch.scanIn = 0.0f;
-        branch.scanIn -= c.dt;
-        if (branch.scanIn <= 0.0f) {
-            branch.scanIn = 0.3f;
-            RunScan(c, w, un::Rotate(w.headRot, {0, 0, 1}), av);
-        }
-        branch.armed = branch.target.have;
-        if (branch.armed) {
-            branch.armedFor += c.dt;
-            if (branch.armedFor > 1.5f) {
-                branch.armed = false;
-                branch.waitRelease = true;
-                branch.target = Pick{};
-            }
-        }
-        return;
-    }
-    branch.air += c.dt;
-    if (branch.waitRelease) {
-        branch.waitRelease = false;
-        branch.armed = false;
-        branch.target = Pick{};
-    }
-    branch.hold = 0.0f;
-    branch.armedFor = 0.0f;
-    if (branch.armed) {
-        branch.armed = false;
-        if (branch.target.have) {
-            m.Put(Launch(w, AimPoint(w)));
-            branch.flying = true;
-            branch.scanIn = 0.3f;
-            branch.lost = 0.0f;
-        }
-        return;
-    }
-    if (branch.air > 1.6f) {
-        branch.target = Pick{};
-        branch.flying = false;
-        return;
-    }
-    if (branch.contact) av.Add(branch.lastPoint, branch.lastId);
-    bool arriving = branch.target.have && un::Dist(AimPoint(w), w.headPos) < 2.0f * s;
-    branch.scanIn -= c.dt;
-    if (branch.scanIn <= 0.0f && !arriving) {
-        branch.scanIn = 0.3f;
-        Pick keep = branch.target;
-        Vec3 dir = Flat(m.v);
-        float flat = std::sqrt(m.v.x * m.v.x + m.v.z * m.v.z);
-        if (un::Len(dir) < 0.5f || flat < 1.0f * s) dir = un::Rotate(w.headRot, {0, 0, 1});
-        RunScan(c, w, dir, av);
-        if (!branch.target.have && keep.have) {
-            branch.lost += 0.3f;
-            if (branch.lost < 0.9f) branch.target = keep;
-        } else {
-            branch.lost = 0.0f;
-        }
-    }
-    if (!branch.target.have) return;
-    Vec3 aim = AimPoint(w);
-    Vec3 to = un::Sub(aim, w.headPos);
-    if (un::Len(to) < 0.6f * s) return;
-    float flat = std::sqrt(m.v.x * m.v.x + m.v.z * m.v.z);
-    float ahead = un::Dot(Flat(m.v), Flat(to));
-    if (branch.flying ? ahead < 0.0f : (flat < 1.5f * s || ahead < 0.3f)) return;
-    m.Put(un::Lerp(m.v, Launch(w, aim), Ease(c.dt, branch.flying ? 3.0f : 2.0f)));
 }
 
 void RestoreData() {
@@ -1999,9 +1555,6 @@ bool Supported(const std::string& id) {
     if (id == "sticky_platforms") return primitive.ok();
     if (id == "wall_climb") return CanStick() && tapData.ok() && overlap.ok();
     if (id == "tree_climb") return CanStick() && tapData.ok() && overlap.ok() && hitCollider.ok() && colliderBounds.ok();
-    if (id == "auto_branch")
-        return overlap.ok() && colliderBounds.ok() && tapData.ok() && raycast.ok() && hitCollider.ok() && setVelocity.ok() &&
-               (colliderRay.ok() || (closestPoint.ok() && meshConvex.ok()));
     if (id == "no_slip") return iceLimit.ok() && slideFactor.ok() && tapData.ok();
     if (id == "long_arms") return setHandOffsets.ok() && getHandOffset.ok() && getHandRot.ok() && controller.ok() && armSet.ok() && armGet.ok();
     if (id == "player_speed") return jumpLimit.ok() && jumpMult.ok() && modeActive.ok() && fastLimit.ok() && fastMult.ok();
@@ -2015,7 +1568,7 @@ void Tick(const Ctx& c) {
     const World& w = *c.w;
     if (!w.ready) return;
     if (surf.byId.size() > 2048) surf.byId.clear();
-    bool trees = !c.stopping && (c.on("tree_climb") || c.on("auto_branch"));
+    bool trees = !c.stopping && c.on("tree_climb");
     bool needTouch = trees || (!c.stopping && (c.on("wall_climb") || c.on("no_slip")));
     Touches t = needTouch ? ReadTouches(w) : Touches{};
     if (trees) ClassifyTouches(w, t);
@@ -2026,7 +1579,6 @@ void Tick(const Ctx& c) {
     JetTick(c, w, m, combo);
     StepTick(c, w);
     PlatformTick(c, w);
-    BranchTick(c, w, t, m);
     NoclipTick(c, w, m);
     if (m.set) SetVel(w, m.v);
     NoSlipTick(c, w, t);
@@ -2051,7 +1603,6 @@ void Release(const Ctx& c) {
     for (Platform& p : platforms) DropPlatform(p);
     un::Destroy(platformMat.get());
     platformMat.reset();
-    branch = BranchState{};
     surf.byId.clear();
     surf.names.clear();
     surf.namesRead = false;

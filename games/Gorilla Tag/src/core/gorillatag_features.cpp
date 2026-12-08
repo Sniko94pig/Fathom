@@ -97,7 +97,6 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "sticky_platforms", "Sticky platforms", "Hold grip, push down on it to climb higher");
     Toggle(m, Movement, "wall_climb", "Wall climb", "Hold grip, hands grab walls by themselves");
     Toggle(m, Movement, "tree_climb", "Tree climb", "Hold grip, hands grab trees by themselves");
-    Toggle(m, Movement, "auto_branch", "Auto branch", "Swings you from branch to branch");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
     Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
     Slider(m, Movement, "player_speed", "Player speed", "How fast you can go", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
