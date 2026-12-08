@@ -15,6 +15,7 @@ add_library(fathom_schedule1 SHARED
   ${S1_SRC}/ingame/world.cpp
   ${S1_SRC}/ingame/vehicles.cpp
   ${S1_SRC}/ingame/weapons.cpp
+  ${S1_SRC}/ingame/npcs.cpp
   ${S1_SRC}/ingame/esp.cpp
   ${S1_SRC}/ingame/spawn.cpp
   ${S1_SRC}/ingame/map.cpp

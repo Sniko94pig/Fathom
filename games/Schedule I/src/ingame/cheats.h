@@ -80,6 +80,18 @@ void Broken(const std::string& id, const std::string& why);
 il2::Method* StaticMethod(il2::Class* c, const char* name, int args);
 il2::Object* Singleton(il2::Class* c);
 
+enum class NpcKind { Customer, Police, Dealer, Benzies, Worker, Supplier, Other };
+bool NpcsReady();
+std::vector<il2::Object*> Npcs();
+NpcKind KindOf(il2::Object* npc);
+std::string NpcName(il2::Object* npc);
+bool NpcUp(il2::Object* npc);
+float NpcHeight(il2::Object* npc);
+bool NpcChest(il2::Object* npc, un::Vec3& out);
+float NpcHealth(il2::Object* npc);
+bool NpcWaiting(il2::Object* npc);
+void ForgetNpcs();
+
 const Group& PlayerGroup();
 const Group& MoneyGroup();
 const Group& ProductionGroup();
