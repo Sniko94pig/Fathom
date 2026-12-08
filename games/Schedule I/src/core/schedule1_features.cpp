@@ -162,6 +162,10 @@ void BuildFeatures(Model& m) {
     Option(m, Esp, "Show", "esp_others", "Other people", "Everyone else", false);
     Option(m, Esp, "Show", "esp_vehicles", "Cars", "Cars, yours in a different color", false);
 
+    m.mapDrawn = true;
+    m.mapWords.chips = {"Cars", "Your places", "For sale", "Buildings"};
+    m.mapWords.search = "Search places";
+
     m.gameName = "Schedule I";
     m.duplicateButton = false;
     m.itemNote = false;

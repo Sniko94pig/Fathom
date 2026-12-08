@@ -66,6 +66,8 @@ il2::Object* PlayerCameraObj();
 bool Teleport(const Ctx& c, un::Vec3 target, bool knownHeight, std::string& result);
 bool UndoTeleport(const Ctx& c, std::string& result);
 bool CanUndoTeleport();
+bool CanTeleport();
+bool CarSideSpot(un::Vec3 target, un::Vec3& out);
 int RemoveSpawnedCars(int& skipped);
 void CarMarkers(std::vector<core::Marker>& out);
 void Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);

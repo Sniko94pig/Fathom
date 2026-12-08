@@ -884,12 +884,43 @@ void CarMarkers(std::vector<core::Marker>& out) {
         core::Marker mk;
         mk.type = core::MarkerType::Vehicle;
         mk.name = k > 1 ? n + " " + std::to_string(k) : n;
+        Vec3 f = un::Forward(car);
         mk.x = p.x;
-        mk.y = p.z;
+        mk.y = -p.z;
         mk.z = p.y;
-        mk.yaw = YawOf(car) * 180.0f / kPi;
+        mk.yaw = std::fabs(f.x) + std::fabs(f.z) > 1e-4f ? std::atan2(-f.z, f.x) : 0.0f;
         out.push_back(mk);
     }
+}
+
+bool CanTeleport() { return A.foot; }
+
+bool CarSideSpot(Vec3 target, Vec3& out) {
+    Object* mgr = A.bring && Finite(target) ? Singleton(R.manager) : nullptr;
+    if (!mgr) return false;
+    Object* mine = LocalCar(LocalPlayer());
+    for (Object* car : il2::ListItems(un::Ref(mgr, R.mOwned))) {
+        if (!un::Alive(car) || car == mine) continue;
+        Vec3 p = un::Position(car);
+        if (!Finite(p) || un::Dist(p, target) > 0.75f) continue;
+        Size s = SizeOf(car);
+        float yaw = YawOf(car);
+        Vec3 r = Rgt(yaw), f = Fwd(yaw);
+        Vec3 dirs[4] = {un::Mul(r, -1.0f), r, un::Mul(f, -1.0f), f};
+        float reach[4] = {s.w * 0.5f + 0.9f, s.w * 0.5f + 0.9f, s.l * 0.5f + 0.9f, s.l * 0.5f + 0.9f};
+        for (int i = 0; i < 4; ++i) {
+            Vec3 q = un::Add(p, un::Mul(dirs[i], reach[i]));
+            RayHit h;
+            if (!Ray({q.x, p.y + 2.0f, q.z}, kDown, 8.0f, h) || h.normal.y < 0.6f) continue;
+            if (h.point.y > p.y + 0.5f || h.point.y < p.y - 4.0f) continue;
+            RayHit up;
+            if (Ray({h.point.x, h.point.y + 0.1f, h.point.z}, {0, 1, 0}, 1.8f, up)) continue;
+            out = h.point;
+            return true;
+        }
+        return false;
+    }
+    return false;
 }
 
 }
