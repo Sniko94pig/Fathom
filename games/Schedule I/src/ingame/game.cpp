@@ -101,14 +101,14 @@ const AskSpec kAsks[] = {
     {"unlimited_cash", "unlimited_cash", "Unlimited cash?",
      "Money you spend is not taken while this is on. What you buy stays in your save and can't be undone. Your saves are backed up first.",
      "OK, don't ask again", false,
-     "Your own cash is not taken while this is on. In a friend's game bank payments still cost money as normal. What you buy stays "
-     "with your character in your friend's save and can't be undone."},
+     "Your own cash is not taken while this is on, also when you pay cash for workers, properties or cars. In a friend's game bank and "
+     "card payments still cost money as normal. What you buy stays in your friend's save and can't be undone."},
     {"free_stuff", "free_stuff", "Everything for free?",
      "Shops, deliveries, properties, cars and hiring cost nothing while this is on. What you get stays in your save and can't be undone. "
      "Your saves are backed up first.",
      "OK, don't ask again", false,
-     "In a friend's game only what you pay with your own cash is free. Properties, deliveries, new cars, hiring and bank payments cost "
-     "what the game says. What you buy stays with your character in your friend's save and can't be undone."},
+     "In a friend's game only what you pay with your own cash is free, also workers, properties and cars you pay for in cash. Bank and "
+     "card payments and deliveries cost what the game says. What you get stays in your friend's save and can't be undone."},
     {"instant_grow", "instant_grow", "Instant growing?",
      "Plants and mushrooms finish growing right away. This changes your save and can't be undone. Your saves are backed up first.",
      "OK, don't ask again", false},

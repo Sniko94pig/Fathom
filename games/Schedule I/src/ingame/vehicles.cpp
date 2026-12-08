@@ -883,7 +883,7 @@ bool UndoTeleport(const Ctx& c, std::string& result) {
     undo.have = false;
     undo.car.reset();
     Object* car = A.car ? LocalCar(c.player) : nullptr;
-    if (withCar && ucar && un::Alive(ucar) && car == ucar) {
+    if (withCar && ucar && un::Alive(ucar) && car == ucar && IsDriver(car)) {
         if (PlaceAt(car, pos, rot)) return true;
         result = "That did not work this time";
         return false;

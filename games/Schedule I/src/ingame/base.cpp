@@ -27,7 +27,7 @@ const int kHostBatch = 8;
 const int kGuestBatch = 2;
 const int kGuestOpen = 4;
 const int kHostOps = 40;
-const int kGuestOps = 12;
+const int kGuestOps = 3;
 const size_t kTop = 24;
 const size_t kHistory = 8;
 const double kItemWait = 20.0;
@@ -36,6 +36,9 @@ const double kHireWait = 15.0;
 const double kSettleWait = 10.0;
 const double kFeedDelay = 1.5;
 const double kLightDelay = 1.0;
+const double kGuestGap = 0.3;
+const double kGuestFresh = 1.5;
+const double kGuestOpGap = 0.25;
 const double kMgrWait = 10.0;
 const double kAlertEvery = 3.0;
 const double kAlertRepeat = 600.0;
@@ -159,7 +162,7 @@ struct Refs {
            *setSoilAmount = nullptr, *setUses = nullptr, *syncSoil = nullptr, *syncMoisture = nullptr, *soilCap = nullptr,
            *moistCap = nullptr, *soilAllowed = nullptr, *soilNorm = nullptr, *moistNorm = nullptr, *applyAdditive = nullptr,
            *canSeed = nullptr, *plant = nullptr, *colony = nullptr, *setObject = nullptr, *addItem = nullptr, *setItem = nullptr,
-           *setRecipe = nullptr, *footX = nullptr, *footY = nullptr, *pairCtor = nullptr, *pairAdd = nullptr;
+           *setRecipe = nullptr, *footX = nullptr, *footY = nullptr, *pairCtor = nullptr, *pairAdd = nullptr, *fullSoil = nullptr;
 } R;
 
 struct Avail {
@@ -251,7 +254,7 @@ struct Want {
 };
 
 struct Tally {
-    int pots = 0, beds = 0, planted = 0, stations = 0, shelves = 0, wages = 0, fed = 0, removed = 0, fired = 0;
+    int pots = 0, beds = 0, planted = 0, stations = 0, shelves = 0, wages = 0, fed = 0, removed = 0, fired = 0, kept = 0;
 };
 
 using Op = std::function<void(Tally&)>;
@@ -259,7 +262,7 @@ using Stock = std::vector<std::pair<Object*, int>>;
 
 enum Mode { mBuild, mFill, mUndo };
 enum Stage { sMaps, sPlan, sPlace, sLights, sHire, sSettle, sConfig, sFill, sFeed, sRun };
-enum Planning { pPlaced, pNoRoom, pLocked };
+enum Planning { pPlaced, pNoRoom, pLocked, pLater };
 
 struct Job {
     Mode mode = mBuild;
@@ -279,8 +282,12 @@ struct Job {
     int count[rCount] = {};
     std::vector<Want> wants;
     size_t wi = 0;
+    int scanPass = 0;
+    size_t scanMap = 0;
     std::vector<Planned> items;
     size_t pi = 0;
+    double lastPut = -1e9, opsAt = -1e9;
+    int undoOf = 0;
     int bot = 0, chem = 0, hand = 0, clean = 0, maxPots = 8;
     std::vector<int> hires;
     size_t hq = 0;
@@ -297,6 +304,7 @@ struct Job {
 };
 
 struct Record {
+    int serial = 0;
     std::string code, label, where;
     std::vector<std::pair<Guid, int>> items;
     std::vector<Guid> workers;
@@ -315,6 +323,7 @@ std::unordered_map<std::string, Info> infos;
 std::unordered_map<int, Shape> shapes;
 std::unique_ptr<Job> job;
 std::vector<Record> history;
+int serials = 0;
 std::unordered_map<std::string, Alert> alerts;
 size_t alertNext = 0;
 double alertAt = 0;
@@ -870,12 +879,18 @@ struct Cand {
     float score = 0;
 };
 
-bool FindSpot(Job& j, int role, const Info& in, const Info* also, int depth, Spot& out) {
+bool FindSpot(Job& j, int role, const Info& in, const Info* also, int depth, Spot& out, Clock::time_point t0, bool& later) {
     const RoleSpec& rs = kRoles[role];
     bool access = rs.access, floor = in.floor, onRug = role == rTable;
     int d = access ? depth : 0;
     std::vector<Cand> cands;
-    for (int mi : j.order) {
+    size_t first = j.scanMap;
+    for (; j.scanMap < j.order.size(); ++j.scanMap) {
+        if (j.scanMap > first && Seconds(t0) > kBudget) {
+            later = true;
+            return false;
+        }
+        int mi = j.order[j.scanMap];
         Map& m = j.maps[(size_t)mi];
         cands.clear();
         for (const Cell& c : m.cells)
@@ -909,15 +924,29 @@ bool FindSpot(Job& j, int role, const Info& in, const Info* also, int depth, Spo
     return false;
 }
 
-Planning PlanOne(Job& j, int role) {
+Planning PlanOne(Job& j, int role, Clock::time_point t0) {
     int use = role == rPot && !j.grow ? rTent : role;
     const Info* in = InfoOf(j.pick[use]);
     if (!in) return pLocked;
     const Info* rack = use == rPot ? InfoOf(j.pick[rRack]) : nullptr;
     if (use == rPot && !rack) return pLocked;
     Spot sp;
-    bool found = FindSpot(j, use, *in, rack, 2, sp);
-    if (!found && kRoles[use].access && j.noWorkers) found = FindSpot(j, use, *in, rack, 1, sp);
+    bool found = false, later = false;
+    if (j.scanPass == 0) {
+        found = FindSpot(j, use, *in, rack, 2, sp, t0, later);
+        if (later) return pLater;
+        if (!found && kRoles[use].access && j.noWorkers) {
+            j.scanPass = 1;
+            j.scanMap = 0;
+            if (Seconds(t0) > kBudget) return pLater;
+        }
+    }
+    if (!found && j.scanPass == 1) {
+        found = FindSpot(j, use, *in, rack, 1, sp, t0, later);
+        if (later) return pLater;
+    }
+    j.scanPass = 0;
+    j.scanMap = 0;
     if (!found) return pNoRoom;
     Planned p;
     p.role = use;
@@ -1223,7 +1252,8 @@ bool PlantPot(Object* pot, const std::string& seedId) {
 }
 
 bool StartColony(Object* bed) {
-    if (!R.colony || !Live(bed) || un::Ref(bed, R.bedColony)) return false;
+    if (!R.colony || !R.fullSoil || !Live(bed) || un::Ref(bed, R.bedColony)) return false;
+    if (!un::CallBool(R.fullSoil, bed, {}, false)) return false;
     Object* s = il2::NewString("shroomspawn");
     bool ok = false;
     if (s) un::Call(R.colony, bed, {s}, &ok);
@@ -1586,8 +1616,13 @@ void BuildFeedOps(Job& j) {
         });
 }
 
-bool RunOps(Job& j) {
-    int budget = j.guest ? kGuestOps : kHostOps;
+bool RunOps(Job& j, double now) {
+    int budget = kHostOps;
+    if (j.guest) {
+        if (now - j.opsAt < kGuestOpGap) return j.oi >= j.ops.size();
+        j.opsAt = now;
+        budget = kGuestOps;
+    }
     while (j.oi < j.ops.size() && budget-- > 0) {
         size_t k = j.oi++;
         j.ops[k](j.tally);
@@ -1613,6 +1648,7 @@ void Remember(Job& j) {
         if (!w.guid.Zero()) r.workers.push_back(w.guid);
     }
     if (r.items.empty() && r.workers.empty()) return;
+    r.serial = ++serials;
     history.push_back(std::move(r));
     if (history.size() > kHistory) history.erase(history.begin());
 }
@@ -1696,11 +1732,18 @@ void FinishFill() {
     Close(text);
 }
 
+void Forget(int serial) {
+    history.erase(std::remove_if(history.begin(), history.end(), [serial](const Record& r) { return r.serial == serial; }),
+                  history.end());
+}
+
 void FinishUndo() {
     Job& j = *job;
+    Forget(j.undoOf);
     std::string text = "Removed " + Count(j.tally.removed, "thing", "things");
     if (j.tally.fired > 0) text += " and fired " + Count(j.tally.fired, "worker", "workers");
     text += " in " + j.where;
+    if (j.tally.kept > 0) text += ", kept " + Count(j.tally.kept, "rack that holds your own light", "racks that hold your own lights");
     LOG("base: %s", text.c_str());
     Close(text);
 }
@@ -1866,7 +1909,8 @@ void StepPlan(Job& j, const Ctx& c) {
             ++j.wi;
             continue;
         }
-        Planning got = PlanOne(j, w.role);
+        Planning got = PlanOne(j, w.role, t0);
+        if (got == pLater) return;
         if (got == pPlaced) {
             --w.left;
             continue;
@@ -1895,6 +1939,17 @@ void StepPlan(Job& j, const Ctx& c) {
     Go(j, sPlace, c.now);
 }
 
+int Open(const Job& j, double now, bool lights) {
+    int n = 0;
+    for (const Planned& p : j.items) {
+        if ((p.role == rLight) != lights) continue;
+        if (p.state == 1 || (j.guest && p.state == 2 && now - p.placed < kGuestFresh)) ++n;
+    }
+    return n;
+}
+
+bool Paced(const Job& j, double now, int open) { return j.guest && (open >= kGuestOpen || now - j.lastPut < kGuestGap); }
+
 void StepPlace(Job& j, const Ctx& c) {
     Object* mgr = Singleton(R.buildMgr);
     if (!mgr) {
@@ -1902,9 +1957,7 @@ void StepPlace(Job& j, const Ctx& c) {
         return;
     }
     Refresh(j, c.now);
-    int open = 0;
-    for (const Planned& p : j.items)
-        if (p.state == 1) ++open;
+    int open = Open(j, c.now, false);
     int batch = j.guest ? kGuestBatch : kHostBatch;
     while (j.pi < j.items.size() && batch > 0) {
         Planned& p = j.items[j.pi];
@@ -1912,21 +1965,20 @@ void StepPlace(Job& j, const Ctx& c) {
             ++j.pi;
             continue;
         }
-        if (j.guest && open >= kGuestOpen) break;
+        if (Paced(j, c.now, open)) break;
         PlaceGrid(j, p, mgr, c.now);
+        j.lastPut = c.now;
         ++j.pi;
         --batch;
         if (p.state == 1) ++open;
     }
-    if (j.pi >= j.items.size() && open == 0) Go(j, sLights, c.now);
+    if (j.pi >= j.items.size() && Open(j, c.now, false) == 0) Go(j, sLights, c.now);
 }
 
 void StepLights(Job& j, const Ctx& c) {
     Refresh(j, c.now);
     Object* mgr = Singleton(R.buildMgr);
-    int open = 0;
-    for (const Planned& p : j.items)
-        if (p.role == rLight && p.state == 1) ++open;
+    int open = Open(j, c.now, true);
     int batch = j.guest ? kGuestBatch : kHostBatch;
     bool waiting = open > 0;
     for (Planned& p : j.items) {
@@ -1939,8 +1991,9 @@ void StepLights(Job& j, const Ctx& c) {
         }
         waiting = true;
         if (rack.state != 2 || !mgr || batch <= 0) continue;
-        if (j.guest && (c.now - rack.ready < kLightDelay || open >= kGuestOpen)) continue;
+        if (j.guest && (c.now - rack.ready < kLightDelay || Paced(j, c.now, open))) continue;
         PlaceLight(j, p, rack, mgr, c.now);
+        j.lastPut = c.now;
         --batch;
         if (p.state == 1) ++open;
     }
@@ -1957,14 +2010,19 @@ void StepHire(Job& j, const Ctx& c) {
     Object* prop = il2::Pinned(j.prop);
     if (j.hiring) {
         Object* fresh = nullptr;
-        for (Object* e : il2::ListItems(un::Ref(prop, R.pEmployees)))
-            if (Live(e) && !j.before.count(e)) {
-                fresh = e;
-                break;
+        int want = j.hires[j.hq - 1];
+        for (Object* e : il2::ListItems(un::Ref(prop, R.pEmployees))) {
+            if (!Live(e) || j.before.count(e)) continue;
+            if (R.empType && un::Val<int>(e, R.empType, want) != want) {
+                j.before.insert(e);
+                continue;
             }
+            fresh = e;
+            break;
+        }
         if (fresh) {
             Worker w;
-            w.type = un::Val<int>(fresh, R.empType, j.hires[j.hq - 1]);
+            w.type = want;
             w.pin = il2::Pin(fresh);
             w.guid = GuidOf(fresh, R.npcGuid);
             j.workers.push_back(w);
@@ -2038,7 +2096,7 @@ void StepFeed(Job& j, const Ctx& c) {
         BuildFeedOps(j);
         j.fed = true;
     }
-    if (!RunOps(j)) return;
+    if (!RunOps(j, c.now)) return;
     if (j.mode == mFill) FinishFill();
     else FinishBuild();
 }
@@ -2069,7 +2127,7 @@ void Step(const Ctx& c) {
         StepSettle(j, c);
         break;
     case sConfig:
-        if (!RunOps(j)) break;
+        if (!RunOps(j, c.now)) break;
         if (j.supplies && A.fill) {
             BuildFillOps(j);
             Go(j, sFill, c.now);
@@ -2078,13 +2136,13 @@ void Step(const Ctx& c) {
         }
         break;
     case sFill:
-        if (RunOps(j)) Go(j, sFeed, c.now);
+        if (RunOps(j, c.now)) Go(j, sFeed, c.now);
         break;
     case sFeed:
         StepFeed(j, c);
         break;
     case sRun:
-        if (!RunOps(j)) break;
+        if (!RunOps(j, c.now)) break;
         if (j.mode == mFill) Go(j, sFeed, c.now);
         else FinishUndo();
         break;
@@ -2231,6 +2289,27 @@ void StartFill(int, const Ctx& c) {
     job = std::move(j);
 }
 
+bool Holds(Object* rack, const std::vector<Guid>& ours, std::vector<Guid>& gone, int& removed) {
+    bool held = false;
+    for (Object* tile : il2::ListItems(un::Ref(rack, R.procTiles))) {
+        if (!tile) continue;
+        for (Object* o : il2::ListItems(un::Ref(tile, R.procOcc))) {
+            if (!Live(o)) continue;
+            Guid g = GuidOf(o, R.itemGuid);
+            if (HasGuid(gone, g)) continue;
+            bool ok = false;
+            if (HasGuid(ours, g)) un::Call(R.destroy, o, {}, &ok);
+            if (ok) {
+                ++removed;
+                gone.push_back(g);
+            } else {
+                held = true;
+            }
+        }
+    }
+    return held;
+}
+
 void StartUndo(int, const Ctx& c) {
     if (job) {
         Note(kBusy);
@@ -2241,7 +2320,6 @@ void StartUndo(int, const Ctx& c) {
         return;
     }
     Record rec = history.back();
-    history.pop_back();
     Object* prop = FindProperty(rec.code);
     if (!prop) {
         Note("The property of the last build was not found");
@@ -2249,6 +2327,7 @@ void StartUndo(int, const Ctx& c) {
     }
     auto j = std::make_unique<Job>();
     j->mode = mUndo;
+    j->undoOf = rec.serial;
     j->prop = il2::Pin(prop);
     j->code = rec.code;
     j->where = rec.where;
@@ -2266,6 +2345,10 @@ void StartUndo(int, const Ctx& c) {
             if (ok) ++t.fired;
         });
     }
+    auto lights = std::make_shared<std::vector<Guid>>();
+    auto gone = std::make_shared<std::vector<Guid>>();
+    for (const auto& ri : rec.items)
+        if (ri.second == 0) lights->push_back(ri.first);
     std::vector<Object*> items = il2::ListItems(un::Ref(prop, R.pItems));
     for (int order = 0; order < 3; ++order)
         for (Object* it : items) {
@@ -2277,15 +2360,23 @@ void StartUndo(int, const Ctx& c) {
             if (!mine) continue;
             uint32_t h = il2::Pin(it);
             jb.pins.push_back(h);
-            jb.ops.push_back([h](Tally& t) {
+            jb.ops.push_back([h, g, order, lights, gone](Tally& t) {
                 Object* o = il2::Pinned(h);
+                if (!Live(o) || HasGuid(*gone, g)) return;
+                if (order == 1 && Holds(o, *lights, *gone, t.removed)) {
+                    ++t.kept;
+                    return;
+                }
                 bool ok = false;
-                if (Live(o)) un::Call(R.destroy, o, {}, &ok);
-                if (ok) ++t.removed;
+                un::Call(R.destroy, o, {}, &ok);
+                if (!ok) return;
+                ++t.removed;
+                gone->push_back(g);
             });
         }
     if (jb.ops.empty()) {
         UnpinAll(jb);
+        Forget(rec.serial);
         Note("Nothing from the last build is left in " + rec.where);
         return;
     }
@@ -2499,6 +2590,7 @@ bool Resolve(std::string& err) {
     R.moistCap = un::M(R.grow, "get_MoistureCapacity", 0);
     R.soilAllowed = un::M(R.grow, "IsSoilAllowed", 1);
     R.soilNorm = un::M(R.grow, "get_NormalizedSoilAmount", 0);
+    R.fullSoil = un::M(R.grow, "get_IsFullyFilledWithSoil", 0);
     R.moistNorm = un::M(R.grow, "get_NormalizedMoistureAmount", 0);
     R.applyAdditive = un::M(R.grow, "ApplyAdditive_Server", 1);
     R.canSeed = un::M(R.pot, "CanAcceptSeed", 1);
