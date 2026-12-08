@@ -24,7 +24,23 @@ using il2::Method;
 using il2::Object;
 using un::Fld;
 
-const char* kGuest = "Only alone or as host";
+const char* kGuest = "Only works as host";
+
+const char* kHostRows[] = {"instant_grow", "instant_mix",   "workers_247", "game_speed", "freeze_time",
+                           "invisible",    "people_spawner", "remove_spawned", "no_limits"};
+const char* kHostJobs[] = {"spawn_people", "bring_person", "remove_spawned", "spawn_car"};
+
+bool HostRow(const std::string& id) {
+    for (const char* h : kHostRows)
+        if (id == h) return true;
+    return false;
+}
+
+bool HostJob(const std::string& id) {
+    for (const char* h : kHostJobs)
+        if (id == h) return true;
+    return HostRow(id);
+}
 
 core::Model* model = nullptr;
 std::mutex* modelLock = nullptr;
@@ -58,6 +74,7 @@ std::atomic<void*> gameWnd{nullptr};
 std::atomic<bool> limitsOff{false};
 std::atomic<bool> inWorldFlag{false};
 std::atomic<bool> aloneFlag{true};
+std::atomic<bool> guestFlag{false};
 std::wstring folder;
 s1game::Asker asker;
 std::unordered_set<std::string> dontAsk;
@@ -77,16 +94,21 @@ struct AskSpec {
     const char* body;
     const char* yes;
     bool every;
+    const char* guest = nullptr;
 };
 
 const AskSpec kAsks[] = {
     {"unlimited_cash", "unlimited_cash", "Unlimited cash?",
      "Money you spend is not taken while this is on. What you buy stays in your save and can't be undone. Your saves are backed up first.",
-     "OK, don't ask again", false},
+     "OK, don't ask again", false,
+     "Your own cash is not taken while this is on. In a friend's game bank payments still cost money as normal. What you buy stays "
+     "with your character in your friend's save and can't be undone."},
     {"free_stuff", "free_stuff", "Everything for free?",
      "Shops, deliveries, properties, cars and hiring cost nothing while this is on. What you get stays in your save and can't be undone. "
      "Your saves are backed up first.",
-     "OK, don't ask again", false},
+     "OK, don't ask again", false,
+     "In a friend's game only what you pay with your own cash is free. Properties, deliveries, new cars, hiring and bank payments cost "
+     "what the game says. What you buy stays with your character in your friend's save and can't be undone."},
     {"instant_grow", "instant_grow", "Instant growing?",
      "Plants and mushrooms finish growing right away. This changes your save and can't be undone. Your saves are backed up first.",
      "OK, don't ask again", false},
@@ -235,7 +257,7 @@ bool Confirmed(const AskSpec& a) {
 void PopAsk(const AskSpec& a) {
     if (!asker) return;
     std::string id = a.id;
-    asker(a.title, a.body, a.yes, [id] {
+    asker(a.title, GuestNow() && a.guest ? a.guest : a.body, a.yes, [id] {
         const AskSpec* s = SpecFor(id);
         if (!s || !model) return;
         if (s->every) {
@@ -319,10 +341,13 @@ void ApplyGuest(bool guest) {
     if (guest == guestApplied) return;
     guestApplied = guest;
     for (Feature& f : model->features) {
+        if (!HostRow(f.id)) continue;
         if (guest) {
             savedAvail[f.id] = {f.available, f.missing};
-            f.available = false;
-            f.missing = kGuest;
+            if (f.available) {
+                f.available = false;
+                f.missing = kGuest;
+            }
         } else {
             auto it = savedAvail.find(f.id);
             if (it == savedAvail.end() || droppedIds.count(f.id)) continue;
@@ -342,8 +367,8 @@ Snap TakeSnap() {
     GateAsks();
     PumpBackup();
     if (sessionKnown && model->session != lastSession) model->session = lastSession;
-    model->guestCheats = false;
-    ApplyGuest(sessionKnown && lastSession == core::Session::Client);
+    model->guestCheats = sessionKnown && lastSession == core::Session::Client;
+    ApplyGuest(model->guestCheats);
     model->inWorld = wasInWorld;
     Snap s;
     bool allowed = model->cheatsAllowed();
@@ -381,7 +406,7 @@ void PublishSession(core::Session s) {
     bool wasClient = sessionKnown && lastSession == core::Session::Client;
     lastSession = s;
     sessionKnown = true;
-    if (s == core::Session::Client) Note("You joined someone else's game. Everything is off: only alone or as host");
+    if (s == core::Session::Client) Note("You joined someone else's game. Rows marked \"Only works as host\" are off");
     else if (wasClient) Note("Everything is available again");
     LOG("session: %s", s == core::Session::Client ? "guest" : s == core::Session::Host ? "host" : "alone");
 }
@@ -507,16 +532,26 @@ void Drop(size_t i, const Ctx& c) {
     Note(std::string("Some ") + sl.g->name + " cheats were switched off after an error");
 }
 
-bool Blocked(const Ctx& c) {
+bool Blocked(const Ctx& c, const std::string& id, bool job) {
     if (!c.inWorld) {
         Note("Load a save first");
         return true;
     }
-    if (c.session == core::Session::Client) {
+    if (c.session == core::Session::Client && (job ? HostJob(id) : HostRow(id))) {
         Note(kGuest);
         return true;
     }
     return false;
+}
+
+void GuestSnap(Snap& s) {
+    for (auto& [id, on] : s.on)
+        if (HostRow(id)) on = false;
+    for (auto& [id, v] : s.value) {
+        if (!HostRow(id)) continue;
+        auto it = sliderDefaults.find(id);
+        if (it != sliderDefaults.end()) v = it->second;
+    }
 }
 
 void RunActions(const Ctx& c) {
@@ -528,7 +563,7 @@ void RunActions(const Ctx& c) {
         work.swap(jobs);
     }
     for (const std::string& id : todo) {
-        if (Blocked(c)) continue;
+        if (Blocked(c, id, false)) continue;
         bool done = false;
         for (Slot& sl : slots) {
             if (!sl.ok || !sl.g->action || !sl.g->supported || !sl.g->supported(id)) continue;
@@ -539,7 +574,7 @@ void RunActions(const Ctx& c) {
         if (!done) Note("That is not available right now");
     }
     for (const Job& j : work) {
-        if (Blocked(c)) continue;
+        if (Blocked(c, j.id, true)) continue;
         if (!GuardJob(&j, &c)) {
             LOG("%s failed", j.id.c_str());
             Note("That did not work this time");
@@ -555,9 +590,10 @@ void Tick() {
     bool others = false;
     core::Session session = DetectSession(others);
     PublishSession(session);
-    aloneFlag = !others && !LobbyOthers();
-    bool cheats = session != core::Session::Client;
-    if (!cheats) s = OffSnap(s);
+    guestFlag = session == core::Session::Client;
+    aloneFlag = session != core::Session::Client && !others && !LobbyOthers();
+    bool cheats = true;
+    if (session == core::Session::Client) GuestSnap(s);
     Object* player = LocalPlayer();
     bool inWorld = player != nullptr && !Loading();
     inWorldFlag = inWorld;
@@ -585,6 +621,7 @@ void StopFrame() {
     prevSnap = off;
     wasInWorld = false;
     inWorldFlag = false;
+    guestFlag = false;
 }
 
 void SafeTick() {
@@ -686,6 +723,8 @@ int SpawnCap(int wanted, int alive, int perClick, int total) {
 bool InWorldNow() { return inWorldFlag.load(); }
 
 bool AloneNow() { return aloneFlag.load(); }
+
+bool GuestNow() { return guestFlag.load(); }
 
 bool Hook(Method* m, void* detour, void** orig, const char* what, std::string* why) {
     void* target = il2::MethodPointer(m);

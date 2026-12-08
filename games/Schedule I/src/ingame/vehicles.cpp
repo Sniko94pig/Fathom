@@ -45,7 +45,8 @@ struct Refs {
     Fld mPrefabs, mOwned;
     Fld pmVehicle;
     Method *name = nullptr, *code = nullptr, *dims = nullptr, *setTransform = nullptr, *exitCar = nullptr, *occupied = nullptr,
-           *parked = nullptr, *exitParkNet = nullptr, *exitPark = nullptr, *destroy = nullptr, *spawn = nullptr;
+           *parked = nullptr, *exitParkNet = nullptr, *exitPark = nullptr, *destroy = nullptr, *spawn = nullptr, *setServer = nullptr,
+           *setLocal = nullptr, *isOwned = nullptr;
     Method *pmTeleport = nullptr, *inVehicle = nullptr, *isTyping = nullptr;
     Method *boxCenter = nullptr, *trPoint = nullptr, *trInverse = nullptr, *rbAngular = nullptr, *rbRotation = nullptr;
 } R;
@@ -91,6 +92,8 @@ double lastUpright = -10.0;
 double lastList = -10.0;
 std::vector<core::Item> shown;
 std::vector<uint32_t> spawned;
+std::vector<uint32_t> guestCars;
+ULONGLONG guestCarsAt = 0;
 Undo undo;
 Pending pend;
 
@@ -344,13 +347,57 @@ void Still(Object* car) {
     if (R.rbAngular) un::Call(R.rbAngular, rb, {&zero});
 }
 
-void PlaceAt(Object* car, Vec3 pos, Quat rot) {
+bool PlaceAt(Object* car, Vec3 pos, Quat rot) {
+    if (GuestNow()) {
+        if (car == LocalCar(LocalPlayer()) && IsDriver(car)) {
+            un::Call(R.setLocal ? R.setLocal : R.setTransform, car, {&pos, &rot});
+        } else if (R.setServer) {
+            un::Call(R.setServer, car, {&pos, &rot});
+        } else {
+            return false;
+        }
+        Still(car);
+        return true;
+    }
     Unpark(car);
     un::Call(R.setTransform, car, {&pos, &rot});
     Still(car);
+    return true;
 }
 
-void Place(Object* car, const Spot& sp, const Size& s) { PlaceAt(car, {sp.g.x, sp.g.y + s.pivot + 0.15f, sp.g.z}, YawQuat(sp.yaw)); }
+bool Place(Object* car, const Spot& sp, const Size& s) {
+    return PlaceAt(car, {sp.g.x, sp.g.y + s.pivot + 0.15f, sp.g.z}, YawQuat(sp.yaw));
+}
+
+void DropGuestCars() {
+    for (uint32_t h : guestCars) il2::Unpin(h);
+    guestCars.clear();
+    guestCarsAt = 0;
+}
+
+std::vector<Object*> OwnedCars(Object* mgr) {
+    std::vector<Object*> out;
+    if (!GuestNow()) {
+        if (guestCarsAt) DropGuestCars();
+        if (mgr)
+            for (Object* car : il2::ListItems(un::Ref(mgr, R.mOwned)))
+                if (un::Alive(car)) out.push_back(car);
+        return out;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (!guestCarsAt || now - guestCarsAt > 1000) {
+        DropGuestCars();
+        guestCarsAt = now;
+        if (R.isOwned)
+            for (Object* car : un::FindAll(R.car))
+                if (un::Alive(car) && un::CallBool(R.isOwned, car)) guestCars.push_back(il2::Pin(car));
+    }
+    for (uint32_t h : guestCars) {
+        Object* car = il2::Pinned(h);
+        if (car && un::Alive(car)) out.push_back(car);
+    }
+    return out;
+}
 
 void ExitCar(Object* car) {
     if (car && R.exitCar) un::Call(R.exitCar, car);
@@ -403,7 +450,12 @@ bool CarTeleport(const Ctx& c, Object* car, Vec3 target, bool known, std::string
     undo.rot = un::Rotation(car);
     undo.feet = un::Position(c.player);
     undo.car.set(car);
-    Place(car, sp, s);
+    if (!Place(car, sp, s)) {
+        undo.have = false;
+        undo.car.reset();
+        result = "That did not work this time";
+        return false;
+    }
     float d = Flat2(sp.g, g0);
     if (d > 4.0f) result = "The car did not fit there, it is parked " + Meters(d) + " away";
     return true;
@@ -496,8 +548,7 @@ std::vector<core::Item> ListCars() {
     if (!mgr) return items;
     if (A.bring) {
         std::unordered_map<std::string, int> seen;
-        for (Object* car : il2::ListItems(un::Ref(mgr, R.mOwned))) {
-            if (!un::Alive(car)) continue;
+        for (Object* car : OwnedCars(mgr)) {
             std::string n = Name(car);
             int k = ++seen[n];
             core::Item it;
@@ -517,7 +568,7 @@ std::vector<core::Item> ListCars() {
             it.id = "new:" + code;
             it.name = Name(pf);
             it.category = "New cars";
-            it.desc = "Spawns a new car next to you. It is yours and stays in your save";
+            it.desc = GuestNow() ? "Only works as host" : "Spawns a new car next to you. It is yours and stays in your save";
             items.push_back(it);
         }
     }
@@ -544,8 +595,8 @@ void Publish(const Ctx& c) {
 }
 
 Object* OwnedById(Object* mgr, int id) {
-    for (Object* car : il2::ListItems(un::Ref(mgr, R.mOwned)))
-        if (un::Alive(car) && un::InstanceId(car) == id) return car;
+    for (Object* car : OwnedCars(mgr))
+        if (un::InstanceId(car) == id) return car;
     return nullptr;
 }
 
@@ -567,8 +618,7 @@ int AliveSpawned() {
 }
 
 void BringCar(const Ctx& c, int id) {
-    Object* mgr = Singleton(R.manager);
-    Object* car = mgr ? OwnedById(mgr, id) : nullptr;
+    Object* car = OwnedById(Singleton(R.manager), id);
     if (!car || !c.player) {
         Note("That car is gone");
         return;
@@ -590,7 +640,10 @@ void BringCar(const Ctx& c, int id) {
         Note("No room for the car here, try a more open spot");
         return;
     }
-    Place(car, sp, s);
+    if (!Place(car, sp, s)) {
+        Note("That did not work this time");
+        return;
+    }
     float d = Flat2(sp.g, me);
     std::string name = Name(car);
     Note(d > 12.0f ? "Your " + name + " is parked " + Meters(d) + " away" : "Your " + name + " is here");
@@ -682,6 +735,9 @@ bool Resolve(std::string& err) {
     R.exitPark = un::M(R.car, "ExitPark", 1);
     R.destroy = un::M(R.car, "DestroyVehicle", 0);
     R.spawn = un::M(R.manager, "SpawnAndReturnVehicle", 4);
+    R.setServer = un::M(R.car, "SetTransform_Server", {"UnityEngine.Vector3", "UnityEngine.Quaternion"});
+    R.setLocal = un::M(R.car, "RpcLogic___SetTransform_3848837105", 2);
+    R.isOwned = un::M(R.car, "get_IsPlayerOwned", 0);
     R.pmTeleport = un::M(R.movement, "Teleport", {"UnityEngine.Vector3", "System.Boolean"});
     R.inVehicle = un::M(R.player, "get_IsInVehicle", 0);
     R.isTyping = StaticMethod(R.input, "get_IsTyping", 0);
@@ -740,6 +796,7 @@ void Release(const Ctx& c) {
     undo.car.reset();
     for (uint32_t h : spawned) il2::Unpin(h);
     spawned.clear();
+    DropGuestCars();
     lastUpright = -10.0;
     lastList = -10.0;
     if (mdl && mlock && !shown.empty()) {
@@ -768,6 +825,10 @@ void Wire(core::Model& m, std::mutex& lock) {
             return;
         }
         if (it.id.rfind("new:", 0) != 0) return;
+        if (GuestNow()) {
+            Note("Only works as host");
+            return;
+        }
         std::string code = it.id.substr(4);
         int count = std::max(1, n);
         AskOnce("spawn_car", "Spawn a car?",
@@ -823,8 +884,9 @@ bool UndoTeleport(const Ctx& c, std::string& result) {
     undo.car.reset();
     Object* car = A.car ? LocalCar(c.player) : nullptr;
     if (withCar && ucar && un::Alive(ucar) && car == ucar) {
-        PlaceAt(car, pos, rot);
-        return true;
+        if (PlaceAt(car, pos, rot)) return true;
+        result = "That did not work this time";
+        return false;
     }
     if (car || InCar(c.player)) {
         ExitCar(car);
@@ -872,11 +934,9 @@ int RemoveSpawnedCars(int& skipped) {
 }
 
 void CarMarkers(std::vector<core::Marker>& out) {
-    Object* mgr = A.bring ? Singleton(R.manager) : nullptr;
-    if (!mgr) return;
+    if (!A.bring) return;
     std::unordered_map<std::string, int> seen;
-    for (Object* car : il2::ListItems(un::Ref(mgr, R.mOwned))) {
-        if (!un::Alive(car)) continue;
+    for (Object* car : OwnedCars(Singleton(R.manager))) {
         Vec3 p = un::Position(car);
         if (!Finite(p)) continue;
         std::string n = Name(car);
@@ -896,11 +956,10 @@ void CarMarkers(std::vector<core::Marker>& out) {
 bool CanTeleport() { return A.foot; }
 
 bool CarSideSpot(Vec3 target, Vec3& out) {
-    Object* mgr = A.bring && Finite(target) ? Singleton(R.manager) : nullptr;
-    if (!mgr) return false;
+    if (!A.bring || !Finite(target)) return false;
     Object* mine = LocalCar(LocalPlayer());
-    for (Object* car : il2::ListItems(un::Ref(mgr, R.mOwned))) {
-        if (!un::Alive(car) || car == mine) continue;
+    for (Object* car : OwnedCars(Singleton(R.manager))) {
+        if (car == mine) continue;
         Vec3 p = un::Position(car);
         if (!Finite(p) || un::Dist(p, target) > 0.75f) continue;
         Size s = SizeOf(car);

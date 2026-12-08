@@ -606,7 +606,9 @@ void Wire(core::Model& m, std::mutex& lock) {
             }
             std::string id = it.id;
             int count = std::clamp(n, 1, kMaxAdd);
-            AskOnce("add_items", "Add items?", "Items you add stay in your save. Your saves are backed up first.",
+            AskOnce("add_items", "Add items?",
+                    GuestNow() ? "Items you add stay with your character in your friend's save."
+                               : "Items you add stay in your save. Your saves are backed up first.",
                     [id, count] { Queue("add_items", [id, count](const Ctx&) { AddItems(id, count); }); });
         };
     }

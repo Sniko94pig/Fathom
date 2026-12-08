@@ -33,7 +33,8 @@ struct Avail {
     bool add = false, unlimited = false, free = false;
 } A;
 
-std::atomic<bool> unlimitedOn{false}, freeOn{false};
+std::atomic<bool> unlimitedOn{false}, freeOn{false}, freePrices{false}, guestOn{false};
+bool pricesForced = false;
 patch::ForcedMany<float> propertyPrices, signingFees;
 double lastRefresh = -10.0;
 
@@ -69,38 +70,38 @@ void HookChangeCash(Object* self, float change, bool show, bool sound, const voi
 
 void HookCreateTx(Object* self, Object* name, float unit, float qty, Object* note, const void* mi) {
     InHook h;
-    if (KeepMoney(unit * qty)) return;
+    if (!guestOn.load() && KeepMoney(unit * qty)) return;
     oCreateTx(self, name, unit, qty, note, mi);
 }
 
 float HookShopPrice(Object* self, const void* mi) {
     InHook h;
-    return freeOn.load() ? 0.0f : oShopPrice(self, mi);
+    return freePrices.load() ? 0.0f : oShopPrice(self, mi);
 }
 
 float HookPhonePrice(Object* self, const void* mi) {
     InHook h;
-    return freeOn.load() ? 0.0f : oPhonePrice(self, mi);
+    return freePrices.load() ? 0.0f : oPhonePrice(self, mi);
 }
 
 float HookWeaponPrice(Object* self, const void* mi) {
     InHook h;
-    return freeOn.load() ? 0.0f : oWeaponPrice(self, mi);
+    return freePrices.load() ? 0.0f : oWeaponPrice(self, mi);
 }
 
 float HookDeliveryFee(Object* self, const void* mi) {
     InHook h;
-    return freeOn.load() ? 0.0f : oDeliveryFee(self, mi);
+    return freePrices.load() ? 0.0f : oDeliveryFee(self, mi);
 }
 
 float HookCarPrice(Object* self, const void* mi) {
     InHook h;
-    return freeOn.load() ? 0.0f : oCarPrice(self, mi);
+    return freePrices.load() ? 0.0f : oCarPrice(self, mi);
 }
 
 float HookSigningFee(const void* mi) {
     InHook h;
-    return freeOn.load() ? 0.0f : oSigningFee(mi);
+    return freePrices.load() ? 0.0f : oSigningFee(mi);
 }
 
 void ForcePrices() {
@@ -121,6 +122,7 @@ void ForcePrices() {
 void ReleasePrices() {
     patch::ReleaseAll(propertyPrices, R.price);
     patch::ReleaseAll(signingFees, R.signing);
+    pricesForced = false;
 }
 
 bool Supported(const std::string& id) {
@@ -207,14 +209,18 @@ bool Start(std::string& err) {
 
 void Tick(const Ctx& c) {
     bool live = c.inWorld && c.player && c.cheats && !c.stopping;
+    guestOn = c.session == core::Session::Client;
     unlimitedOn = live && A.unlimited && c.s.On("unlimited_cash");
     bool free = live && A.free && c.s.On("free_stuff");
     freeOn = free;
-    if (!free) {
-        if (!propertyPrices.items.empty() || !signingFees.items.empty()) ReleasePrices();
+    bool prices = free && !guestOn.load();
+    freePrices = prices;
+    if (!prices) {
+        if (pricesForced || !propertyPrices.items.empty() || !signingFees.items.empty()) ReleasePrices();
         return;
     }
-    if (c.prev.On("free_stuff") && c.now - lastRefresh < kRefresh) return;
+    if (pricesForced && c.now - lastRefresh < kRefresh) return;
+    pricesForced = true;
     lastRefresh = c.now;
     ForcePrices();
 }
@@ -265,7 +271,9 @@ void Wire(core::Model& m, std::mutex&) {
             if (!*queued && say) Note("Too much at once, try again in a moment");
         };
         Asked how = AskOnce("add_cash", "Add cash?",
-                            "Cash you add stays in your save and can't be taken back. Your saves are backed up first.", run);
+                            GuestNow() ? "Cash you add stays with your character in your friend's save and can't be taken back."
+                                       : "Cash you add stays in your save and can't be taken back. Your saves are backed up first.",
+                            run);
         *inside = false;
         std::string sum = "$" + std::to_string(amount);
         if (*queued) row.result = capped ? "Added " + sum + ", the most at once" : "Added " + sum + " cash";
@@ -279,6 +287,8 @@ void Wire(core::Model& m, std::mutex&) {
 void Release(const Ctx&) {
     unlimitedOn = false;
     freeOn = false;
+    freePrices = false;
+    guestOn = false;
     ReleasePrices();
     lastRefresh = -10.0;
 }

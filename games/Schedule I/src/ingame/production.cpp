@@ -216,7 +216,7 @@ bool Start(std::string& err) {
 }
 
 void Tick(const Ctx& c) {
-    bool live = c.inWorld && c.player && c.cheats && !c.stopping;
+    bool live = c.inWorld && c.player && c.cheats && !c.stopping && c.session != core::Session::Client;
     allDay = live && A.workers && oCanWork && oEndOfDay && c.s.On("workers_247");
     if (live && A.grow && c.s.On("instant_grow") && c.now - lastGrow >= kRound) {
         lastGrow = c.now;

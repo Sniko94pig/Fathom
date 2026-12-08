@@ -122,7 +122,7 @@ bool Resolve(std::string& err) {
 }
 
 void Tick(const Ctx& c) {
-    bool live = c.inWorld && c.player && c.cheats && !c.stopping;
+    bool live = c.inWorld && c.player && c.cheats && !c.stopping && c.session != core::Session::Client;
     float want = live && A.speed ? c.s.Value("game_speed", 1.0f) : 1.0f;
     bool changed = std::fabs(want - 1.0f) > 1e-3f;
     if (changed && !AloneNow()) {

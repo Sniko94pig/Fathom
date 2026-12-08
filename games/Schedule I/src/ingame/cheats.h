@@ -79,6 +79,7 @@ bool NoLimits();
 int SpawnCap(int wanted, int alive, int perClick, int total);
 bool InWorldNow();
 bool AloneNow();
+bool GuestNow();
 bool Hook(il2::Method* m, void* detour, void** orig, const char* what, std::string* why = nullptr);
 void Broken(const std::string& id, const std::string& why);
 il2::Method* StaticMethod(il2::Class* c, const char* name, int args);
