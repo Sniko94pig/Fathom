@@ -175,7 +175,11 @@ void Reroll() {
     case 0: Note("Rerolling Mayhem modifiers, the map reloads"); break;
     case 2: Note("Close the game's menu first, then reroll"); break;
     case 3: Note("Wait until nobody is down, then reroll"); break;
+    case 4: Note("The game does not allow a reroll in this place"); break;
     case 5: Note("Get out of your vehicle first, then reroll"); break;
+    case 6: Note("Wait until the other player has joined, then reroll"); break;
+    case 7: Note("Finish the duel first, then reroll"); break;
+    case 8: Note("Close photo mode first, then reroll"); break;
     default: Note("The game did not allow a reroll right now"); break;
     }
 }
@@ -192,12 +196,9 @@ void LootInit() {
 }
 
 void LootTick() {
-    Drops(On("legendary_drops") && st.alone, On("drop_filter") && st.alone);
-    FreeSpins(On("free_spins") && st.alone);
-    if (Pressed("mayhem_reroll")) {
-        if (st.alone) Reroll();
-        else Note("The Mayhem reroller only works when you play alone");
-    }
+    Drops(On("legendary_drops") && !st.guest, On("drop_filter") && !st.guest);
+    FreeSpins(On("free_spins") && !st.guest);
+    if (Pressed("mayhem_reroll") && !st.guest) Reroll();
 }
 
 void LootOff() {

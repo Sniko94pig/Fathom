@@ -452,6 +452,7 @@ struct WeakRaw {
 };
 
 bool DirectHit(void* p, const Enemy& t, bool head, const ue::FVector& aim) {
+    if (st.guest) return false;
     static void* hitStruct = Cls("HitResult");
     static void* inputStruct = Cls("PipelineDamageInput");
     static void* critStruct = Cls("CriticalHitDamageOverrides");
@@ -851,6 +852,10 @@ void PublishEsp(bool enemyOn, bool lootOn, const ue::FVector& camLoc, const ue::
             if (!ue::Alive(p)) continue;
             if (ue::IsA(p, skip[0]) || ue::IsA(p, skip[1]) || ue::IsA(p, skip[2])) continue;
             if (!ue::GetBool(p, "bIsActive") || ue::Ptr(p, "PickedUpBy")) continue;
+            if (ue::GetBool(p, "bCanOnlyBePickedUpByOwnerController")) {
+                void* owner = ue::Ptr(p, "Owner");
+                if (owner && owner != st.pc) continue;
+            }
             const LootInfo& info = Loot(p);
             int k = info.kind;
             if (k > 0 && !want[k]) continue;
@@ -872,7 +877,7 @@ void PublishEsp(bool enemyOn, bool lootOn, const ue::FVector& camLoc, const ue::
             for (void* c : Objects(Scan::Lootables)) {
                 if (items.size() >= 400) break;
                 if (!ue::Alive(c)) continue;
-                ue::Prop sp = ue::FindProp(ue::ClassOf(c), "CurrentInteractiveState");
+                ue::Prop sp = ue::FindProp(ue::ClassOf(c), st.guest ? "RepCurrentInteractiveState" : "CurrentInteractiveState");
                 if (sp && ue::At<uint8_t>(c, sp.offset) != 1) continue;
                 const PlaceCache& pc = Place(c, true);
                 float dist = Dist(camLoc, pc.loc) / 100.0f;
@@ -926,6 +931,7 @@ void ClearEsp() {
 }
 
 void KillNearby(const ue::FVector& from) {
+    if (st.guest) return;
     float range = std::clamp(Value("kill_range"), 5.0f, 300.0f);
     void* lib = Lib("DamageStatics");
     void* dt = Cls("GbxDamageType");
@@ -968,15 +974,11 @@ void AimInit() {
 }
 
 void AimTick() {
-    bool silent = On("silent_aim") && st.alone;
-    bool assist = On("aim_assist") && st.alone;
-    bool enemyEsp = On("enemy_esp") && st.alone;
-    bool lootEsp = On("loot_esp") && st.alone;
-    bool kill = Pressed("kill_nearby");
-    if (kill && !st.alone) {
-        Note("Kill all nearby enemies only works when you play alone");
-        kill = false;
-    }
+    bool silent = On("silent_aim") && !st.guest;
+    bool assist = On("aim_assist");
+    bool enemyEsp = On("enemy_esp");
+    bool lootEsp = On("loot_esp");
+    bool kill = Pressed("kill_nearby") && !st.guest;
     if (!silent && !handled.empty()) UndoAllBullets();
     if (!silent && !assist && !enemyEsp && !lootEsp && !kill) {
         ClearEsp();

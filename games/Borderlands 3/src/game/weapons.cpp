@@ -766,11 +766,11 @@ void WeaponsTick() {
     }
 
     bool always = On("always_crit");
-    UpdateShot(always || (On("silent_aim") && On("silent_headshot") && st.alone));
-    if (always && st.alone) MarkCritRegions();
+    UpdateShot(always || (On("silent_aim") && On("silent_headshot") && !st.guest));
+    if (always && !st.guest) MarkCritRegions();
     else if (!critRegions.empty()) RestoreCritRegions();
 
-    LevelRequirements(On("ignore_level_req") && st.alone);
+    LevelRequirements(On("ignore_level_req"));
     if (Pressed("refill_ammo")) RefillAllAmmo();
 }
 

@@ -20,8 +20,15 @@ const Tab Movement = Tab::BaseHub;
 const Tab LootMap = Tab::Spawner;
 const Tab Vehicle = Tab::Legit;
 
-const char* kAlone[] = {"no_self_damage", "invisibility", "ignore_level_req", "silent_aim", "aim_assist", "enemy_esp", "loot_esp",
-                        "kill_nearby", "game_speed", "legendary_drops", "drop_filter", "free_spins", "mayhem_reroll", "explore_map"};
+const char* kHostOnly[] = {"unlimited_health", "god_mode",       "unlimited_shield", "heal_health",       "restore_shield", "no_self_damage",
+                           "invisibility",     "mega_xp",        "add_levels",       "add_levels_apply",  "money",          "eridium",
+                           "skill_points",     "golden_keys",    "diamond_keys",     "ignore_level_req",
+                           "unlimited_ammo",   "no_reload",      "instant_reload",   "fire_rate",         "no_charge",
+                           "no_overheat",      "damage_mult",    "one_hit_kill",     "always_crit",       "refill_ammo",    "instant_cooldown",
+                           "reset_cooldown",   "infinite_duration", "restore_duration", "silent_aim",     "kill_nearby",    "player_speed",
+                           "jump_height",      "fly",            "noclip",           "game_speed",        "teleport_mission", "giver",
+                           "legendary_drops",  "drop_filter",    "free_spins",       "mayhem_reroll",     "vehicle_boost",  "vehicle_god",
+                           "vehicle_fly",      "vehicle_noclip", "bring_vehicle"};
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -85,8 +92,8 @@ Feature& Input(Model& m, Tab tab, const char* group, const char* id, const char*
 
 }
 
-bool AloneOnly(const std::string& id) {
-    return std::any_of(std::begin(kAlone), std::end(kAlone), [&](const char* a) { return id == a; });
+bool HostOnly(const std::string& id) {
+    return std::any_of(std::begin(kHostOnly), std::end(kHostOnly), [&](const char* a) { return id == a; });
 }
 
 void BuildFeatures(Model& m) {
@@ -106,8 +113,8 @@ void BuildFeatures(Model& m) {
     Action(m, Player, "Health", "heal_health", "Heal health", "Health back to full once", "Heal");
     Action(m, Player, "Health", "restore_shield", "Restore shield", "Shield back to full once", "Restore");
     Toggle(m, Player, "Health", "no_self_damage", "No self-damage",
-           "Alone only: your own explosions and splash don't hurt you");
-    Toggle(m, Player, "Stealth", "invisibility", "Invisibility", "Alone only: enemies can't see or target you");
+           "Your own explosions and splash don't hurt you. When you host, this counts for everyone in your game");
+    Toggle(m, Player, "Stealth", "invisibility", "Invisibility", "Enemies can't see or target you");
     Slider(m, Player, "Level & XP", "mega_xp", "Mega XP", "Every bit of XP you earn is multiplied", 1.0f, 100.0f, 1.0f, 1.0f, true, "%.0fx");
     Slider(m, Player, "Level & XP", "add_levels", "Levels to add", "Pick how many levels, then press Add. Stops at level 72", 1.0f, 71.0f, 1.0f,
            1.0f, false, "%.0f");
@@ -129,14 +136,14 @@ void BuildFeatures(Model& m) {
     Toggle(m, Weapons, "Handling", "no_recoil", "No recoil", "No recoil, spread or sway");
     Toggle(m, Weapons, "Handling", "no_charge", "No charge time", "Guns that charge up fire right away");
     Toggle(m, Weapons, "Handling", "no_overheat", "No overheat", "Guns and vehicle guns never overheat");
-    Slider(m, Weapons, "Damage", "damage_mult", "Damage multiplier", "How much damage your guns do. When you play alone, your own explosions cannot hurt you while this is above 1x", 1.0f, 100.0f, 1.0f, 1.0f, true, "%.0fx");
-    Toggle(m, Weapons, "Damage", "one_hit_kill", "One-hit kills", "Your guns kill any enemy in one hit. When you play alone, your own explosions cannot hurt you while this is on");
-    Toggle(m, Weapons, "Damage", "always_crit", "Always crits", "Every hit counts as a critical hit");
+    Slider(m, Weapons, "Damage", "damage_mult", "Damage multiplier", "How much damage your guns do. Your own explosions cannot hurt you while this is above 1x, and when you host, nobody's own explosions hurt them", 1.0f, 100.0f, 1.0f, 1.0f, true, "%.0fx");
+    Toggle(m, Weapons, "Damage", "one_hit_kill", "One-hit kills", "Your guns kill any enemy in one hit. Your own explosions cannot hurt you while this is on, and when you host, nobody's own explosions hurt them");
+    Toggle(m, Weapons, "Damage", "always_crit", "Always crits",
+           "Every hit counts as a critical hit. When you host, this counts for everyone in your game");
     Toggle(m, Weapons, "Gear", "ignore_level_req", "Ignore level requirements",
-           "Alone only: use and equip gear above your level");
+           "Use and equip gear above your level. When you host, this counts for everyone in your game");
 
-    Toggle(m, Aim, "Silent aim", "silent_aim", "Silent aim",
-           "Alone only: bullets fly to the enemy head nearest your crosshair, your camera stays put");
+    Toggle(m, Aim, "Silent aim", "silent_aim", "Silent aim", "Bullets fly to the enemy head nearest your crosshair, your camera stays put");
     Option(m, Aim, "Silent aim", "silent_walls", "Shoot through walls", false);
     Option(m, Aim, "Silent aim", "silent_headshot", "Every shot is a headshot", true);
     Option(m, Aim, "Silent aim", "silent_circle", "Show circle", true);
@@ -144,18 +151,17 @@ void BuildFeatures(Model& m) {
            "How far from the crosshair silent aim picks an enemy, in degrees. The white circle on screen shows it when Show circle is on and "
            "it fits on the screen",
            5.0f, 180.0f, 30.0f, 5.0f, false, "%.0f");
-    Toggle(m, Aim, "Aim assist", "aim_assist", "Aim assist",
-           "Alone only: pulls your aim to enemies while you aim or shoot");
+    Toggle(m, Aim, "Aim assist", "aim_assist", "Aim assist", "Pulls your aim to enemies while you aim or shoot");
     Slider(m, Aim, "Aim assist", "aim_strength", "Aim strength", "How hard aim assist pulls, 10 locks on", 1.0f, 10.0f, 5.0f, 1.0f, false,
            "%.0f");
     Slider(m, Aim, "Aim assist", "aim_area", "Aim area", "How far from the crosshair aim assist grabs an enemy, in degrees. The blue circle on screen shows it when it fits on the screen", 5.0f, 90.0f,
            20.0f, 5.0f, false, "%.0f");
-    Toggle(m, Aim, "Enemy ESP", "enemy_esp", "Enemy ESP", "Alone only: shows enemies through walls");
+    Toggle(m, Aim, "Enemy ESP", "enemy_esp", "Enemy ESP", "Shows enemies through walls");
     Option(m, Aim, "Enemy ESP", "esp_name", "Show name", true);
     Option(m, Aim, "Enemy ESP", "esp_health", "Show health", true);
     Option(m, Aim, "Enemy ESP", "esp_distance", "Show distance", true);
     Option(m, Aim, "Enemy ESP", "esp_box", "Show box", true);
-    Toggle(m, Aim, "Loot ESP", "loot_esp", "Loot ESP", "Alone only: shows loot and chests in their rarity colour");
+    Toggle(m, Aim, "Loot ESP", "loot_esp", "Loot ESP", "Shows your loot and chests in their rarity colour");
     Option(m, Aim, "Loot ESP", "lootesp_common", "Show white (common)", false);
     Option(m, Aim, "Loot ESP", "lootesp_uncommon", "Show green (uncommon)", true);
     Option(m, Aim, "Loot ESP", "lootesp_rare", "Show blue (rare)", true);
@@ -164,7 +170,7 @@ void BuildFeatures(Model& m) {
     Option(m, Aim, "Loot ESP", "lootesp_chests", "Show chests", true);
     Option(m, Aim, "Loot ESP", "lootesp_name", "Show name", true);
     Option(m, Aim, "Loot ESP", "lootesp_distance", "Show distance", true);
-    Action(m, Aim, "Enemies", "kill_nearby", "Kill all nearby enemies", "Alone only: kills every enemy within Kill range", "Kill");
+    Action(m, Aim, "Enemies", "kill_nearby", "Kill all nearby enemies", "Kills every enemy within Kill range", "Kill");
     Slider(m, Aim, "Enemies", "kill_range", "Kill range", "How far Kill all nearby enemies reaches", 5.0f, 300.0f, 50.0f, 5.0f, false,
            "%.0f m");
 
@@ -181,8 +187,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "Flying", "noclip", "Noclip", "Walk through walls and objects while you stay on the ground. Hold Left Shift to go faster. Turn on Fly too to fly through walls");
     Slider(m, Movement, "Flying", "fly_speed", "Fly speed", "Speed for fly, noclip, freecam and vehicle fly", 1.0f, 10.0f, 2.0f, 0.5f, false);
     Toggle(m, Movement, "Camera", "freecam", "Freecam", "Look around with the mouse and move the camera with WASD, Space and Ctrl while your character stays put. Hold Left Shift to go faster. Works best on foot");
-    Slider(m, Movement, "Time", "game_speed", "Game speed", "Alone only: speeds up or slows down the whole game", 0.1f, 5.0f,
-           1.0f, 0.1f);
+    Slider(m, Movement, "Time", "game_speed", "Game speed", "Speeds up or slows down the whole game, for everyone in your game", 0.1f,
+           5.0f, 1.0f, 0.1f);
 
     Page(m, LootMap, "Giver", "giver", "Giver", "Give yourself the best guns, shields, grenades, class mods, artifacts and ammo", "add_items");
     Action(m, LootMap, "Giver", "refill_ammo", "Refill all ammo", "Fills every ammo type and your grenades", "Refill");
@@ -193,20 +199,22 @@ void BuildFeatures(Model& m) {
     Action(m, LootMap, "Map", "teleport_mission", "Teleport to mission",
            "Takes you to the waypoint of the mission you are tracking. If it is on another map, takes you to the way out towards it", "Go");
     Action(m, LootMap, "Map", "explore_map", "Explore whole map",
-           "Alone only: the map of the area you are in turns all blue, as if you explored all of it. Your saves are backed up first, and "
-           "it stays explored",
+           "The map of the area you are in turns all blue, as if you explored all of it. Your saves are backed up first, and it stays "
+           "explored",
            "Explore");
-    Toggle(m, LootMap, "Drops", "legendary_drops", "Legendary drops", "Alone only: every gun and gear that drops is Legendary");
-    Toggle(m, LootMap, "Drops", "drop_filter", "Rarity drop filter", "Alone only: only the rarities you tick below drop");
+    Toggle(m, LootMap, "Drops", "legendary_drops", "Legendary drops",
+           "Every gun and gear that drops is Legendary. When you host, this counts for everyone in your game");
+    Toggle(m, LootMap, "Drops", "drop_filter", "Rarity drop filter",
+           "Only the rarities you tick below drop. When you host, this counts for everyone in your game");
     Option(m, LootMap, "Drops", "drop_common", "Drop white (common)", false);
     Option(m, LootMap, "Drops", "drop_uncommon", "Drop green (uncommon)", false);
     Option(m, LootMap, "Drops", "drop_rare", "Drop blue (rare)", true);
     Option(m, LootMap, "Drops", "drop_epic", "Drop purple (epic)", true);
     Option(m, LootMap, "Drops", "drop_legendary", "Drop orange (legendary)", true);
-    Toggle(m, LootMap, "Fun", "free_spins", "Free slot machine spins", "Alone only: Moxxi's slot machines cost nothing");
+    Toggle(m, LootMap, "Fun", "free_spins", "Free slot machine spins",
+           "Moxxi's slot machines cost nothing. When you host, this counts for everyone in your game");
     Action(m, LootMap, "Fun", "mayhem_reroll", "Mayhem modifier reroller",
-           "Alone only: new random Mayhem modifiers, the map reloads", "Reroll",
-           true);
+           "New random Mayhem modifiers, the map reloads for everyone in your game", "Reroll", true);
 
     Toggle(m, Vehicle, "Vehicle", "vehicle_boost", "Unlimited vehicle boost", "Boost never runs out in the car you drive");
     Toggle(m, Vehicle, "Vehicle", "vehicle_god", "Invincible vehicle", "The car you drive can't be damaged");
@@ -216,13 +224,13 @@ void BuildFeatures(Model& m) {
            "Bring");
 
     m.mapWords.chips = {"Vehicles", "Fast travel", "Missions", "Places"};
-    m.mapWords.empty = "The map of the area you are in shows here when you play alone. Your map pictures are under All maps at the top right";
+    m.mapWords.empty = "The map of the area you are in shows here. Your map pictures are under All maps at the top right";
     m.mapWords.photos = "Press Scan this area for a picture of the map";
     m.mapWords.photosMore = "";
     m.mapWords.scanButton = "Scan this area";
     m.mapWords.scanTitle = "Scan this area?";
     m.mapWords.scanBody = "A camera above you takes pictures of the area around you. It takes about 10 to 15 seconds, nothing freezes, "
-                          "and you can stop it at any time. It only works when you play alone.";
+                          "and you can stop it at any time.";
     m.duplicateButton = false;
     m.itemNote = false;
     m.itemMax = 50;

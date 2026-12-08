@@ -12,20 +12,19 @@ namespace bl3 {
 
 namespace {
 
-const int kPx = 2048;
+const int kBig = 2048, kSmall = 1024;
 const float kRoom = 1.04f;
 const float kAbove = 200.0f;
 const float kFar = 65000.0f;
 const int kReach = 4;
 const uint8_t kBaseColor = 7, kSceneDepth = 4, kOrtho = 1, kHalfFloat = 5, kShowOnly = 2, kMovable = 2, kNoCollision = 0;
-const char* kAloneOnly = "The map of this area is drawn when you play alone. Your map pictures are under All maps at the top right";
 const char* kNotLoaded = "The game has not loaded the map of this area yet. Open the game's own map once, then open this page again";
 const char* kNoMap = "The game has no map of this area. Your map pictures are under All maps at the top right";
 const char* kPhotoWords = "Press Scan this area for a picture of the map";
 
 enum class Phase { Idle, Drawing, Shown, Failed };
 
-enum Told { kToldAlone = 1, kToldLoad = 2, kToldNone = 4 };
+enum Told { kToldLoad = 1, kToldNone = 2 };
 
 struct Point {
     float x = 0, y = 0;
@@ -66,6 +65,7 @@ struct Area {
     bool waitLogged = false;
     bool pathTried = false;
     float topX = 0, leftY = 0, span = 0;
+    int px = kBig;
     std::future<Result> job;
 } area;
 
@@ -228,7 +228,7 @@ void Drop(Rig& r) {
     r = Rig{};
 }
 
-bool Build(Rig& r, const Shape& s, const ue::FVector& at, float span, std::string& why) {
+bool Build(Rig& r, const Shape& s, const ue::FVector& at, float span, int px, std::string& why) {
     void* mat = GridMaterial();
     for (void* mesh : s.meshes) {
         void* a = SpawnActor("/Script/Engine.StaticMeshActor", ue::FVector{0.0f, 0.0f, 0.0f}, 0.0f);
@@ -267,7 +267,7 @@ bool Build(Rig& r, const Shape& s, const ue::FVector& at, float span, std::strin
     r.comp = r.cam ? ue::Ptr(r.cam, "CaptureComponent2D") : nullptr;
     if (r.comp) {
         ue::Call mk(Lib("KismetRenderingLibrary"), "CreateRenderTarget2D");
-        mk.Set<void*>("WorldContextObject", st.world).Set<int32_t>("Width", kPx).Set<int32_t>("Height", kPx).Set<uint8_t>("Format", kHalfFloat);
+        mk.Set<void*>("WorldContextObject", st.world).Set<int32_t>("Width", px).Set<int32_t>("Height", px).Set<uint8_t>("Format", kHalfFloat);
         void* made = mk.Run() ? mk.Get<void*>("ReturnValue") : nullptr;
         if (ue::Alive(made)) r.rt = made;
     }
@@ -326,7 +326,8 @@ std::vector<Point> Points() {
     return out;
 }
 
-Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, const std::vector<Point>& points, float topX, float leftY, float span) {
+Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, const std::vector<Point>& points, float topX, float leftY, float span,
+               int px) {
     auto start = std::chrono::steady_clock::now();
     Result r;
     try {
@@ -337,12 +338,12 @@ Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, cons
         std::error_code ec;
         std::filesystem::remove(std::filesystem::path(baseFile), ec);
         if (!depthFile.empty()) std::filesystem::remove(std::filesystem::path(depthFile), ec);
-        if (!haveBase || bw != kPx || bh != kPx) {
+        if (!haveBase || bw != px || bh != px) {
             r.why = "the saved map picture could not be read";
             return r;
         }
-        if (!haveDepth || dw != kPx || dh != kPx) depth.clear();
-        const int n = kPx * kPx;
+        if (!haveDepth || dw != px || dh != px) depth.clear();
+        const int n = px * px;
         std::vector<uint8_t> mask((size_t)n, 0);
         int on = 0;
         for (int i = 0; i < n; ++i)
@@ -369,19 +370,19 @@ Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, cons
             int cx = (int)std::floor(col), cy = (int)std::floor(row);
             for (int dy = -kReach; dy <= kReach; ++dy)
                 for (int dx = -kReach; dx <= kReach; ++dx) {
-                    int px = cx + dx, py = cy + dy;
-                    if (px >= 0 && py >= 0 && px < kPx && py < kPx && mask[(size_t)py * kPx + px]) return true;
+                    int qx = cx + dx, qy = cy + dy;
+                    if (qx >= 0 && qy >= 0 && qx < px && qy < px && mask[(size_t)qy * px + qx]) return true;
                 }
             return false;
         };
         int hits[4] = {};
         for (const Point& p : points) {
             float wx = -p.y * 100.0f, wy = p.x * 100.0f;
-            float col = (wy - leftY) / span * (float)kPx, row = (topX - wx) / span * (float)kPx;
-            if (!(col >= 0.0f && row >= 0.0f && col < (float)kPx && row < (float)kPx)) continue;
+            float col = (wy - leftY) / span * (float)px, row = (topX - wx) / span * (float)px;
+            if (!(col >= 0.0f && row >= 0.0f && col < (float)px && row < (float)px)) continue;
             ++r.points;
             for (int f = 0; f < 4; ++f) {
-                float c = (f & 1) ? (float)kPx - 1.0f - col : col, w = (f & 2) ? (float)kPx - 1.0f - row : row;
+                float c = (f & 1) ? (float)px - 1.0f - col : col, w = (f & 2) ? (float)px - 1.0f - row : row;
                 if (hit(c, w)) ++hits[f];
             }
         }
@@ -421,11 +422,11 @@ Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, cons
 
         static const uint8_t low[3] = {14, 52, 98}, high[3] = {50, 134, 206}, ledge[3] = {112, 188, 246}, rim[3] = {152, 216, 255};
         r.rgba.assign((size_t)n * 4, 0);
-        for (int y = 0; y < kPx; ++y)
-            for (int x = 0; x < kPx; ++x) {
-                int i = y * kPx + x;
+        for (int y = 0; y < px; ++y)
+            for (int x = 0; x < px; ++x) {
+                int i = y * px + x;
                 if (!mask[i]) continue;
-                bool edge = x == 0 || y == 0 || x == kPx - 1 || y == kPx - 1 || !mask[i - 1] || !mask[i + 1] || !mask[i - kPx] || !mask[i + kPx];
+                bool edge = x == 0 || y == 0 || x == px - 1 || y == px - 1 || !mask[i - 1] || !mask[i + 1] || !mask[i - px] || !mask[i + px];
                 bool line = false;
                 float t = 0.55f;
                 if (r.shaded && depth[i] > 0.0f) {
@@ -435,7 +436,7 @@ Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, cons
                         float e = depth[j];
                         return e > 0.0f && e - d > std::max(250.0f, 0.012f * e);
                     };
-                    line = (x > 0 && drop(i - 1)) || (x < kPx - 1 && drop(i + 1)) || (y > 0 && drop(i - kPx)) || (y < kPx - 1 && drop(i + kPx));
+                    line = (x > 0 && drop(i - 1)) || (x < px - 1 && drop(i + 1)) || (y > 0 && drop(i - px)) || (y < px - 1 && drop(i + px));
                 }
                 uint8_t* o = &r.rgba[(size_t)i * 4];
                 if (edge) {
@@ -451,14 +452,14 @@ Result Develop(const std::wstring& baseFile, const std::wstring& depthFile, cons
             }
 
         if (r.flip & 1)
-            for (int y = 0; y < kPx; ++y) {
-                uint8_t* row = &r.rgba[(size_t)y * kPx * 4];
-                for (int x = 0; x < kPx / 2; ++x) std::swap_ranges(row + (size_t)x * 4, row + (size_t)x * 4 + 4, row + (size_t)(kPx - 1 - x) * 4);
+            for (int y = 0; y < px; ++y) {
+                uint8_t* row = &r.rgba[(size_t)y * px * 4];
+                for (int x = 0; x < px / 2; ++x) std::swap_ranges(row + (size_t)x * 4, row + (size_t)x * 4 + 4, row + (size_t)(px - 1 - x) * 4);
             }
         if (r.flip & 2)
-            for (int y = 0; y < kPx / 2; ++y)
-                std::swap_ranges(r.rgba.begin() + (ptrdiff_t)y * kPx * 4, r.rgba.begin() + (ptrdiff_t)(y + 1) * kPx * 4,
-                                 r.rgba.begin() + (ptrdiff_t)(kPx - 1 - y) * kPx * 4);
+            for (int y = 0; y < px / 2; ++y)
+                std::swap_ranges(r.rgba.begin() + (ptrdiff_t)y * px * 4, r.rgba.begin() + (ptrdiff_t)(y + 1) * px * 4,
+                                 r.rgba.begin() + (ptrdiff_t)(px - 1 - y) * px * 4);
         r.ok = true;
     } catch (...) {
         r = Result{};
@@ -482,7 +483,7 @@ void Publish(Result& r) {
         m.mapTexture = 0;
         m.mapWords.photos = label;
     });
-    overlay::SetMapImage(std::move(r.rgba), kPx, kPx);
+    overlay::SetMapImage(std::move(r.rgba), area.px, area.px);
     area.phase = Phase::Shown;
 }
 
@@ -552,7 +553,8 @@ void Try() {
     std::wstring flatName = L"area_" + std::to_wstring(serial) + L"_flat.hdr", heightName = L"area_" + std::to_wstring(serial) + L"_height.hdr";
     Rig r;
     std::string fail;
-    bool ok = Build(r, s, cam, span, fail);
+    int px = st.guest || st.others == 0 ? kBig : kSmall;
+    bool ok = Build(r, s, cam, span, px, fail);
     bool heights = false;
     if (ok) {
         ok = Snap(r, kBaseColor, flatName);
@@ -569,9 +571,11 @@ void Try() {
     area.topX = cam.x + span * 0.5f;
     area.leftY = cam.y - span * 0.5f;
     area.span = span;
+    area.px = px;
     std::wstring flatFile = Dir() + L"\\" + flatName, heightFile = heights ? Dir() + L"\\" + heightName : std::wstring();
     float topX = area.topX, leftY = area.leftY;
-    area.job = std::async(std::launch::async, [flatFile, heightFile, points, topX, leftY, span] { return Develop(flatFile, heightFile, points, topX, leftY, span); });
+    area.job = std::async(std::launch::async,
+                          [flatFile, heightFile, points, topX, leftY, span, px] { return Develop(flatFile, heightFile, points, topX, leftY, span, px); });
     area.phase = Phase::Drawing;
 }
 
@@ -609,10 +613,6 @@ void ZonemapTick() {
         return;
     }
     if (area.phase != Phase::Idle || !st.mapVisible) return;
-    if (!st.alone) {
-        Tell(kToldAlone, kAloneOnly);
-        return;
-    }
     if (MapPhotoShown() || MapshotBusy() || st.time < area.nextTry) return;
     Try();
 }
@@ -624,7 +624,6 @@ void ZonemapOff() {
         if (area.world.ptr || area.job.valid()) Reset();
         else area.world = ue::MakeWeak(st.world);
     }
-    if (st.inWorld && st.mapVisible && !st.canCheat && area.phase == Phase::Idle) Tell(kToldAlone, kAloneOnly);
 }
 
 void ZonemapStop() {

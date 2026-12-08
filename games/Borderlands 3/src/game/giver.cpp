@@ -1250,7 +1250,7 @@ bool Settle(Job& j, Check r, const Created& k) {
 bool StartJob(Job& j) {
     GiverItem& it = list[j.item];
     j.shown = it.name;
-    if (!st.canCheat || !st.pawn || !st.world) return false;
+    if (st.guest || !st.pawn || !st.world) return false;
     Ctx c;
     std::string why;
     if (!MakeInit(it, c, why)) {
@@ -1447,6 +1447,10 @@ void GiverTick() {
     {
         std::lock_guard<std::mutex> g(queueLock);
         todo.swap(queue);
+    }
+    if (st.guest && !todo.empty()) {
+        Note("The Giver only works as host");
+        todo.clear();
     }
     for (auto& [id, n] : todo) {
         if (id == "ammo") {

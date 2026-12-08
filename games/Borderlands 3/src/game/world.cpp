@@ -54,6 +54,7 @@ double missionAt = -100;
 std::map<std::pair<void*, void*>, std::string> missionLabels;
 bool hereDone = false;
 double hereNext = 0;
+bool teleportsOff = false;
 
 const char* kPaidDlc[] = {"dandelion", "hibiscus", "geranium", "alisma", "ixora", "ixora2"};
 
@@ -524,7 +525,7 @@ void BuildPlaces() {
     for (void* c : Objects(Scan::Lootables)) {
         if (chests >= 64) break;
         if (!ue::Alive(c) || LootableName(c) != "Red chest") continue;
-        ue::Prop sp = ue::FindProp(ue::ClassOf(c), "CurrentInteractiveState");
+        ue::Prop sp = ue::FindProp(ue::ClassOf(c), st.guest ? "RepCurrentInteractiveState" : "CurrentInteractiveState");
         if (sp && ue::At<uint8_t>(c, sp.offset) != 1) continue;
         ue::FVector w = Location(c);
         if (!Usable(w)) continue;
@@ -737,6 +738,10 @@ void MissionTeleport(const ue::FVector& near, bool announce) {
 }
 
 void DoTeleport(const Request& rq) {
+    if (st.guest) {
+        Note("Teleport only works as host");
+        return;
+    }
     if (rq.undo) {
         if (!haveUndo) return;
         if (st.vehicle) {
@@ -790,6 +795,22 @@ void DoTeleport(const Request& rq) {
     LOG("teleport: %s %.0f %.0f, %s, %s %.0f, height hint %.0f, you were at %.0f", rq.useZ ? "place at" : "map point at", target.x,
         target.y, how.c_str(), grounded ? "landing at" : "ground not loaded, waiting at", target.z, hint, cur.z);
     MoveMe({target}, nullptr, grounded, false, 0.0f, hint);
+}
+
+void Teleports(core::Model& m, bool on) {
+    if (!on) {
+        m.teleport = nullptr;
+        m.undoTeleport = nullptr;
+        return;
+    }
+    m.teleport = [](float x, float y, float z, bool useZ) {
+        std::lock_guard<std::mutex> g(reqLock);
+        requests.push_back({x, y, z, useZ, false});
+    };
+    m.undoTeleport = [] {
+        std::lock_guard<std::mutex> g(reqLock);
+        requests.push_back({0, 0, 0, false, true});
+    };
 }
 
 void FindHere() {
@@ -847,16 +868,7 @@ void WorldInit(core::Model& m) {
     Ready("teleport_mission", tp && Has("OakPlayerController", "PlayerMissionComponent") && Has("PlayerMissionComponent", "CachedMissionTracker") &&
                                   Has("MissionTrackerBase", "TrackedMission") && Has("MissionTracker", "ActiveIcons") &&
                                   Has("ActiveMissionIconData", "IconLocation") && Has("ActiveMissionIconData", "MissionClass"));
-    WithModel([](core::Model& mm) {
-        mm.teleport = [](float x, float y, float z, bool useZ) {
-            std::lock_guard<std::mutex> g(reqLock);
-            requests.push_back({x, y, z, useZ, false});
-        };
-        mm.undoTeleport = [] {
-            std::lock_guard<std::mutex> g(reqLock);
-            requests.push_back({0, 0, 0, false, true});
-        };
-    });
+    WithModel([](core::Model& mm) { Teleports(mm, true); });
     (void)m;
 }
 
@@ -886,6 +898,10 @@ void ResetWorldState() {
 
 void WorldTick() {
     ComputeDlc();
+    if (st.guest != teleportsOff) {
+        teleportsOff = st.guest;
+        WithModel([](core::Model& m) { Teleports(m, !teleportsOff); });
+    }
     ue::FWeak w = ue::MakeWeak(st.world);
     if (w.index != lastWorld.index || w.serial != lastWorld.serial) {
         ResetWorldState();

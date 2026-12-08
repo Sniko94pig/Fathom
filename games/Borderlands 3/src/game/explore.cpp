@@ -132,10 +132,6 @@ void ExploreTick() {
     bool press = Pressed("explore_map");
     if (step == Step::Idle) {
         if (!press) return;
-        if (!st.alone) {
-            Note("Explore whole map only works when you play alone");
-            return;
-        }
         cancelled = false;
         backup = std::async(std::launch::async, [] { return BackupNow(); });
         step = Step::Backup;
@@ -156,10 +152,6 @@ void ExploreTick() {
             return;
         }
         LOG("explore map: saves backed up to save-backups\\%s", path.substr(path.find_last_of("\\/") + 1).c_str());
-        if (!st.alone) {
-            Note("Explore whole map only works when you play alone");
-            return;
-        }
         void* comp = FogComponent();
         void* globals = MapGlobals();
         void* z = comp ? FogZone(comp) : nullptr;
@@ -168,10 +160,6 @@ void ExploreTick() {
             return;
         }
         Reveal(comp, globals, z);
-        return;
-    }
-    if (!st.alone) {
-        Finish("Explore whole map stopped: another player is in your game");
         return;
     }
     void* comp = FogComponent();

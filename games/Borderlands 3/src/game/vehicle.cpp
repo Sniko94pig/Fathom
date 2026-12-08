@@ -284,20 +284,39 @@ bool VehicleHasOtherPlayers(void* vehicle) {
     return others;
 }
 
-bool DrivingAlone() {
-    if (!st.vehicle) return false;
-    static ue::FWeak lastV;
-    static bool lastResult = false;
-    static double lastAt = -100;
-    if (ue::WeakGet(lastV) == st.vehicle && st.time - lastAt < 0.5) return lastResult;
+namespace {
+
+struct DriveCheck {
+    ue::FWeak vehicle;
+    bool driver = false;
+    bool alone = false;
+    double at = -100;
+} drive;
+
+void CheckDriving() {
+    if (ue::WeakGet(drive.vehicle) == st.vehicle && st.time - drive.at < 0.5) return;
     bool driver = false;
     ue::Call c(st.vehicle, "GetPrimaryOccupant");
     c.SetBool("bIncludeDetaching", false);
     if (c.Run()) driver = c.Get<void*>("ReturnValue") == st.pawn;
-    lastResult = driver && !VehicleHasOtherPlayers(st.vehicle);
-    lastV = ue::MakeWeak(st.vehicle);
-    lastAt = st.time;
-    return lastResult;
+    drive.vehicle = ue::MakeWeak(st.vehicle);
+    drive.driver = driver;
+    drive.alone = driver && !VehicleHasOtherPlayers(st.vehicle);
+    drive.at = st.time;
+}
+
+bool Driving() {
+    if (!st.vehicle) return false;
+    CheckDriving();
+    return drive.driver;
+}
+
+}
+
+bool DrivingAlone() {
+    if (!st.vehicle) return false;
+    CheckDriving();
+    return drive.alone;
 }
 
 bool MoveVehicle(void* vehicle, const ue::FVector& loc, const ue::FRotator& rot) {
@@ -319,11 +338,16 @@ void VehicleInit() {
 
 void VehicleTick() {
     if (st.vehicle) lastVehicle = ue::MakeWeak(st.vehicle);
-    bool mine = st.vehicle && DrivingAlone();
+    bool mine = st.vehicle && !st.guest && Driving();
     TickBoost(On("vehicle_boost") && mine);
     TickGod(On("vehicle_god") && mine);
-    TickFly(On("vehicle_fly"), On("vehicle_noclip"));
-    if (Pressed("bring_vehicle")) BringVehicle();
+    bool wantFly = On("vehicle_fly") && !st.guest, wantNoclip = On("vehicle_noclip") && !st.guest;
+    static bool toldRiders = false;
+    bool riders = (wantFly || wantNoclip) && mine && !DrivingAlone();
+    if (riders && !toldRiders) Note("Vehicle fly and noclip wait until nobody else is in your car");
+    toldRiders = riders;
+    TickFly(wantFly, wantNoclip);
+    if (Pressed("bring_vehicle") && !st.guest) BringVehicle();
 }
 
 void VehicleOff() {

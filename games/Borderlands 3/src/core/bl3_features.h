@@ -4,6 +4,6 @@
 namespace bl3 {
 
 void BuildFeatures(core::Model& m);
-bool AloneOnly(const std::string& id);
+bool HostOnly(const std::string& id);
 
 }

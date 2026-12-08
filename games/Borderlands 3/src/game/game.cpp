@@ -195,14 +195,17 @@ void Refresh() {
     if (st.session == core::Session::Client) others = std::max(others, 1);
     st.others = others;
     st.inWorld = st.pawn != nullptr;
-    st.canCheat = st.session != core::Session::Client;
-    st.alone = st.canCheat && st.others == 0;
+    st.guest = st.session == core::Session::Client;
+    st.alone = !st.guest && st.others == 0;
 }
 
 void Snapshot() {
     {
         std::lock_guard<std::mutex> g(*modelLock);
-        for (const core::Feature& f : model->features) snap[f.id] = {f.on, f.value};
+        for (const core::Feature& f : model->features) {
+            bool paused = st.guest && HostOnly(f.id);
+            snap[f.id] = {paused ? false : f.on, paused ? f.def : f.value};
+        }
     }
     st.menuOpen = menuOpen;
     st.mapVisible = mapVisible;
@@ -211,35 +214,35 @@ void Snapshot() {
     pressedQueue.clear();
     submitNow.swap(submitQueue);
     submitQueue.clear();
+    if (!st.guest) return;
+    pressedNow.erase(std::remove_if(pressedNow.begin(), pressedNow.end(), [](const std::string& id) { return HostOnly(id); }), pressedNow.end());
+    submitNow.erase(std::remove_if(submitNow.begin(), submitNow.end(), [](const auto& s) { return HostOnly(s.first); }), submitNow.end());
 }
 
 void Gate() {
-    bool client = st.session == core::Session::Client;
+    static const char* kHostOnlyText = "Only works as host";
+    static bool wasGuest = false;
     std::vector<std::string> out;
     {
         std::lock_guard<std::mutex> g(*modelLock);
         model->session = st.session;
+        model->guestCheats = true;
         model->inWorld = st.inWorld;
-        if (client && model->activeCount() > 0) {
-            core::DisableAll(*model);
-            out.push_back("Cheats are off: you are not the host");
-        }
+        bool paused = false;
         for (core::Feature& f : model->features) {
             auto it = implemented.find(f.id);
-            if (it == implemented.end() || !it->second) continue;
-            if (!AloneOnly(f.id)) continue;
-            if (!st.alone) {
-                if (f.kind == core::Kind::Toggle && f.on) {
-                    f.on = false;
-                    snap[f.id].on = false;
-                    out.push_back(f.label + " is off: another player is in your game");
-                }
+            if (it == implemented.end() || !it->second || !HostOnly(f.id)) continue;
+            if (st.guest) {
+                if ((f.kind == core::Kind::Toggle && f.on) || (f.kind == core::Kind::Slider && f.counts && std::fabs(f.value - f.def) > 0.001f))
+                    paused = true;
                 f.available = false;
-                f.missing = "Only when you play alone";
-            } else {
+                f.missing = kHostOnlyText;
+            } else if (!f.available && f.missing == kHostOnlyText) {
                 f.available = true;
             }
         }
+        if (st.guest && !wasGuest && paused) out.push_back("Cheats that only work as host are paused while you are a guest");
+        wasGuest = st.guest;
     }
     if (!out.empty()) {
         std::lock_guard<std::mutex> g(noteLock);
@@ -282,7 +285,7 @@ void Tick() {
         return;
     }
     Gate();
-    if (!st.inWorld || !st.canCheat) {
+    if (!st.inWorld) {
         OffAll();
         pressedNow.clear();
         submitNow.clear();
@@ -658,7 +661,11 @@ void* SpawnActor(const char* cls, const ue::FVector& at, float yaw) {
     ue::Call fin(gs, "FinishSpawningActor");
     fin.Set<void*>("Actor", actor).SetRaw("SpawnTransform", xf, sizeof(xf));
     fin.Run();
-    return ue::Alive(actor) ? actor : nullptr;
+    if (!ue::Alive(actor)) return nullptr;
+    ue::Call rep(actor, "SetReplicates");
+    rep.SetBool("bInReplicates", false);
+    rep.Run();
+    return actor;
 }
 
 void DestroyActor(void* actor) {

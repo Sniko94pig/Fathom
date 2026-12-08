@@ -476,8 +476,10 @@ void PumpCurrency() {
             continue;
         }
         std::string path = it->backup.get();
-        if (path.empty()) {
-            Note(std::string("Save backup failed, ") + it->label + " was not changed");
+        if (st.guest) {
+            Note(std::string("Adding ") + it->label + " only works as host, nothing was changed");
+        } else if (path.empty()) {
+            Note(std::string("Save backup failed, so ") + it->label + " stayed the same");
         } else {
             if (path != lastBackup) {
                 lastBackup = path;
@@ -539,8 +541,8 @@ void PlayerTick() {
         RefillShield();
         Note("Shield restored");
     }
-    SelfDamage((On("no_self_damage") || On("one_hit_kill") || Value("damage_mult") > 1.001f) && st.alone);
-    ToggleHidden(On("invisibility") && st.alone);
+    SelfDamage((On("no_self_damage") || On("one_hit_kill") || Value("damage_mult") > 1.001f) && !st.guest);
+    ToggleHidden(On("invisibility") && !st.guest);
     float m = Value("mega_xp");
     void* b = Balance();
     if (m > 1.001f && b) ScaleAttr(xpScale, b, "AllExperienceScale", m);

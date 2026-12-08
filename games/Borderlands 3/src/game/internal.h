@@ -21,7 +21,7 @@ struct State {
     core::Session session = core::Session::Solo;
     int others = 0;
     bool inWorld = false;
-    bool canCheat = false;
+    bool guest = false;
     bool alone = false;
     bool menuOpen = false;
     bool mapVisible = false;

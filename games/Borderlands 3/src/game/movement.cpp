@@ -392,9 +392,18 @@ void MovementTick() {
             if (go >= 0) RestoreFloats(go, go + 4);
         }
     }
-    TickFly(On("fly"), On("noclip"));
-    TickFreeCam(On("freecam"));
-    GameSpeed(st.alone);
+    TickFly(On("fly") && !st.guest, On("noclip") && !st.guest);
+    bool shot = false;
+    if (cam.active && st.guest) {
+        void* w = HeldWeapon();
+        if (w) {
+            ue::Call use(w, "IsUsing");
+            shot = use.Run() && use.GetBool("ReturnValue");
+        }
+    }
+    if (shot) TurnOff("freecam", "Freecam turns off when you shoot in someone else's game");
+    TickFreeCam(On("freecam") && !shot);
+    GameSpeed(!st.guest);
 }
 
 void MovementOff() {

@@ -466,10 +466,6 @@ void Start() {
         Note("Load your save first");
         return;
     }
-    if (!st.alone) {
-        Note("Map photos only work when you play alone");
-        return;
-    }
     Sweep();
     std::error_code ec;
     std::filesystem::path dir(ShotDir());
@@ -638,7 +634,6 @@ void MapshotTick() {
     int a = ask.exchange(0);
     if (a == 1) Start();
     else if (a == 2) Stop();
-    if (run.active && !st.alone) Stop();
     if (run.active) TickRun();
 }
 
