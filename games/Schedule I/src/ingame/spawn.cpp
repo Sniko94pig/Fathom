@@ -37,7 +37,7 @@ struct Refs {
           *texture2d = nullptr, *imageConversion = nullptr;
     Fld defName, defId, defCat, defIcon, defStack, stations, stPool, pAuto, nMovement, nBuilding, nVehicle;
     Method *allItems = nullptr, *getItem = nullptr, *canFit = nullptr, *addItem = nullptr, *pull = nullptr, *deactivate = nullptr,
-           *spawnGoon = nullptr, *returnGoon = nullptr, *warp = nullptr;
+           *spawnGoon = nullptr, *despawn = nullptr, *warp = nullptr, *exitBuilding = nullptr;
     Method *spriteTex = nullptr, *spriteRect = nullptr, *spritePacked = nullptr, *texW = nullptr, *texH = nullptr, *rtGet = nullptr,
            *rtRelease = nullptr, *rtActiveGet = nullptr, *rtActiveSet = nullptr, *blit = nullptr, *tex2dCtor = nullptr,
            *readPixels = nullptr, *encodePng = nullptr;
@@ -180,8 +180,8 @@ bool ExportSprite(Object* sprite, const std::wstring& path) {
     if (!(rect[2] > 1.0f) || !(rect[3] > 1.0f)) return false;
     float scale[2] = {rect[2] / (float)tw, rect[3] / (float)th};
     float offset[2] = {rect[0] / (float)tw, rect[1] / (float)th};
-    int size = 64;
-    Object* rt = un::Call(R.rtGet, nullptr, {&size, &size});
+    int size = 64, depth = 0;
+    Object* rt = un::Call(R.rtGet, nullptr, {&size, &size, &depth});
     if (!un::Alive(rt)) return false;
     Object* prev = un::Call(R.rtActiveGet, nullptr);
     bool blitted = false;
@@ -440,10 +440,9 @@ void BringPerson(const Ctx& c, int id) {
         Note(name + " is driving right now, try again soon");
         return;
     }
-    Object* inside = un::Ref(npc, R.nBuilding);
-    if (inside) {
-        Method* leave = il2::FindMethod(il2::ClassOf(npc), "ExitBuilding", std::vector<std::string>{"ScheduleOne.Map.NPCEnterableBuilding"});
-        if (leave) un::Call(leave, npc, {inside});
+    if (un::Ref(npc, R.nBuilding) && R.exitBuilding) {
+        Object* none = il2::NewString("");
+        if (none) un::Call(R.exitBuilding, npc, {none});
     }
     if (!Warp(npc, Near(c.player, 0, 1))) {
         Note(name + " can't be moved right now");
@@ -454,16 +453,14 @@ void BringPerson(const Ctx& c, int id) {
 
 void RemoveAll() {
     int removed = 0;
-    Object* pool = nullptr;
     for (Spawned& s : people) {
         Object* o = il2::Pinned(s.h);
         if (o && un::Alive(o)) {
             if (s.cop) {
                 un::SetVal<bool>(o, R.pAuto, s.autoOff);
                 if (R.deactivate) un::Call(R.deactivate, o);
-            } else {
-                if (!pool) pool = un::FindOne(R.goonPool);
-                if (pool) un::Call(R.returnGoon, pool, {o});
+            } else if (R.despawn) {
+                un::Call(R.despawn, o);
             }
             ++removed;
         }
@@ -500,6 +497,7 @@ bool Resolve(std::string& err) {
     R.station = un::C(a, "ScheduleOne.Map", "PoliceStation");
     R.police = un::C(a, "ScheduleOne.Police", "PoliceOfficer");
     R.npc = un::C(a, "ScheduleOne.NPCs", "NPC");
+    Class* goon = un::C(a, "ScheduleOne.Cartel", "CartelGoon");
     Class* movement = un::C(a, "ScheduleOne.NPCs", "NPCMovement");
 
     R.defName = un::F(base, "Name");
@@ -521,7 +519,8 @@ bool Resolve(std::string& err) {
     R.pull = un::M(R.station, "PullOfficer", 0);
     R.deactivate = un::M(R.police, "Deactivate", 0);
     R.spawnGoon = un::M(R.goonPool, "SpawnGoon", 1);
-    R.returnGoon = un::M(R.goonPool, "ReturnToPool", 1);
+    R.despawn = un::M(goon, "Despawn", 0);
+    R.exitBuilding = un::M(R.npc, "ExitBuilding", std::vector<std::string>{"System.String"});
     R.warp = movement ? un::M(movement, "Warp", std::vector<std::string>{"UnityEngine.Vector3"}) : nullptr;
 
     const char* core = "UnityEngine.CoreModule";
@@ -536,7 +535,7 @@ bool Resolve(std::string& err) {
     R.spritePacked = un::M(R.sprite, "get_packed", 0);
     R.texW = un::M(R.texture, "get_width", 0);
     R.texH = un::M(R.texture, "get_height", 0);
-    R.rtGet = un::M(R.renderTexture, "GetTemporary", std::vector<std::string>{"System.Int32", "System.Int32"});
+    R.rtGet = un::M(R.renderTexture, "GetTemporary", std::vector<std::string>{"System.Int32", "System.Int32", "System.Int32"});
     R.rtRelease = un::M(R.renderTexture, "ReleaseTemporary", 1);
     R.rtActiveGet = StaticMethod(R.renderTexture, "get_active", 0);
     R.rtActiveSet = StaticMethod(R.renderTexture, "set_active", 1);
@@ -550,7 +549,7 @@ bool Resolve(std::string& err) {
     A.icons = A.items && Inst(R.defIcon) && R.spriteTex && R.spriteRect && R.texW && R.texH && R.rtGet && R.rtRelease && R.rtActiveGet &&
               R.rtActiveSet && R.blit && R.tex2dCtor && R.readPixels && R.encodePng && un::E.cachedPtr;
     A.police = R.pull && R.stations && R.stations.isStatic && Inst(R.stPool) && R.warp && Inst(R.nMovement);
-    A.goons = R.goonPool && R.spawnGoon && R.returnGoon;
+    A.goons = R.goonPool && R.spawnGoon && R.despawn;
     A.bring = NpcsReady() && R.warp && Inst(R.nMovement);
     if (!A.items) LOG("Spawn: add items is not available");
     if (!A.icons) LOG("Spawn: item pictures are not available");

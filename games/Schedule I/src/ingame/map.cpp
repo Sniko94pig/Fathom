@@ -41,7 +41,8 @@ struct Refs {
     Fld appContent, appBg, appSprite, props, propName, propSpawn, propOwned, bName, bDoors, dAccess, dUsable;
     Method *mapPos = nullptr, *imgSprite = nullptr, *spriteTex = nullptr, *spriteRect = nullptr, *texW = nullptr, *texH = nullptr,
            *rtRect = nullptr, *trPoint = nullptr, *trInverse = nullptr, *rtGet = nullptr, *rtRelease = nullptr, *rtActiveGet = nullptr,
-           *rtActiveSet = nullptr, *blit = nullptr, *tex2dCtor = nullptr, *readPixels = nullptr, *encodePng = nullptr, *version = nullptr;
+           *rtActiveSet = nullptr, *blit = nullptr, *tex2dCtor = nullptr, *readPixels = nullptr, *encodePng = nullptr, *version = nullptr,
+           *spritePacked = nullptr;
 } R;
 
 bool canPlaces = false, canBuildings = false, canPicture = false;
@@ -366,7 +367,8 @@ bool SameNative(Object* a, Object* b) {
 
 std::vector<uint8_t> GrabPng(Object* tex, float u0, float v0, float uw, float vh, int pw, int ph) {
     std::vector<uint8_t> out;
-    Object* rt = un::Call(R.rtGet, nullptr, {&pw, &ph});
+    int depth = 0;
+    Object* rt = un::Call(R.rtGet, nullptr, {&pw, &ph, &depth});
     if (!un::Alive(rt)) return out;
     Object* prev = un::Call(R.rtActiveGet, nullptr);
     Vec2 scale{uw, vh}, offset{u0, v0};
@@ -416,6 +418,11 @@ bool ExportPicture() {
     Object* sprite = R.imgSprite ? un::Call(R.imgSprite, bgImg) : nullptr;
     if (!un::Alive(sprite)) sprite = un::Ref(app, R.appSprite);
     if (!un::Alive(sprite)) return false;
+    if (R.spritePacked && un::CallBool(R.spritePacked, sprite)) {
+        LOG("map: the phone map picture is packed, it can't be saved");
+        pic = Pic::Done;
+        return false;
+    }
     Object* tex = un::Call(R.spriteTex, sprite);
     if (!un::Alive(tex)) return false;
     int tw = un::CallInt(R.texW, tex, {}, 0), th = un::CallInt(R.texH, tex, {}, 0);
@@ -528,13 +535,14 @@ bool Resolve(std::string&) {
     R.mapPos = un::M(R.mpu, "GetMapPosition", {"UnityEngine.Vector3"});
     R.imgSprite = un::M(R.image, "get_sprite", 0);
     R.spriteTex = un::M(R.sprite, "get_texture", 0);
-    R.spriteRect = un::M(R.sprite, "get_textureRect", 0);
+    R.spriteRect = un::M(R.sprite, "get_rect", 0);
+    R.spritePacked = un::M(R.sprite, "get_packed", 0);
     R.texW = un::M(R.texture, "get_width", 0);
     R.texH = un::M(R.texture, "get_height", 0);
     R.rtRect = un::M(R.rectTransform, "get_rect", 0);
     R.trPoint = un::E.transform ? un::M(un::E.transform, "TransformPoint", {"UnityEngine.Vector3"}) : nullptr;
     R.trInverse = un::E.transform ? un::M(un::E.transform, "InverseTransformPoint", {"UnityEngine.Vector3"}) : nullptr;
-    R.rtGet = un::M(R.renderTexture, "GetTemporary", {"System.Int32", "System.Int32"});
+    R.rtGet = un::M(R.renderTexture, "GetTemporary", {"System.Int32", "System.Int32", "System.Int32"});
     R.rtRelease = un::M(R.renderTexture, "ReleaseTemporary", 1);
     R.rtActiveGet = StaticMethod(R.renderTexture, "get_active", 0);
     R.rtActiveSet = StaticMethod(R.renderTexture, "set_active", 1);

@@ -33,12 +33,12 @@ std::atomic<bool> aimPolice{false}, aimBenzies{false}, aimDealers{false}, aimCus
 int firing = 0;
 
 using VoidFn = void (*)(Object*, const void*);
-using FloatFn = float (*)(Object*, const void*);
+using SpreadFn = Vec3* (*)(Vec3*, const Vec3*, float, const void*);
 using ArrFn = Object* (*)(Object*, const void*);
 using IntFn = void (*)(Object*, int, const void*);
 
 VoidFn oFire = nullptr, oJolt = nullptr;
-FloatFn oSpread = nullptr;
+SpreadFn oSpread = nullptr;
 ArrFn oBullets = nullptr, oShotBullets = nullptr;
 IntFn oChange = nullptr;
 
@@ -124,10 +124,10 @@ void HookJolt(Object* self, const void* mi) {
     oJolt(self, mi);
 }
 
-float HookSpread(Object* self, const void* mi) {
+Vec3* HookSpread(Vec3* ret, const Vec3* dir, float maxAngle, const void* mi) {
     InHook h;
-    if (recoilOn.load()) return 0.0f;
-    return oSpread(self, mi);
+    if (recoilOn.load()) maxAngle = 0.0f;
+    return oSpread(ret, dir, maxAngle, mi);
 }
 
 void HookChange(Object* self, int change, const void* mi) {
@@ -195,7 +195,7 @@ bool Resolve(std::string& err) {
     R.bullets = un::M(R.gun, "GetBulletDirections", 0);
     R.shotBullets = R.shotgun ? il2::FindMethod(R.shotgun, "GetBulletDirections", 0) : nullptr;
     if (R.shotBullets && il2::MethodPointer(R.shotBullets) == il2::MethodPointer(R.bullets)) R.shotBullets = nullptr;
-    R.spread = un::M(R.gun, "GetSpreadAngle", 0);
+    R.spread = un::M(R.gun, "SpreadDirection", 2);
     R.jolt = un::M(camera, "JoltCamera", 0);
     R.change = un::M(R.intItem, "ChangeValue", 1);
     R.setValue = un::M(R.intItem, "SetValue", 1);
