@@ -103,6 +103,8 @@ std::string OwnText() {
     j["modules"] = std::move(mods);
     std::string room = gtroom::Code();
     if (!room.empty()) j["room"] = room;
+    std::vector<std::string> outfit = gtcos::Outfit();
+    if (!outfit.empty()) j["outfit"] = outfit;
     return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
@@ -182,6 +184,13 @@ int RestoreModules() {
                 if (join->inputs.empty()) join->inputs = {""};
                 join->inputs[0] = code;
             }
+        }
+        auto outfit = j.find("outfit");
+        if (outfit != j.end() && outfit->is_array()) {
+            std::vector<std::string> ids;
+            for (const nlohmann::json& v : *outfit)
+                if (v.is_string()) ids.push_back(v.get<std::string>());
+            gtcos::SetOutfit(ids);
         }
     } catch (...) {
     }

@@ -125,6 +125,9 @@ void BuildFeatures(Model& m) {
     Building(Toggle(m, Tagging, "tag_gun", "Tag gun", "Tags from far away, the room's master blocks it"));
     Toggle(m, Tagging, "tag_all", "Tag all", "Teleports behind each player and tags them");
 
+    Input(m, Visuals, "cosmetics", "Cosmetic giver", "Wear any cosmetic or held item, only you see them", "Cosmetic name", "Wear");
+    Toggle(m, Visuals, "cosmetics_show", "Show given cosmetics", "The cosmetics you picked, only you see them");
+    Action(m, Visuals, "cosmetics_clear", "Take off cosmetics", "Takes off every cosmetic you were given", "Take off");
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
     Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");
     Toggle(m, Visuals, "skeleton", "Skeleton ESP", "Each gorilla's body and arms, through walls");

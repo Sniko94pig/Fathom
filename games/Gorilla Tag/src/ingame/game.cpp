@@ -55,6 +55,7 @@ const Group kGroups[] = {
     {"players", "player", gtplay::Resolve, gtplay::Supported, gtplay::Tick, gtplay::Release, gtplay::Action, gtplay::Result},
     {"rooms", "room", gtroom::Resolve, gtroom::Supported, gtroom::Tick, gtroom::Release, gtroom::Action, gtroom::Result},
     {"names", "name", gtname::Resolve, gtname::Supported, gtname::Tick, gtname::Release, gtname::Action, gtname::Result},
+    {"cosmetics", "cosmetic", gtcos::Resolve, gtcos::Supported, gtcos::Tick, gtcos::Release, gtcos::Action, gtcos::Result},
 };
 
 const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray", "leave_hold", "leave_time"};
@@ -1107,7 +1108,11 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
                     std::lock_guard<std::mutex> q(qLock);
                     if (queued.size() < 16) queued.push_back({id, ff.inputs});
                 }
-                if (id == "name_changer")
+                if (id == "cosmetics" && (ff.result.rfind("Wearing ", 0) == 0 || ff.result.rfind("Holding ", 0) == 0)) {
+                    Feature* show = model ? model->find("cosmetics_show") : nullptr;
+                    if (show && !show->on) core::SetFeature(*model, *show, true);
+                }
+                if (id == "name_changer" || id == "cosmetics")
                     for (std::string& s : ff.inputs) s.clear();
             };
         } else {
@@ -1129,8 +1134,9 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
     h.pages = {{"player_list", "Player list", [](ImVec2 a, ImVec2 b) { gtplay::PlayerPage(a, b); }},
                {"sound_board", "Sound board", [](ImVec2 a, ImVec2 b) { gtplay::SoundPage(a, b); }},
                {"join_room", "Join room", [](ImVec2 a, ImVec2 b) { gtroom::RoomPage(a, b); }},
-               {"name_changer", "Name changer", [](ImVec2 a, ImVec2 b) { gtname::NamePage(a, b); }}};
-    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume", "auto_join"};
+               {"name_changer", "Name changer", [](ImVec2 a, ImVec2 b) { gtname::NamePage(a, b); }},
+               {"cosmetics", "Cosmetic giver", [](ImVec2 a, ImVec2 b) { gtcos::CosmeticPage(a, b); }}};
+    h.hidden = {"panic", "sound_stop", "sound_import", "sound_volume", "sound_hear", "sound_hear_volume", "auto_join", "cosmetics_show", "cosmetics_clear"};
     h.keybinds = true;
     h.prefs.assign(std::begin(kPrefs), std::end(kPrefs));
     h.danger = {"leave_server"};
