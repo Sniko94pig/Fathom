@@ -19,6 +19,7 @@ add_library(fathom_schedule1 SHARED
   ${S1_SRC}/ingame/esp.cpp
   ${S1_SRC}/ingame/spawn.cpp
   ${S1_SRC}/ingame/map.cpp
+  ${S1_SRC}/ingame/base.cpp
   ${S1_SRC}/ingame/overlay.cpp
   ${S1_SRC}/ingame/log.cpp
   ${S1_SRC}/core/schedule1_features.cpp

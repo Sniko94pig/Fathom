@@ -837,7 +837,7 @@ bool Prepare(std::string& err) {
     W.lobbyPlayers = W.lobby ? un::M(W.lobby, "get_PlayerCount", 0) : nullptr;
     if (slots.empty()) {
         for (const Group* g : {&PlayerGroup(), &MoneyGroup(), &ProductionGroup(), &WorldGroup(), &VehicleGroup(), &WeaponGroup(),
-                               &EspGroup(), &SpawnGroup(), &MapGroup()}) {
+                               &EspGroup(), &SpawnGroup(), &MapGroup(), &BaseGroup()}) {
             Slot sl;
             sl.g = g;
             std::string gerr;

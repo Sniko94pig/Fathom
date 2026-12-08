@@ -81,7 +81,7 @@ Feature& Number(Model& m, Tab tab, const char* group, const char* id, const char
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(80);
+    m.features.reserve(110);
     m.tabs = {Player, Combat, Business, World, Spawn, Esp, Tab::Settings};
     m.plainTabs = {Combat, Spawn, Esp};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE}, {Combat, "Combat", ICON_CROSSHAIR}, {Business, "Business", ICON_WAREHOUSE},
@@ -121,9 +121,40 @@ void BuildFeatures(Model& m) {
     Toggle(m, Business, "Production", "instant_mix", "Instant mixing and cooking",
            "Mixing, cooking, drying and worker packaging finish right away");
     Toggle(m, Business, "Workers", "workers_247", "24/7 workers", "Your workers work day and night, never sleep and work even unpaid");
-    Feature& base = Action(m, Business, "Base", "base_setup", "Instant base setup",
-                           "Pick a property and a build, and it's set up with workers and supplies", "Open");
-    base.building = true;
+    Action(m, Business, "Base", "base_setup", "Instant base setup",
+           "Builds the best setup for the property you stand in, with workers and supplies", "Build");
+    Option(m, Business, "Base", "base_hire", "Hire workers", "Builds hire workers up to the property's limit and give them their jobs",
+           true);
+    Option(m, Business, "Base", "base_supplies", "Fill supplies",
+           "Builds come with soil, water, seeds, ingredients, packaging and a week of wages", true);
+    Option(m, Business, "Base", "base_unlocked", "Only unlocked items",
+           "Builds only use items your rank has unlocked. Turn off to use the best items", true);
+    Action(m, Business, "Base", "base_fill", "Fill everything",
+           "Refills soil, water, seeds, station ingredients, packaging and wages in the property you stand in", "Fill");
+    Toggle(m, Business, "Base", "base_alerts", "Refill alerts",
+           "Tells you when a property with workers runs out of soil, ingredients, packaging or wage cash");
+    Action(m, Business, "Base", "base_undo", "Undo last build", "Removes what the last build placed and fires the workers it hired", "Undo");
+    Action(m, Business, "Base builds", "base_weed", "Weed farm",
+           "Pots under grow lights, a drying rack, packaging and shelves, with botanists and a handler", "Build");
+    Action(m, Business, "Base builds", "base_coke", "Cocaine farm and lab",
+           "Coca plants, a cauldron, a lab oven and packaging, with botanists, a chemist and a handler", "Build");
+    Action(m, Business, "Base builds", "base_meth", "Meth lab", "Chemistry stations, lab ovens and packaging, with chemists and a handler",
+           "Build");
+    Action(m, Business, "Base builds", "base_shroom", "Mushroom farm",
+           "A spawn station, mushroom beds and packaging, with botanists and a handler", "Build");
+    Action(m, Business, "Base builds", "base_mix", "Mixing lab", "Mixing stations, a shelf of mixers and packaging, with chemists and a handler",
+           "Build");
+    Action(m, Business, "Base builds", "base_pack", "Packaging hub", "Packaging stations, a brick press and shelves, with handlers", "Build");
+    Action(m, Business, "Base builds", "base_dry", "Drying room", "Drying racks and a shelf to raise your product's quality, with botanists",
+           "Build");
+    Action(m, Business, "Base builds", "base_storage", "Storage room", "Closets, shelves and a safe along the walls", "Build");
+    Action(m, Business, "Base builds", "base_mixed", "All-in-one",
+           "Weed, meth, mixing and packaging together, with every kind of worker", "Build");
+    Action(m, Business, "Base builds", "base_starter", "Starter setup",
+           "Grow tents, a packaging station and a small shelf. Fits small places like the RV", "Build");
+    Action(m, Business, "Base builds", "base_homes", "Worker homes",
+           "Lockers for every worker who needs a home and every free worker spot, with a week of wages", "Build");
+    Action(m, Business, "Base builds", "base_lounge", "Lounge", "A rug, TV, table, jukebox, lamps and a clock to make the place nice", "Build");
 
     Slider(m, World, "Time", "game_speed", "Game speed", "Makes the whole game faster or slower. Only when you play alone", 0.25f, 5.0f,
            1.0f, 0.05f, "%.2fx");

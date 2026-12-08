@@ -106,5 +106,6 @@ const Group& WeaponGroup();
 const Group& EspGroup();
 const Group& SpawnGroup();
 const Group& MapGroup();
+const Group& BaseGroup();
 
 }
