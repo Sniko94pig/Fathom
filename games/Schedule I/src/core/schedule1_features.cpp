@@ -129,7 +129,7 @@ void BuildFeatures(Model& m) {
            1.0f, 0.05f, "%.2fx");
     Toggle(m, World, "Time", "freeze_time", "Freeze time", "The clock stops. You and everyone else still move");
     Slider(m, World, "Cars", "car_speed", "Car speed", "How fast your car drives", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx");
-    Toggle(m, World, "Cars", "car_fly", "Car fly", "Your car flies where you look, Space goes up, Ctrl goes down");
+    Toggle(m, World, "Cars", "car_fly", "Car fly", "Your car flies: W and S move, A and D turn, Space goes up, Ctrl goes down, Shift is faster");
     Toggle(m, World, "Cars", "car_noflip", "Car can't flip", "Your car stays upright and turns back over if it rolls");
     Toggle(m, World, "Cars", "teleport_car", "Teleport with car",
            "When you teleport in a car, the car comes along and is put down where it fits");

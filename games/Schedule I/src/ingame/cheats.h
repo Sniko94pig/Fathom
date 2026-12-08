@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace schedule1 {
 
@@ -62,7 +63,11 @@ const std::wstring& Folder();
 il2::Object* LocalPlayer();
 il2::Object* PlayerMovementOf(il2::Object* player);
 il2::Object* PlayerCameraObj();
-bool Teleport(un::Vec3 pos, bool keepCar, std::string& where);
+bool Teleport(const Ctx& c, un::Vec3 target, bool knownHeight, std::string& result);
+bool UndoTeleport(const Ctx& c, std::string& result);
+bool CanUndoTeleport();
+int RemoveSpawnedCars(int& skipped);
+void CarMarkers(std::vector<core::Marker>& out);
 void Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);
 bool AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then);
 void Warn(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
