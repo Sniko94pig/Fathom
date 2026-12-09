@@ -1125,7 +1125,7 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
         {"Right trigger", "Press while pointing at it"},
         {"Hold B", "Fly where you point"},
         {"Hold grip", "Stick to a wall or tree, or a platform"},
-        {"Right grip and trigger", "Teleport tag gun"},
+        {"Right grip and trigger", "Tag gun and Teleport tag gun"},
         {"Hold a trigger", "Jetpack"},
         {"Hold every button", "Leave the room"},
     };

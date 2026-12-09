@@ -65,11 +65,6 @@ Feature& Personal(Feature& f) {
     return f;
 }
 
-Feature& Building(Feature& f) {
-    f.building = true;
-    return f;
-}
-
 Feature& Option(Model& m, const char* id, const char* label, const char* hint) {
     Feature& f = Add(m, Tab::Settings, id, label, hint);
     f.group = "VR menu";
@@ -122,8 +117,8 @@ void BuildFeatures(Model& m) {
                     "%.0f\xC2\xB0"));
     Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks need that trigger held, Jetpack then needs both");
     Toggle(m, Tagging, "tp_tag_gun", "Teleport tag gun", "Hold right grip to aim, trigger teleports and tags");
-    Building(Toggle(m, Tagging, "tag_gun", "Tag gun", "Tags from far away, the room's master blocks it"));
-    Toggle(m, Tagging, "tag_all", "Tag all", "Teleports behind each player and tags them");
+    Toggle(m, Tagging, "tag_gun", "Tag gun", "Hold right grip to aim, trigger tags them and brings you back");
+    Toggle(m, Tagging, "tag_all", "Tag all", "Teleports next to each player and tags them");
 
     Input(m, Visuals, "cosmetics", "Cosmetic giver", "Wear any cosmetic or held item, only you see them", "Cosmetic name", "Wear");
     Toggle(m, Visuals, "cosmetics_show", "Show given cosmetics", "The cosmetics you picked, only you see them");
