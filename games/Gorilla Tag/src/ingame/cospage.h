@@ -1,5 +1,6 @@
 #pragma once
 #include "imgui.h"
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,10 +16,17 @@ struct Entry {
     bool held = false;
 };
 
+struct Thumb {
+    ImTextureID tex = ImTextureID_Invalid;
+    std::vector<ImVec2> pos, uv;
+    std::vector<unsigned short> idx;
+};
+
 struct View {
     std::shared_ptr<const std::vector<Entry>> items;
     std::vector<std::string> worn, loading, failed;
     bool inWorld = false;
+    std::function<std::shared_ptr<const Thumb>(const std::string&)> thumb;
 };
 
 std::string Key(const std::string& text);

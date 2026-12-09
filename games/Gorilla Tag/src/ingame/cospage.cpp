@@ -76,6 +76,59 @@ void SearchBox(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::string& text, bool
 
 std::string Count(size_t n) { return std::to_string(n) + (n == 1 ? " cosmetic" : " cosmetics"); }
 
+void Picture(ImDrawList* dl, const Thumb& ic, ImVec2 a, ImVec2 b, float alpha) {
+    if (ic.tex == ImTextureID_Invalid || ic.pos.empty() || ic.pos.size() != ic.uv.size() || ic.idx.empty()) return;
+    float side = std::min(b.x - a.x, b.y - a.y);
+    if (side <= 1.0f) return;
+    ImVec2 o(std::floor((a.x + b.x - side) * 0.5f), std::floor((a.y + b.y - side) * 0.5f));
+    ImU32 col = IM_COL32(255, 255, 255, (int)(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+    dl->PushTexture(ImTextureRef(ic.tex));
+    dl->PrimReserve((int)ic.idx.size(), (int)ic.pos.size());
+    unsigned int base = dl->_VtxCurrentIdx;
+    for (size_t i = 0; i < ic.pos.size(); ++i) dl->PrimWriteVtx(ImVec2(o.x + ic.pos[i].x * side, o.y + ic.pos[i].y * side), ic.uv[i], col);
+    for (unsigned short k : ic.idx) dl->PrimWriteIdx((ImDrawIdx)(base + k));
+    dl->PopTexture();
+}
+
+bool Tile(const char* id, const Entry& e, ImVec2 pos, ImVec2 size, bool on, bool wait, bool bad, const Thumb* pic, bool enabled) {
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::PushID(id);
+    bool pressed = ImGui::InvisibleButton("c", size) && enabled;
+    bool hov = ImGui::IsItemHovered() && enabled;
+    bool held = ImGui::IsItemActive() && enabled;
+    float h = Ease(ImGui::GetID("h"), hov ? 1.0f : 0.0f, 18.0f);
+    ImGui::PopID();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float dim = enabled ? 1.0f : 0.38f, press = held ? 0.85f : 1.0f;
+    ImVec2 b(pos.x + size.x, pos.y + size.y);
+    float dx = S(10);
+    if (on) {
+        vrui::Slab(dl, pos, b, Accent((0.34f + 0.10f * h) * dim * press), dx);
+        vrui::SlabLine(dl, pos, b, Accent(dim), dx, S(2));
+    } else {
+        vrui::Slab(dl, pos, b, Accent((0.10f + 0.08f * h) * dim * press), dx);
+        vrui::SlabLine(dl, pos, b, Accent((bad ? 0.75f : 0.30f) * dim), dx, S(1));
+    }
+    float pad = S(6), nameH = S(15);
+    ImVec2 pa(pos.x + dx * 0.5f + pad, pos.y + pad), pb(b.x - dx * 0.5f - pad, b.y - pad - nameH - S(3));
+    if (pic) Picture(dl, *pic, pa, pb, dim);
+    else Icon(dl, ImVec2((pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f), S(22), Accent(0.6f * dim), e.held ? VRI_HAND : ICON_SHIRT);
+    ImU32 fg = on ? White(dim) : Accent(dim);
+    ImFont* font = on ? T().semibold : T().medium;
+    float maxW = size.x - dx - S(8);
+    ImVec2 ts = Measure(font, 12, e.name.c_str());
+    float ny = b.y - pad - nameH;
+    if (ts.x <= maxW) Text(dl, font, 12, ImVec2(std::floor(pos.x + (size.x - ts.x) * 0.5f), ny), fg, e.name.c_str());
+    else TextFit(dl, font, 12, ImVec2(std::floor(pos.x + (size.x - maxW) * 0.5f), ny), maxW, fg, e.name.c_str());
+    const char* badge = wait ? ICON_REFRESH_CW : on ? ICON_CHECK : bad ? ICON_TRIANGLE_ALERT : (e.held && pic) ? VRI_HAND : nullptr;
+    if (badge) {
+        ImVec2 c(b.x - S(15), pos.y + S(13));
+        dl->AddCircleFilled(c, S(10), on || wait ? Accent(dim) : bad ? Danger(0.9f * dim) : White(0.16f * dim), 24);
+        Icon(dl, c, S(12), White(dim), badge);
+    }
+    return pressed;
+}
+
 void Status(ImDrawList* dl, ImVec2 pos, float w, const View& v, bool shown, bool ready) {
     if (!v.inWorld)
         roompage::Line(dl, pos, w, ICON_INFO, White(0.55f), "Load into the game to wear cosmetics");
@@ -192,26 +245,26 @@ void Draw(ImVec2 a, ImVec2 b, const View& v, const char* warning) {
         vrui::Empty(ImVec2(x, y), b, chip == Worn ? ICON_SHIRT : ICON_SEARCH, text);
         return;
     }
-    const int cols = 2;
-    float cellH = S(35), cgap = S(8);
-    float pagerH = S(40);
-    int rows = std::max(1, (int)((b.y - y - pagerH + cgap) / (cellH + cgap)));
+    const int cols = 4;
+    float tgap = S(8), pagerH = S(40);
+    float avail = b.y - y - pagerH;
+    float minH = S(78), maxH = S(112);
+    int rows = std::max(1, (int)((avail + tgap) / (minH + tgap)));
+    float tileH = std::max(S(44), std::min(maxH, std::floor((avail + tgap) / rows - tgap)));
     int per = rows * cols;
     int pages = ((int)list.size() + per - 1) / per;
     page = std::clamp(page, 0, std::max(0, pages - 1));
-    float cellW = (w - cgap) / cols;
+    float tileW = std::floor((w - tgap * (cols - 1)) / cols);
     int first = page * per;
     for (int i = 0; i < per && first + i < (int)list.size(); ++i) {
         const Entry& e = *list[first + i];
-        ImVec2 pos(x + (i % cols) * (cellW + cgap), y + (i / cols) * (cellH + cgap));
+        ImVec2 pos(x + (i % cols) * (tileW + tgap), y + (i / cols) * (tileH + tgap));
         bool on = worn.count(e.id) != 0;
         bool wait = on && shown && loading.count(e.id) != 0;
         bool bad = !on && failed.count(e.id) != 0;
-        std::string label = e.name;
-        if (label.size() > 26) label = label.substr(0, 25) + "...";
-        const char* icon = wait ? ICON_REFRESH_CW : on ? ICON_CHECK : bad ? ICON_TRIANGLE_ALERT : e.held ? VRI_HAND : ICON_SHIRT;
+        std::shared_ptr<const Thumb> pic = v.thumb ? v.thumb(e.id) : nullptr;
         std::string id = "cos_" + e.id;
-        if (Button(id.c_str(), label.c_str(), pos, ImVec2(cellW, cellH), on ? Btn::Primary : Btn::Tint, icon, usable) && usable) {
+        if (Tile(id.c_str(), e, pos, ImVec2(tileW, tileH), on, wait, bad, pic.get(), usable) && usable) {
             give->inputs = {e.id};
             vrui::Run(*give);
         }

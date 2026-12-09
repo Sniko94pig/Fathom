@@ -1,7 +1,11 @@
 #include "ingame/cospage.h"
 #include "ingame/groups.h"
 #include "ingame/gt.h"
+#include "vr/gfx.h"
+#include <windows.h>
+#include <d3d11.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -35,6 +39,12 @@ const double kLoadWait = 20.0;
 const double kSettle = 0.3;
 const int kStripTries = 6;
 const int kRebuilds = 3;
+const int kThumbsPerTick = 12;
+const size_t kMaxWanted = 48;
+const size_t kMaxViews = 256;
+const size_t kMaxReady = 600;
+const size_t kMaxMesh = 4096;
+const double kNoneRetry = 15.0;
 
 struct Mat4 {
     float m[16];
@@ -43,6 +53,12 @@ struct Mat4 {
 struct Catalog {
     std::vector<cospage::Entry> items;
     std::unordered_map<std::string, size_t> byId;
+    std::unordered_map<std::string, int> at;
+};
+
+struct Thumbs {
+    std::unordered_map<std::string, std::shared_ptr<const cospage::Thumb>> ready;
+    std::unordered_set<std::string> wanted, none;
 };
 
 enum class Stage { Asked, Waiting, Settling, Building, Stripping, Shown, Failed };
@@ -74,7 +90,7 @@ struct Hidden {
 
 struct Layout {
     bool ready = false;
-    int size = 0, name = -1, category = -1, holdable = -1, throwable = -1, display = -1, rename = -1, null = -1;
+    int size = 0, name = -1, category = -1, holdable = -1, throwable = -1, display = -1, rename = -1, null = -1, picture = -1;
 };
 
 struct Kinds {
@@ -90,6 +106,11 @@ std::vector<std::string> loadingIds;
 std::unordered_set<std::string> failedIds;
 std::unordered_set<std::string> asked;
 bool inWorld = false;
+Thumbs thumbs;
+
+std::unordered_map<void*, ID3D11ShaderResourceView*> views;
+ID3D11Device* device = nullptr;
+double noneAt = 0.0;
 
 std::unordered_map<std::string, Built> built;
 std::unordered_map<int, Hidden> hidden;
@@ -113,6 +134,12 @@ un::Fd itemThrowable("GorillaNetworking.CosmeticsController/CosmeticItem", "isTh
 un::Fd itemDisplay("GorillaNetworking.CosmeticsController/CosmeticItem", "displayName");
 un::Fd itemRename("GorillaNetworking.CosmeticsController/CosmeticItem", "overrideDisplayName");
 un::Fd itemNull("GorillaNetworking.CosmeticsController/CosmeticItem", "isNullItem");
+un::Fd itemPicture("GorillaNetworking.CosmeticsController/CosmeticItem", "itemPicture");
+un::Fn spriteTexture("UnityEngine.Sprite", "get_texture", 0);
+un::Fn spriteUv("UnityEngine.Sprite", "get_uv", 0);
+un::Fn spriteVerts("UnityEngine.Sprite", "get_vertices", 0);
+un::Fn spriteTris("UnityEngine.Sprite", "get_triangles", 0);
+un::Fn texNative("UnityEngine.Texture", "GetNativeTexturePtr", 0);
 un::Fd rigRegistry("VRRig", "cosmeticsObjectRegistry");
 un::Fd rigMerged("VRRig", "mergedSet");
 un::Fd setItems("GorillaNetworking.CosmeticsController/CosmeticSet", "items");
@@ -181,6 +208,7 @@ bool LoadLayout() {
     l.null = Inner(itemNull, size, 1);
     l.display = Inner(itemDisplay, size, ref);
     l.rename = Inner(itemRename, size, ref);
+    l.picture = Inner(itemPicture, size, ref);
     if (l.name < 0 || l.category < 0 || l.holdable < 0 || l.throwable < 0 || l.null < 0) return false;
     l.ready = true;
     layout = l;
@@ -340,6 +368,7 @@ std::shared_ptr<Catalog> Build(Object* arr, int count) {
             entry.chip = chip;
             entry.slot = slot;
         }
+        cat->at[id] = i;
         cat->items.push_back(std::move(entry));
     }
     std::sort(cat->items.begin(), cat->items.end(), [](const cospage::Entry& a, const cospage::Entry& b) {
@@ -402,6 +431,181 @@ void CatalogTick(const Ctx& c) {
     std::lock_guard<std::mutex> g(lock);
     catalog = cat;
     Tidy(*cat, outfit);
+}
+
+DXGI_FORMAT Plain(DXGI_FORMAT f) {
+    switch (f) {
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+    case DXGI_FORMAT_B8G8R8X8_UNORM:
+    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8X8_UNORM;
+    case DXGI_FORMAT_BC1_TYPELESS:
+    case DXGI_FORMAT_BC1_UNORM:
+    case DXGI_FORMAT_BC1_UNORM_SRGB: return DXGI_FORMAT_BC1_UNORM;
+    case DXGI_FORMAT_BC2_TYPELESS:
+    case DXGI_FORMAT_BC2_UNORM:
+    case DXGI_FORMAT_BC2_UNORM_SRGB: return DXGI_FORMAT_BC2_UNORM;
+    case DXGI_FORMAT_BC3_TYPELESS:
+    case DXGI_FORMAT_BC3_UNORM:
+    case DXGI_FORMAT_BC3_UNORM_SRGB: return DXGI_FORMAT_BC3_UNORM;
+    case DXGI_FORMAT_BC7_TYPELESS:
+    case DXGI_FORMAT_BC7_UNORM:
+    case DXGI_FORMAT_BC7_UNORM_SRGB: return DXGI_FORMAT_BC7_UNORM;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
+ID3D11ShaderResourceView* ViewFor(void* native) {
+    auto it = views.find(native);
+    if (it != views.end()) return it->second;
+    ID3D11ShaderResourceView* srv = nullptr;
+    ID3D11Texture2D* t = nullptr;
+    if (SUCCEEDED(((IUnknown*)native)->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) {
+        if (!device) t->GetDevice(&device);
+        D3D11_TEXTURE2D_DESC d{};
+        t->GetDesc(&d);
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Format = Plain(d.Format);
+        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sd.Texture2D.MostDetailedMip = 0;
+        sd.Texture2D.MipLevels = (UINT)-1;
+        if (device && sd.Format != DXGI_FORMAT_UNKNOWN && d.ArraySize == 1 && d.SampleDesc.Count == 1 && (d.BindFlags & D3D11_BIND_SHADER_RESOURCE) &&
+            FAILED(device->CreateShaderResourceView(t, &sd, &srv)))
+            srv = nullptr;
+        t->Release();
+    }
+    views[native] = srv;
+    return srv;
+}
+
+std::shared_ptr<const cospage::Thumb> MakeThumb(Object* sprite) {
+    if (!un::Alive(sprite)) return nullptr;
+    Object* tex = spriteTexture.Call(sprite);
+    if (!un::Alive(tex)) return nullptr;
+    Object* uvs = spriteUv.Call(sprite);
+    Object* verts = spriteVerts.Call(sprite);
+    Object* tris = spriteTris.Call(sprite);
+    if (!uvs || !verts || !tris) return nullptr;
+    size_t nv = mono::Length(verts), nt = mono::Length(tris);
+    if (nv < 3 || nv > kMaxMesh || mono::Length(uvs) != nv || nt < 3 || nt % 3 || nt > kMaxMesh * 3) return nullptr;
+    const float* uv = (const float*)mono::Data(uvs, 8);
+    const float* vs = (const float*)mono::Data(verts, 8);
+    const uint16_t* tr = (const uint16_t*)mono::Data(tris, 2);
+    if (!uv || !vs || !tr) return nullptr;
+    float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+    for (size_t i = 0; i < nv; ++i) {
+        float x = vs[i * 2], y = vs[i * 2 + 1];
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(uv[i * 2]) || !std::isfinite(uv[i * 2 + 1])) return nullptr;
+        x0 = std::min(x0, x);
+        y0 = std::min(y0, y);
+        x1 = std::max(x1, x);
+        y1 = std::max(y1, y);
+    }
+    float w = x1 - x0, h = y1 - y0, side = std::max(w, h);
+    if (!(side > 1e-6f)) return nullptr;
+    auto t = std::make_shared<cospage::Thumb>();
+    float ox = (side - w) * 0.5f, oy = (side - h) * 0.5f;
+    t->pos.reserve(nv);
+    t->uv.reserve(nv);
+    for (size_t i = 0; i < nv; ++i) {
+        t->pos.emplace_back((ox + vs[i * 2] - x0) / side, (oy + y1 - vs[i * 2 + 1]) / side);
+        t->uv.emplace_back(uv[i * 2], uv[i * 2 + 1]);
+    }
+    t->idx.reserve(nt);
+    for (size_t i = 0; i < nt; ++i) {
+        if (tr[i] >= nv) return nullptr;
+        t->idx.push_back(tr[i]);
+    }
+    void* native = texNative.Val<void*>(tex, {}, nullptr);
+    ID3D11ShaderResourceView* srv = native ? ViewFor(native) : nullptr;
+    if (!srv) return nullptr;
+    t->tex = (ImTextureID)(uintptr_t)srv;
+    return t;
+}
+
+void ClearViews() {
+    {
+        std::lock_guard<std::mutex> g(lock);
+        thumbs.ready.clear();
+        thumbs.wanted.clear();
+    }
+    for (auto& kv : views)
+        if (kv.second) kv.second->Release();
+    views.clear();
+}
+
+void ForgetViews() {
+    ClearViews();
+    {
+        std::lock_guard<std::mutex> g(lock);
+        thumbs.none.clear();
+    }
+    if (device) device->Release();
+    device = nullptr;
+}
+
+bool ThumbsOk() {
+    return layout.ready && layout.picture >= 0 && spriteTexture.ok() && spriteUv.ok() && spriteVerts.ok() && spriteTris.ok() && texNative.ok();
+}
+
+void ThumbTick(const Ctx& c) {
+    if (vrgfx::Stopped() || !ThumbsOk()) return;
+    std::vector<std::string> todo;
+    std::shared_ptr<const Catalog> cat;
+    bool full = false;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        if (c.now >= noneAt) {
+            thumbs.none.clear();
+            noneAt = c.now + kNoneRetry;
+        }
+        full = thumbs.ready.size() >= kMaxReady;
+        for (auto it = thumbs.wanted.begin(); it != thumbs.wanted.end() && (int)todo.size() < kThumbsPerTick;) {
+            todo.push_back(*it);
+            it = thumbs.wanted.erase(it);
+        }
+        cat = catalog;
+    }
+    if (full || views.size() >= kMaxViews) {
+        vrgfx::RunAlone(ClearViews);
+        return;
+    }
+    if (todo.empty() || !cat) return;
+    Object* ctrl = ctrlInstance.Static();
+    Object* arr = nullptr;
+    int count = 0;
+    if (!un::Alive(ctrl) || !ListArray(ctrlAll.Call(ctrl), arr, count) || count != catalogCount) return;
+    const char* base = (const char*)mono::Data(arr, layout.size);
+    if (!base) return;
+    std::vector<std::pair<std::string, std::shared_ptr<const cospage::Thumb>>> got;
+    got.reserve(todo.size());
+    for (const std::string& id : todo) {
+        std::shared_ptr<const cospage::Thumb> t;
+        auto at = cat->at.find(id);
+        if (at != cat->at.end() && at->second >= 0 && at->second < count) {
+            const char* e = base + (size_t)at->second * (size_t)layout.size;
+            if (RefText(e, layout.name) == id) t = MakeThumb(*(Object* const*)(e + layout.picture));
+        }
+        got.emplace_back(id, std::move(t));
+    }
+    std::lock_guard<std::mutex> g(lock);
+    for (auto& [id, t] : got) {
+        if (t) thumbs.ready[id] = std::move(t);
+        else thumbs.none.insert(id);
+    }
+}
+
+std::shared_ptr<const cospage::Thumb> ThumbFor(const std::string& id) {
+    std::lock_guard<std::mutex> g(lock);
+    auto it = thumbs.ready.find(id);
+    if (it != thumbs.ready.end()) return it->second;
+    if (!thumbs.none.count(id) && thumbs.wanted.size() < kMaxWanted) thumbs.wanted.insert(id);
+    return nullptr;
 }
 
 Object* TryGet(Object* reg, const std::string& id) {
@@ -830,6 +1034,7 @@ void Tick(const Ctx& c) {
         rigSeen.set(w.rig);
     }
     CatalogTick(c);
+    ThumbTick(c);
     std::shared_ptr<const Catalog> cat;
     std::vector<std::string> want;
     {
@@ -879,6 +1084,7 @@ void Release(const Ctx&) {
     holder.reset();
     rigSeen.reset();
     Publish(false);
+    vrgfx::RunAlone(ForgetViews);
 }
 
 void Action(const std::string& id, const std::vector<std::string>& in, const Ctx&) {
@@ -933,6 +1139,7 @@ void CosmeticPage(ImVec2 a, ImVec2 b) {
         v.failed.assign(failedIds.begin(), failedIds.end());
         v.inWorld = inWorld;
     }
+    v.thumb = ThumbFor;
     cospage::Draw(a, b, v, kWarning);
 }
 
