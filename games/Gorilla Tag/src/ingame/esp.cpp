@@ -33,6 +33,10 @@ const Color kTeamRed{1.0f, 0.16f, 0.20f, 1.0f};
 const Color kTeamGreen{0.18f, 1.0f, 0.38f, 1.0f};
 const int kCopyQueue = 3990;
 const int kLineQueue = 4000;
+const int kMapLayers = 0x0C000201;
+const int kIgnoreTriggers = 1;
+const double kLookEvery = 0.1;
+const double kStayShown = 0.3;
 const float kRange = 250.0f;
 const float kThin = 0.0045f;
 
@@ -79,7 +83,20 @@ struct Copy {
     un::Hold source, go, smr, mesh, mat;
     Color tint{-1, -1, -1, -1};
     bool seen = false;
+    bool solid = false;
+    bool shown = true;
+    double lookAt = 0.0;
+    double hiddenAt = -1e9;
 };
+
+struct Hit {
+    Vec3 point, normal;
+    uint32_t face = 0;
+    float distance = 0.0f;
+    float uv[2] = {0, 0};
+    int collider = 0;
+};
+static_assert(sizeof(Hit) == 44, "RaycastHit layout");
 
 struct Box {
     Vec3 center, extents;
@@ -95,6 +112,8 @@ un::Hold lineMat;
 Quat hudRot;
 bool hudInit = false;
 un::Hold seeShader;
+un::Hold colorShader;
+float colorTried = -10.0f;
 bool seeColored = false;
 bool noShaderLogged = false;
 bool noShaderTold = false;
@@ -107,6 +126,10 @@ un::Fd rigMainSkin("VRRig", "mainSkin");
 un::Fd rigBody("VRRig", "bodyRenderer");
 un::Fn activeBody("GorillaBodyRenderer", "get_ActiveBody", 0);
 un::Fn rendEnabled("UnityEngine.Renderer", "get_enabled", 0);
+un::Fn rendSetEnabled("UnityEngine.Renderer", "set_enabled", 1);
+un::Fd walkLayers("GorillaLocomotion.GTPlayer", "locomotionEnabledLayers");
+un::Fn raycast("UnityEngine.Physics", "Raycast",
+               {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32", "UnityEngine.QueryTriggerInteraction"});
 un::Fn rendShadows("UnityEngine.Renderer", "set_shadowCastingMode", 1);
 un::Fn rendReceive("UnityEngine.Renderer", "set_receiveShadows", 1);
 un::Fn rendOcclusion("UnityEngine.Renderer", "set_allowOcclusionWhenDynamic", 1);
@@ -164,7 +187,7 @@ Color TeamColor(const World& w, const Rig& r, float a) {
     return c;
 }
 
-Color CopyColor(const World& w, const Rig& r, bool chams) { return chams ? TeamColor(w, r, 0.95f) : Bright(r.color, 0.42f); }
+Color CopyColor(const World& w, const Rig& r, bool chams) { return chams ? TeamColor(w, r, 0.95f) : Bright(r.color, 1.0f); }
 
 ImU32 U32(const Color& c, float a = 1.0f) {
     return IM_COL32((int)(std::clamp(c.r, 0.0f, 1.0f) * 255), (int)(std::clamp(c.g, 0.0f, 1.0f) * 255), (int)(std::clamp(c.b, 0.0f, 1.0f) * 255),
@@ -246,6 +269,67 @@ void DropLineMaterial() {
 void ForgetShader() {
     seeShader.reset();
     shaderTried = -10.0f;
+    colorShader.reset();
+    colorTried = -10.0f;
+}
+
+mono::Object* ColorShader() {
+    mono::Object* s = colorShader.get();
+    if (un::Alive(s)) return s;
+    colorShader.reset();
+    float now = un::Realtime();
+    if (now >= colorTried && now - colorTried < 2.0f) return nullptr;
+    colorTried = now;
+    s = FindShader("Hidden/Internal-Colored");
+    if (s) colorShader.set(s);
+    return s;
+}
+
+mono::Object* BehindOnly(int queue) {
+    mono::Class* mc = un::Cls("UnityEngine.Material");
+    mono::Object* shader = mc && matFloat.ok() ? ColorShader() : nullptr;
+    if (!shader) return nullptr;
+    mono::Object* m = mono::New(mc);
+    bool ok = false;
+    if (m) matCtor.Call(m, {shader}, &ok);
+    if (!ok || !un::Alive(m)) {
+        un::Destroy(m);
+        return nullptr;
+    }
+    int flags = 52;
+    setFlags.Call(m, {&flags});
+    const char* names[] = {"_ZTest", "_ZWrite", "_Cull", "_ZBias"};
+    float values[] = {5.0f, 0.0f, 2.0f, -1.0f};
+    for (int i = 0; i < 4; ++i) {
+        bool set = false;
+        matFloat.Call(m, {un::Str(names[i]), &values[i]}, &set);
+        if (!set) {
+            un::Destroy(m);
+            return nullptr;
+        }
+    }
+    matQueue.Call(m, {&queue});
+    return m;
+}
+
+bool Blocked(Vec3 from, Vec3 to, int mask, float scale) {
+    Vec3 d = un::Sub(to, from);
+    float len = un::Len(d);
+    float cut = 0.2f * std::max(scale, 0.1f);
+    if (!(len > cut + 0.05f)) return false;
+    Vec3 dir = un::Mul(d, 1.0f / len);
+    len -= cut;
+    Hit h;
+    int q = kIgnoreTriggers;
+    bool ok = false;
+    mono::Object* r = raycast.Call(nullptr, {&from, &dir, &h, &len, &mask, &q}, &ok);
+    return !ok || mono::Result<uint8_t>(r) != 0;
+}
+
+bool Hidden(const World& w, const Rig& r) {
+    int mask = w.player && walkLayers.ok() ? walkLayers.Get<int>(w.player, 0) : 0;
+    if (!mask) mask = kMapLayers;
+    return Blocked(w.headPos, r.head, mask, r.scale) && Blocked(w.headPos, r.body, mask, r.scale);
 }
 
 mono::Object* LineMaterial() {
@@ -380,6 +464,9 @@ void DropCopy(Copy& x) {
     x.mesh.reset();
     x.mat.reset();
     x.tint = {-1, -1, -1, -1};
+    x.shown = true;
+    x.lookAt = 0.0;
+    x.hiddenAt = -1e9;
 }
 
 void DropCopies() {
@@ -391,7 +478,8 @@ mono::Object* CopyTint(Copy& x, Color tint) {
     mono::Object* m = x.mat.get();
     if (!un::Alive(m)) {
         x.mat.reset();
-        m = SeeThrough(kCopyQueue);
+        m = x.solid ? BehindOnly(kCopyQueue) : nullptr;
+        if (!m) m = SeeThrough(kCopyQueue);
         if (!m) return nullptr;
         x.mat.set(m);
         x.tint = {-1, -1, -1, -1};
@@ -473,22 +561,44 @@ bool CopyBuild(Copy& x, mono::Object* src) {
     return CopySync(x, src, true);
 }
 
-void CopyApply(const Rig& r, Color tint, bool check) {
+void CopyShow(const Ctx& c, const World& w, const Rig& r, Copy& x) {
+    bool want = true;
+    if (x.solid) {
+        if (c.now >= x.lookAt) {
+            x.lookAt = c.now + kLookEvery;
+            if (Hidden(w, r)) x.hiddenAt = c.now;
+        }
+        want = c.now - x.hiddenAt < kStayShown;
+    }
+    if (want == x.shown) return;
+    uint8_t v = want ? 1 : 0;
+    bool ok = false;
+    rendSetEnabled.Call(x.smr.get(), {&v}, &ok);
+    if (ok) x.shown = want;
+}
+
+void CopyApply(const Ctx& c, const World& w, const Rig& r, Color tint, bool check, bool solid) {
     Copy& x = copies[r.rig];
     x.seen = true;
     mono::Object* src = Body(r);
     bool built = x.go.held() && un::Alive(x.go.get()) && un::Alive(x.smr.get());
-    if (!src || (built && x.source.get() != src)) {
+    if (!src || (built && (x.source.get() != src || x.solid != solid))) {
         if (x.go.held() || x.mat.held()) DropCopy(x);
         return;
     }
     if (!built) {
         if (!check) return;
         if (x.go.held() || x.mat.held()) DropCopy(x);
-        if (!CopyTint(x, tint) || !CopyBuild(x, src)) DropCopy(x);
+        x.solid = solid;
+        if (!CopyTint(x, tint) || !CopyBuild(x, src)) {
+            DropCopy(x);
+            return;
+        }
+        CopyShow(c, w, r, x);
         return;
     }
     CopyTint(x, tint);
+    CopyShow(c, w, r, x);
     if (!check) return;
     int layer = hud::CurrentLayer();
     mono::Object* go = x.go.get();
@@ -507,7 +617,7 @@ void CopiesTick(const Ctx& c, const World& w, bool on, bool chams) {
     for (auto& [k, x] : copies) x.seen = false;
     for (const Rig& r : w.rigs) {
         if (r.local) continue;
-        CopyApply(r, CopyColor(w, r, chams), check);
+        CopyApply(c, w, r, CopyColor(w, r, chams), check, !chams);
     }
     for (auto it = copies.begin(); it != copies.end();) {
         if (it->second.seen) {
@@ -521,7 +631,7 @@ void CopiesTick(const Ctx& c, const World& w, bool on, bool chams) {
 
 bool CopiesOk() {
     return getShared.ok() && setShared.ok() && matCtor.ok() && shaderFind.ok() && matColor.ok() && matQueue.ok() && arraySet.ok() && rigMainSkin.ok() &&
-           smrSetMesh.ok() && smrSetBones.ok() && smrSetRoot.ok() && smrMesh.ok() && smrBones.ok() && rendEnabled.ok();
+           smrSetMesh.ok() && smrSetBones.ok() && smrSetRoot.ok() && smrMesh.ok() && smrBones.ok() && rendEnabled.ok() && rendSetEnabled.ok();
 }
 
 void Face(vrq::Quad& q, Vec3 pos, const World& w) {
