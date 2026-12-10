@@ -1750,14 +1750,18 @@ void BuildConfigOps(Job& j) {
                           bins = Pins(j, {rBin});
     uint32_t out = FirstPin(j, {rOutShelf, rSmallShelf, rPackShelf, rStore, rFarmShelf});
     uint32_t farm = FirstPin(j, {rFarmShelf, rSmallShelf, rOutShelf});
-    size_t kd = 0, kp = 0;
+    size_t kd = 0, kp = 0, kc = 0;
     auto packOr = [&]() { return packers.empty() ? out : packers[kp++ % packers.size()]; };
+    auto potTo = [&]() -> uint32_t {
+        if (j.kind == kCoke) return !cauldrons.empty() ? cauldrons[kc++ % cauldrons.size()] : out;
+        return !dryers.empty() ? dryers[kd++ % dryers.size()] : packOr();
+    };
     Object* seed = j.seed;
     Object* fert = j.kind == kDry ? nullptr : Supply("fertilizer", j.unlocked);
     for (uint32_t p : pots) {
         if (seed) j.ops.push_back([p, seed](Tally&) { SetItemField(il2::Pinned(p), "Seed", seed); });
         if (fert) j.ops.push_back([p, fert](Tally&) { SetItemField(il2::Pinned(p), "Additive1", fert); });
-        Dest(j, p, !dryers.empty() ? dryers[kd++ % dryers.size()] : packOr());
+        Dest(j, p, potTo());
     }
     for (uint32_t a : Pins(j, {rAc})) j.ops.push_back([a](Tally&) { SetAcMode(il2::Pinned(a), 2); });
     for (uint32_t a : Pins(j, {rCool})) j.ops.push_back([a](Tally&) { SetAcMode(il2::Pinned(a), 1); });
@@ -1832,6 +1836,14 @@ void BuildConfigOps(Job& j) {
         for (size_t k = 0; k < mixers.size(); ++k) {
             uint32_t h = handlers[k % handlers.size()], st = mixers[k];
             j.ops.push_back([h, mixFrom, st](Tally&) { AddRoute(il2::Pinned(h), il2::Pinned(mixFrom), il2::Pinned(st), -1, {}); });
+        }
+    uint32_t chemFrom = FirstPin(j, {rChemShelf});
+    Object* gas = Def("gasoline");
+    if (A.routes && chemFrom && gas && !handlers.empty())
+        for (size_t k = 0; k < cauldrons.size(); ++k) {
+            uint32_t h = handlers[k % handlers.size()], st = cauldrons[k];
+            std::vector<Object*> only{gas};
+            j.ops.push_back([h, chemFrom, st, only](Tally&) { AddRoute(il2::Pinned(h), il2::Pinned(chemFrom), il2::Pinned(st), 0, only); });
         }
 }
 
