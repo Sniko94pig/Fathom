@@ -54,8 +54,9 @@ struct Touches {
     bool Any() const { return on[0] || on[1]; }
 };
 
-const char* const kIds[] = {"fly",        "jetpack", "fly_steps", "noclip",       "platforms",   "sticky_platforms", "wall_climb",
-                            "tree_climb", "no_slip", "long_arms", "player_speed", "legit_speed", "jump_power"};
+const char* const kIds[] = {"fly",          "jetpack",        "fly_steps",    "noclip",   "platforms",     "sticky_platforms",
+                            "sideways_platforms", "wall_climb", "climb_strength", "pull_to_wall", "ghost_hz", "ghost_hz_rate",
+                            "tree_climb",   "no_slip",        "long_arms",    "player_speed", "legit_speed", "jump_power"};
 const int kQueryIgnoreTriggers = 1;
 const double kNoclipHold = 4.0;
 const int kStepSounds[] = {0, 7, 8, 9, 14, 31, 32, 94, 99, 189, 197, 198};
@@ -152,6 +153,19 @@ un::Fn sphereCast("UnityEngine.Physics", "SphereCast",
                    "UnityEngine.QueryTriggerInteraction"});
 un::Fd preHold("GorillaLocomotion.GTPlayer", "lastPreHandholdVelocity");
 un::Fd preHold2("GorillaLocomotion.GTPlayer", "secondLastPreHandholdVelocity");
+un::Fd leftState("GorillaLocomotion.GTPlayer", "leftHand");
+un::Fd rightState("GorillaLocomotion.GTPlayer", "rightHand");
+un::Fd stateFollower("GorillaLocomotion.GTPlayer/HandState", "handFollower");
+un::Fd controllerState("GorillaLocomotion.GTPlayer", "controllerState");
+un::Fn leftValid("ConnectedControllerHandler", "get_LeftValid", 0);
+un::Fn rightValid("ConnectedControllerHandler", "get_RightValid", 0);
+un::Fd historySize("GorillaLocomotion.GTPlayer", "velocityHistorySize");
+un::Fd history("GorillaLocomotion.GTPlayer", "velocityHistory");
+un::Fd historyIndex("GorillaLocomotion.GTPlayer", "velocityIndex");
+un::Fd averaged("GorillaLocomotion.GTPlayer", "averagedVelocity");
+un::Fn displayRate("OVRPlugin", "get_systemDisplayFrequency", 0);
+
+const float kSafeMult = 1.1f, kSafeLimit = 6.5f;
 
 struct FlyState {
     bool active = false;
@@ -191,6 +205,7 @@ struct Platform {
     bool placed = false;
     int collider = 0;
     Vec3 spot;
+    Vec3 up{0.0f, 1.0f, 0.0f};
 };
 Platform platforms[2];
 un::Hold platformMat;
@@ -207,8 +222,10 @@ struct Stick {
     float probe = 0.0f;
     float rise = 0.0f;
     float dy = 0.0f;
+    float pullProbe = 0.0f;
+    bool pullOk = false;
     uint64_t order = 0;
-    Vec3 rel, letGo, lastBody, vel;
+    Vec3 rel, letGo, lastBody, vel, pullAt;
     un::Hold anchor, spot, grabber, player;
 };
 Stick sticks[2];
@@ -251,7 +268,17 @@ struct Arms {
     Vec3 base[2];
     Quat baseRot[2];
     Vec3 written[2];
+    Vec3 ext[2];
 } arms;
+
+struct Ghost {
+    bool on = false;
+    int base = 0;
+    int written = 0;
+    un::Hold player;
+} ghost;
+
+float climbPower = 1.0f;
 
 struct Surface {
     bool tree = false;
@@ -771,6 +798,7 @@ void DropPlatform(Platform& p) {
     p.apart = false;
     p.placed = false;
     p.collider = 0;
+    p.up = {0.0f, 1.0f, 0.0f};
 }
 
 void KeepApart(const World& w, Platform& p) {
@@ -787,7 +815,33 @@ void KeepApart(const World& w, Platform& p) {
     p.apart = true;
 }
 
-Vec3 BelowHand(const World& w, Vec3 at) { return un::Sub(at, Vec3{0.0f, 0.0625f * w.scale, 0.0f}); }
+Vec3 Under(const World& w, Vec3 at, Vec3 up) { return un::Sub(at, un::Mul(up, 0.0625f * w.scale)); }
+
+Vec3 Across(Vec3 v, Vec3 n) { return un::Norm(un::Sub(v, un::Mul(n, un::Dot(v, n)))); }
+
+mono::Object* Follower(mono::Object* p, int i) {
+    un::Fd& f = i == 0 ? leftState : rightState;
+    if (!p || !f.ok() || f.isStatic || !stateFollower.ok()) return nullptr;
+    int n = (int)sizeof(mono::Object*);
+    int o = stateFollower.off - kHeader;
+    if (o < 0 || o + n > f.size) return nullptr;
+    mono::Object* t = mono::Get<mono::Object*>(p, f.off + o);
+    return un::Alive(t) ? t : nullptr;
+}
+
+Vec3 Palm(const World& w, int i) {
+    mono::Object* f = Follower(w.player, i);
+    Vec3 r = f ? un::Norm(un::Right(f)) : Vec3{};
+    if (!un::Finite(r) || un::Len(r) < 0.5f) return {0.0f, -1.0f, 0.0f};
+    return i == 0 ? r : un::Mul(r, -1.0f);
+}
+
+Vec3 PlatformUp(const World& w, int i, bool sideways) {
+    Vec3 up{0.0f, 1.0f, 0.0f};
+    if (!sideways) return up;
+    Vec3 n = un::Mul(Palm(w, i), -1.0f);
+    return un::Dot(n, up) > 0.94f ? up : n;
+}
 
 bool Mine(int id) {
     if (id == 0) return false;
@@ -804,7 +858,7 @@ int PlatformLayer(const World& w) {
     return 0;
 }
 
-mono::Object* Slab(const World& w, Vec3 pos) {
+mono::Object* Slab(const World& w, Vec3 pos, Vec3 up) {
     int cube = 3;
     mono::Object* go = primitive.Call(nullptr, {&cube});
     if (!un::Alive(go)) return nullptr;
@@ -812,17 +866,20 @@ mono::Object* Slab(const World& w, Vec3 pos) {
     setFlags.Call(go, {&flags});
     un::SetLayer(go, PlatformLayer(w));
     float s = w.scale;
-    un::SetLocalScale(go, {0.28f * s, 0.025f * s, 0.28f * s});
-    Vec3 fwd = Flat(un::Rotate(w.headRot, {0, 0, 1}));
-    if (un::Len(fwd) < 0.5f) fwd = {0, 0, 1};
+    float size = up.y > 0.999f ? 0.28f : 0.4f;
+    un::SetLocalScale(go, {size * s, 0.025f * s, size * s});
+    Vec3 fwd = Across(un::Rotate(w.headRot, {0, 0, 1}), up);
+    if (un::Len(fwd) < 0.5f) fwd = Across({0, 0, 1}, up);
+    if (un::Len(fwd) < 0.5f) fwd = Across({1, 0, 0}, up);
     un::SetPosition(go, pos);
-    un::SetRotation(go, un::LookRotation(fwd, {0, 1, 0}));
+    un::SetRotation(go, un::LookRotation(fwd, up));
     Paint(go);
     return go;
 }
 
 void PlatformTick(const Ctx& c, const World& w) {
     bool stickyOn = c.on("sticky_platforms");
+    bool sideways = c.on("sideways_platforms");
     bool on = !c.stopping && (c.on("platforms") || stickyOn) && w.ready;
     for (int i = 0; i < 2; ++i) {
         Platform& p = platforms[i];
@@ -830,8 +887,10 @@ void PlatformTick(const Ctx& c, const World& w) {
         float grip = i == 0 ? w.lGrip : w.rGrip;
         bool want = on && h.valid && !sticks[i].held && !sticks[i].used && (p.held ? (grip > 0.4f && !HeldItem(i)) : (grip > 0.6f && !GameGrip(i)));
         if (want && !p.held) {
-            Vec3 at = BelowHand(w, h.pos);
-            mono::Object* go = Slab(w, at);
+            Vec3 up = PlatformUp(w, i, sideways);
+            Vec3 at = Under(w, h.pos, up);
+            if (!un::Finite(at)) continue;
+            mono::Object* go = Slab(w, at, up);
             if (!go) continue;
             mono::Class* cc = un::Cls("UnityEngine.Collider");
             mono::Object* col = cc ? un::GetComponent(go, cc) : nullptr;
@@ -840,7 +899,8 @@ void PlatformTick(const Ctx& c, const World& w) {
             p.held = true;
             p.apart = false;
             p.spot = at;
-            p.placed = un::Finite(at);
+            p.placed = true;
+            p.up = up;
         } else if (!want && p.held) {
             DropPlatform(p);
         } else if (p.held && !un::Alive(p.go.get())) {
@@ -850,16 +910,19 @@ void PlatformTick(const Ctx& c, const World& w) {
             p.placed = false;
             p.collider = 0;
         }
-        if (!p.held || !stickyOn) continue;
+        if (!p.held) continue;
         mono::Object* go = p.go.get();
-        Vec3 at = BelowHand(w, h.pos);
-        if (!un::Alive(go) || !un::Finite(at)) continue;
+        if (!un::Alive(go)) continue;
         KeepApart(w, p);
+        if (!stickyOn) continue;
+        Vec3 at = Under(w, h.pos, p.up);
+        if (!un::Finite(at)) continue;
         if (!p.placed) {
             p.spot = at;
             p.placed = true;
         }
-        p.spot = {at.x, std::max(p.spot.y, at.y), at.z};
+        float rise = std::max(un::Dot(p.spot, p.up), un::Dot(at, p.up));
+        p.spot = un::Add(un::Sub(at, un::Mul(p.up, un::Dot(at, p.up))), un::Mul(p.up, rise));
         un::SetPosition(go, p.spot);
     }
 }
@@ -1141,7 +1204,7 @@ bool StartStick(const World& w, int i) {
 
 void Fling(mono::Object* p, const Stick& s, float scale) {
     if (!s.active || !s.bodyOk || !preHold.ok() || !preHold2.ok()) return;
-    Vec3 v = ClampLen(s.vel, 5.5f * scale);
+    Vec3 v = ClampLen(s.vel, 5.5f * std::min(climbPower, 1.5f) * scale);
     if (!un::Finite(v)) return;
     preHold.Set<Vec3>(p, v);
     preHold2.Set<Vec3>(p, v);
@@ -1203,7 +1266,7 @@ void KeepStick(const World& w, int i) {
         want = hand;
     } else {
         Vec3 gap = un::Sub(at, hand);
-        float most = 8.5f * w.scale * FixedStep();
+        float most = 8.5f * climbPower * w.scale * FixedStep();
         float len = un::Len(gap);
         if (len > most) want = un::Add(hand, un::Mul(gap, most / len));
     }
@@ -1235,7 +1298,7 @@ void Follow(const World& w, int i, float dt) {
     Vec3 move = un::Sub(un::Position(go), un::Position(g));
     Vec3 body = un::Position(w.player);
     if (!un::Finite(move) || !un::Finite(body)) return;
-    move = HeadClear(w, ClampLen(move, 0.12f * w.scale));
+    move = HeadClear(w, ClampLen(move, 0.12f * climbPower * w.scale));
     if (un::Len(move) > 1e-5f) {
         body = un::Add(body, move);
         un::SetPosition(w.player, body);
@@ -1279,8 +1342,45 @@ void Free(int i) {
     s.letGo = s.rel;
 }
 
-void StickTick(const Ctx& c, const World& w, const Touches& t) {
+bool WallAhead(const World& w, Vec3 from, Vec3 dir, float range, Vec3& point) {
+    if (!sphereCast.ok() || un::Len(dir) < 0.5f || !un::Finite(from)) return false;
+    float r = 0.04f * w.scale;
+    Hit h;
+    int mask = WalkMask(w);
+    int q = kQueryIgnoreTriggers;
+    bool ok = false;
+    mono::Object* res = sphereCast.Call(nullptr, {&from, &r, &dir, &h, &range, &mask, &q}, &ok);
+    if (!ok || mono::Result<uint8_t>(res) == 0 || Mine(h.collider) || !un::Finite(h.point)) return false;
+    point = h.point;
+    return true;
+}
+
+void Pull(const Ctx& c, const World& w, int i, Vec3 hand, Motion& m) {
+    Stick& s = sticks[i];
+    s.pullProbe -= c.dt;
+    if (s.pullProbe <= 0.0f) {
+        s.pullProbe = 0.05f;
+        Vec3 at{};
+        float range = 0.8f * w.scale;
+        Vec3 reach = un::Norm(un::Sub(hand, w.headPos));
+        s.pullOk = WallAhead(w, hand, Palm(w, i), range, at) || WallAhead(w, hand, reach, range, at);
+        if (s.pullOk) s.pullAt = at;
+    }
+    if (!s.pullOk) return;
+    Vec3 gap = un::Sub(s.pullAt, hand);
+    float d = un::Len(gap);
+    if (!std::isfinite(d) || d < 0.04f * w.scale || d > w.scale) return;
+    Vec3 dir = un::Mul(gap, 1.0f / d);
+    float want = std::clamp(d * 6.0f / w.scale, 1.0f, 3.5f) * std::min(climbPower, 1.5f) * w.scale;
+    float have = un::Dot(m.v, dir);
+    if (have >= want) return;
+    m.Put(un::Add(m.v, un::Mul(dir, (want - have) * Ease(c.dt, 12.0f))));
+}
+
+void StickTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
     bool wallOn = c.on("wall_climb"), treeOn = c.on("tree_climb");
+    bool pullOn = wallOn && c.on("pull_to_wall");
+    climbPower = std::clamp(c.value("climb_strength", 1.0f), 0.5f, 2.0f);
     bool frozen = w.player && frozenFlag.Get<uint8_t>(w.player) != 0;
     bool live = !c.stopping && w.ready && w.player && !fly.active && !frozen && (wallOn || treeOn) && CanStick() && !GameClimbing();
     int budget = 4;
@@ -1296,6 +1396,7 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
             s.waiting = false;
             s.free = false;
             s.used = false;
+            s.pullOk = false;
             continue;
         }
         if (s.held) {
@@ -1308,6 +1409,8 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
             s.waiting = true;
             s.free = false;
             s.probe = 0.0f;
+            s.pullProbe = 0.0f;
+            s.pullOk = false;
         } else if (s.free && s.relOk && un::Dist(s.rel, s.letGo) >= 0.1f * w.scale) {
             s.free = false;
             s.waiting = true;
@@ -1317,10 +1420,12 @@ void StickTick(const Ctx& c, const World& w, const Touches& t) {
         if (s.used && s.rise > 0.5f * w.scale) continue;
         mono::Object* grabber = GrabberOf(i);
         if (!grabber) continue;
+        Vec3 gpos = un::Position(grabber);
+        if (pullOn && !sticks[0].held && !sticks[1].held) Pull(c, w, i, gpos, m);
         s.probe -= c.dt;
         bool scan = press || s.probe <= 0.0f;
         if (scan) s.probe = 0.02f;
-        if (!Reachable(w, t, i, wallOn, treeOn, un::Position(grabber), scan, budget) || !StartStick(w, i)) continue;
+        if (!Reachable(w, t, i, wallOn, treeOn, gpos, scan, budget) || !StartStick(w, i)) continue;
         s.waiting = false;
         s.used = true;
         if (sticks[1 - i].held) {
@@ -1445,6 +1550,29 @@ void ArmsRestore(const World& w) {
     }
     arms.on = false;
     arms.k = 1.0f;
+    arms.writtenMax = -1.0f;
+    arms.ext[0] = arms.ext[1] = {};
+}
+
+float SmoothStep(float a, float b, float x) {
+    float t = Clamp01((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+bool Tracked(mono::Object* p, int i) {
+    mono::Object* st = controllerState.ok() ? controllerState.Ref(p) : nullptr;
+    if (!un::Alive(st)) return true;
+    un::Fn& f = i == 0 ? leftValid : rightValid;
+    return !f.ok() || f.Val<uint8_t>(st, {}, (uint8_t)1) != 0;
+}
+
+void KeepArmLength(mono::Object* p) {
+    float cur = armGet.Val<float>(p, {}, arms.baseMax);
+    if (!std::isfinite(cur) || std::fabs(cur - arms.writtenMax) < 1e-4f) return;
+    arms.baseMax = cur;
+    float most = std::max(cur, 1.6f);
+    armSet.Call(p, {&most});
+    arms.writtenMax = armGet.Val<float>(p, {}, most);
 }
 
 void ArmsTick(const Ctx& c, const World& w) {
@@ -1466,33 +1594,104 @@ void ArmsTick(const Ctx& c, const World& w) {
             arms.base[i] = getHandOffset.Val<Vec3>(p, {&left});
             arms.baseRot[i] = getHandRot.Val<Quat>(p, {&left}, Quat{});
             arms.written[i] = arms.base[i];
+            arms.ext[i] = {};
         }
         arms.baseMax = armGet.Val<float>(p, {}, 1.0f);
-        arms.writtenMax = std::max(arms.baseMax, 1.6f);
-        armSet.Call(p, {&arms.writtenMax});
+        arms.writtenMax = -1.0f;
         arms.on = true;
         arms.k = 1.0f;
     }
+    KeepArmLength(p);
     float s = w.scale;
+    mono::Object* hc = headCol.ok() ? headCol.Ref(p) : nullptr;
+    Vec3 anchor = un::Alive(hc) ? un::Position(hc) : w.headPos;
+    if (!un::Finite(anchor)) anchor = w.headPos;
     for (int i = 0; i < 2; ++i) {
         uint8_t left = i == 0 ? 1 : 0;
         Vec3 cur = getHandOffset.Val<Vec3>(p, {&left});
         if (!Near(cur, arms.written[i])) {
             arms.base[i] = cur;
             arms.baseRot[i] = getHandRot.Val<Quat>(p, {&left}, Quat{});
+            arms.ext[i] = {};
         }
         mono::Object* ctl = controller.Call(p, {&left});
         if (!un::Alive(ctl)) continue;
         Vec3 cpos = un::Position(ctl);
         Quat crot = un::Rotation(ctl);
-        Vec3 hand = un::Add(cpos, un::Mul(un::Rotate(crot, arms.base[i]), s));
-        Vec3 ext = un::Mul(un::Sub(hand, w.headPos), arms.k - 1.0f);
-        Vec3 off = un::Add(arms.base[i], un::Mul(un::Rotate(un::Inverse(crot), ext), 1.0f / s));
+        Vec3 goal{};
+        if (Tracked(p, i) && un::Finite(cpos)) {
+            Vec3 hand = un::Add(cpos, un::Mul(un::Rotate(crot, arms.base[i]), s));
+            Vec3 d = un::Sub(hand, anchor);
+            float reach = SmoothStep(0.25f, 0.55f, un::Len(d) / s);
+            goal = un::Mul(d, (arms.k - 1.0f) * reach);
+            if (!un::Finite(goal)) goal = {};
+        }
+        arms.ext[i] = un::Add(arms.ext[i], ClampLen(un::Sub(goal, arms.ext[i]), 0.15f * s));
+        Vec3 off = un::Add(arms.base[i], un::Mul(un::Rotate(un::Inverse(crot), arms.ext[i]), 1.0f / s));
         if (!un::Finite(off)) continue;
         setHandOffsets.Call(p, {&left, &off, &arms.baseRot[i]});
         arms.written[i] = off;
     }
     if (!want && std::fabs(arms.k - 1.0f) < 0.01f) ArmsRestore(w);
+}
+
+int HistoryLength(mono::Object* p) {
+    mono::Object* arr = history.Ref(p);
+    return arr ? (int)mono::Length(arr) : 0;
+}
+
+bool Refill(mono::Object* p, int n) {
+    mono::Class* v3 = un::Cls("UnityEngine.Vector3");
+    if (!v3 || n < 1 || n > 120) return false;
+    mono::Object* arr = mono::NewArray(v3, (size_t)n);
+    Vec3* d = arr ? (Vec3*)mono::Data(arr, (int)sizeof(Vec3)) : nullptr;
+    if (!d) return false;
+    Vec3 avg = averaged.Get<Vec3>(p);
+    if (!un::Finite(avg)) avg = {};
+    for (int k = 0; k < n; ++k) d[k] = avg;
+    history.SetRef(p, arr);
+    historyIndex.Set<int>(p, 0);
+    historySize.Set<int>(p, n);
+    return true;
+}
+
+void GhostRestore() {
+    mono::Object* p = ghost.player.get();
+    if (ghost.on && un::Alive(p) && ghost.base > 0 && historySize.Get<int>(p, 0) == ghost.written) Refill(p, ghost.base);
+    ghost.on = false;
+    ghost.base = 0;
+    ghost.written = 0;
+    ghost.player.reset();
+}
+
+float DisplayRate() {
+    float r = displayRate.ok() ? displayRate.Val<float>(nullptr, {}, 0.0f) : 0.0f;
+    if (!std::isfinite(r) || r < 30.0f || r > 240.0f) r = 1.0f / FixedStep();
+    return r;
+}
+
+void GhostTick(const Ctx& c, const World& w) {
+    mono::Object* p = w.player;
+    bool want = !c.stopping && c.on("ghost_hz") && w.ready && un::Alive(p) && historySize.ok() && history.ok() && historyIndex.ok();
+    if (ghost.on && (!want || ghost.player.get() != p)) GhostRestore();
+    if (!want) return;
+    int cur = historySize.Get<int>(p, 0);
+    if (!ghost.on) {
+        ghost.on = true;
+        ghost.base = cur;
+        ghost.written = -1;
+        ghost.player.set(p);
+    } else if (cur != ghost.written) {
+        ghost.base = cur;
+    }
+    if (ghost.base < 1 || ghost.base > 60) return;
+    float feel = std::clamp(c.value("ghost_hz_rate", 30.0f), 24.0f, 72.0f);
+    int n = std::clamp((int)std::lround(DisplayRate() * 6.0f / feel), ghost.base, 60);
+    if (cur == n && HistoryLength(p) == n) {
+        ghost.written = n;
+        return;
+    }
+    if (Refill(p, n)) ghost.written = n;
 }
 
 void Boost(mono::Object* p, un::Fd& f, float mult, bool legit, float fast, gt::Scaled& s) {
@@ -1525,10 +1724,13 @@ void SpeedTick(const Ctx& c, const World& w) {
         float a = fastMult.Get<float>(game, 0.0f), b = fastLimit.Get<float>(game, 0.0f);
         if (a > 0.5f && a < 10.0f) fm = a;
         if (b > 1.0f && b < 60.0f) fl = b;
+    } else if (want) {
+        fm = kSafeMult;
+        fl = kSafeLimit;
     }
     mono::Object* p = want ? w.player : nullptr;
     Boost(p, jumpMult, push * speed, legit, fm, multState);
-    Boost(p, jumpLimit, speed, legit, fl, limitState);
+    Boost(p, jumpLimit, push * speed, legit, fl, limitState);
 }
 
 bool Has(const std::string& id) {
@@ -1558,7 +1760,12 @@ bool Supported(const std::string& id) {
     if (id == "no_slip") return iceLimit.ok() && slideFactor.ok() && tapData.ok();
     if (id == "long_arms") return setHandOffsets.ok() && getHandOffset.ok() && getHandRot.ok() && controller.ok() && armSet.ok() && armGet.ok();
     if (id == "player_speed") return jumpLimit.ok() && jumpMult.ok() && modeActive.ok() && fastLimit.ok() && fastMult.ok();
-    if (id == "jump_power") return jumpMult.ok() && modeActive.ok() && fastMult.ok();
+    if (id == "jump_power") return jumpMult.ok() && jumpLimit.ok() && modeActive.ok() && fastMult.ok() && fastLimit.ok();
+    if (id == "sideways_platforms") return primitive.ok() && leftState.ok() && rightState.ok() && stateFollower.ok();
+    if (id == "climb_strength") return CanStick() && tapData.ok() && overlap.ok();
+    if (id == "pull_to_wall") return CanStick() && tapData.ok() && overlap.ok() && sphereCast.ok();
+    if (id == "ghost_hz" || id == "ghost_hz_rate")
+        return historySize.ok() && history.ok() && historyIndex.ok() && averaged.ok() && un::Cls("UnityEngine.Vector3") != nullptr;
     if (id == "legit_speed") return jumpLimit.ok() && jumpMult.ok() && modeActive.ok() && fastLimit.ok() && fastMult.ok();
     return false;
 }
@@ -1575,7 +1782,7 @@ void Tick(const Ctx& c) {
     bool combo = c.on("leave_hold") && gt::AllButtons(w);
     Motion m{w.velocity};
     FlyTick(c, w, m, combo);
-    StickTick(c, w, t);
+    StickTick(c, w, t, m);
     JetTick(c, w, m, combo);
     StepTick(c, w);
     PlatformTick(c, w);
@@ -1584,6 +1791,7 @@ void Tick(const Ctx& c) {
     NoSlipTick(c, w, t);
     ArmsTick(c, w);
     SpeedTick(c, w);
+    GhostTick(c, w);
 }
 
 void Release(const Ctx& c) {
@@ -1611,6 +1819,8 @@ void Release(const Ctx& c) {
     RestoreData();
     RestoreSurfaces();
     ArmsRestore(w);
+    GhostRestore();
+    climbPower = 1.0f;
     gt::Unscale(multState, jumpMult);
     gt::Unscale(limitState, jumpLimit);
 }

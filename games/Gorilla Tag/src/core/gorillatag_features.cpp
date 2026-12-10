@@ -84,7 +84,7 @@ Feature& OptionSlider(Model& m, const char* id, const char* label, const char* h
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(64);
+    m.features.reserve(96);
     m.tabs = {Movement, Tagging, Visuals, Players, Tab::Settings};
     m.plainTabs = {Players};
     m.tabLabels = {{Movement, "Movement", ICON_ZAP}, {Tagging, "Tag", ICON_CROSSHAIR}, {Visuals, "Visuals", ICON_EYE}, {Players, "Players", ICON_USERS}};
@@ -95,7 +95,12 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "noclip", "Noclip", "Fly goes through walls and floors");
     Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a red platform under that hand");
     Toggle(m, Movement, "sticky_platforms", "Sticky platforms", "Hold grip, push down on it to climb higher");
+    Toggle(m, Movement, "sideways_platforms", "Sideways platforms", "Platforms turn with your palm, so they can be walls");
     Toggle(m, Movement, "wall_climb", "Wall climb", "Hold grip, hands grab walls by themselves");
+    Personal(Slider(m, Movement, "climb_strength", "Climb strength", "How hard wall climb pulls you along", 0.5f, 2.0f, 1.0f, 0.1f, "%.1fx"));
+    Toggle(m, Movement, "pull_to_wall", "Pull to wall", "Grip near a wall pulls you onto it");
+    Toggle(m, Movement, "ghost_hz", "Ghost Hz", "Climb and jump like on low Hz, screen stays smooth");
+    Personal(Slider(m, Movement, "ghost_hz_rate", "Ghost Hz feel", "Lower climbs easier, like real low Hz", 24.0f, 72.0f, 30.0f, 1.0f, "%.0f Hz"));
     Toggle(m, Movement, "tree_climb", "Tree climb", "Hold grip, hands grab trees by themselves");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
     Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
