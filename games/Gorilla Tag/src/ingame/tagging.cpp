@@ -1,8 +1,10 @@
 #include "ingame/groups.h"
 #include "ingame/gt.h"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <deque>
+#include <string>
 #include <unordered_map>
 
 namespace gttag {
@@ -17,12 +19,25 @@ using un::Vec3;
 const char* const kIds[] = {"tag_aura",    "tag_aura_range", "reach",     "flick_tag",     "flick_left", "flick_right", "flick_speed",
                             "flick_range", "flick_aim",      "flick_trigger", "tp_tag_gun", "tag_gun",    "tag_all"};
 const double kSettle = 0.7;
-const double kTagFor = 2.5;
+const double kChase = 5.0;
 const double kConfirm = 2.0;
 const double kHome = 2.0;
 const double kSkip = 10.0;
-const int kHops = 3;
+const double kLand = 0.08;
+const double kRetry = 0.1;
+const double kSwing = 0.2;
+const double kGrace = 0.25;
+const int kHops = 12;
+const int kLandFrames = 2;
+const int kSettleFrames = 24;
 const int kIgnoreTriggers = 1;
+const size_t kTrailMax = 2000;
+const float kFarthest = 3.0f;
+const float kMasterRange = 6.0f;
+const float kSafeShare = 0.5f;
+const float kRunner = 1.5f;
+const float kLeadTime = 0.15f;
+const float kCoolDown = 5.0f;
 
 un::Fn tryToTag("GorillaTagger", "TryToTag",
                 {"VRRig", "UnityEngine.Vector3", "System.Boolean", "System.Boolean", "System.Single", "NetPlayer&", "NetPlayer&"});
@@ -31,6 +46,7 @@ un::Fn localTag("GorillaGameManager", "LocalTag", {"NetPlayer", "NetPlayer", "Sy
 un::Fn reportTag("GorillaGameModes.GameMode", "ReportTag", {"NetPlayer"});
 un::Fn modeActive("GorillaGameModes.GameMode", "get_ActiveGameMode", 0);
 un::Fn managerType("GorillaGameManager", "GameType", 0);
+un::Fd coolDown("GorillaTagManager", "tagCoolDown");
 un::Fd netInstance("NetworkSystem", "Instance");
 un::Fn netLocal("NetworkSystem", "get_LocalPlayer", 0);
 un::Fd turnParent("GorillaLocomotion.GTPlayer", "turnParent");
@@ -64,7 +80,11 @@ struct Hunt {
     bool back = false;
     int actor = -1;
     int hops = 0;
+    int frame = -1;
     double at = 0.0;
+    double started = 0.0;
+    double retryAt = 0.0;
+    std::string name;
 };
 
 struct Trip {
@@ -76,6 +96,7 @@ struct Trip {
 struct Wait {
     int actor = -1;
     double at = -1.0;
+    std::string name;
 };
 
 struct Gun {
@@ -94,6 +115,25 @@ struct Track {
     bool have = false;
 };
 
+struct Spot {
+    Vec3 pos;
+    double at = 0.0;
+    int frame = -1;
+};
+
+struct Pace {
+    Vec3 pos;
+    Vec3 vel;
+    double at = -1.0;
+};
+
+struct Swing {
+    Vec3 dir;
+    Vec3 from;
+    float speed = 0.0f;
+    double at = -1.0;
+};
+
 std::vector<Recent> recent;
 std::deque<double> sent;
 Hunt hunt;
@@ -109,13 +149,33 @@ Track tracks[2];
 un::Quat frameRot;
 Vec3 lastEye;
 bool haveEye = false;
+Swing swings[2];
+double triggerAt[2] = {-1.0, -1.0};
+std::deque<Spot> trail;
+double trailSince = -1.0;
+int trailFrame = -1;
+std::unordered_map<int, Pace> paces;
+double pauseUntil = 0.0;
+int wasIt = -1;
+mono::Class* tagManager = nullptr;
+bool tagManagerLooked = false;
+
+int FramesSince(int then, int now) { return then < 0 || now < 0 || now < then ? INT_MAX : now - then; }
 
 void ResetTracks() {
     for (Track& t : tracks) {
         t.have = false;
         t.vel = {};
     }
+    for (Swing& s : swings) s = Swing{};
+    triggerAt[0] = triggerAt[1] = -1.0;
     haveEye = false;
+}
+
+void ForgetTrail() {
+    trail.clear();
+    trailSince = -1.0;
+    trailFrame = -1;
 }
 
 bool CanSend(int actor, double now) {
@@ -132,13 +192,17 @@ bool TagType(int type) { return type > 0 && type != 9 && type != 12; }
 float MostDistance(mono::Object* tagger) {
     float v = tagger ? maxDistance.Get<float>(tagger, 0.0f) : 0.0f;
     if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
-    return std::min(v, 3.0f);
+    return std::min(v, kFarthest);
 }
 
+float Reach(const World& w) { return kFarthest * std::sqrt(w.scale) * 0.97f; }
+
+bool Paused(double now) { return now < pauseUntil; }
+
 bool Tag(const World& w, const Rig& r, Vec3 hitPos, bool leftHand, double now) {
-    if (!w.tagger || !r.owner || r.local) return false;
-    float most = MostDistance(w.tagger);
-    if (most <= 0.0f || !CanSend(r.actor, now)) return false;
+    if (!w.tagger || !r.owner || r.local || Paused(now)) return false;
+    if (MostDistance(w.tagger) <= 0.0f || !CanSend(r.actor, now)) return false;
+    float most = kFarthest;
     mono::Object* game = modeActive.Call(nullptr);
     if (!un::Alive(game) || !TagType(managerType.ValV<int>(game, {}, -1))) return false;
     mono::Object* net = netInstance.Static();
@@ -182,6 +246,7 @@ void TrackHands(const Ctx& c, const World& w) {
         if (!live || jumped || !un::Finite(rel)) {
             t.have = false;
             t.vel = {};
+            swings[i] = Swing{};
             continue;
         }
         if (t.have && c.dt > 1e-4f && c.dt < 0.099f) {
@@ -192,6 +257,25 @@ void TrackHands(const Ctx& c, const World& w) {
         }
         t.last = rel;
         t.have = true;
+    }
+}
+
+void TrackSwings(const Ctx& c, const World& w) {
+    const gt::Hand* hands[2] = {&w.left, &w.right};
+    const float triggers[2] = {w.lTrigger, w.rTrigger};
+    for (int i = 0; i < 2; ++i) {
+        if (triggers[i] >= 0.5f) triggerAt[i] = c.now;
+        Swing& s = swings[i];
+        if (s.at >= 0.0 && c.now - s.at > kSwing) s = Swing{};
+        const Track& t = tracks[i];
+        if (!t.have || !hands[i]->valid) continue;
+        Vec3 v = un::Rotate(frameRot, t.vel);
+        float speed = un::Len(v);
+        if (!un::Finite(v) || speed < 0.05f || speed > 20.0f * w.scale || speed < s.speed) continue;
+        s.dir = un::Mul(v, 1.0f / speed);
+        s.from = hands[i]->pos;
+        s.speed = speed;
+        s.at = c.now;
     }
 }
 
@@ -333,18 +417,108 @@ Vec3 Turn(Vec3 v, float a) {
     return Vec3{v.x * c + v.z * s, 0.0f, v.z * c - v.x * s};
 }
 
-bool Landing(const World& w, const Rig& r, Vec3& out) {
-    float most = MostDistance(w.tagger) * std::sqrt(w.scale) * 0.97f;
+Vec3 MyRoot(const World& w) {
+    for (const Rig& r : w.rigs)
+        if (r.local) return r.body;
+    return w.headPos;
+}
+
+void Remember(const Ctx& c, const World& w) {
+    Vec3 me = MyRoot(w);
+    if (!w.inRoom || !w.headValid || !un::Finite(me) || trail.size() >= kTrailMax) {
+        ForgetTrail();
+        if (!w.inRoom || !w.headValid || !un::Finite(me)) return;
+    }
+    if (trailSince < 0.0) {
+        trailSince = c.now;
+        trailFrame = c.frame;
+    }
+    trail.push_back({me, c.now, c.frame});
+    while (trail.size() > 1 && c.now - trail.front().at > kSettle && FramesSince(trail.front().frame, c.frame) > kSettleFrames) trail.pop_front();
+}
+
+float SafeRange(const World& w) {
+    float s = w.scale;
+    return kSafeShare * kMasterRange * std::min(s, std::sqrt(s));
+}
+
+bool Settled(const Ctx& c, const World& w, const Rig& r) {
+    if (trail.empty() || trailSince < 0.0 || c.now - trailSince <= kSettle || FramesSince(trailFrame, c.frame) <= kSettleFrames) return false;
+    float range = SafeRange(w);
+    for (const Spot& s : trail)
+        if (!(un::Dist(s.pos, r.body) <= range)) return false;
+    return true;
+}
+
+void WatchPaces(const Ctx& c, const World& w) {
+    for (const Rig& r : w.rigs) {
+        if (r.local || !r.owner || r.actor < 0 || !un::Finite(r.body)) continue;
+        Pace& p = paces[r.actor];
+        double gap = c.now - p.at;
+        if (p.at < 0.0 || gap < 0.0 || gap > 0.5) {
+            p = Pace{r.body, {}, c.now};
+            continue;
+        }
+        if (gap < 0.05) continue;
+        Vec3 v = un::Mul(un::Sub(r.body, p.pos), (float)(1.0 / gap));
+        bool sane = un::Finite(v) && un::Len(v) <= 20.0f * std::max(r.scale, 0.1f);
+        p.vel = sane ? un::Lerp(p.vel, v, 0.6f) : Vec3{};
+        p.pos = r.body;
+        p.at = c.now;
+    }
+    for (auto it = paces.begin(); it != paces.end();) it = c.now - it->second.at > 2.0 ? paces.erase(it) : std::next(it);
+}
+
+Vec3 Lead(const Rig& r) {
+    auto it = paces.find(r.actor);
+    if (it == paces.end()) return {};
+    Vec3 v = it->second.vel;
+    v.y = 0.0f;
+    return un::Finite(v) && un::Len(v) >= kRunner * std::max(r.scale, 0.1f) ? v : Vec3{};
+}
+
+float CoolDown(const World& w) {
+    if (!tagManagerLooked) {
+        tagManagerLooked = true;
+        tagManager = un::Cls("GorillaTagManager");
+    }
+    float v = kCoolDown;
+    if (w.game && tagManager && coolDown.ok() && !coolDown.isStatic && un::IsA(w.game, tagManager)) v = coolDown.Get<float>(w.game, kCoolDown);
+    return std::isfinite(v) ? std::clamp(v, 0.0f, 10.0f) : kCoolDown;
+}
+
+void WatchTurn(const Ctx& c, const World& w) {
+    if (!TagMode(w)) {
+        wasIt = -1;
+        pauseUntil = 0.0;
+        return;
+    }
+    int it = w.meTagged ? 1 : 0;
+    if (wasIt == 0 && it == 1) {
+        bool others = false;
+        for (const Rig& r : w.rigs)
+            if (!r.local && r.owner && r.tagged) others = true;
+        if (!others) pauseUntil = c.now + CoolDown(w) + 0.1;
+    }
+    wasIt = it;
+}
+
+bool Landing(const World& w, const Rig& r, Vec3 lead, Vec3& out) {
+    float most = Reach(w);
     if (!(most > 0.0f) || !w.headValid) return false;
+    float speed = un::Len(lead);
     Vec3 toMe = un::Sub(w.headPos, r.head);
     toMe.y = 0.0f;
-    if (!un::Finite(toMe) || un::Len(toMe) < 0.05f * w.scale) {
+    if (speed > 0.0f) {
+        toMe = un::Mul(lead, 1.0f / speed);
+    } else if (!un::Finite(toMe) || un::Len(toMe) < 0.05f * w.scale) {
         toMe = un::Rotate(r.headRot, Vec3{0.0f, 0.0f, 1.0f});
         toMe.y = 0.0f;
     }
     toMe = un::Norm(toMe);
     if (!un::Finite(toMe) || un::Len(toMe) < 0.5f) toMe = {0.0f, 0.0f, 1.0f};
     float off = std::min(1.3f * std::max(w.scale, r.scale), 0.65f * most);
+    if (speed > 0.0f) off = std::min(0.85f * most, off + speed * kLeadTime);
     float room = 0.22f * w.scale;
     int mask = WalkMask(w);
     const float turns[] = {0.0f, 0.6f, -0.6f, 1.2f, -1.2f, 1.9f, -1.9f, 3.14159265f};
@@ -381,17 +555,20 @@ void Hover(const World& w) {
     setVelocity.Call(w.rb, {&still});
 }
 
-bool StartHunt(const World& w, const Rig& r, bool all, bool back, double now) {
+bool StartHunt(const Ctx& c, const World& w, const Rig& r, bool all, bool back, const char* name) {
     Vec3 home = w.headPos;
     Vec3 spot;
-    if ((back && !un::Finite(home)) || !Landing(w, r, spot) || !Jump(w, spot, now)) return false;
+    if ((back && !un::Finite(home)) || !Landing(w, r, Lead(r), spot) || !Jump(w, spot, c.now)) return false;
     hunt = Hunt{};
     hunt.active = true;
     hunt.all = all;
     hunt.back = back;
     hunt.actor = r.actor;
     hunt.hops = 1;
-    hunt.at = now;
+    hunt.at = c.now;
+    hunt.started = c.now;
+    hunt.frame = c.frame;
+    hunt.name = name;
     if (back) {
         trip = Trip{};
         trip.pending = true;
@@ -400,58 +577,76 @@ bool StartHunt(const World& w, const Rig& r, bool all, bool back, double now) {
     return true;
 }
 
-void EndHunt(bool failed, double now) {
-    if (failed && hunt.all && hunt.actor >= 0) skipUntil[hunt.actor] = now + kSkip;
+void EndHunt(const Ctx& c, bool failed) {
+    if (failed && hunt.all && hunt.actor >= 0) skipUntil[hunt.actor] = c.now + kSkip;
+    if (failed && !hunt.all && !hunt.name.empty()) c.Note(hunt.name + ": they got away");
     hunt = Hunt{};
+}
+
+bool Landed(const Ctx& c) {
+    double since = c.now - hunt.at;
+    if (c.frame < 0 || hunt.frame < 0) return since >= 0.15;
+    return since >= kLand && FramesSince(hunt.frame, c.frame) >= kLandFrames;
 }
 
 void HuntTick(const Ctx& c, const World& w, bool allowed) {
     if (!hunt.active) return;
     const Rig* r = FindRig(w, hunt.actor);
     if (!allowed || !w.meTagged || !r || r->tagged) {
-        EndHunt(false, c.now);
+        EndHunt(c, false);
         return;
     }
-    double since = c.now - hunt.at;
-    if (since < 0.15) {
+    if (c.now - hunt.started > kChase) {
+        EndHunt(c, true);
+        return;
+    }
+    if (!Landed(c)) {
         Hover(w);
         return;
     }
-    float most = MostDistance(w.tagger) * std::sqrt(w.scale) * 0.97f;
     Vec3 hit = HitPoint(w, *r);
-    if (most <= 0.0f || un::Dist(w.headPos, hit) > most) {
-        Vec3 spot;
-        if (hunt.hops >= kHops || !Landing(w, *r, spot) || !Jump(w, spot, c.now)) {
-            EndHunt(true, c.now);
+    if (un::Dist(w.headPos, hit) > Reach(w)) {
+        if (hunt.hops >= kHops) {
+            EndHunt(c, true);
             return;
         }
-        ++hunt.hops;
-        hunt.at = c.now;
+        if (c.now >= hunt.retryAt) {
+            Vec3 spot;
+            if (Landing(w, *r, Lead(*r), spot) && Jump(w, spot, c.now)) {
+                ++hunt.hops;
+                hunt.at = c.now;
+                hunt.frame = c.frame;
+                return;
+            }
+            hunt.retryAt = c.now + kRetry;
+        }
+        Hover(w);
         return;
     }
-    if (since >= kSettle && Tag(w, *r, hit, false, c.now)) {
+    if (Settled(c, w, *r) && Tag(w, *r, hit, false, c.now)) {
+        wait = Wait{};
         wait.actor = hunt.actor;
         wait.at = c.now;
-        EndHunt(false, c.now);
-        return;
-    }
-    if (since > kSettle + kTagFor) {
-        EndHunt(true, c.now);
+        if (!hunt.all) wait.name = hunt.name;
+        EndHunt(c, false);
         return;
     }
     Hover(w);
 }
 
-bool Waiting(const World& w, double now) {
-    if (wait.at < 0.0) return false;
-    const Rig* r = w.inRoom && now >= wait.at && now - wait.at < kConfirm ? FindRig(w, wait.actor) : nullptr;
-    if (r && !r->tagged && w.meTagged) return true;
+void WaitTick(const Ctx& c, const World& w) {
+    if (wait.at < 0.0) return;
+    const Rig* r = w.inRoom ? FindRig(w, wait.actor) : nullptr;
+    bool done = !r || r->tagged || !w.meTagged;
+    if (!done && c.now >= wait.at && c.now - wait.at < kConfirm) return;
+    if (!done && !wait.name.empty()) c.Note(wait.name + ": the game didn't count that tag");
     wait = Wait{};
-    return false;
 }
 
+bool Waiting() { return wait.at >= 0.0; }
+
 void TripTick(const Ctx& c, const World& w) {
-    if (!trip.pending || hunt.active || Waiting(w, c.now)) return;
+    if (!trip.pending || hunt.active || Waiting()) return;
     bool stilts = w.inRoom && StiltsOut(w);
     if (stilts || (w.inRoom && w.meTagged && !SafeJump(w, trip.home, -1))) {
         if (trip.blockedAt < 0.0) trip.blockedAt = c.now;
@@ -494,22 +689,27 @@ void GunTick(const Ctx& c, const World& w, bool on, bool back) {
     gun.beam.to = pick ? pick->head : un::Add(h.pos, un::Mul(h.aim, 40.0f * w.scale));
     if (!pick || !gun.armed || w.rTrigger < 0.6f) return;
     gun.armed = false;
-    if (hunt.active || trip.pending || Waiting(w, c.now)) return;
-    std::string name = back ? "Tag gun" : "Teleport tag gun";
+    if (hunt.active || trip.pending || Waiting()) return;
+    const char* name = back ? "Tag gun" : "Teleport tag gun";
     if (!TagMode(w) || !w.meTagged) {
-        c.Note(name + ": you have to be it to tag");
+        c.Note(std::string(name) + ": you have to be it to tag");
+        return;
+    }
+    if (Paused(c.now)) {
+        int left = std::max(1, (int)std::ceil(pauseUntil - c.now));
+        c.Note(std::string(name) + ": tags count again in " + std::to_string(left) + (left == 1 ? " second" : " seconds"));
         return;
     }
     if (StiltsOut(w)) {
-        c.Note(name + ": not while you hold stilts that tag");
+        c.Note(std::string(name) + ": not while you hold stilts that tag");
         return;
     }
-    if (!StartHunt(w, *pick, false, back, c.now)) c.Note(name + ": no safe spot next to that player");
+    if (!StartHunt(c, w, *pick, false, back, name)) c.Note(std::string(name) + ": no safe spot next to that player");
 }
 
 void AllTick(const Ctx& c, const World& w, bool on) {
     for (auto it = skipUntil.begin(); it != skipUntil.end();) it = it->second <= c.now ? skipUntil.erase(it) : std::next(it);
-    if (!on || hunt.active || trip.pending || Waiting(w, c.now) || !TagMode(w) || !w.meTagged || c.now < nextAll || StiltsOut(w)) return;
+    if (!on || hunt.active || trip.pending || Waiting() || !TagMode(w) || !w.meTagged || Paused(c.now) || c.now < nextAll || StiltsOut(w)) return;
     const Rig* pick = nullptr;
     for (const Rig& r : w.rigs) {
         if (!Taggable(r) || skipUntil.count(r.actor)) continue;
@@ -517,7 +717,7 @@ void AllTick(const Ctx& c, const World& w, bool on) {
     }
     if (!pick) return;
     nextAll = c.now + 0.3;
-    if (!StartHunt(w, *pick, true, false, c.now)) skipUntil[pick->actor] = c.now + kSkip;
+    if (!StartHunt(c, w, *pick, true, false, "Tag all")) skipUntil[pick->actor] = c.now + kSkip;
 }
 
 struct Flick {
@@ -532,25 +732,21 @@ Flick FlickSettings(const Ctx& c, float s) {
     f.hand[1] = c.on("flick_right");
     f.trigger = c.on("flick_trigger");
     f.speed = std::clamp(c.value("flick_speed", 3.0f), 1.5f, 6.0f) * s;
-    f.range = std::clamp(c.value("flick_range", 2.0f), 0.5f, 2.0f) * s;
+    f.range = std::clamp(c.value("flick_range", 2.0f), 0.5f, kFarthest) * s;
     f.cone = std::cos(std::clamp(c.value("flick_aim", 25.0f), 10.0f, 45.0f) * 3.14159265f / 180.0f);
     return f;
 }
 
 bool Flicked(const Ctx& c, const World& w, const Flick& f, int i, Vec3 hit, float fromHead) {
-    const gt::Hand* hands[2] = {&w.left, &w.right};
-    const float triggers[2] = {w.lTrigger, w.rTrigger};
-    const Track& t = tracks[i];
-    if (!f.hand[i] || !t.have || !hands[i]->valid || fromHead > f.range) return false;
+    if (!f.hand[i] || fromHead > f.range) return false;
     if (i == 1 && c.handBusy) return false;
-    if (f.trigger && triggers[i] < 0.5f) return false;
-    Vec3 swing = un::Rotate(frameRot, t.vel);
-    float speed = un::Len(swing);
-    if (!un::Finite(swing) || speed < f.speed || speed > 20.0f * w.scale) return false;
-    Vec3 to = un::Sub(hit, hands[i]->pos);
+    const Swing& s = swings[i];
+    if (s.at < 0.0 || s.speed < f.speed) return false;
+    if (f.trigger && !(triggerAt[i] >= 0.0 && c.now - triggerAt[i] <= kGrace)) return false;
+    Vec3 to = un::Sub(hit, s.from);
     float d = un::Len(to);
-    if (d > 3.0f * w.scale || d < 1e-3f) return false;
-    return un::Dot(un::Mul(swing, 1.0f / speed), un::Mul(to, 1.0f / d)) > f.cone;
+    if (d > (kFarthest + 0.5f) * w.scale || d < 1e-3f) return false;
+    return un::Dot(s.dir, un::Mul(to, 1.0f / d)) > f.cone;
 }
 
 }
@@ -577,36 +773,48 @@ void Tick(const Ctx& c) {
         wait = Wait{};
         gun = Gun{};
         haveHead = false;
+        ForgetTrail();
+        paces.clear();
+        wasIt = -1;
         return;
     }
     WatchHead(w, c.now);
+    WatchTurn(c, w);
+    Remember(c, w);
     bool farOn = c.on("tag_gun"), gunOn = farOn || c.on("tp_tag_gun"), allOn = c.on("tag_all");
+    if (gunOn || allOn)
+        WatchPaces(c, w);
+    else
+        paces.clear();
+    WaitTick(c, w);
     GunTick(c, w, gunOn, farOn);
     HuntTick(c, w, TagMode(w) && (hunt.all ? allOn : gunOn));
     TripTick(c, w);
-    bool waiting = !hunt.active && Waiting(w, c.now);
+    bool waiting = !hunt.active && Waiting();
     if (waiting) Hover(w);
     AllTick(c, w, allOn && !waiting);
     bool aura = c.on("tag_aura"), flick = c.on("flick_tag");
-    if (flick)
+    if (flick) {
         TrackHands(c, w);
-    else
+        TrackSwings(c, w);
+    } else {
         ResetTracks();
+    }
     float reach = std::clamp(c.value("reach", 25.0f) / 25.0f, 1.0f, 3.0f);
     bool reaching = reach > 1.05f;
-    if ((!aura && !flick && !reaching) || !TagMode(w) || hunt.active || trip.pending || waiting || c.now < calmAt) return;
+    if ((!aura && !flick && !reaching) || !TagMode(w) || hunt.active || trip.pending || waiting || c.now < calmAt || Paused(c.now)) return;
     float s = w.scale;
-    float most = MostDistance(w.tagger) * std::sqrt(s) * 0.97f;
-    if (most <= 0.0f) return;
-    float range = std::clamp(c.value("tag_aura_range", 1.2f), 0.5f, 2.0f) * s;
+    float most = Reach(w);
+    float range = std::clamp(c.value("tag_aura_range", 1.2f), 0.5f, kFarthest) * s;
     Flick fl = FlickSettings(c, s);
     const gt::Hand* hands[2] = {&w.left, &w.right};
     for (const Rig& r : w.rigs) {
         if (r.local || !r.owner) continue;
-        Vec3 hit = un::Dist(w.headPos, r.head) <= un::Dist(w.headPos, r.body) ? r.head : r.body;
+        Vec3 hit = HitPoint(w, r);
         float fromHead = un::Dist(w.headPos, hit);
         if (fromHead > most) continue;
         bool go = false, left = false;
+        int flicked = -1;
         if (aura && fromHead <= range) go = true;
         for (int i = 0; i < 2 && !go && reaching; ++i) {
             if (!hands[i]->valid) continue;
@@ -620,9 +828,10 @@ void Tick(const Ctx& c) {
             if (Flicked(c, w, fl, i, hit, fromHead)) {
                 go = true;
                 left = i == 0;
+                flicked = i;
             }
         }
-        if (go) Tag(w, r, hit, left, c.now);
+        if (go && Tag(w, r, hit, left, c.now) && flicked >= 0) swings[flicked] = Swing{};
     }
 }
 
@@ -637,6 +846,10 @@ void Release(const Ctx&) {
     nextAll = 0.0;
     calmAt = 0.0;
     haveHead = false;
+    ForgetTrail();
+    paces.clear();
+    pauseUntil = 0.0;
+    wasIt = -1;
 }
 
 void Action(const std::string&, const std::vector<std::string>&, const Ctx&) {}

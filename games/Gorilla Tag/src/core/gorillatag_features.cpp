@@ -106,7 +106,7 @@ void BuildFeatures(Model& m) {
     Personal(Slider(m, Movement, "hz_rate", "Hz", "Snaps to your headset's rates, like 72 or 120", 60.0f, 144.0f, 120.0f, 1.0f, "%.0f Hz"));
 
     Toggle(m, Tagging, "tag_aura", "Tag aura", "Tags players close to you by itself");
-    Slider(m, Tagging, "tag_aura_range", "Tag aura range", "How close a player has to be for Tag aura", 0.5f, 2.0f, 1.2f, 0.1f, "%.1f m");
+    Slider(m, Tagging, "tag_aura_range", "Tag aura range", "How close a player has to be, 3 m is the most", 0.5f, 3.0f, 1.2f, 0.1f, "%.1f m");
     Slider(m, Tagging, "reach", "Reach", "How far your hands tag, 25 cm is normal", 25.0f, 75.0f, 25.0f, 5.0f, "%.0f cm");
     Toggle(m, Tagging, "reach_visual", "Reach visualizer", "A ring around each hand shows your reach");
     Slider(m, Tagging, "reach_opacity", "Visualizer opacity", "How strong the reach ring shows", 10.0f, 100.0f, 40.0f, 10.0f, "%.0f%%");
@@ -114,7 +114,7 @@ void BuildFeatures(Model& m) {
     Personal(Toggle(m, Tagging, "flick_left", "Flick with left hand", "Swing your left hand to flick tag")).on = true;
     Personal(Toggle(m, Tagging, "flick_right", "Flick with right hand", "Swing your right hand to flick tag")).on = true;
     Personal(Slider(m, Tagging, "flick_speed", "Flick speed", "How fast you swing your hand, lower is easier", 1.5f, 6.0f, 3.0f, 0.5f, "%.1f m/s"));
-    Personal(Slider(m, Tagging, "flick_range", "Flick range", "How far away they can be, 2 m is the most", 0.5f, 2.0f, 2.0f, 0.1f, "%.1f m"));
+    Personal(Slider(m, Tagging, "flick_range", "Flick range", "How far away they can be, 3 m is the most", 0.5f, 3.0f, 2.0f, 0.1f, "%.1f m"));
     Personal(Slider(m, Tagging, "flick_aim", "Flick aim help", "How far off your swing can aim, wider is easier", 10.0f, 45.0f, 25.0f, 5.0f,
                     "%.0f\xC2\xB0"));
     Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks need that trigger held, Jetpack then needs both");
