@@ -177,7 +177,7 @@ double Dist(const ue::FVector& a, const ue::FVector& b);
 void RefreshProgress();
 void SaveSurvey();
 void OnWorldChanged();
-void EnforceExtras(bool allowed);
+void EnforceExtras(bool allowed, bool local);
 bool MapScanActive();
 std::string LowerAscii(std::string s);
 void* lastWorld = nullptr;
@@ -190,6 +190,61 @@ void* AttributeSet(void* healthComp, const char* cls) {
     for (int i = 0; i < arr.num && i < 64; ++i)
         if (ue::Alive(arr.data[i]) && ue::IsA(arr.data[i], setCls)) return arr.data[i];
     return nullptr;
+}
+
+const char* kHostOnly = "Only the host can use this in co-op";
+bool guestApplied = false;
+std::unordered_map<std::string, std::pair<bool, std::string>> savedAvail;
+
+bool Guest() { return st.session == Session::Client; }
+
+bool GuestSafe(const std::string& id) {
+    static const std::set<std::string> ids{"esp", "esp_box", "esp_hostile", "esp_passive", "esp_leviathan", "esp_name", "esp_distance",
+                                           "esp_health", "item_esp", "itemesp_items", "itemesp_data", "itemesp_crates", "itemesp_name",
+                                           "itemesp_distance", "itemesp_box", "hide_water_fog", "performance_mode", "free_camera",
+                                           "free_camera_speed"};
+    return ids.count(id) > 0;
+}
+
+bool GuestBlocked() {
+    if (!Guest()) return false;
+    Note(kHostOnly);
+    return true;
+}
+
+void ApplyGuest(bool guest) {
+    if (guest == guestApplied) return;
+    guestApplied = guest;
+    int switched = 0;
+    for (Feature& f : model->features) {
+        if (GuestSafe(f.id)) continue;
+        if (guest) {
+            if (f.kind == Kind::Toggle && f.on) {
+                f.on = false;
+                if (f.apply) f.apply(f);
+                ++switched;
+            }
+            if (f.kind == Kind::Slider && f.value != f.def) {
+                f.value = f.def;
+                if (f.apply) f.apply(f);
+                ++switched;
+            }
+            savedAvail[f.id] = {f.available, f.missing};
+            if (f.available) {
+                f.available = false;
+                f.missing = kHostOnly;
+            }
+        } else {
+            auto it = savedAvail.find(f.id);
+            if (it == savedAvail.end()) continue;
+            f.available = it->second.first;
+            f.missing = it->second.second;
+        }
+    }
+    if (!guest) savedAvail.clear();
+    model->guestCheats = guest;
+    LOG("guest mode %s", guest ? "on" : "off");
+    if (guest && switched) Note("You joined someone else's game, so only ESP, item ESP, free camera, fog and performance stay on");
 }
 
 void Refresh() {
@@ -260,6 +315,7 @@ void Refresh() {
     model->markers = std::move(marks);
     model->inWorld = st.inWorld;
     model->session = st.session;
+    ApplyGuest(Guest());
     for (Feature& f : model->features) want[f.id] = {f.on, f.value};
 }
 
@@ -504,14 +560,14 @@ void Enforce(bool allOff) {
     EnforceSpeed(allowed && st.inWorld);
     EnforceJump(allowed && st.inWorld);
     EnforceAttrs(allowed && st.inWorld);
-    EnforcePerf(allowed);
+    EnforcePerf(!allOff);
     EnforceTime(allowed && st.inWorld);
     EnforceConfig(allowed);
     EnforceTags(allowed && st.inWorld);
     EnforceAbilityCooldowns(allowed && st.inWorld && On("zero_cooldowns"));
     EnforceBiomods(allowed && st.inWorld);
     EnforceVehicles(allowed && st.inWorld);
-    EnforceExtras(allowed);
+    EnforceExtras(allowed, !allOff);
 }
 
 struct CfgField {
@@ -1571,9 +1627,9 @@ void FrameTick() {
     double dt = lastFrameTime.QuadPart ? (double)(now.QuadPart - lastFrameTime.QuadPart) / (double)qpcFreq.QuadPart : 0.0;
     lastFrameTime = now;
     dt = std::clamp(dt, 0.0, 0.1);
-    bool allowed = st.session != Session::Client && !MapScanActive();
+    bool allowed = !MapScanActive();
     TickFreeCam(allowed, dt);
-    TickNoClip(allowed, dt);
+    TickNoClip(allowed && !Guest(), dt);
 }
 
 void UpdateNearby() {
@@ -1640,7 +1696,7 @@ void FillBox(core::EspDot& dot, void* actor, const ue::FVector& p, bool want, do
 
 void UpdateEsp() {
     ULONGLONG now = GetTickCount64();
-    bool allowed = st.inWorld && st.pc && st.session != Session::Client;
+    bool allowed = st.inWorld && st.pc;
     if (allowed) UpdateCamera();
     if (allowed) {
         UpdateNearby();
@@ -4142,7 +4198,7 @@ void UpdateItemEsp() {
     if (now - lastItemEsp < 500) return;
     lastItemEsp = now;
     std::vector<core::EspDot> dots;
-    if (On("item_esp") && st.inWorld && st.pc && st.session != Session::Client) {
+    if (On("item_esp") && st.inWorld && st.pc) {
         ue::FVector me = Eye();
         bool box = On("itemesp_box");
         struct Near {
@@ -4573,8 +4629,8 @@ void InstantBuild(bool allowed) {
     lastBuildProgress = after;
 }
 
-void EnforceExtras(bool allowed) {
-    EnforceFog(allowed && st.world && (On("hide_water_fog") || On("performance_mode")));
+void EnforceExtras(bool allowed, bool local) {
+    EnforceFog(local && st.world && (On("hide_water_fog") || On("performance_mode")));
     EnforceCraftTimes(allowed && st.inWorld && On("instant_craft"));
 }
 
@@ -5392,10 +5448,6 @@ void Tick() {
     if (stale || now - lastRefresh >= 250) {
         lastRefresh = now;
         Refresh();
-        if (st.session == Session::Client) {
-            std::lock_guard<std::mutex> g(*modelLock);
-            if (model->activeCount() > 0) core::DisableAll(*model);
-        }
     }
     RunTasks();
     if (now - lastSpeed >= 100) {
@@ -5416,7 +5468,7 @@ void Tick() {
     UpdateItemEsp();
     RefreshProgress();
     bool hostOk = st.inWorld && st.session != Session::Client;
-    PumpComponentScan(hostOk && (On("hide_water_fog") || On("performance_mode") || On("instant_craft")));
+    PumpComponentScan(st.inWorld && (On("hide_water_fog") || On("performance_mode") || (hostOk && On("instant_craft"))));
     InstantBuild(hostOk);
     UnlimitedUse(hostOk);
     RefreshAdaptations();
@@ -5492,6 +5544,7 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     m.spawn = [](const core::Item& it, int amount) {
         std::string id = it.id, name = it.name;
         Enqueue([id, name, amount] {
+            if (GuestBlocked()) return;
             int added = GiveItem(itemTypes[id], amount);
             if (added < 0) Note("Could not add " + name);
             else if (added == 0) Note("Your inventory is full");
@@ -5500,6 +5553,7 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     };
     m.addAllResources = [] {
         Enqueue([] {
+            if (GuestBlocked()) return;
             std::vector<std::string> ids;
             {
                 std::lock_guard<std::mutex> g(*modelLock);
@@ -5516,6 +5570,7 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     };
     m.duplicateHeld = [] {
         Enqueue([] {
+            if (GuestBlocked()) return;
             ue::Call c(Cdo("/Script/Subnautica2.Default__SN2Statics"), "GetLocalEquippedTool");
             c.Set<void*>("WorldContextObject", st.world);
             void* tool = c.Run() ? c.Get<void*>("ReturnValue") : nullptr;
@@ -5530,10 +5585,14 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     Implement("unlock_scans", [](Feature&) { Enqueue([] { UnlockAllScans(); lastProgress = 0; }); });
     m.progressAction = [](int kind, const core::ProgressEntry& e) {
         core::ProgressEntry copy = e;
-        Enqueue([kind, copy] { ProgressAction(kind, copy); });
+        Enqueue([kind, copy] {
+            if (GuestBlocked()) return;
+            ProgressAction(kind, copy);
+        });
     };
     m.teleport = [](float x, float y, float z, bool useZ) {
         Enqueue([x, y, z, useZ] {
+            if (GuestBlocked()) return;
             if (MapScanActive()) {
                 Note("Stop the map scan first");
                 return;
@@ -5550,6 +5609,7 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     };
     m.undoTeleport = [] {
         Enqueue([] {
+            if (GuestBlocked()) return;
             void* who = st.vehicle ? st.vehicle : st.pawn;
             if (!who || !undoSpot.valid || MapScanActive()) return;
             MoveActor(who, undoSpot.loc);
@@ -5560,6 +5620,7 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     };
     m.mapScan = [](bool start) {
         Enqueue([start] {
+            if (start && GuestBlocked()) return;
             if (start) StartMapScan();
             else StopMapScan();
         });
@@ -5567,7 +5628,10 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     m.saveBase = [](const std::string& name) { Enqueue([name] { SaveBase(name); }); };
     m.placeBase = [](const core::BaseInfo& b) {
         std::string file = b.file;
-        Enqueue([file] { PlaceBase(file); });
+        Enqueue([file] {
+            if (GuestBlocked()) return;
+            PlaceBase(file);
+        });
     };
     m.deleteBase = [](const core::BaseInfo& b) {
         std::error_code ec;
@@ -5576,7 +5640,10 @@ void Wire(core::Model& m, std::mutex& lock, unsigned long thread) {
     };
     ListBases();
     m.setAdaptation = [](int index, bool on) {
-        Enqueue([index, on] { SetAdaptation(index, on); });
+        Enqueue([index, on] {
+            if (GuestBlocked()) return;
+            SetAdaptation(index, on);
+        });
     };
     if (Feature* f = m.find("stable_temperature")) f->hint = "No heat or cold damage";
     for (Feature& f : m.features)
