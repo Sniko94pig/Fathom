@@ -144,10 +144,10 @@ bool World(int game, float& x0, float& z0, float& x1, float& z1) {
         return true;
     }
     if (game == Subnautica2) {
-        x0 = -3886.9f;
-        x1 = -800.6f;
-        z0 = 5124.3f;
-        z1 = 3621.2f;
+        x0 = -4011.6f;
+        x1 = -941.3f;
+        z0 = 5088.9f;
+        z1 = 2528.3f;
         return true;
     }
     if (game == GrandTheftAutoV) {

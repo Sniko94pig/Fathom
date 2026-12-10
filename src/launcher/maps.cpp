@@ -312,7 +312,7 @@ void Run(Request r) {
             if (LoadBundled(kSonsPicture, img)) img.note = "The whole island, drawn from the game's terrain.";
             else img.note = "The map could not be opened.";
         } else if (LoadBundled(kSubnautica2Picture, img)) {
-            img.note = "The whole map of Subnautica 2.";
+            img.note = "The whole map of Subnautica 2, with the name of every area.";
         } else if (!r.found[g]) {
             img.note = "Subnautica 2 is not installed on this PC.";
         } else {
