@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
 
 namespace schedule1 {
 
@@ -73,11 +74,11 @@ struct Refs {
 } R;
 
 bool ready = false;
-Object* camObj = nullptr;
+uint32_t camH = 0;
 Vec3 camPos;
 float yaw = 0, pitch = 0;
 bool looking = false, rmbWas = false, wasBusy = false;
-Object* homeTr = nullptr;
+uint32_t homeH = 0;
 Vec3 homePos;
 un::Quat homeRot;
 std::vector<kit::Spot> plans;
@@ -95,6 +96,15 @@ int savedPick = -1;
 bool renaming = false;
 int confirmWhat = 0;
 std::vector<Saved> savedList;
+
+struct SavedFile {
+    fs::file_time_type at;
+    uintmax_t size = 0;
+    bool ok = false;
+    Saved s;
+};
+std::unordered_map<std::wstring, SavedFile> savedFiles;
+const uintmax_t kMaxBuildFile = 2u * 1024 * 1024;
 
 void Push(Cmd c) {
     std::lock_guard<std::mutex> g(lk);
@@ -261,6 +271,9 @@ bool FromJson(const nlohmann::json& j, kit::Layout& l) {
 
 bool ReadLayout(const fs::path& file, kit::Layout& l) {
     try {
+        std::error_code ec;
+        uintmax_t size = fs::file_size(file, ec);
+        if (ec || size > kMaxBuildFile) return false;
         std::ifstream in(file);
         if (!in) return false;
         nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
@@ -324,28 +337,45 @@ bool SaveLayout(kit::Layout l, std::string& said) {
 
 void LoadList() {
     std::vector<Saved> list;
+    std::unordered_map<std::wstring, SavedFile> seen;
     try {
         fs::path dir = BuildsDir();
         if (!Folder().empty() && fs::exists(dir))
             for (const auto& e : fs::directory_iterator(dir)) {
                 if (!e.is_regular_file() || e.path().extension() != L".json") continue;
-                kit::Layout l;
-                if (!ReadLayout(e.path(), l)) continue;
-                Saved s;
-                s.file = e.path().wstring();
-                s.name = l.name.empty() ? "Build" : l.name;
-                s.where = l.where;
-                s.code = l.code;
-                s.made = l.made;
-                for (const kit::Spot& sp : l.items)
-                    if (sp.on < 0) ++s.items;
-                s.workers = (int)l.workers.size();
-                s.routes = (int)l.routes.size();
-                list.push_back(s);
+                std::error_code ec;
+                SavedFile f;
+                f.at = e.last_write_time(ec);
+                if (ec) continue;
+                f.size = e.file_size(ec);
+                if (ec) continue;
+                std::wstring key = e.path().wstring();
+                auto it = savedFiles.find(key);
+                if (it != savedFiles.end() && it->second.at == f.at && it->second.size == f.size) {
+                    f = it->second;
+                } else {
+                    kit::Layout l;
+                    f.ok = f.size <= kMaxBuildFile && ReadLayout(e.path(), l);
+                    if (f.ok) {
+                        Saved& s = f.s;
+                        s.file = key;
+                        s.name = l.name.empty() ? "Build" : l.name;
+                        s.where = l.where;
+                        s.code = l.code;
+                        s.made = l.made;
+                        for (const kit::Spot& sp : l.items)
+                            if (sp.on < 0) ++s.items;
+                        s.workers = (int)l.workers.size();
+                        s.routes = (int)l.routes.size();
+                    }
+                }
+                if (f.ok) list.push_back(f.s);
+                seen[key] = std::move(f);
                 if (list.size() >= 500) break;
             }
     } catch (...) {
     }
+    savedFiles.swap(seen);
     std::sort(list.begin(), list.end(), [](const Saved& a, const Saved& b) { return a.made > b.made; });
     savedList.swap(list);
     if (savedPick >= (int)savedList.size()) savedPick = -1;
@@ -402,9 +432,21 @@ void Mul(const float* a, const float* b, float* c) {
 bool Held(int vk) { return !typing.load() && GameFocused() && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 Object* Camera() {
-    if (camObj && un::Alive(camObj)) return camObj;
-    camObj = un::MainCamera();
-    return camObj && un::Alive(camObj) ? camObj : nullptr;
+    Object* cam = il2::Pinned(camH);
+    if (cam && un::Alive(cam)) return cam;
+    il2::Unpin(camH);
+    camH = 0;
+    cam = un::MainCamera();
+    if (!cam || !un::Alive(cam)) return nullptr;
+    camH = il2::Pin(cam);
+    return cam;
+}
+
+void Unhold() {
+    il2::Unpin(homeH);
+    homeH = 0;
+    il2::Unpin(camH);
+    camH = 0;
 }
 
 bool Ray(Vec3& from, Vec3& dir) {
@@ -430,12 +472,12 @@ void Finish(bool backToMenu) {
     rmbWas = false;
     kit::End();
     begun = false;
-    if (homeTr && un::Alive(homeTr) && R.setLP && R.setLR) {
-        un::Call(R.setLP, homeTr, {&homePos});
-        un::Call(R.setLR, homeTr, {&homeRot});
+    Object* home = il2::Pinned(homeH);
+    if (home && un::Alive(home) && R.setLP && R.setLR) {
+        un::Call(R.setLP, home, {&homePos});
+        un::Call(R.setLR, home, {&homeRot});
     }
-    homeTr = nullptr;
-    camObj = nullptr;
+    Unhold();
     {
         std::lock_guard<std::mutex> g(lk);
         lines.clear();
@@ -470,7 +512,8 @@ void Open(const Ctx& c, int which) {
         Note("The camera is not ready yet");
         return;
     }
-    homeTr = nullptr;
+    il2::Unpin(homeH);
+    homeH = 0;
     Object* tr = un::TransformOf(cam);
     if (tr && R.getLP && R.getLR) {
         bool okP = false, okR = false;
@@ -481,10 +524,10 @@ void Open(const Ctx& c, int which) {
         if (p && q) {
             homePos = {p[0], p[1], p[2]};
             homeRot = {q[0], q[1], q[2], q[3]};
-            homeTr = tr;
+            homeH = il2::Pin(tr);
         }
     }
-    if (!homeTr) {
+    if (!homeH) {
         Note("The camera is not ready yet");
         return;
     }
@@ -820,7 +863,10 @@ void Tick(const Ctx& c) {
     Publish(c);
 }
 
-void Release(const Ctx&) { Finish(false); }
+void Release(const Ctx&) {
+    Finish(false);
+    Unhold();
+}
 
 void Wire(core::Model&, std::mutex&) {}
 
