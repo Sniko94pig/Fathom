@@ -831,10 +831,7 @@ void Wire(core::Model& m, std::mutex& lock) {
         }
         std::string code = it.id.substr(4);
         int count = std::max(1, n);
-        AskOnce("spawn_car", "Spawn a car?",
-                "Spawned cars are yours and stay in your save. Remove spawned takes them away again while the game is running. "
-                "Your saves are backed up first.",
-                [code, count] { Queue("spawn_car", [code, count](const Ctx& c) { SpawnCars(c, code, count); }); });
+        Backup([code, count] { Queue("spawn_car", [code, count](const Ctx& c) { SpawnCars(c, code, count); }); });
     };
 }
 

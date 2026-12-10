@@ -30,7 +30,7 @@ struct Refs {
     Fld hAlive, hCurrent;
     Fld mController, mStamina, mMoveY, mCanMove, mInst;
     Fld sSpeed, sJump, sStaminaMax;
-    Fld cPursuit, cArrest, cSearch, cPending;
+    Fld cPursuit, cArrest, cSearch, cPending, cEvaded;
     Fld ppTolerance;
     Fld camCamera;
     Method *setHealth = nullptr, *setStamina = nullptr, *clearProduct = nullptr, *setPursuit = nullptr, *clearCrimes = nullptr,
@@ -343,6 +343,13 @@ void KeepDrugs(Object* player) {
     if (un::Val<int>(player, R.pSince, 0) > 0) un::SetVal<int>(player, R.pSince, 0);
 }
 
+bool Wanted(Object* player) {
+    Object* cd = un::Ref(player, R.pCrime);
+    if (!un::Alive(cd)) return false;
+    return un::Val<int>(cd, R.cPursuit, 0) != 0 || un::Val<float>(cd, R.cArrest, 0.0f) > 0.0f ||
+           un::Val<float>(cd, R.cSearch, 0.0f) > 0.0f || un::Val<bool>(cd, R.cPending, false);
+}
+
 void ClearPursuit(Object* player, double now) {
     Object* cd = un::Ref(player, R.pCrime);
     if (!un::Alive(cd)) return;
@@ -374,7 +381,7 @@ bool Supported(const std::string& id) {
     if (id == "clear_drugs") return A.drugs;
     if (id == "endless_drugs") return A.endless;
     if (id == "invisible") return A.invisible;
-    if (id == "police_ignore") return A.police;
+    if (id == "police_ignore" || id == "clear_wanted") return A.police;
     if (id == "pickpocket") return A.pickpocket;
     if (id == "move_speed") return A.speed;
     if (id == "jump_height") return A.jump;
@@ -414,6 +421,7 @@ bool Resolve(std::string& err) {
     R.cArrest = un::F(R.crime, "<CurrentArrestProgress>k__BackingField");
     R.cSearch = un::F(R.crime, "<CurrentBodySearchProgress>k__BackingField");
     R.cPending = un::F(R.crime, "BodySearchPending");
+    R.cEvaded = un::F(R.crime, "<EvadedArrest>k__BackingField");
     R.ppTolerance = un::F(R.pickpocket, "Tolerance");
     R.camCamera = un::F(R.camera, "Camera");
 
@@ -569,6 +577,20 @@ void Tick(const Ctx& c) {
 }
 
 bool Action(const std::string& id, const Ctx& c) {
+    if (id == "clear_wanted") {
+        if (!c.player) {
+            Note("Your character is not ready yet");
+            return true;
+        }
+        bool was = Wanted(c.player);
+        lastPursuitClear = -1e9;
+        ClearPursuit(c.player, c.now);
+        Object* cd = un::Ref(c.player, R.pCrime);
+        if (un::Alive(cd) && R.clearCrimes) un::Call(R.clearCrimes, cd);
+        if (un::Alive(cd)) un::SetVal<bool>(cd, R.cEvaded, false);
+        Note(was ? (Wanted(c.player) ? "The police are still after you, try again" : "Wanted level cleared") : "The police are not after you");
+        return true;
+    }
     if (id != "clear_drugs") return false;
     if (!c.player) {
         Note("Your character is not ready yet");

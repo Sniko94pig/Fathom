@@ -1,5 +1,6 @@
 #include "core/model.h"
 #include "core/schedule1_features.h"
+#include "ingame/editor.h"
 #include "ingame/espview.h"
 #include "ingame/game.h"
 #include "ingame/il2cpp.h"
@@ -104,9 +105,14 @@ void Frame() {
         settingsNote.clear();
     }
     espview::Draw(model.menuScale);
+    bool ed = editor::Active();
+    if (editor::TakeHideMenu()) menu->open = false;
+    else if (ed && menu->open) editor::Close();
+    if (editor::TakeShowMenu()) menu->open = true;
+    editor::Draw();
     menu->Frame();
     model.menuOpen = menu->open;
-    s1game::SetMenu(menu->open, menu->focused);
+    s1game::SetMenu(menu->open || ed, menu->focused || ed);
     if (model.requestUnload) {
         model.requestUnload = false;
         unloadRequested = true;
@@ -207,14 +213,23 @@ DWORD WINAPI MainThread(void*) {
         menu->SyncFromModel();
         menu->open = false;
         s1game::SetAsker([](const std::string& title, const std::string& body, const std::string& yes, std::function<void()> fn) {
-            if (menu) menu->Ask(title, body, yes, std::move(fn));
+            if (!menu) return;
+            if (!menu->InGameAllowed()) {
+                if (fn) fn();
+                return;
+            }
+            if (!menu->open) {
+                menu->open = true;
+                menu->focused = true;
+            }
+            menu->Ask(title, body, yes, std::move(fn));
         });
     }
 
     MH_Initialize();
     overlay::Callbacks cb;
     cb.frame = [] { Frame(); };
-    cb.wantsInput = [] { return menu && menu->open && menu->focused; };
+    cb.wantsInput = [] { return (menu && menu->open && menu->focused) || editor::Active(); };
     cb.wantsKeyboard = [] { return true; };
     cb.logoReady = [](uint64_t tex) {
         std::lock_guard<std::mutex> g(modelLock);

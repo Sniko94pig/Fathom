@@ -208,6 +208,23 @@ Object* DoorSpot(Object* building) {
     return fallback;
 }
 
+std::string GameVersion();
+
+void SavePlacesFile() {
+    if (Folder().empty()) return;
+    std::string text = "game " + GameVersion() + "\n";
+    char buf[384];
+    for (const Place& p : places) {
+        std::string name = p.loc.name;
+        for (char& ch : name)
+            if (ch == '\r' || ch == '\n') ch = ' ';
+        const char* kind = p.type == core::MarkerType::Base ? "yours" : p.type == core::MarkerType::Beacon ? "forsale" : "building";
+        std::snprintf(buf, sizeof(buf), "place %s %.2f %.2f %.2f %s\n", kind, p.loc.x, p.loc.y, p.loc.z, name.c_str());
+        text += buf;
+    }
+    if (!WriteBytes(Folder() + L"\\places.txt", text.data(), text.size())) LOG("map: could not save places.txt");
+}
+
 bool SamePlaces(const std::vector<Place>& a, const std::vector<Place>& b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
@@ -293,6 +310,7 @@ void BuildPlaces() {
     places = std::move(out);
     pubPlaces = true;
     LOG("map places: %d", (int)places.size());
+    SavePlacesFile();
 }
 
 void BuildMarkers(const Ctx& c) {

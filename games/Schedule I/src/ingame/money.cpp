@@ -270,14 +270,10 @@ void Wire(core::Model& m, std::mutex&) {
             *queued = Queue("add_cash", [amount, say](const Ctx&) { AddCash(amount, say); });
             if (!*queued && say) Note("Too much at once, try again in a moment");
         };
-        Asked how = AskOnce("add_cash", "Add cash?",
-                            GuestNow() ? "Cash you add stays with your character in your friend's save and can't be taken back."
-                                       : "Cash you add stays in your save and can't be taken back. Your saves are backed up first.",
-                            run);
+        Asked how = Backup(run);
         *inside = false;
         std::string sum = "$" + std::to_string(amount);
         if (*queued) row.result = capped ? "Added " + sum + ", the most at once" : "Added " + sum + " cash";
-        else if (how == Asked::Asking) row.result = "Confirm to add " + sum;
         else if (how == Asked::Later) row.result = "Adding " + sum + " after the save backup";
         else if (how == Asked::Failed) row.result = "Backup failed, nothing was added";
         else row.result = "Too much at once, try again in a moment";

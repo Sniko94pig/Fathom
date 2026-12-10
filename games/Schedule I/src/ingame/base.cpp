@@ -1,3 +1,4 @@
+#include "ingame/basekit.h"
 #include "ingame/cheats.h"
 #include "ingame/log.h"
 #include <algorithm>
@@ -76,6 +77,9 @@ enum Role {
     rJukebox,
     rLamp,
     rClock,
+    rAc,
+    rCool,
+    rOther,
     rCount
 };
 
@@ -115,6 +119,9 @@ const RoleSpec kRoles[rCount] = {
     {{"jukebox"}, true, false},
     {{"floorlamp"}, false, false},
     {{"grandfatherclock"}, false, false},
+    {{"acunit"}, false, false},
+    {{"acunit"}, false, false},
+    {{nullptr}, false, false},
 };
 
 enum Kind { kAuto, kWeed, kCoke, kMeth, kShroom, kMix, kPack, kDry, kStorage, kMixed, kStarter, kHomes, kLounge, kKinds };
@@ -149,12 +156,13 @@ struct Refs {
           *floorRack = nullptr, *chem = nullptr, *oven = nullptr, *cauldron = nullptr, *mixer = nullptr, *packer = nullptr,
           *press = nullptr, *dryer = nullptr, *spawnSt = nullptr, *placeable = nullptr, *door = nullptr, *roller = nullptr,
           *sliding = nullptr, *objField = nullptr, *listField = nullptr, *itemField = nullptr, *npcField = nullptr,
-          *recipeField = nullptr, *recipe = nullptr, *pairList = nullptr;
+          *recipeField = nullptr, *recipe = nullptr, *pairList = nullptr, *ac = nullptr, *route = nullptr, *transit = nullptr,
+          *routeField = nullptr, *filter = nullptr, *transitIf = nullptr;
     Fld pList, pOwned, pIsOwned, pEmployees, pName, pCode, pCapacity, pInterior, pNpcSpawn, pIdle, pDocks, pItems, pGrids, rvDestroyed,
         manorState, gTiles, tX, tY, tOcc, itemGuid, npcGuid, builtItem, soilUses, defId, defStack, procTiles, procOcc, botMax, botPrefab,
         empType, empFired, empWage, homeStorage, potPlant, bedColony, chemSlots, cauldronSlots, cauldronLiquid, mixerSlot, packSlot,
         grainSlot, syringeSlot, placeStorage, storeSlots, objSelected, listSelected, listMax, itemSelected, npcSelected, recipeOptions,
-        recipeTitle;
+        recipeTitle, defName, defCat, bItem, ownerGrid, origin, rotation, matches, routes, maxRoutes, acCur, recipeSel;
     Method *currentProperty = nullptr, *getItem = nullptr, *createGrid = nullptr, *createProc = nullptr, *tileValid = nullptr,
            *cornerBlocked = nullptr, *coordCtor = nullptr, *isSpawned = nullptr, *netObject = nullptr, *initialized = nullptr,
            *destroy = nullptr, *newEmployee = nullptr, *sendFire = nullptr, *cashSum = nullptr, *setBalance = nullptr,
@@ -162,11 +170,14 @@ struct Refs {
            *setSoilAmount = nullptr, *setUses = nullptr, *syncSoil = nullptr, *syncMoisture = nullptr, *soilCap = nullptr,
            *moistCap = nullptr, *soilAllowed = nullptr, *soilNorm = nullptr, *moistNorm = nullptr, *applyAdditive = nullptr,
            *canSeed = nullptr, *plant = nullptr, *colony = nullptr, *setObject = nullptr, *addItem = nullptr, *setItem = nullptr,
-           *setRecipe = nullptr, *footX = nullptr, *footY = nullptr, *pairCtor = nullptr, *pairAdd = nullptr, *fullSoil = nullptr;
+           *setRecipe = nullptr, *footX = nullptr, *footY = nullptr, *pairCtor = nullptr, *pairAdd = nullptr, *fullSoil = nullptr,
+           *allItems = nullptr, *acMode = nullptr, *routeCtor = nullptr, *routeAdd = nullptr, *routeSrc = nullptr, *routeDst = nullptr,
+           *routeFilter = nullptr, *filterMode = nullptr, *filterAdd = nullptr;
 } R;
 
 struct Avail {
-    bool build = false, lights = false, hire = false, config = false, fill = false, undo = false;
+    bool build = false, lights = false, hire = false, config = false, fill = false, undo = false, routes = false, heat = false,
+         capture = false;
 } A;
 
 struct Guid {
@@ -183,7 +194,7 @@ struct Info {
     Object* def = nullptr;
     Object* prefab = nullptr;
     int fx = 0, fy = 0;
-    bool floor = false;
+    bool floor = false, rack = false, proc = false;
 };
 
 struct Off {
@@ -215,6 +226,9 @@ struct Map {
     std::vector<std::vector<int>> needs;
     int free = 0;
     float cx = 0, cy = 0;
+    std::vector<unsigned char> res;
+    un::Vec3 o, ax, ay;
+    float floorY = 0;
 
     int Index(int x, int y) const {
         x -= minX;
@@ -242,6 +256,7 @@ struct Worker {
     uint32_t pin = 0;
     Guid guid;
     bool ours = true;
+    int slot = -1;
 };
 
 struct Want {
@@ -290,6 +305,7 @@ struct Job {
     int undoOf = 0;
     int bot = 0, chem = 0, hand = 0, clean = 0, maxPots = 8;
     std::vector<int> hires;
+    std::vector<int> hireSlot;
     size_t hq = 0;
     double hireAt = 0;
     std::unordered_set<Object*> before;
@@ -301,6 +317,9 @@ struct Job {
     Tally tally;
     Object* seed = nullptr;
     int skipped = 0, locked = 0, failed = 0, hired = 0, hireFailed = 0;
+    bool layout = false;
+    bool cool = false;
+    kit::Layout plan;
 };
 
 struct Record {
@@ -323,6 +342,18 @@ std::unordered_map<std::string, Info> infos;
 std::unordered_map<int, Shape> shapes;
 std::unique_ptr<Job> job;
 std::vector<Record> history;
+std::string fillNext;
+
+struct Ed {
+    Job j;
+    std::vector<int> mapOf;
+    bool unlocked = false;
+    std::string pot, rack, light;
+};
+
+std::unique_ptr<Ed> ed;
+std::vector<kit::Part> partList;
+bool partsMade = false;
 int serials = 0;
 std::unordered_map<std::string, Alert> alerts;
 size_t alertNext = 0;
@@ -477,8 +508,10 @@ const Info* InfoOf(const std::string& id) {
                 in.fx = un::CallInt(R.footX, p, {}, 0);
                 in.fy = un::CallInt(R.footY, p, {}, 0);
                 in.floor = Is(p, R.floorItem);
+                in.rack = Is(p, R.floorRack);
             } else {
                 in.fx = in.fy = 2;
+                in.proc = Is(p, R.procItem);
             }
         }
         it = infos.emplace(id, in).first;
@@ -879,6 +912,149 @@ struct Cand {
     float score = 0;
 };
 
+struct Warm {
+    float x = 0, y = 0, have = 0;
+};
+
+void CenterOf(const Shape& s, int ox, int oy, float& x, float& y) {
+    float sx = 0, sy = 0;
+    for (const Off& o : s.foot) {
+        sx += (float)(ox + o.dx);
+        sy += (float)(oy + o.dy);
+    }
+    float n = (float)std::max<size_t>(1, s.foot.size());
+    x = sx / n;
+    y = sy / n;
+}
+
+float HeatAt(float dx, float dy) {
+    float d2 = (dx * dx + dy * dy) * 0.25f;
+    return std::max(0.0f, 1.0f - d2 / 16.0f);
+}
+
+std::vector<Warm> Targets(const Job& j, int mi, bool cool) {
+    std::vector<Warm> out;
+    std::vector<std::pair<float, float>> acs;
+    for (const Planned& p : j.items) {
+        if (p.map != mi || p.state == 4) continue;
+        bool target = cool ? p.role == rShroom : (p.role == rPot || p.role == rTent || p.role == rDryer);
+        if (!target && p.role != (cool ? rCool : rAc)) continue;
+        const Info* in = InfoOf(p.id);
+        if (!in) continue;
+        float x, y;
+        CenterOf(ShapeOf(in->fx, in->fy, p.rot, 0), p.ox, p.oy, x, y);
+        if (target) {
+            Warm w;
+            w.x = x;
+            w.y = y;
+            out.push_back(w);
+        } else {
+            acs.push_back({x, y});
+        }
+    }
+    for (Warm& w : out) {
+        for (const auto& a : acs) w.have += HeatAt(w.x - a.first, w.y - a.second);
+        w.have = std::min(1.0f, w.have);
+    }
+    return out;
+}
+
+float HeatScore(const std::vector<Warm>& targets, const Shape& s, int ox, int oy, float cap) {
+    float x, y, gain = 0;
+    CenterOf(s, ox, oy, x, y);
+    for (const Warm& w : targets) {
+        float add = HeatAt(w.x - x, w.y - y);
+        if (add > 0) gain += std::min(add, std::max(0.0f, cap - w.have));
+    }
+    return gain;
+}
+
+bool BedInfo(const Info* in) { return in && Is(in->prefab, R.bed); }
+
+std::vector<Warm> Beds(const Job& j, int mi) {
+    std::vector<Warm> out;
+    if (mi < 0 || (size_t)mi >= j.maps.size()) return out;
+    for (const Planned& p : j.items) {
+        if (p.map != mi || p.state == 4) continue;
+        const Info* in = InfoOf(p.id);
+        if (!in || (p.role != rShroom && !BedInfo(in))) continue;
+        Warm w;
+        CenterOf(ShapeOf(in->fx, in->fy, p.rot, 0), p.ox, p.oy, w.x, w.y);
+        out.push_back(w);
+    }
+    const Map& m = j.maps[(size_t)mi];
+    Object* prop = j.prop ? il2::Pinned(j.prop) : nullptr;
+    for (Object* it : il2::ListItems(un::Ref(prop, R.pItems))) {
+        if (!Is(it, R.bed) || !Live(it) || un::Ref(it, R.ownerGrid) != m.grid) continue;
+        un::Vec3 at = un::Position(it);
+        const Cell* best = nullptr;
+        float bd = 1e9f;
+        for (const Cell& c : m.cells) {
+            float dx = c.pos.x - at.x, dz = c.pos.z - at.z, d = dx * dx + dz * dz;
+            if (d < bd) {
+                bd = d;
+                best = &c;
+            }
+        }
+        if (!best || bd > 4.0f) continue;
+        Warm w;
+        w.x = (float)best->x;
+        w.y = (float)best->y;
+        out.push_back(w);
+    }
+    return out;
+}
+
+bool NearAny(const std::vector<Warm>& spots, const Shape& s, int ox, int oy) {
+    float x, y;
+    CenterOf(s, ox, oy, x, y);
+    for (const Warm& w : spots) {
+        float dx = w.x - x, dy = w.y - y;
+        if ((dx * dx + dy * dy) * 0.25f < 25.0f) return true;
+    }
+    return false;
+}
+
+std::vector<Warm> Coolers(const Job& j, int mi) {
+    std::vector<Warm> out;
+    for (const Planned& p : j.items) {
+        if (p.map != mi || p.state == 4 || p.role != rCool) continue;
+        const Info* in = InfoOf(p.id);
+        if (!in) continue;
+        Warm w;
+        CenterOf(ShapeOf(in->fx, in->fy, p.rot, 0), p.ox, p.oy, w.x, w.y);
+        out.push_back(w);
+    }
+    return out;
+}
+
+float ColdAt(const std::vector<Warm>& coolers, float x, float y) {
+    float sum = 0;
+    for (const Warm& w : coolers) sum += HeatAt(w.x - x, w.y - y);
+    return sum;
+}
+
+float ColdAt(const std::vector<Warm>& coolers, const Shape& s, int ox, int oy) {
+    float x, y;
+    CenterOf(s, ox, oy, x, y);
+    return ColdAt(coolers, x, y);
+}
+
+float RoomScore(Map& m, const std::vector<Warm>& coolers, const Shape& s, int ox, int oy) {
+    float x, y;
+    CenterOf(s, ox, oy, x, y);
+    int cx = (int)std::lround(x), cy = (int)std::lround(y), n = 0;
+    for (int dy = -6; dy <= 6; ++dy)
+        for (int dx = -6; dx <= 6; ++dx) {
+            if (dx * dx + dy * dy > 36) continue;
+            const Cell* c = m.Get(cx + dx, cy + dy);
+            if (!c || c->taken || c->soft || c->use != uFree) continue;
+            if (!coolers.empty() && ColdAt(coolers, (float)(cx + dx), (float)(cy + dy)) >= 0.4f) continue;
+            ++n;
+        }
+    return (float)n;
+}
+
 bool FindSpot(Job& j, int role, const Info& in, const Info* also, int depth, Spot& out, Clock::time_point t0, bool& later) {
     const RoleSpec& rs = kRoles[role];
     bool access = rs.access, floor = in.floor, onRug = role == rTable;
@@ -893,15 +1069,35 @@ bool FindSpot(Job& j, int role, const Info& in, const Info* also, int depth, Spo
         int mi = j.order[j.scanMap];
         Map& m = j.maps[(size_t)mi];
         cands.clear();
+        bool heat = role == rAc, cool = role == rCool, coldBed = role == rShroom && j.cool && j.count[rCool] > 0;
+        std::vector<Warm> warm, beds, coolers;
+        if (heat) {
+            warm = Targets(j, mi, false);
+            if (warm.empty()) continue;
+            beds = Beds(j, mi);
+        } else if (cool) {
+            warm = Targets(j, mi, true);
+            coolers = Coolers(j, mi);
+        } else if (coldBed) {
+            coolers = Coolers(j, mi);
+            if (coolers.empty()) continue;
+        }
         for (const Cell& c : m.cells)
             for (int rot = 0; rot < 360; rot += 90) {
+                if ((heat || cool) && rot > 0) break;
                 const Shape& s = ShapeOf(in.fx, in.fy, rot, d);
                 if (!LocalOk(m, s, c.x, c.y, floor, access, onRug)) continue;
+                if (heat && NearAny(beds, s, c.x, c.y)) continue;
+                if (coldBed && ColdAt(coolers, s, c.x, c.y) < 0.4f) continue;
                 Cand cd;
                 cd.ox = c.x;
                 cd.oy = c.y;
                 cd.rot = rot;
-                cd.score = rs.center ? -CenterDist(m, s, c.x, c.y) : Score(m, s, c.x, c.y);
+                if (heat) cd.score = HeatScore(warm, s, c.x, c.y, 1.0f);
+                else if (cool) cd.score = RoomScore(m, coolers, s, c.x, c.y) + 8.0f * HeatScore(warm, s, c.x, c.y, 0.5f);
+                else cd.score = rs.center ? -CenterDist(m, s, c.x, c.y) : Score(m, s, c.x, c.y);
+                if (heat && cd.score < 1.5f) continue;
+                if (cool && cd.score < 12.0f) continue;
                 cands.push_back(cd);
             }
         if (cands.empty()) continue;
@@ -1043,23 +1239,45 @@ void SetMix(Job& j, int n) {
     j.clean = std::max(0, j.clean);
 }
 
+void HeatWants(Job& j, int role, int total) {
+    bool heat = A.heat && !j.pick[rAc].empty();
+    const int step = 6;
+    int have = 0;
+    while (have < total) {
+        have = std::min(total, have + step);
+        AddWant(j, role, have, true, true);
+        if (heat && have >= 4) AddWant(j, rAc, (have + step - 1) / step, true, true);
+    }
+}
+
+void CoolWants(Job& j, int role, int total) {
+    const int step = 8;
+    int have = 2, acs = 1;
+    while (have < total) {
+        have = std::min(total, have + step);
+        AddWant(j, role, have, true, true);
+        if (j.cool && have < total) AddWant(j, rCool, ++acs, true, true);
+    }
+    if (j.cool) AddWant(j, role, total, true, true);
+}
+
 void PlanWants(Job& j, int homes) {
+    j.cool = j.kind == kShroom && A.heat && !j.pick[rCool].empty();
     int workers = j.bot + j.chem + j.hand + j.clean;
     int bins = j.clean > 0 ? 2 : 0;
     int grow = j.bot * j.maxPots;
     switch (j.kind) {
-    case kWeed: {
-        int dryers = j.bot >= 4 ? 2 : 1;
+    case kWeed:
         AddWant(j, rPot, 2);
         AddWant(j, rPacker, 1);
         AddWant(j, rFarmShelf, 1);
         AddWant(j, rOutShelf, 1);
-        AddWant(j, rDryer, dryers);
+        if (j.hand > 0) AddWant(j, rPackShelf, 1);
         AddWant(j, rHome, workers);
         AddWant(j, rBin, bins);
-        AddWant(j, rPot, grow > 0 ? std::clamp(grow - dryers, 4, 64) : 12, true, true);
+        if (j.hand >= 2) AddWant(j, rPacker, 1, true);
+        HeatWants(j, rPot, grow > 0 ? std::clamp(grow, 4, 64) : 12);
         break;
-    }
     case kCoke:
         AddWant(j, rPot, 2);
         AddWant(j, rCauldron, 1);
@@ -1068,10 +1286,11 @@ void PlanWants(Job& j, int homes) {
         AddWant(j, rFarmShelf, 1);
         AddWant(j, rChemShelf, 1);
         AddWant(j, rOutShelf, 1);
+        if (j.hand > 0) AddWant(j, rPackShelf, 1);
         AddWant(j, rHome, workers);
         AddWant(j, rBin, bins);
         if (j.chem >= 2) AddWant(j, rCauldron, 1, true);
-        AddWant(j, rPot, grow > 0 ? std::clamp(grow, 4, 48) : 12, true, true);
+        HeatWants(j, rPot, grow > 0 ? std::clamp(grow, 4, 48) : 12);
         break;
     case kMeth: {
         AddWant(j, rChem, 1);
@@ -1079,6 +1298,7 @@ void PlanWants(Job& j, int homes) {
         AddWant(j, rPacker, 1);
         AddWant(j, rChemShelf, 1);
         AddWant(j, rOutShelf, 1);
+        if (j.hand > 0) AddWant(j, rPackShelf, 1);
         AddWant(j, rHome, workers);
         AddWant(j, rBin, bins);
         int pairs = std::clamp(j.chem * 2, 2, 8);
@@ -1091,13 +1311,15 @@ void PlanWants(Job& j, int homes) {
     }
     case kShroom:
         AddWant(j, rSpawn, 1);
+        if (j.cool) AddWant(j, rCool, 1, true);
         AddWant(j, rShroom, 2);
         AddWant(j, rPacker, 1);
         AddWant(j, rFarmShelf, 1);
         AddWant(j, rOutShelf, 1);
+        if (j.hand > 0) AddWant(j, rPackShelf, 1);
         AddWant(j, rHome, workers);
         AddWant(j, rBin, bins);
-        AddWant(j, rShroom, grow > 0 ? std::clamp(grow - 1, 4, 32) : 12, true, true);
+        CoolWants(j, rShroom, grow > 0 ? std::clamp(grow - 1, 4, 32) : 12);
         break;
     case kMix:
         AddWant(j, rMixer, 1);
@@ -1123,7 +1345,7 @@ void PlanWants(Job& j, int homes) {
         AddWant(j, rOutShelf, 1);
         AddWant(j, rHome, workers);
         AddWant(j, rBin, bins);
-        AddWant(j, rDryer, 12, true, true);
+        HeatWants(j, rDryer, 12);
         break;
     case kStorage:
         AddWant(j, rSafe, 1);
@@ -1138,7 +1360,7 @@ void PlanWants(Job& j, int homes) {
         AddWant(j, rFarmShelf, 1);
         AddWant(j, rChemShelf, 1);
         AddWant(j, rOutShelf, 1);
-        AddWant(j, rDryer, 1);
+        if (j.hand > 0) AddWant(j, rPackShelf, 1);
         AddWant(j, rHome, workers);
         AddWant(j, rBin, bins);
         for (int k = 1; k < j.chem; ++k) {
@@ -1146,7 +1368,7 @@ void PlanWants(Job& j, int homes) {
             AddWant(j, rOven, 1, true);
         }
         if (j.hand >= 2) AddWant(j, rPacker, 1, true);
-        AddWant(j, rPot, grow > 0 ? std::clamp(grow - 1, 4, 48) : 12, true, true);
+        HeatWants(j, rPot, grow > 0 ? std::clamp(grow, 4, 48) : 12);
         break;
     case kStarter:
         AddWant(j, rTent, 2);
@@ -1408,13 +1630,18 @@ bool SetItemField(Object* owner, const char* name, Object* def) {
     return ok;
 }
 
-bool SetMethRecipe(Object* station) {
+bool SetRecipe(Object* station, const std::string& title) {
     Object* f = FieldObj(station, "Recipe");
     if (!f || !R.setRecipe) return false;
     std::vector<Object*> opts = il2::ListItems(un::Ref(f, R.recipeOptions));
     Object* pick = nullptr;
-    for (Object* r : opts)
-        if (Lower(Text(un::Ref(r, R.recipeTitle))) == "liquid meth") pick = r;
+    std::string want = Lower(title);
+    if (!want.empty())
+        for (Object* r : opts)
+            if (Lower(Text(un::Ref(r, R.recipeTitle))) == want) pick = r;
+    if (!pick)
+        for (Object* r : opts)
+            if (Lower(Text(un::Ref(r, R.recipeTitle))) == "liquid meth") pick = r;
     if (!pick)
         for (Object* r : opts)
             if (Lower(Text(un::Ref(r, R.recipeTitle))).find("meth") != std::string::npos) {
@@ -1423,6 +1650,7 @@ bool SetMethRecipe(Object* station) {
             }
     if (!pick && !opts.empty()) pick = opts[0];
     if (!pick) return false;
+    if (Inst(R.recipeSel) && un::Ref(f, R.recipeSel) == pick) return true;
     bool net = true, ok = false;
     un::Call(R.setRecipe, f, {pick, &net}, &ok);
     return ok;
@@ -1448,8 +1676,8 @@ uint32_t FirstPin(const Job& j, std::initializer_list<int> roles) {
     return 0;
 }
 
-void Spread(Job& j, const std::vector<uint32_t>& workers, const std::vector<uint32_t>& items, const char* field, bool pairs, int fallback) {
-    if (workers.empty() || items.empty()) return;
+int Spread(Job& j, const std::vector<uint32_t>& workers, const std::vector<uint32_t>& items, const char* field, bool pairs, int fallback) {
+    if (workers.empty() || items.empty()) return 0;
     int maxItems = MaxOf(workers[0], field, fallback);
     int w = (int)workers.size(), n = (int)items.size();
     int q = std::min(maxItems, (n + w - 1) / w);
@@ -1461,6 +1689,51 @@ void Spread(Job& j, const std::vector<uint32_t>& workers, const std::vector<uint
         uint32_t wp = workers[(size_t)who], ip = items[(size_t)k];
         j.ops.push_back([wp, ip, field](Tally&) { AddAssign(il2::Pinned(wp), field, il2::Pinned(ip)); });
     }
+    return q;
+}
+
+bool SameEnds(Object* route, Object* from, Object* to) {
+    return R.routeSrc && R.routeDst && un::Call(R.routeSrc, route) == from && un::Call(R.routeDst, route) == to;
+}
+
+bool AddRoute(Object* worker, Object* from, Object* to, int mode, const std::vector<Object*>& only) {
+    Object* f = FieldObj(worker, "Routes");
+    if (!A.routes || !f || !Live(from) || !Live(to) || from == to || !Is(from, R.transitIf) || !Is(to, R.transitIf)) return false;
+    std::vector<Object*> have = il2::ListItems(un::Ref(f, R.routes));
+    int max = un::Val<int>(f, R.maxRoutes, 5);
+    if (max > 0 && (int)have.size() >= max) return false;
+    for (Object* r : have)
+        if (r && SameEnds(r, from, to)) return false;
+    Object* r = il2::New(R.route);
+    bool ok = false;
+    if (r) un::Call(R.routeCtor, r, {from, to}, &ok);
+    if (!ok) return false;
+    if ((mode == 0 || (mode == 1 && !only.empty())) && R.routeFilter && R.filterMode && R.filterAdd) {
+        Object* flt = un::Call(R.routeFilter, r);
+        if (flt) {
+            un::Call(R.filterMode, flt, {&mode});
+            for (Object* d : only)
+                if (d) un::Call(R.filterAdd, flt, {d});
+        }
+    }
+    ok = false;
+    un::Call(R.routeAdd, f, {r}, &ok);
+    return ok;
+}
+
+bool SetAcMode(Object* ac, int mode) {
+    if (!Live(ac) || !R.acMode || !Is(ac, R.ac) || mode < 0 || mode > 2) return false;
+    if (Inst(R.acCur) && un::Val<int>(ac, R.acCur, -1) == mode) return true;
+    bool ok = false;
+    un::Call(R.acMode, ac, {&mode}, &ok);
+    return ok;
+}
+
+bool NearBed(const Job& j, size_t k) {
+    const Planned& p = j.items[k];
+    const Info* in = InfoOf(p.id);
+    if (!in || p.map < 0 || (size_t)p.map >= j.maps.size()) return false;
+    return NearAny(Beds(j, p.map), ShapeOf(in->fx, in->fy, p.rot, 0), p.ox, p.oy);
 }
 
 void Dest(Job& j, uint32_t item, uint32_t dest) {
@@ -1480,10 +1753,14 @@ void BuildConfigOps(Job& j) {
     size_t kd = 0, kp = 0;
     auto packOr = [&]() { return packers.empty() ? out : packers[kp++ % packers.size()]; };
     Object* seed = j.seed;
+    Object* fert = j.kind == kDry ? nullptr : Supply("fertilizer", j.unlocked);
     for (uint32_t p : pots) {
         if (seed) j.ops.push_back([p, seed](Tally&) { SetItemField(il2::Pinned(p), "Seed", seed); });
+        if (fert) j.ops.push_back([p, fert](Tally&) { SetItemField(il2::Pinned(p), "Additive1", fert); });
         Dest(j, p, !dryers.empty() ? dryers[kd++ % dryers.size()] : packOr());
     }
+    for (uint32_t a : Pins(j, {rAc})) j.ops.push_back([a](Tally&) { SetAcMode(il2::Pinned(a), 2); });
+    for (uint32_t a : Pins(j, {rCool})) j.ops.push_back([a](Tally&) { SetAcMode(il2::Pinned(a), 1); });
     Object* spawnDef = Def("shroomspawn");
     for (uint32_t b : beds) {
         if (spawnDef) j.ops.push_back([b, spawnDef](Tally&) { SetItemField(il2::Pinned(b), "Spawn", spawnDef); });
@@ -1493,7 +1770,7 @@ void BuildConfigOps(Job& j) {
     for (uint32_t d : dryers) Dest(j, d, packOr());
     for (size_t k = 0; k < chems.size(); ++k) {
         uint32_t c = chems[k];
-        j.ops.push_back([c](Tally&) { SetMethRecipe(il2::Pinned(c)); });
+        j.ops.push_back([c](Tally&) { SetRecipe(il2::Pinned(c), std::string()); });
         Dest(j, c, !ovens.empty() ? ovens[k % ovens.size()] : packOr());
     }
     for (size_t k = 0; k < cauldrons.size(); ++k) Dest(j, cauldrons[k], !ovens.empty() ? ovens[(chems.size() + k) % ovens.size()] : packOr());
@@ -1536,8 +1813,100 @@ void BuildConfigOps(Job& j) {
     Spread(j, chemists, list, "Stations", true, 4);
     std::vector<uint32_t> packing = packers;
     packing.insert(packing.end(), presses.begin(), presses.end());
-    Spread(j, handlers, packing, "Stations", false, 4);
+    int q = Spread(j, handlers, packing, "Stations", false, 4);
     Spread(j, cleaners, bins, "Bins", false, 6);
+    uint32_t packFrom = FirstPin(j, {rPackShelf});
+    if (A.routes && q > 0 && packFrom) {
+        std::vector<Object*> only;
+        for (const char* id : {"baggie", "jar"})
+            if (Object* d = Def(id)) only.push_back(d);
+        for (size_t k = 0; k < packers.size(); ++k) {
+            size_t who = k / (size_t)q;
+            if (who >= handlers.size()) break;
+            uint32_t h = handlers[who], st = packers[k];
+            j.ops.push_back([h, packFrom, st, only](Tally&) { AddRoute(il2::Pinned(h), il2::Pinned(packFrom), il2::Pinned(st), 0, only); });
+        }
+    }
+    uint32_t mixFrom = FirstPin(j, {rMixShelf});
+    if (A.routes && mixFrom && !handlers.empty())
+        for (size_t k = 0; k < mixers.size(); ++k) {
+            uint32_t h = handlers[k % handlers.size()], st = mixers[k];
+            j.ops.push_back([h, mixFrom, st](Tally&) { AddRoute(il2::Pinned(h), il2::Pinned(mixFrom), il2::Pinned(st), -1, {}); });
+        }
+}
+
+bool NeedsConfig(const Job& j, int k) {
+    for (const kit::Setting& s : j.plan.settings)
+        if (s.item == k && (!s.seed.empty() || !s.adds.empty() || s.dest >= 0 || !s.recipe.empty())) return true;
+    for (const kit::Hire& h : j.plan.workers) {
+        if (h.type == 3) continue;
+        for (int x : h.jobs)
+            if (x == k) return true;
+    }
+    const Info* in = k >= 0 && (size_t)k < j.items.size() ? InfoOf(j.items[(size_t)k].id) : nullptr;
+    return in && Is(in->prefab, R.chem);
+}
+
+void BuildLayoutOps(Job& j) {
+    j.ops.clear();
+    j.oi = 0;
+    auto pinOf = [&j](int k) -> uint32_t {
+        return k >= 0 && (size_t)k < j.items.size() && j.items[(size_t)k].state == 2 ? j.items[(size_t)k].pin : 0;
+    };
+    std::vector<int> acMode(j.items.size(), -1);
+    std::vector<std::string> recipeOf(j.items.size());
+    for (const kit::Setting& s : j.plan.settings) {
+        if (s.item < 0 || (size_t)s.item >= j.items.size()) continue;
+        if (s.mode >= 0) acMode[(size_t)s.item] = s.mode;
+        if (!s.recipe.empty()) recipeOf[(size_t)s.item] = s.recipe;
+        uint32_t ip = pinOf(s.item);
+        if (!ip) continue;
+        Object* seed = s.seed.empty() ? nullptr : Def(s.seed);
+        if (seed)
+            j.ops.push_back([ip, seed](Tally&) {
+                Object* o = il2::Pinned(ip);
+                SetItemField(o, Is(o, R.bed) ? "Spawn" : "Seed", seed);
+            });
+        for (size_t a = 0; a < s.adds.size() && a < 3; ++a) {
+            Object* add = s.adds[a].empty() ? nullptr : Def(s.adds[a]);
+            if (!add) continue;
+            const char* field = a == 0 ? "Additive1" : a == 1 ? "Additive2" : "Additive3";
+            j.ops.push_back([ip, add, field](Tally&) { SetItemField(il2::Pinned(ip), field, add); });
+        }
+        if (uint32_t dp = pinOf(s.dest)) Dest(j, ip, dp);
+    }
+    for (size_t k = 0; k < j.items.size(); ++k) {
+        uint32_t ip = pinOf((int)k);
+        Object* o = ip ? il2::Pinned(ip) : nullptr;
+        if (!o) continue;
+        if (Is(o, R.ac)) {
+            int mode = acMode[k] >= 0 ? std::clamp(acMode[k], 0, 2) : NearBed(j, k) ? 1 : 2;
+            j.ops.push_back([ip, mode](Tally&) { SetAcMode(il2::Pinned(ip), mode); });
+        } else if (Is(o, R.chem)) {
+            std::string title = recipeOf[k];
+            j.ops.push_back([ip, title](Tally&) { SetRecipe(il2::Pinned(ip), title); });
+        }
+    }
+    for (const Worker& w : j.workers) {
+        if (!w.pin || w.slot < 0 || (size_t)w.slot >= j.plan.workers.size()) continue;
+        const kit::Hire& h = j.plan.workers[(size_t)w.slot];
+        uint32_t wp = w.pin;
+        if (uint32_t hp = pinOf(h.home)) j.ops.push_back([wp, hp](Tally&) { SetObj(il2::Pinned(wp), "Home", il2::Pinned(hp)); });
+        if (uint32_t sp = pinOf(h.supplies)) j.ops.push_back([wp, sp](Tally&) { SetObj(il2::Pinned(wp), "Supplies", il2::Pinned(sp)); });
+        const char* field = w.type == 0 ? "Assigns" : w.type == 3 ? "Bins" : "Stations";
+        for (int x : h.jobs)
+            if (uint32_t ip = pinOf(x)) j.ops.push_back([wp, ip, field](Tally&) { AddAssign(il2::Pinned(wp), field, il2::Pinned(ip)); });
+        for (const kit::Route& r : j.plan.routes) {
+            if (r.worker != w.slot) continue;
+            uint32_t a = pinOf(r.from), b = pinOf(r.to);
+            if (!a || !b) continue;
+            std::vector<Object*> only;
+            for (const std::string& id : r.items)
+                if (Object* d = Def(id)) only.push_back(d);
+            int mode = r.mode;
+            j.ops.push_back([wp, a, b, mode, only](Tally&) { AddRoute(il2::Pinned(wp), il2::Pinned(a), il2::Pinned(b), mode, only); });
+        }
+    }
 }
 
 void ShelfOps(Job& j, std::initializer_list<int> roles, const Stock& stock) {
@@ -1882,10 +2251,106 @@ void Setup(Job& j, const Ctx& c) {
     Go(j, sPlan, c.now);
 }
 
+void SetupLayout(Job& j, const Ctx& c);
+
+enum Bits : unsigned char { bFloor = 1, bRack = 2, bOther = 4 };
+
+unsigned char KindBit(const Info& in) { return in.floor ? bFloor : in.rack ? bRack : bOther; }
+
+bool Shares(unsigned char mine, unsigned char there) { return (there & mine) == 0; }
+
+bool ResOk(Map& m, const Shape& s, int ox, int oy, unsigned char bit) {
+    if (m.res.size() != m.cells.size()) m.res.assign(m.cells.size(), 0);
+    for (const Off& o : s.foot) {
+        Cell* c = m.Get(ox + o.dx, oy + o.dy);
+        if (!c || !Shares(bit, m.res[(size_t)(c - m.cells.data())])) return false;
+    }
+    return true;
+}
+
+void Reserve(Map& m, const Shape& s, int ox, int oy, unsigned char bit) {
+    if (m.res.size() != m.cells.size()) m.res.assign(m.cells.size(), 0);
+    for (const Off& o : s.foot)
+        if (Cell* c = m.Get(ox + o.dx, oy + o.dy)) m.res[(size_t)(c - m.cells.data())] |= bit;
+}
+
+int Turned(int rot) { return ((rot % 360) + 360) % 360 / 90 * 90; }
+
+void SetupLayout(Job& j, const Ctx& c) {
+    std::vector<int> mapOf(j.grids.size(), -1);
+    for (size_t g = 0; g < j.grids.size(); ++g) {
+        Object* go = j.grids[g] ? il2::Pinned(j.grids[g]) : nullptr;
+        for (size_t m = 0; go && m < j.maps.size(); ++m)
+            if (j.maps[m].grid == go) mapOf[g] = (int)m;
+    }
+    for (const kit::Spot& s : j.plan.items) {
+        Planned p;
+        p.id = s.id;
+        p.ox = s.x;
+        p.oy = s.y;
+        p.rot = Turned(s.rot);
+        const Info* in = InfoOf(s.id);
+        if (s.on >= 0) {
+            p.role = rLight;
+            p.pair = s.on;
+            if (!in || !in->proc || !A.lights) p.state = 4;
+        } else {
+            p.role = in && in->rack ? rRack : rOther;
+            p.map = s.grid >= 0 && (size_t)s.grid < mapOf.size() ? mapOf[(size_t)s.grid] : -1;
+            if (!in || in->proc || p.map < 0) {
+                p.state = 4;
+            } else {
+                Map& m = j.maps[(size_t)p.map];
+                const Shape& sh = ShapeOf(in->fx, in->fy, p.rot, 0);
+                unsigned char bit = KindBit(*in);
+                if (ResOk(m, sh, p.ox, p.oy, bit) && GameOk(m, *in, sh, p.ox, p.oy)) Reserve(m, sh, p.ox, p.oy, bit);
+                else p.state = 4;
+            }
+        }
+        j.items.push_back(p);
+    }
+    std::vector<bool> lit(j.items.size(), false);
+    for (Planned& p : j.items) {
+        if (p.role != rLight || p.state != 0) continue;
+        bool ok = p.pair >= 0 && (size_t)p.pair < j.items.size() && j.items[(size_t)p.pair].role == rRack &&
+                  j.items[(size_t)p.pair].state == 0 && !lit[(size_t)p.pair];
+        if (ok) {
+            lit[(size_t)p.pair] = true;
+            p.map = j.items[(size_t)p.pair].map;
+        } else {
+            p.state = 4;
+        }
+    }
+    bool any = false;
+    for (const Planned& p : j.items) {
+        if (p.state == 4) ++j.skipped;
+        if (p.state == 0) any = true;
+    }
+    if (j.hire) {
+        auto fresh = [&j](int k) { return k >= 0 && (size_t)k < j.items.size() && j.items[(size_t)k].state == 0; };
+        for (size_t wi = 0; wi < j.plan.workers.size(); ++wi) {
+            const kit::Hire& h = j.plan.workers[wi];
+            bool useful = fresh(h.home) || fresh(h.supplies);
+            for (int x : h.jobs) useful = useful || fresh(x);
+            if (!useful) continue;
+            j.hires.push_back(std::clamp(h.type, 0, 3));
+            j.hireSlot.push_back((int)wi);
+        }
+    }
+    j.noWorkers = j.hires.empty();
+    if (!any && j.hires.empty()) {
+        Close("Nothing from " + j.label + " fits in " + j.where + " right now. Clear the spots first");
+        return;
+    }
+    Note("Building " + j.label + " in " + j.where);
+    Go(j, sPlace, c.now);
+}
+
 void StepMaps(Job& j, const Ctx& c) {
     Clock::time_point t0 = Clock::now();
     while (j.gi < j.grids.size()) {
-        Object* g = il2::Pinned(j.grids[j.gi++]);
+        uint32_t h = j.grids[j.gi++];
+        Object* g = h ? il2::Pinned(h) : nullptr;
         if (un::Alive(g)) BuildMap(j, g);
         if (Seconds(t0) > kBudget) return;
     }
@@ -1893,7 +2358,8 @@ void StepMaps(Job& j, const Ctx& c) {
         Close("There is no free room to build in " + j.where);
         return;
     }
-    Setup(j, c);
+    if (j.layout) SetupLayout(j, c);
+    else Setup(j, c);
 }
 
 void StepPlan(Job& j, const Ctx& c) {
@@ -1916,7 +2382,7 @@ void StepPlan(Job& j, const Ctx& c) {
             continue;
         }
         if (w.optional) {
-            if (got == pNoRoom) j.full = true;
+            if (got == pNoRoom && w.role != rAc && !(w.role == rShroom && j.cool && j.count[rCool] > 0)) j.full = true;
             ++j.wi;
             continue;
         }
@@ -1961,7 +2427,7 @@ void StepPlace(Job& j, const Ctx& c) {
     int batch = j.guest ? kGuestBatch : kHostBatch;
     while (j.pi < j.items.size() && batch > 0) {
         Planned& p = j.items[j.pi];
-        if (p.role == rLight) {
+        if (p.role == rLight || p.state != 0) {
             ++j.pi;
             continue;
         }
@@ -1983,8 +2449,13 @@ void StepLights(Job& j, const Ctx& c) {
     bool waiting = open > 0;
     for (Planned& p : j.items) {
         if (p.role != rLight || p.state != 0) continue;
+        if (p.pair < 0 || (size_t)p.pair >= j.items.size()) {
+            p.state = 3;
+            ++j.failed;
+            continue;
+        }
         Planned& rack = j.items[(size_t)p.pair];
-        if (rack.state == 3) {
+        if (rack.state >= 3) {
             p.state = 3;
             ++j.failed;
             continue;
@@ -2023,6 +2494,7 @@ void StepHire(Job& j, const Ctx& c) {
         if (fresh) {
             Worker w;
             w.type = want;
+            w.slot = j.hq - 1 < j.hireSlot.size() ? j.hireSlot[j.hq - 1] : (int)j.hq - 1;
             w.pin = il2::Pin(fresh);
             w.guid = GuidOf(fresh, R.npcGuid);
             j.workers.push_back(w);
@@ -2081,12 +2553,21 @@ void StepSettle(Job& j, const Ctx& c) {
         if (w.guid.Zero()) w.guid = GuidOf(e, R.npcGuid);
         if (!Config(e) || (w.ours && w.guid.Zero())) ready = false;
     }
-    for (const Planned& p : j.items)
-        if (p.state == 2 && Configurable(p.role) && !Config(il2::Pinned(p.pin))) ready = false;
+    for (size_t k = 0; k < j.items.size(); ++k) {
+        const Planned& p = j.items[k];
+        if (p.state != 2) continue;
+        bool needs = j.layout ? NeedsConfig(j, (int)k) : Configurable(p.role);
+        Object* o = il2::Pinned(p.pin);
+        if (needs && j.layout && !Virt(o, "get_Configuration", 0)) needs = false;
+        if (needs && !Config(o)) ready = false;
+    }
     if (!ready && c.now - j.stageAt < kSettleWait) return;
     j.ops.clear();
     j.oi = 0;
-    if (A.config) BuildConfigOps(j);
+    if (A.config) {
+        if (j.layout) BuildLayoutOps(j);
+        else BuildConfigOps(j);
+    }
     Go(j, sConfig, c.now);
 }
 
@@ -2128,7 +2609,10 @@ void Step(const Ctx& c) {
         break;
     case sConfig:
         if (!RunOps(j, c.now)) break;
-        if (j.supplies && A.fill) {
+        if (j.layout) {
+            if (j.supplies && A.fill) fillNext = j.code;
+            FinishBuild();
+        } else if (j.supplies && A.fill) {
             BuildFillOps(j);
             Go(j, sFill, c.now);
         } else {
@@ -2602,6 +3086,32 @@ bool Resolve(std::string& err) {
     R.setRecipe = un::M(R.recipeField, "SetRecipe", 2);
     R.footX = un::M(R.gridItem, "get_FootprintX", 0);
     R.footY = un::M(R.gridItem, "get_FootprintY", 0);
+    R.ac = un::C(a, "ScheduleOne.Temperature", "AirConditioner");
+    R.acCur = un::F(R.ac, "<CurrentMode>k__BackingField");
+    R.recipeSel = un::F(R.recipeField, "<SelectedRecipe>k__BackingField");
+    R.transitIf = un::C(a, "ScheduleOne.Management", "ITransitEntity");
+    R.route = un::C(a, "ScheduleOne.Management", "AdvancedTransitRoute");
+    R.transit = un::C(a, "ScheduleOne.Management", "TransitRoute");
+    R.routeField = un::C(a, "ScheduleOne.Management", "RouteListField");
+    R.filter = un::C(a, "ScheduleOne.Management", "ManagementItemFilter");
+    R.defName = un::F(R.itemDef, "Name");
+    R.defCat = un::F(R.itemDef, "Category");
+    R.bItem = un::F(R.buildable, "<ItemInstance>k__BackingField");
+    R.ownerGrid = un::F(R.gridItem, "<OwnerGrid>k__BackingField");
+    R.origin = un::F(R.gridItem, "_originCoordinate");
+    R.rotation = un::F(R.gridItem, "_rotation");
+    R.matches = un::F(R.procItem, "footprintTileMatches");
+    R.routes = un::F(R.routeField, "Routes");
+    R.maxRoutes = un::F(R.routeField, "MaxRoutes");
+    R.allItems = un::M(R.registry, "GetAllItems", 0);
+    R.acMode = un::M(R.ac, "SetMode_Server", 1);
+    R.routeCtor = un::M(R.route, ".ctor", 2);
+    R.routeAdd = un::M(R.routeField, "AddItem", 1);
+    R.routeSrc = un::M(R.transit, "get_Source", 0);
+    R.routeDst = un::M(R.transit, "get_Destination", 0);
+    R.routeFilter = un::M(R.route, "get_Filter", 0);
+    R.filterMode = un::M(R.filter, "SetMode", 1);
+    R.filterAdd = un::M(R.filter, "AddItem", 1);
     R.pairList = R.createProc ? il2::ParamClass(R.createProc, 2) : nullptr;
     R.pairCtor = R.pairList ? il2::FindMethod(R.pairList, ".ctor", 0) : nullptr;
     R.pairAdd = R.pairList ? il2::FindMethod(R.pairList, "Add", 1) : nullptr;
@@ -2615,6 +3125,11 @@ bool Resolve(std::string& err) {
     A.fill = R.getItem && R.currentProperty && Inst(R.pIsOwned) && Inst(R.pItems) && Inst(R.defId) && R.storeInsert && R.storeFit &&
              R.slotQty && R.slotItem && R.instDef && R.setSoilAmount && R.syncSoil && R.soilCap && R.soilNorm;
     A.undo = Stat(R.pList) && Inst(R.pCode) && Inst(R.pItems) && R.destroy && Inst(R.itemGuid);
+    A.routes = R.route && R.routeCtor && R.routeAdd && Inst(R.routes) && R.setObject && R.transitIf;
+    A.heat = A.build && R.ac && R.acMode;
+    A.capture = A.build && Inst(R.bItem) && Inst(R.ownerGrid) && Inst(R.origin) && Inst(R.rotation) && R.instDef && R.routeSrc && R.routeDst;
+    if (!A.routes) LOG("base: handler routes can't be made");
+    if (!A.heat) LOG("base: heaters can't be switched on");
     if (!A.build && !A.fill && !A.undo) {
         err = "the game's building parts were not found";
         return false;
@@ -2633,6 +3148,12 @@ void Tick(const Ctx& c) {
             Close("The base setup stopped after an error in the game");
         }
     }
+    if (!job && !fillNext.empty()) {
+        std::string code = fillNext;
+        fillNext.clear();
+        Object* here = CurrentProperty(c.player);
+        if (here && CodeOf(here) == code) StartFill(0, c);
+    }
     if (A.fill && c.s.On("base_alerts")) {
         try {
             Alerts(c);
@@ -2644,6 +3165,13 @@ void Tick(const Ctx& c) {
 
 void Release(const Ctx& c) {
     if (job) Close(c.stopping ? std::string() : std::string("The base setup stopped when you left the game"));
+    if (ed) {
+        UnpinAll(ed->j);
+        ed.reset();
+    }
+    fillNext.clear();
+    partList.clear();
+    partsMade = false;
     alerts.clear();
     alertAt = 0;
     alertNext = 0;
@@ -2688,7 +3216,9 @@ void Arm(core::Model& m, const char* id, const char* key, const char* title, con
             *queued = Queue(qid, [start, arg](const Ctx& c) { start(arg, c); });
             if (!*queued && late) Note("Too much at once, try again in a moment");
         };
-        Asked how = AskOnce(k, t, GuestNow() ? g : h, run);
+        std::string yes = v;
+        if (!yes.empty()) yes[0] = (char)std::toupper((unsigned char)yes[0]);
+        Asked how = AskSaved(t, GuestNow() ? g : h, yes, run);
         *inside = false;
         if (*queued) row.result = "Started";
         else if (how == Asked::Asking) row.result = "Confirm to " + v;
@@ -2710,6 +3240,547 @@ void Wire(core::Model& m, std::mutex&) {
 const Group& BaseGroup() {
     static Group g{"Base", &Resolve, &Supported, &Tick, nullptr, &Release, &Wire, nullptr};
     return g;
+}
+
+namespace kit {
+
+namespace {
+
+using un::Vec3;
+
+const char* const kGroups[] = {"Products", "Packaging", "Growing", "Tools", "Furniture", "Lights", "Cash",
+                               "Consumables", "Equipment", "Ingredients", "Decoration", "Clothing", "Storage"};
+
+const char* const kCombo = "@growspot";
+
+std::string GroupOf(int c) { return c >= 0 && c < (int)(sizeof(kGroups) / sizeof(kGroups[0])) ? kGroups[c] : "Other"; }
+
+float HeightOf(const Info& in) { return in.floor ? 0.03f : in.rack ? 1.25f : 1.0f; }
+
+void Axes(Map& m) {
+    Object* g = m.grid;
+    float sum = 0;
+    for (const Cell& c : m.cells) sum += c.pos.y;
+    m.floorY = m.cells.empty() ? 0.0f : sum / (float)m.cells.size();
+    m.o = un::Position(g);
+    m.ax = un::Mul(un::Right(g), 0.5f);
+    m.ay = un::Mul(un::Forward(g), 0.5f);
+    float err = 0;
+    int n = 0;
+    for (const Cell& c : m.cells) {
+        Vec3 p = un::Add(m.o, un::Add(un::Mul(m.ax, (float)c.x), un::Mul(m.ay, (float)c.y)));
+        err += std::hypot(p.x - c.pos.x, p.z - c.pos.z);
+        if (++n >= 16) break;
+    }
+    if (n > 0 && err / (float)n < 0.12f) return;
+    for (const Cell& c : m.cells) {
+        const Cell* rx = m.Get(c.x + 1, c.y);
+        const Cell* ry = m.Get(c.x, c.y + 1);
+        if (!rx || !ry) continue;
+        m.ax = un::Sub(rx->pos, c.pos);
+        m.ay = un::Sub(ry->pos, c.pos);
+        m.ax.y = 0;
+        m.ay.y = 0;
+        m.o = un::Sub(c.pos, un::Add(un::Mul(m.ax, (float)c.x), un::Mul(m.ay, (float)c.y)));
+        return;
+    }
+}
+
+int MapOf(int grid) { return ed && grid >= 0 && (size_t)grid < ed->mapOf.size() ? ed->mapOf[(size_t)grid] : -1; }
+
+int GridOf(int mi) {
+    if (!ed) return -1;
+    for (size_t g = 0; g < ed->mapOf.size(); ++g)
+        if (ed->mapOf[g] == mi) return (int)g;
+    return -1;
+}
+
+bool Cursor(Vec3 from, Vec3 dir, int& mi, int& cx, int& cy) {
+    if (!ed || std::fabs(dir.y) < 1e-4f) return false;
+    float best = 1e9f;
+    bool found = false;
+    for (size_t k = 0; k < ed->j.maps.size(); ++k) {
+        Map& m = ed->j.maps[k];
+        float t = (m.floorY - from.y) / dir.y;
+        if (t <= 0.05f || t > 250.0f || t >= best) continue;
+        Vec3 d = un::Sub(un::Add(from, un::Mul(dir, t)), m.o);
+        float ax2 = un::Dot(m.ax, m.ax), ay2 = un::Dot(m.ay, m.ay);
+        if (ax2 < 1e-6f || ay2 < 1e-6f) continue;
+        int x = (int)std::lround(un::Dot(d, m.ax) / ax2), y = (int)std::lround(un::Dot(d, m.ay) / ay2);
+        if (!m.Get(x, y)) continue;
+        best = t;
+        mi = (int)k;
+        cx = x;
+        cy = y;
+        found = true;
+    }
+    return found;
+}
+
+void Origin(const Info& in, int rot, int cx, int cy, int& ox, int& oy) {
+    float x, y;
+    CenterOf(ShapeOf(in.fx, in.fy, rot, 0), 0, 0, x, y);
+    ox = cx - (int)std::lround(x);
+    oy = cy - (int)std::lround(y);
+}
+
+Box BoxAt(const Map& m, const Shape& s, int ox, int oy, float lift, float h) {
+    int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+    for (const Off& o : s.foot) {
+        x0 = std::min(x0, ox + o.dx);
+        y0 = std::min(y0, oy + o.dy);
+        x1 = std::max(x1, ox + o.dx);
+        y1 = std::max(y1, oy + o.dy);
+    }
+    auto at = [&m, lift](float u, float v) {
+        Vec3 p = un::Add(m.o, un::Add(un::Mul(m.ax, u), un::Mul(m.ay, v)));
+        p.y = m.floorY + lift;
+        return p;
+    };
+    Box b;
+    if (x0 > x1) return b;
+    b.c[0] = at((float)x0 - 0.5f, (float)y0 - 0.5f);
+    b.c[1] = at((float)x1 + 0.5f, (float)y0 - 0.5f);
+    b.c[2] = at((float)x1 + 0.5f, (float)y1 + 0.5f);
+    b.c[3] = at((float)x0 - 0.5f, (float)y1 + 0.5f);
+    b.h = h;
+    return b;
+}
+
+bool Overlaps(const Shape& a, int ax, int ay, const Shape& b, int bx, int by) {
+    for (const Off& p : a.foot)
+        for (const Off& q : b.foot)
+            if (ax + p.dx == bx + q.dx && ay + p.dy == by + q.dy) return true;
+    return false;
+}
+
+struct Seen {
+    int mi = -1, ox = 0, oy = 0, rot = 0;
+    std::string id;
+    size_t n = 0;
+    int lx = 0, ly = 0;
+    bool fits = false;
+    Clock::time_point at;
+} seen;
+
+bool FitsPlans(const Info& in, const std::string& id, int mi, int ox, int oy, int rot, const std::vector<Spot>& plans) {
+    int lx = plans.empty() ? 0 : plans.back().x, ly = plans.empty() ? 0 : plans.back().y;
+    if (seen.mi == mi && seen.ox == ox && seen.oy == oy && seen.rot == rot && seen.id == id && seen.n == plans.size() && seen.lx == lx &&
+        seen.ly == ly && Seconds(seen.at) < 0.4)
+        return seen.fits;
+    Map& m = ed->j.maps[(size_t)mi];
+    const Shape& s = ShapeOf(in.fx, in.fy, rot, 0);
+    bool ok = true;
+    for (const Off& o : s.foot)
+        if (!m.Get(ox + o.dx, oy + o.dy)) ok = false;
+    unsigned char bit = KindBit(in);
+    for (size_t k = 0; ok && k < plans.size(); ++k) {
+        const Spot& p = plans[k];
+        if (p.on >= 0 || MapOf(p.grid) != mi) continue;
+        const Info* pi = InfoOf(p.id);
+        if (!pi || pi->proc || Shares(bit, KindBit(*pi))) continue;
+        if (Overlaps(s, ox, oy, ShapeOf(pi->fx, pi->fy, Turned(p.rot), 0), p.x, p.y)) ok = false;
+    }
+    if (ok) ok = GameOk(m, in, s, ox, oy);
+    seen.mi = mi;
+    seen.ox = ox;
+    seen.oy = oy;
+    seen.rot = rot;
+    seen.id = id;
+    seen.n = plans.size();
+    seen.lx = lx;
+    seen.ly = ly;
+    seen.fits = ok;
+    seen.at = Clock::now();
+    return ok;
+}
+
+Spot Make(const std::string& id, int grid, int x, int y, int rot, int on) {
+    Spot s;
+    s.id = id;
+    s.grid = grid;
+    s.x = x;
+    s.y = y;
+    s.rot = rot;
+    s.on = on;
+    return s;
+}
+
+std::string ItemIdOf(Object* it) {
+    Object* inst = un::Ref(it, R.bItem);
+    Object* def = inst && R.instDef ? un::Call(R.instDef, inst) : nullptr;
+    return IdOf(def);
+}
+
+Object* RackNetOf(Object* light) {
+    Object* list = un::Ref(light, R.matches);
+    if (!list) return nullptr;
+    Object* arr = RefOf(list, "_items");
+    int n = un::Val<int>(list, FieldOf(list, "_size"), 0);
+    if (!arr || n < 1 || il2::Length(arr) < 1) return nullptr;
+    Object* parent = nullptr;
+    std::memcpy(&parent, (const char*)il2::Data(arr) + 8, sizeof(parent));
+    return parent;
+}
+
+std::string SelectedId(Object* cfg, const char* name) {
+    Object* f = cfg ? RefOf(cfg, name) : nullptr;
+    return f ? IdOf(un::Ref(f, R.itemSelected)) : std::string();
+}
+
+}
+
+bool Ready() { return A.build; }
+
+bool Busy() { return job != nullptr; }
+
+std::vector<Part> Parts() {
+    if (partsMade) return partList;
+    partList.clear();
+    Object* reg = Singleton(R.registry);
+    Object* list = reg && R.allItems ? un::Call(R.allItems, reg) : nullptr;
+    std::unordered_set<std::string> ids;
+    for (Object* d : il2::ListItems(list)) {
+        if (!un::Alive(d) || !Is(d, R.buildDef)) continue;
+        std::string id = IdOf(d);
+        if (id.empty() || !ids.insert(id).second) continue;
+        const Info* in = InfoOf(id);
+        if (!in || (in->proc ? !A.lights : !Is(in->prefab, R.gridItem))) continue;
+        Part p;
+        p.id = id;
+        p.name = Text(un::Ref(d, R.defName));
+        if (p.name.empty()) p.name = id;
+        p.group = in->proc ? std::string("Lights") : GroupOf(un::Val<int>(d, R.defCat, -1));
+        p.fx = in->fx;
+        p.fy = in->fy;
+        p.hang = in->proc;
+        p.locked = !Unlocked(d);
+        partList.push_back(p);
+    }
+    std::sort(partList.begin(), partList.end(), [](const Part& a, const Part& b) {
+        if (a.group != b.group) return a.group < b.group;
+        return a.name < b.name;
+    });
+    if (partList.empty()) return partList;
+    partsMade = true;
+    if (A.lights && !Pick(rPot, false).empty() && !Pick(rRack, false).empty() && !Pick(rLight, false).empty()) {
+        Part g;
+        g.id = kCombo;
+        g.name = "Grow spot: pot, rack and light";
+        g.group = "Combos";
+        g.fx = 2;
+        g.fy = 2;
+        g.combo = true;
+        partList.insert(partList.begin(), g);
+    }
+    return partList;
+}
+
+void End() {
+    if (!ed) return;
+    UnpinAll(ed->j);
+    ed.reset();
+}
+
+std::string Begin(const Ctx& c, std::string& code, std::string& where) {
+    End();
+    if (!A.build) return "Building is not available in this game version";
+    Object* prop = CurrentProperty(c.player);
+    std::string why = Unusable(prop);
+    if (!why.empty()) return why;
+    auto e = std::make_unique<Ed>();
+    e->j.prop = il2::Pin(prop);
+    e->j.code = CodeOf(prop);
+    e->j.where = NameOf(prop);
+    for (Object* g : il2::ListItems(un::Ref(prop, R.pGrids))) e->j.grids.push_back(un::Alive(g) ? il2::Pin(g) : 0);
+    Anchors(e->j, prop, c.player);
+    for (uint32_t h : e->j.grids) {
+        Object* g = h ? il2::Pinned(h) : nullptr;
+        if (un::Alive(g)) BuildMap(e->j, g);
+    }
+    if (e->j.maps.empty()) {
+        UnpinAll(e->j);
+        return "There is no room to build in " + NameOf(prop);
+    }
+    e->mapOf.assign(e->j.grids.size(), -1);
+    for (size_t g = 0; g < e->j.grids.size(); ++g) {
+        Object* go = e->j.grids[g] ? il2::Pinned(e->j.grids[g]) : nullptr;
+        for (size_t m = 0; go && m < e->j.maps.size(); ++m)
+            if (e->j.maps[m].grid == go) e->mapOf[g] = (int)m;
+    }
+    for (Map& m : e->j.maps) Axes(m);
+    e->unlocked = c.s.On("base_unlocked");
+    e->pot = Pick(rPot, e->unlocked);
+    e->rack = Pick(rRack, e->unlocked);
+    e->light = Pick(rLight, e->unlocked);
+    code = e->j.code;
+    where = e->j.where;
+    ed = std::move(e);
+    seen = Seen();
+    return {};
+}
+
+bool Hover(Vec3 from, Vec3 dir, const Part& part, int rot, const std::vector<Spot>& plans, std::vector<Spot>& at, Box& box, bool& fits) {
+    at.clear();
+    fits = false;
+    int mi = -1, cx = 0, cy = 0;
+    if (!ed || !Cursor(from, dir, mi, cx, cy)) return false;
+    Map& m = ed->j.maps[(size_t)mi];
+    int grid = GridOf(mi);
+    rot = Turned(rot);
+    if (part.hang) {
+        const Info* li = InfoOf(part.id);
+        int rack = -1;
+        for (size_t k = plans.size(); k-- > 0 && rack < 0;) {
+            const Spot& p = plans[k];
+            if (p.on >= 0 || MapOf(p.grid) != mi) continue;
+            const Info* pi = InfoOf(p.id);
+            if (!pi || !pi->rack) continue;
+            for (const Off& o : ShapeOf(pi->fx, pi->fy, Turned(p.rot), 0).foot)
+                if (p.x + o.dx == cx && p.y + o.dy == cy) rack = (int)k;
+        }
+        if (rack < 0) {
+            box = BoxAt(m, ShapeOf(2, 2, 0, 0), cx, cy, 1.05f, 0.2f);
+            return true;
+        }
+        const Spot& r = plans[(size_t)rack];
+        const Info* ri = InfoOf(r.id);
+        box = BoxAt(m, ShapeOf(ri->fx, ri->fy, Turned(r.rot), 0), r.x, r.y, 1.05f, 0.2f);
+        bool taken = false;
+        for (const Spot& p : plans)
+            if (p.on == rack) taken = true;
+        fits = li && li->proc && A.lights && !taken;
+        if (fits) at.push_back(Make(part.id, r.grid, r.x, r.y, 0, rack));
+        return true;
+    }
+    if (part.combo) {
+        const Info* pot = InfoOf(ed->pot);
+        const Info* rk = InfoOf(ed->rack);
+        const Info* lt = InfoOf(ed->light);
+        if (!pot || !rk || !lt) return false;
+        int ox, oy;
+        Origin(*pot, rot, cx, cy, ox, oy);
+        box = BoxAt(m, ShapeOf(pot->fx, pot->fy, rot, 0), ox, oy, 0.0f, 1.25f);
+        fits = A.lights && FitsPlans(*pot, ed->pot, mi, ox, oy, rot, plans);
+        if (fits) {
+            int ox2, oy2;
+            Origin(*rk, rot, cx, cy, ox2, oy2);
+            fits = ox2 == ox && oy2 == oy && GameOk(m, *rk, ShapeOf(rk->fx, rk->fy, rot, 0), ox, oy);
+            for (size_t k = 0; fits && k < plans.size(); ++k) {
+                const Spot& p = plans[k];
+                if (p.on >= 0 || MapOf(p.grid) != mi) continue;
+                const Info* pi = InfoOf(p.id);
+                if (pi && pi->rack && Overlaps(ShapeOf(rk->fx, rk->fy, rot, 0), ox, oy, ShapeOf(pi->fx, pi->fy, Turned(p.rot), 0), p.x, p.y))
+                    fits = false;
+            }
+        }
+        if (fits) {
+            at.push_back(Make(ed->pot, grid, ox, oy, rot, -1));
+            at.push_back(Make(ed->rack, grid, ox, oy, rot, -1));
+            at.push_back(Make(ed->light, grid, ox, oy, 0, -11));
+        }
+        return true;
+    }
+    const Info* in = InfoOf(part.id);
+    if (!in || in->proc) return false;
+    int ox, oy;
+    Origin(*in, rot, cx, cy, ox, oy);
+    box = BoxAt(m, ShapeOf(in->fx, in->fy, rot, 0), ox, oy, 0.0f, HeightOf(*in));
+    fits = FitsPlans(*in, part.id, mi, ox, oy, rot, plans);
+    if (fits) at.push_back(Make(part.id, grid, ox, oy, rot, -1));
+    return true;
+}
+
+int PlanAt(Vec3 from, Vec3 dir, const std::vector<Spot>& plans) {
+    int mi = -1, cx = 0, cy = 0;
+    if (!ed || !Cursor(from, dir, mi, cx, cy)) return -1;
+    for (size_t k = plans.size(); k-- > 0;) {
+        const Spot* base = &plans[k];
+        if (base->on >= 0) {
+            if ((size_t)base->on >= plans.size()) continue;
+            base = &plans[(size_t)base->on];
+        }
+        if (MapOf(base->grid) != mi) continue;
+        const Info* in = InfoOf(base->id);
+        if (!in) continue;
+        for (const Off& o : ShapeOf(in->fx, in->fy, Turned(base->rot), 0).foot)
+            if (base->x + o.dx == cx && base->y + o.dy == cy) return (int)k;
+    }
+    return -1;
+}
+
+bool BoxOf(const std::vector<Spot>& plans, size_t i, Box& box) {
+    if (!ed || i >= plans.size()) return false;
+    const Spot& p = plans[i];
+    bool light = p.on >= 0 && (size_t)p.on < plans.size();
+    const Spot& base = light ? plans[(size_t)p.on] : p;
+    int mi = MapOf(base.grid);
+    const Info* in = InfoOf(base.id);
+    if (mi < 0 || !in) return false;
+    const Map& m = ed->j.maps[(size_t)mi];
+    const Shape& s = ShapeOf(in->fx, in->fy, Turned(base.rot), 0);
+    box = light ? BoxAt(m, s, base.x, base.y, 1.05f, 0.2f) : BoxAt(m, s, base.x, base.y, 0.0f, HeightOf(*in));
+    return true;
+}
+
+std::string Build(const Layout& l, const Ctx& c) {
+    if (job) return kBusy;
+    if (l.items.empty() && l.workers.empty()) return "This build is empty";
+    Object* prop = CurrentProperty(c.player);
+    std::string why = Unusable(prop);
+    if (!why.empty()) return why;
+    if (!l.code.empty() && CodeOf(prop) != l.code)
+        return "This build is for " + (l.where.empty() ? std::string("another property") : l.where) + ". Go there first";
+    auto j = std::make_unique<Job>();
+    j->mode = mBuild;
+    j->layout = true;
+    j->plan = l;
+    j->prop = il2::Pin(prop);
+    j->code = CodeOf(prop);
+    j->where = NameOf(prop);
+    j->guest = c.session == core::Session::Client;
+    j->hire = A.hire && !l.workers.empty() && c.s.On("base_hire");
+    j->supplies = c.s.On("base_supplies");
+    j->unlocked = c.s.On("base_unlocked");
+    j->label = l.name.empty() ? std::string("your build") : l.name;
+    for (Object* g : il2::ListItems(un::Ref(prop, R.pGrids))) j->grids.push_back(un::Alive(g) ? il2::Pin(g) : 0);
+    Anchors(*j, prop, c.player);
+    Go(*j, sMaps, c.now);
+    job = std::move(j);
+    return {};
+}
+
+std::string Capture(const Ctx& c, Vec3 center, float range, Layout& out) {
+    out = Layout();
+    if (!A.capture) return "Saving areas is not available in this game version";
+    Object* prop = ed ? il2::Pinned(ed->j.prop) : nullptr;
+    if (!Live(prop)) prop = CurrentProperty(c.player);
+    if (!prop || !Owned(prop)) return "Stand inside a property you own first";
+    out.code = CodeOf(prop);
+    out.where = NameOf(prop);
+    std::vector<Object*> grids = il2::ListItems(un::Ref(prop, R.pGrids));
+    std::unordered_map<Object*, int> gridIx, ix, byNet;
+    for (size_t g = 0; g < grids.size(); ++g)
+        if (grids[g]) gridIx[grids[g]] = (int)g;
+    std::vector<Object*> kept, lights;
+    float r2 = range * range;
+    for (Object* it : il2::ListItems(un::Ref(prop, R.pItems))) {
+        if (!Live(it)) continue;
+        Vec3 p = un::Position(it);
+        float dx = p.x - center.x, dz = p.z - center.z;
+        if (dx * dx + dz * dz > r2 || std::fabs(p.y - center.y) > 6.0f) continue;
+        if (Is(it, R.procItem)) {
+            lights.push_back(it);
+            continue;
+        }
+        if (!Is(it, R.gridItem)) continue;
+        auto gi = gridIx.find(un::Ref(it, R.ownerGrid));
+        if (gi == gridIx.end()) continue;
+        std::string id = ItemIdOf(it);
+        if (id.empty() || !InfoOf(id)) continue;
+        un::Vec2 o = un::Val<un::Vec2>(it, R.origin, un::Vec2{});
+        ix[it] = (int)out.items.size();
+        out.items.push_back(Make(id, gi->second, (int)std::lround(o.x), (int)std::lround(o.y), Turned(un::Val<int>(it, R.rotation, 0)), -1));
+        kept.push_back(it);
+        if (out.items.size() >= 3000) break;
+    }
+    for (size_t k = 0; k < kept.size(); ++k)
+        if (Is(kept[k], R.floorRack) && R.netObject)
+            if (Object* no = un::Call(R.netObject, kept[k])) byNet[no] = (int)k;
+    for (Object* l : lights) {
+        auto r = byNet.find(RackNetOf(l));
+        if (r == byNet.end()) continue;
+        std::string id = ItemIdOf(l);
+        if (id.empty()) continue;
+        const Spot& rack = out.items[(size_t)r->second];
+        out.items.push_back(Make(id, rack.grid, rack.x, rack.y, 0, r->second));
+        byNet.erase(r);
+    }
+    auto find = [&ix](Object* o) {
+        auto f = o ? ix.find(o) : ix.end();
+        return f == ix.end() ? -1 : f->second;
+    };
+    for (size_t k = 0; k < kept.size(); ++k) {
+        if (Is(kept[k], R.ac)) {
+            if (Inst(R.acCur)) {
+                Setting st;
+                st.item = (int)k;
+                st.mode = std::clamp(un::Val<int>(kept[k], R.acCur, 0), 0, 2);
+                out.settings.push_back(st);
+            }
+            continue;
+        }
+        Object* cfg = Config(kept[k]);
+        if (!cfg) continue;
+        Setting st;
+        st.item = (int)k;
+        bool bed = Is(kept[k], R.bed), pot = Is(kept[k], R.pot);
+        if (bed || pot) {
+            st.seed = SelectedId(cfg, bed ? "Spawn" : "Seed");
+            for (const char* a : {"Additive1", "Additive2", "Additive3"}) st.adds.push_back(SelectedId(cfg, a));
+            while (!st.adds.empty() && st.adds.back().empty()) st.adds.pop_back();
+        }
+        if (Is(kept[k], R.chem)) {
+            Object* rf = RefOf(cfg, "Recipe");
+            Object* sel = rf ? un::Ref(rf, R.recipeSel) : nullptr;
+            if (sel) st.recipe = Text(un::Ref(sel, R.recipeTitle));
+        }
+        Object* df = RefOf(cfg, "Destination");
+        if (df) st.dest = find(un::Ref(df, R.objSelected));
+        if (!st.seed.empty() || !st.adds.empty() || st.dest >= 0 || !st.recipe.empty()) out.settings.push_back(st);
+    }
+    for (Object* e : EmployeesOf(prop)) {
+        Object* cfg = Config(e);
+        if (!cfg) continue;
+        Hire h;
+        h.type = std::clamp(un::Val<int>(e, R.empType, 0), 0, 3);
+        if (Object* f = RefOf(cfg, "Home")) h.home = find(un::Ref(f, R.objSelected));
+        if (Object* f = RefOf(cfg, "Supplies")) h.supplies = find(un::Ref(f, R.objSelected));
+        const char* field = h.type == 0 ? "Assigns" : h.type == 3 ? "Bins" : "Stations";
+        if (Object* f = RefOf(cfg, field))
+            for (Object* o : il2::ListItems(un::Ref(f, R.listSelected))) {
+                int x = find(o);
+                if (x >= 0) h.jobs.push_back(x);
+            }
+        std::vector<Route> rs;
+        if (Object* f = RefOf(cfg, "Routes"))
+            for (Object* r : il2::ListItems(un::Ref(f, R.routes))) {
+                if (!r) continue;
+                Route rt;
+                rt.from = find(un::Call(R.routeSrc, r));
+                rt.to = find(un::Call(R.routeDst, r));
+                if (rt.from < 0 || rt.to < 0) continue;
+                Object* flt = R.routeFilter ? un::Call(R.routeFilter, r) : nullptr;
+                if (flt) {
+                    rt.mode = un::Val<int>(flt, FieldOf(flt, "<Mode>k__BackingField"), -1);
+                    for (Object* d : il2::ListItems(RefOf(flt, "<Items>k__BackingField"))) {
+                        std::string id = IdOf(d);
+                        if (!id.empty()) rt.items.push_back(id);
+                    }
+                }
+                rs.push_back(rt);
+            }
+        if (h.home < 0 && h.supplies < 0 && h.jobs.empty() && rs.empty()) continue;
+        int wi = (int)out.workers.size();
+        for (Route& rt : rs) {
+            rt.worker = wi;
+            out.routes.push_back(rt);
+        }
+        out.workers.push_back(h);
+    }
+    if (out.items.empty()) return "There is nothing to save in that range";
+    return {};
+}
+
+void Count(const Ctx& c, Vec3 center, float range, int& items, int& workers, int& routes) {
+    items = workers = routes = 0;
+    Layout l;
+    if (!Capture(c, center, range, l).empty()) return;
+    items = (int)l.items.size();
+    workers = (int)l.workers.size();
+    routes = (int)l.routes.size();
+}
+
 }
 
 }

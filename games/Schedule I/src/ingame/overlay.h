@@ -23,5 +23,7 @@ bool Rendering();
 int VirtualKeyFor(int imguiKey);
 void LoadAtlas(const std::wstring& folder);
 void ReloadMap();
+void SetLook(bool on);
+bool TakeLook(float& dx, float& dy);
 
 }

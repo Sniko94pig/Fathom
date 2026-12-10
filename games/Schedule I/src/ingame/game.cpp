@@ -3,14 +3,11 @@
 #include "ingame/log.h"
 #include "ingame/unity.h"
 #include "MinHook.h"
-#include <nlohmann/json.hpp>
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <future>
 #include <unordered_set>
 
@@ -77,49 +74,26 @@ std::atomic<bool> aloneFlag{true};
 std::atomic<bool> guestFlag{false};
 std::wstring folder;
 s1game::Asker asker;
-std::unordered_set<std::string> dontAsk;
-std::unordered_set<std::string> sessionOk;
-std::vector<std::string> restoreCounts;
-bool dontAskLoaded = false;
+std::atomic<bool> askFirst{true};
 bool backedUp = false;
 bool backupClosed = false;
 std::future<std::string> backupJob;
 std::unordered_set<std::string> heldIds;
 std::vector<std::function<void()>> waiting;
 
-struct AskSpec {
+const char* const kAskFirst = "ask_first";
+const char* kBackupFirst[] = {"unlimited_cash", "free_stuff", "instant_grow", "instant_mix"};
+
+struct GuestHint {
     const char* id;
-    const char* key;
-    const char* title;
-    const char* body;
-    const char* yes;
-    bool every;
-    const char* guest = nullptr;
+    const char* hint;
 };
 
-const AskSpec kAsks[] = {
-    {"unlimited_cash", "unlimited_cash", "Unlimited cash?",
-     "Money you spend is not taken while this is on. What you buy stays in your save and can't be undone. Your saves are backed up first.",
-     "OK, don't ask again", false,
-     "Your own cash is not taken while this is on, also when you pay cash for workers, properties or cars. In a friend's game bank and "
-     "card payments still cost money as normal. What you buy stays in your friend's save and can't be undone."},
-    {"free_stuff", "free_stuff", "Everything for free?",
-     "Shops, deliveries, properties, cars and hiring cost nothing while this is on. What you get stays in your save and can't be undone. "
-     "Your saves are backed up first.",
-     "OK, don't ask again", false,
-     "In a friend's game only what you pay with your own cash is free, also workers, properties and cars you pay for in cash. Bank and "
-     "card payments and deliveries cost what the game says. What you get stays in your friend's save and can't be undone."},
-    {"instant_grow", "instant_grow", "Instant growing?",
-     "Plants and mushrooms finish growing right away. This changes your save and can't be undone. Your saves are backed up first.",
-     "OK, don't ask again", false},
-    {"instant_mix", "instant_mix", "Instant mixing and cooking?",
-     "Mixing, cooking, drying and worker packaging finish right away. This changes your save and can't be undone. Your saves are backed "
-     "up first.",
-     "OK, don't ask again", false},
-    {"no_limits", "", "Remove spawn limits?",
-     "You can spawn more than 10 at once and more than 30 cars or 30 people. Too many can make the game lag or crash.", "Remove limits",
-     true},
+const GuestHint kGuestHints[] = {
+    {"unlimited_cash", "In a friend's game your own cash never goes down. Bank and card payments still cost money"},
+    {"free_stuff", "In a friend's game only what you pay with your own cash is free, also workers, properties and cars"},
 };
+std::unordered_map<std::string, std::string> hostHints;
 
 std::unordered_map<std::string, float> sliderDefaults;
 Snap lastSnap, prevSnap;
@@ -165,33 +139,6 @@ Snap OffSnap(const Snap& from) {
     s.menuFocused = from.menuFocused;
     s.mapVisible = from.mapVisible;
     return s;
-}
-
-std::filesystem::path PrefsPath() { return std::filesystem::path(folder) / L"schedule1_prefs.json"; }
-
-void LoadDontAsk() {
-    if (dontAskLoaded) return;
-    dontAskLoaded = true;
-    try {
-        std::ifstream in(PrefsPath());
-        if (!in) return;
-        nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
-        if (j.is_object() && j.contains("dontAsk") && j["dontAsk"].is_array())
-            for (const auto& v : j["dontAsk"])
-                if (v.is_string()) dontAsk.insert(v.get<std::string>());
-    } catch (...) {
-    }
-}
-
-void SaveDontAsk() {
-    try {
-        nlohmann::json j;
-        j["dontAsk"] = nlohmann::json::array();
-        for (const std::string& k : dontAsk) j["dontAsk"].push_back(k);
-        std::ofstream out(PrefsPath(), std::ios::trunc);
-        out << j.dump(2);
-    } catch (...) {
-    }
 }
 
 bool BackedUp() { return backedUp || !model || !model->backupSaves || !model->lastBackup.empty(); }
@@ -243,66 +190,44 @@ void PumpBackup() {
     for (const auto& fn : fns) fn();
 }
 
-const AskSpec* SpecFor(const std::string& id) {
-    for (const AskSpec& a : kAsks)
-        if (id == a.id) return &a;
-    return nullptr;
+bool BackupFirst(const std::string& id) {
+    for (const char* b : kBackupFirst)
+        if (id == b) return true;
+    return false;
 }
 
-bool Confirmed(const AskSpec& a) {
-    LoadDontAsk();
-    return a.every ? sessionOk.count(a.id) > 0 : dontAsk.count(a.key) > 0;
-}
-
-void PopAsk(const AskSpec& a) {
-    if (!asker) return;
-    std::string id = a.id;
-    asker(a.title, GuestNow() && a.guest ? a.guest : a.body, a.yes, [id] {
-        const AskSpec* s = SpecFor(id);
-        if (!s || !model) return;
-        if (s->every) {
-            sessionOk.insert(id);
-        } else {
-            dontAsk.insert(s->key);
-            SaveDontAsk();
-        }
-        Feature* f = model->find(id);
-        if (!f) return;
-        core::SetFeature(*model, *f, true);
-        if (f->on) Note(f->label + " on");
-    });
-}
-
-void ToggleAsk(Feature& f) {
-    const AskSpec* a = SpecFor(f.id);
-    if (!a) return;
+void HoldForBackup(Feature& f) {
     if (!f.on) {
-        if (a->every) sessionOk.erase(a->id);
         heldIds.erase(f.id);
         return;
     }
-    if (!asker || Confirmed(*a)) {
-        if (a->every || BackedUp()) return;
-        if (StartBackup()) heldIds.insert(f.id);
-        else f.on = false;
-        return;
-    }
-    f.on = false;
-    f.counts = false;
-    restoreCounts.push_back(f.id);
-    PopAsk(*a);
+    if (heldIds.count(f.id) || BackedUp()) return;
+    if (StartBackup()) heldIds.insert(f.id);
+    else f.on = false;
 }
 
-void GateAsks() {
-    for (const std::string& id : restoreCounts)
-        if (Feature* f = model->find(id)) f->counts = true;
-    restoreCounts.clear();
-    for (Feature& f : model->features) {
-        if (f.kind != core::Kind::Toggle || !f.on) continue;
-        const AskSpec* a = SpecFor(f.id);
-        if (!a || !asker || Confirmed(*a)) continue;
-        f.on = false;
-        if (!a->every) PopAsk(*a);
+void GateBackups() {
+    for (Feature& f : model->features)
+        if (f.kind == core::Kind::Toggle && f.on && BackupFirst(f.id)) HoldForBackup(f);
+}
+
+void SyncAskFirst() {
+    Feature* f = model->find(kAskFirst);
+    bool on = !f || f->on;
+    askFirst = on;
+    model->askTeleport = on;
+}
+
+void SwapHints(bool guest) {
+    for (const GuestHint& h : kGuestHints) {
+        Feature* f = model->find(h.id);
+        if (!f) continue;
+        if (guest) {
+            hostHints[h.id] = f->hint;
+            f->hint = h.hint;
+        } else if (auto it = hostHints.find(h.id); it != hostHints.end()) {
+            f->hint = it->second;
+        }
     }
 }
 
@@ -340,6 +265,7 @@ void ApplyBroken() {
 void ApplyGuest(bool guest) {
     if (guest == guestApplied) return;
     guestApplied = guest;
+    SwapHints(guest);
     for (Feature& f : model->features) {
         if (!HostRow(f.id)) continue;
         if (guest) {
@@ -364,7 +290,8 @@ Snap TakeSnap() {
     if (!g.owns_lock()) return lastSnap;
     if (!droppedPending.empty()) ApplyDropped();
     ApplyBroken();
-    GateAsks();
+    GateBackups();
+    SyncAskFirst();
     PumpBackup();
     if (sessionKnown && model->session != lastSession) model->session = lastSession;
     model->guestCheats = sessionKnown && lastSession == core::Session::Client;
@@ -691,25 +618,27 @@ void Broken(const std::string& id, const std::string& why) {
     brokenPending.push_back({id, why});
 }
 
-Asked AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then) {
-    LoadDontAsk();
-    if (dontAsk.count(key) || !asker) return AfterBackup(then);
-    std::string k = key;
-    std::function<void()> fn = then;
-    asker(title, body, "OK, don't ask again", [k, fn] {
-        dontAsk.insert(k);
-        SaveDontAsk();
-        AfterBackup(fn);
-    });
-    return Asked::Asking;
-}
+Asked Backup(const std::function<void()>& then) { return AfterBackup(then); }
 
-void Warn(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
-    if (!asker) {
+bool AskFirstOn() { return askFirst.load(); }
+
+void AskFirst(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
+    if (!askFirst.load() || !asker) {
         then();
         return;
     }
     asker(title, body, yes, then);
+}
+
+Asked AskSaved(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
+    if (!askFirst.load() || !asker) return AfterBackup(then);
+    std::function<void()> fn = then;
+    asker(title, body, yes, [fn] { AfterBackup(fn); });
+    return Asked::Asking;
+}
+
+void AskTeleport(const std::string& where, const std::function<void()>& go) {
+    AskFirst("Teleport?", "Teleport to " + where + "?", "Teleport", go);
 }
 
 bool NoLimits() { return limitsOff.load(); }
@@ -837,7 +766,7 @@ bool Prepare(std::string& err) {
     W.lobbyPlayers = W.lobby ? un::M(W.lobby, "get_PlayerCount", 0) : nullptr;
     if (slots.empty()) {
         for (const Group* g : {&PlayerGroup(), &MoneyGroup(), &ProductionGroup(), &WorldGroup(), &VehicleGroup(), &WeaponGroup(),
-                               &EspGroup(), &SpawnGroup(), &MapGroup(), &BaseGroup()}) {
+                               &EspGroup(), &SpawnGroup(), &MapGroup(), &BaseGroup(), &EditorGroup(), &CustomerGroup()}) {
             Slot sl;
             sl.g = g;
             std::string gerr;
@@ -857,6 +786,16 @@ void Wire(core::Model& m, std::mutex& lock) {
         if (f.kind == core::Kind::Slider) sliderDefaults[f.id] = f.def;
     auto none = [](Feature&) {};
     for (Feature& f : m.features) {
+        if (f.id == kAskFirst) {
+            f.available = true;
+            f.apply = [](Feature& row) {
+                askFirst = row.on;
+                if (model) model->askTeleport = row.on;
+            };
+            askFirst = f.on;
+            m.askTeleport = f.on;
+            continue;
+        }
         const Group* owner = nullptr;
         for (Slot& sl : slots)
             if (sl.ok && sl.g->supported && sl.g->supported(f.id)) {
@@ -881,11 +820,19 @@ void Wire(core::Model& m, std::mutex& lock) {
                     row.result = "Load a save first";
                     return;
                 }
-                std::lock_guard<std::mutex> g(qLock);
-                if (queued.size() < 16) queued.push_back(id);
+                auto push = [id] {
+                    std::lock_guard<std::mutex> g(qLock);
+                    if (queued.size() < 16) queued.push_back(id);
+                };
+                if (id == "remove_spawned" && askFirst.load() && asker) {
+                    asker("Remove spawned?", "Removes the police, Benzies and cars this menu spawned.", "Remove", push);
+                    row.result = "Confirm to remove";
+                    return;
+                }
+                push();
             };
-        } else if (f.kind == core::Kind::Toggle && SpecFor(f.id)) {
-            f.apply = [](Feature& row) { ToggleAsk(row); };
+        } else if (f.kind == core::Kind::Toggle && BackupFirst(f.id)) {
+            f.apply = [](Feature& row) { HoldForBackup(row); };
         } else {
             f.apply = none;
         }

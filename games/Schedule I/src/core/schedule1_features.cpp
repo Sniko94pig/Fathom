@@ -81,7 +81,7 @@ Feature& Number(Model& m, Tab tab, const char* group, const char* id, const char
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(110);
+    m.features.reserve(128);
     m.tabs = {Player, Combat, Business, World, Spawn, Esp, Tab::Settings};
     m.plainTabs = {Combat, Spawn, Esp};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE}, {Combat, "Combat", ICON_CROSSHAIR}, {Business, "Business", ICON_WAREHOUSE},
@@ -98,6 +98,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Player, "Drugs", "endless_drugs", "Endless drug effects", "Drug effects on you never wear off until you turn this off");
     Toggle(m, Player, "Stealth", "invisible", "Invisibility", "Police and people can't see you, so they don't chase, report or react");
     Toggle(m, Player, "Stealth", "police_ignore", "Police ignore you", "The police never chase, search or arrest you");
+    Action(m, Player, "Stealth", "clear_wanted", "Clear wanted level", "Stops a police chase and clears your crimes right away", "Clear");
     Toggle(m, Player, "Stealth", "pickpocket", "Always successful pickpocketing", "Every pickpocket attempt works");
     Slider(m, Player, "Movement", "move_speed", "Move speed", "How fast you walk and run", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx");
     Slider(m, Player, "Movement", "jump_height", "Jump height", "How high you jump", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx");
@@ -155,6 +156,12 @@ void BuildFeatures(Model& m) {
     Action(m, Business, "Base builds", "base_homes", "Worker homes",
            "Lockers for every worker who needs a home and every free worker spot, with a week of wages", "Build");
     Action(m, Business, "Base builds", "base_lounge", "Lounge", "A rug, TV, table, jukebox, lamps and a clock to make the place nice", "Build");
+    Action(m, Business, "Build editor", "build_editor", "Build editor",
+           "Fly around with a free camera, place items yourself from a list, then build them all at once", "Open");
+    Action(m, Business, "Build editor", "saved_builds", "Saved builds",
+           "Your own builds and saved areas. Build them again, rename or delete them", "Open");
+    Action(m, Business, "Build editor", "save_area", "Save an area",
+           "Saves the items, workers and routes around you, in a range you pick, as a build", "Open");
 
     Slider(m, World, "Time", "game_speed", "Game speed", "Makes the whole game faster or slower. Only when you play alone", 0.25f, 5.0f,
            1.0f, 0.05f, "%.2fx");
@@ -167,6 +174,10 @@ void BuildFeatures(Model& m) {
     Page(m, World, "Cars", "bring_car", "Bring or spawn a car", "Pick one of your cars to bring it to you, or spawn a new one",
          "spawner");
     Page(m, World, "Map", "map", "Map", "See the whole map and teleport anywhere", "map");
+    Feature& tpc = Number(m, World, "Map", "tp_customer", "Teleport to customer",
+                          "Takes you to the customer of your next deal. Type a name to go to that customer instead", "Name, or empty for your next deal",
+                          "Go");
+    tpc.digits = false;
 
     Page(m, Spawn, "Items", "add_items", "Add items", "Every item in the game, with pictures", "add_items");
     Page(m, Spawn, "Cars", "vehicle_spawner", "Cars", "Spawn a new car or bring one of yours to you", "spawner");
@@ -192,6 +203,10 @@ void BuildFeatures(Model& m) {
     Option(m, Esp, "Show", "esp_suppliers", "Suppliers", "People who sell you seeds and supplies", true);
     Option(m, Esp, "Show", "esp_others", "Other people", "Everyone else", false);
     Option(m, Esp, "Show", "esp_vehicles", "Cars", "Cars, yours in a different color", false);
+
+    Option(m, Tab::Settings, "Safety", "ask_first", "Ask \"Are you sure?\"",
+           "Asks before every teleport, base build, Fill everything, Undo last build, Remove spawned and building from the editor", true);
+    m.settingsCard = "Schedule I";
 
     m.mapDrawn = true;
     m.mapWords.chips = {"Cars", "Your places", "For sale", "Buildings"};

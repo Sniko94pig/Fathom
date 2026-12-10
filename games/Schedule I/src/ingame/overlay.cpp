@@ -72,6 +72,8 @@ std::mutex evLock;
 std::vector<Ev> events;
 std::atomic<float> rawDx{0}, rawDy{0};
 std::atomic<bool> menuCapture{false};
+std::atomic<bool> lookOn{false};
+std::atomic<float> lookDx{0}, lookDy{0};
 float vx = -1, vy = -1;
 bool rawSeen = false;
 
@@ -251,7 +253,21 @@ void FeedInput() {
     GetCursorInfo(&ci);
     bool osCursor = (ci.flags & CURSOR_SHOWING) != 0;
     float dx = rawDx.exchange(0), dy = rawDy.exchange(0);
-    if (osCursor || !rawSeen) {
+    bool looking = want && lookOn.load() && rawSeen;
+    if (looking) {
+        lookDx.fetch_add(dx);
+        lookDy.fetch_add(dy);
+    }
+    if (looking) {
+        if (vx < 0) {
+            vx = io.DisplaySize.x * 0.5f;
+            vy = io.DisplaySize.y * 0.5f;
+        }
+        if (osCursor) {
+            POINT p{(LONG)(vx / sx), (LONG)(vy / sy)};
+            if (ClientToScreen(hwnd, &p)) SetCursorPos(p.x, p.y);
+        }
+    } else if (osCursor || !rawSeen) {
         POINT p;
         if (GetCursorPos(&p) && ScreenToClient(hwnd, &p)) {
             vx = (float)p.x * sx;
@@ -570,6 +586,20 @@ int VirtualKeyFor(int imguiKey) {
 }
 
 void ReloadMap() { mapTried = false; }
+
+void SetLook(bool on) {
+    if (!on) {
+        lookDx = 0;
+        lookDy = 0;
+    }
+    lookOn = on;
+}
+
+bool TakeLook(float& dx, float& dy) {
+    dx = lookDx.exchange(0);
+    dy = lookDy.exchange(0);
+    return rawSeen;
+}
 
 void LoadAtlas(const std::wstring& folder) {
     std::lock_guard<std::mutex> g(atlasLock);

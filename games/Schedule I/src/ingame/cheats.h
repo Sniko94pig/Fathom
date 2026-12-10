@@ -73,8 +73,11 @@ void CarMarkers(std::vector<core::Marker>& out);
 enum class Asked { Done, Later, Asking, Failed };
 
 bool Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);
-Asked AskOnce(const std::string& key, const std::string& title, const std::string& body, const std::function<void()>& then);
-void Warn(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
+Asked Backup(const std::function<void()>& then);
+bool AskFirstOn();
+void AskFirst(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
+Asked AskSaved(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
+void AskTeleport(const std::string& where, const std::function<void()>& go);
 bool NoLimits();
 int SpawnCap(int wanted, int alive, int perClick, int total);
 bool InWorldNow();
@@ -107,5 +110,7 @@ const Group& EspGroup();
 const Group& SpawnGroup();
 const Group& MapGroup();
 const Group& BaseGroup();
+const Group& EditorGroup();
+const Group& CustomerGroup();
 
 }
