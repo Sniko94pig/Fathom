@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace schedule1 {
@@ -65,7 +66,10 @@ std::vector<Spawned> people;
 std::vector<std::string> iconQueue;
 size_t iconNext = 0;
 bool iconsDone = false, iconDirMade = false;
-int iconsTried = 0, iconsWritten = 0;
+int iconsTried = 0, iconsWritten = 0, iconsFresh = 0;
+std::unordered_set<std::string> iconQueued;
+int regCount = -1, regIcons = -1;
+double nextRegCheck = 0;
 
 bool Inst(const Fld& f) { return f && !f.isStatic; }
 
@@ -112,6 +116,14 @@ Object* ItemDef(const std::string& id) {
     return un::Alive(d) ? d : nullptr;
 }
 
+int IconCount(const std::vector<Object*>& defs) {
+    if (!Inst(R.defIcon)) return 0;
+    int n = 0;
+    for (Object* d : defs)
+        if (un::Alive(d) && un::Alive(un::Ref(d, R.defIcon))) ++n;
+    return n;
+}
+
 void BuildItems(double now) {
     if (itemsBuilt || now < nextItemTry || itemTries >= 30) return;
     ++itemTries;
@@ -127,6 +139,7 @@ void BuildItems(double now) {
         std::string id = StrOf(un::Ref(d, R.defId));
         if (id.empty() || seen[id]) continue;
         seen[id] = true;
+        if (id == "defaultweed" || (Inst(R.defIcon) && !un::Alive(un::Ref(d, R.defIcon)))) continue;
         std::string name = StrOf(un::Ref(d, R.defName));
         core::Item it;
         it.id = id;
@@ -134,8 +147,13 @@ void BuildItems(double now) {
         it.category = CatName(un::Val<int>(d, R.defCat, -1));
         it.hidden = name.empty();
         items.push_back(it);
-        if (A.icons && SafeFile(id)) iconQueue.push_back(id);
+        if (A.icons && SafeFile(id) && iconQueued.insert(id).second) {
+            iconQueue.push_back(id);
+            iconsDone = false;
+        }
     }
+    regCount = (int)defs.size();
+    regIcons = IconCount(defs);
     std::sort(items.begin(), items.end(), [](const core::Item& a, const core::Item& b) {
         if (a.category != b.category) return a.category < b.category;
         return a.name < b.name;
@@ -237,9 +255,30 @@ void StepIcons() {
     bool gaveUp = iconsTried >= 24 && iconsWritten == 0;
     if (iconNext < iconQueue.size() && !gaveUp) return;
     iconsDone = true;
-    if (gaveUp) LOG("item pictures could not be saved, the menu shows category pictures instead");
-    else LOG("item pictures ready (%d new)", iconsWritten);
-    if (iconsWritten > 0) overlay::LoadAtlas(dir);
+    if (gaveUp) {
+        iconNext = iconQueue.size();
+        LOG("item pictures could not be saved, the menu shows category pictures instead");
+        return;
+    }
+    int fresh = iconsWritten - iconsFresh;
+    iconsFresh = iconsWritten;
+    LOG("item pictures ready (%d new)", fresh);
+    if (fresh > 0) overlay::LoadAtlas(dir);
+}
+
+void WatchRegistry(double now) {
+    if (!itemsBuilt || now < nextRegCheck) return;
+    nextRegCheck = now + 5.0;
+    Object* reg = Singleton(R.registry);
+    Object* list = reg && R.allItems ? un::Call(R.allItems, reg) : nullptr;
+    std::vector<Object*> defs = il2::ListItems(list);
+    int n = (int)defs.size(), icons = IconCount(defs);
+    if (n <= 0 || (n == regCount && icons == regIcons)) return;
+    LOG("items: the game list changed (%d items, %d pictures)", n, icons);
+    itemsBuilt = false;
+    itemsShown = false;
+    itemTries = 0;
+    nextItemTry = 0;
 }
 
 void AddItems(const std::string& id, int wanted) {
@@ -563,6 +602,7 @@ bool Resolve(std::string& err) {
 void Tick(const Ctx& c) {
     if (c.stopping) return;
     if (A.items && c.inWorld) {
+        WatchRegistry(c.now);
         BuildItems(c.now);
         PublishItems();
         StepIcons();
@@ -606,10 +646,7 @@ void Wire(core::Model& m, std::mutex& lock) {
             }
             std::string id = it.id;
             int count = std::clamp(n, 1, kMaxAdd);
-            AskOnce("add_items", "Add items?",
-                    GuestNow() ? "Items you add stay with your character in your friend's save."
-                               : "Items you add stay in your save. Your saves are backed up first.",
-                    [id, count] { Queue("add_items", [id, count](const Ctx&) { AddItems(id, count); }); });
+            Backup([id, count] { Queue("add_items", [id, count](const Ctx&) { AddItems(id, count); }); });
         };
     }
     if (A.police || A.goons || A.bring) {
