@@ -19,7 +19,7 @@ const char* kSearch[] = {"Assembly-CSharp",          "UnityEngine.CoreModule", "
                          "UnityEngine.UIModule",     "UnityEngine.AudioModule", "UnityEngine.XRModule",     "UnityEngine.InputLegacyModule",
                          "UnityEngine.TextRenderingModule", "PhotonVoice",      "PhotonVoice.API",          "PhotonVoice.PUN",
                          "Photon3Unity3D",           "PhotonRealtime",         "PhotonUnityNetworking",    "PlayFab",
-                         "mscorlib"};
+                         "mscorlib",                 "Oculus.VR"};
 
 mono::Image* Img(const char* assembly) {
     if (!assembly || !*assembly) return nullptr;

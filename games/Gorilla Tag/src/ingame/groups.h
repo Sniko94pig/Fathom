@@ -113,3 +113,14 @@ std::vector<std::string> Outfit();
 void SetOutfit(const std::vector<std::string>& ids);
 
 }
+
+namespace gthz {
+
+bool Resolve();
+bool Supported(const std::string& id);
+void Tick(const gt::Ctx& c);
+void Release(const gt::Ctx& c);
+void Action(const std::string& id, const std::vector<std::string>& in, const gt::Ctx& c);
+std::string Result(const std::string& id, const std::vector<std::string>& in);
+
+}

@@ -56,6 +56,7 @@ const Group kGroups[] = {
     {"rooms", "room", gtroom::Resolve, gtroom::Supported, gtroom::Tick, gtroom::Release, gtroom::Action, gtroom::Result},
     {"names", "name", gtname::Resolve, gtname::Supported, gtname::Tick, gtname::Release, gtname::Action, gtname::Result},
     {"cosmetics", "cosmetic", gtcos::Resolve, gtcos::Supported, gtcos::Tick, gtcos::Release, gtcos::Action, gtcos::Result},
+    {"hz", "Hz", gthz::Resolve, gthz::Supported, gthz::Tick, gthz::Release, gthz::Action, gthz::Result},
 };
 
 const char* const kPrefs[] = {"vr_sounds", "vr_haptics", "vr_ray", "leave_hold", "leave_time"};
@@ -89,6 +90,7 @@ World world;
 std::mutex qLock;
 std::vector<Job> queued;
 std::vector<std::string> notes;
+std::vector<std::pair<std::string, float>> pendingValues;
 std::string settingsNote;
 
 std::atomic<int> stop{0};
@@ -258,11 +260,24 @@ void ApplyOff() {
     pendingOff.clear();
 }
 
+void ApplyValues() {
+    std::vector<std::pair<std::string, float>> todo;
+    {
+        std::lock_guard<std::mutex> q(qLock);
+        todo.swap(pendingValues);
+    }
+    for (const auto& [id, v] : todo) {
+        Feature* f = model->find(id);
+        if (f && f->kind == Kind::Slider && f->available && !f->building) core::SetValue(*model, *f, v);
+    }
+}
+
 void TakeSnap() {
     if (!modelLock || !model) return;
     std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
     if (!g.owns_lock()) return;
     if (!pendingOff.empty()) ApplyOff();
+    ApplyValues();
     model->inWorld = world.ready;
     for (const Feature& f : model->features) {
         bool live = f.available && !f.building;
@@ -1045,6 +1060,17 @@ void Ctx::Note(const std::string& text) const { gt::Note(text); }
 void Note(const std::string& text) {
     std::lock_guard<std::mutex> g(qLock);
     if (notes.size() < 32) notes.push_back(text);
+}
+
+void SetSlider(const std::string& id, float value) {
+    if (!std::isfinite(value)) return;
+    std::lock_guard<std::mutex> g(qLock);
+    for (auto& p : pendingValues)
+        if (p.first == id) {
+            p.second = value;
+            return;
+        }
+    if (pendingValues.size() < 16) pendingValues.emplace_back(id, value);
 }
 
 const std::wstring& Folder() { return folder; }

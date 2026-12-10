@@ -30,6 +30,7 @@ struct Ctx {
 };
 
 void Note(const std::string& text);
+void SetSlider(const std::string& id, float value);
 const std::wstring& Folder();
 
 struct Scaled {

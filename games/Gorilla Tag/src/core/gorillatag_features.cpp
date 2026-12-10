@@ -102,6 +102,8 @@ void BuildFeatures(Model& m) {
     Slider(m, Movement, "player_speed", "Player speed", "How fast you can go", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
     Toggle(m, Movement, "legit_speed", "Legit speed boost", "About the speed taggers get");
     Slider(m, Movement, "jump_power", "Jump power", "How far your arms push you", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "hz_changer", "Hz changer", "Runs your headset at the Hz you pick below");
+    Personal(Slider(m, Movement, "hz_rate", "Hz", "Snaps to your headset's rates, like 72 or 120", 60.0f, 144.0f, 120.0f, 1.0f, "%.0f Hz"));
 
     Toggle(m, Tagging, "tag_aura", "Tag aura", "Tags players close to you by itself");
     Slider(m, Tagging, "tag_aura_range", "Tag aura range", "How close a player has to be for Tag aura", 0.5f, 2.0f, 1.2f, 0.1f, "%.1f m");
