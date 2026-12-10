@@ -3,6 +3,8 @@
 #include "ingame/patch.h"
 #include <windows.h>
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -40,10 +42,10 @@ const Vec3 kDown{0, -1, 0};
 using RayFn = bool (*)(const Vec3*, const Vec3*, RayHit*, float, int, int, const void*);
 
 struct Refs {
-    Class *car = nullptr, *manager = nullptr, *player = nullptr, *movement = nullptr, *box = nullptr, *input = nullptr;
-    Fld vRb, vBox, vTop, vGear, vDriver;
+    Class *car = nullptr, *manager = nullptr, *player = nullptr, *movement = nullptr, *box = nullptr, *input = nullptr, *loader = nullptr;
+    Fld vRb, vBox, vTop, vGear, vDriver, vGuid;
     Fld mPrefabs, mOwned;
-    Fld pmVehicle;
+    Fld pmVehicle, lPath;
     Method *name = nullptr, *code = nullptr, *dims = nullptr, *setTransform = nullptr, *exitCar = nullptr, *occupied = nullptr,
            *parked = nullptr, *exitParkNet = nullptr, *exitPark = nullptr, *destroy = nullptr, *spawn = nullptr, *setServer = nullptr,
            *setLocal = nullptr, *isOwned = nullptr;
@@ -92,6 +94,12 @@ double lastUpright = -10.0;
 double lastList = -10.0;
 std::vector<core::Item> shown;
 std::vector<uint32_t> spawned;
+using CarId = std::array<uint8_t, 16>;
+std::vector<CarId> carsWaiting;
+std::wstring carsFile;
+bool carsRead = false;
+bool carsDirty = false;
+double carsDirtyAt = 0.0;
 std::vector<uint32_t> guestCars;
 ULONGLONG guestCarsAt = 0;
 Undo undo;
@@ -606,7 +614,148 @@ Object* PrefabFor(Object* mgr, const std::string& code) {
     return nullptr;
 }
 
+bool IdOf(Object* car, CarId& id) {
+    if (!car || !Inst(R.vGuid)) return false;
+    id = un::Val<CarId>(car, R.vGuid);
+    for (uint8_t b : id)
+        if (b) return true;
+    return false;
+}
+
+int HexDigit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+std::wstring CarsFile() {
+    if (GuestNow() || !Inst(R.lPath)) return {};
+    Object* lm = Singleton(R.loader);
+    std::string path = lm ? il2::Str(un::Ref(lm, R.lPath)) : std::string();
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char ch : path) {
+        if (ch == '/' || ch == '\\') {
+            if (!cur.empty()) parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur += std::isalnum((unsigned char)ch) || ch == '-' ? ch : '_';
+        }
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    if (parts.size() < 2) return {};
+    std::string key = parts[parts.size() - 2] + "_" + parts.back();
+    if (key.size() > 120) key.resize(120);
+    std::wstring dir = Folder() + L"\\spawned cars";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir + L"\\" + std::wstring(key.begin(), key.end()) + L".txt";
+}
+
+void ReadCars() {
+    if (carsRead) return;
+    std::wstring file = CarsFile();
+    if (file.empty()) return;
+    std::string text;
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) return;
+    } else {
+        text.assign(256 * 1024, '\0');
+        DWORD got = 0;
+        BOOL ok = ReadFile(h, text.data(), (DWORD)text.size(), &got, nullptr);
+        CloseHandle(h);
+        if (!ok) return;
+        text.resize(got);
+    }
+    carsFile = file;
+    carsRead = true;
+    carsWaiting.clear();
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t e = text.find('\n', i);
+        if (e == std::string::npos) e = text.size();
+        std::string line = text.substr(i, e - i);
+        i = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() != 32) continue;
+        CarId id{};
+        bool good = true;
+        for (size_t k = 0; k < id.size() && good; ++k) {
+            int hi = HexDigit(line[k * 2]), lo = HexDigit(line[k * 2 + 1]);
+            good = hi >= 0 && lo >= 0;
+            id[k] = (uint8_t)(hi * 16 + lo);
+        }
+        if (good && std::find(carsWaiting.begin(), carsWaiting.end(), id) == carsWaiting.end()) carsWaiting.push_back(id);
+    }
+}
+
+void WriteCars() {
+    if (!carsRead || carsFile.empty()) return;
+    std::string text;
+    auto add = [&](const CarId& id) {
+        static const char* kDigits = "0123456789abcdef";
+        for (uint8_t b : id) {
+            text += kDigits[b >> 4];
+            text += kDigits[b & 15];
+        }
+        text += "\r\n";
+    };
+    for (uint32_t h : spawned) {
+        CarId id;
+        if (IdOf(il2::Pinned(h), id)) add(id);
+    }
+    for (const CarId& id : carsWaiting) add(id);
+    if (text.empty()) {
+        DeleteFileW(carsFile.c_str());
+        return;
+    }
+    std::wstring tmp = carsFile + L".tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        LOG("vehicles: could not save the spawned cars list");
+        return;
+    }
+    DWORD put = 0;
+    BOOL ok = WriteFile(f, text.data(), (DWORD)text.size(), &put, nullptr);
+    CloseHandle(f);
+    if (!ok || put != (DWORD)text.size() || !MoveFileExW(tmp.c_str(), carsFile.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmp.c_str());
+        LOG("vehicles: could not save the spawned cars list");
+    }
+}
+
+void WriteCarsWhenReady(double now) {
+    if (!carsDirty) return;
+    bool ready = true;
+    for (uint32_t h : spawned) {
+        Object* car = il2::Pinned(h);
+        CarId id;
+        if (car && un::Alive(car) && !IdOf(car, id)) ready = false;
+    }
+    if (!ready && now - carsDirtyAt < 5.0) return;
+    carsDirty = false;
+    WriteCars();
+}
+
+void FindCars() {
+    ReadCars();
+    if (carsWaiting.empty()) return;
+    for (Object* car : OwnedCars(Singleton(R.manager))) {
+        CarId id;
+        if (!IdOf(car, id)) continue;
+        auto it = std::find(carsWaiting.begin(), carsWaiting.end(), id);
+        if (it == carsWaiting.end()) continue;
+        carsWaiting.erase(it);
+        bool known = false;
+        for (uint32_t h : spawned) known = known || il2::Pinned(h) == car;
+        if (!known) spawned.push_back(il2::Pin(car));
+    }
+}
+
 int AliveSpawned() {
+    FindCars();
     std::vector<uint32_t> keep;
     for (uint32_t h : spawned) {
         Object* o = il2::Pinned(h);
@@ -692,6 +841,8 @@ void SpawnCars(const Ctx& c, const std::string& code, int wanted) {
         Note("No room for a car here, try a more open spot");
         return;
     }
+    carsDirty = true;
+    carsDirtyAt = c.now;
     std::string msg = "Spawned " + std::to_string(made) + " x " + name;
     if (made < n) msg += ", no room for more";
     else if (n < wanted) msg += alive + made >= kMaxSpawned ? ", the spawn limit is reached" : ", the most at once";
@@ -723,6 +874,9 @@ bool Resolve(std::string& err) {
     R.mPrefabs = un::F(R.manager, "VehiclePrefabs");
     R.mOwned = un::F(R.manager, "PlayerOwnedVehicles");
     R.pmVehicle = un::F(R.movement, "<CurrentVehicle>k__BackingField");
+    R.vGuid = un::F(R.car, "<GUID>k__BackingField");
+    R.loader = un::C("Assembly-CSharp", "ScheduleOne.Persistence", "LoadManager");
+    R.lPath = un::F(R.loader, "<LoadedGameFolderPath>k__BackingField");
 
     R.name = un::M(R.car, "get_VehicleName", 0);
     R.code = un::M(R.car, "get_VehicleCode", 0);
@@ -784,6 +938,7 @@ void Tick(const Ctx& c) {
     else if (flyRb.held()) StopCarFly();
     if (driving && !fly && A.flip && c.s.On("car_noflip")) Upright(driving, c.now);
     if (pend.on) RunPending(c);
+    if (c.inWorld) WriteCarsWhenReady(c.now);
     Publish(c);
 }
 
@@ -794,8 +949,13 @@ void Release(const Ctx& c) {
     pend = Pending{};
     undo.have = false;
     undo.car.reset();
+    if (carsDirty) WriteCars();
+    carsDirty = false;
     for (uint32_t h : spawned) il2::Unpin(h);
     spawned.clear();
+    carsWaiting.clear();
+    carsFile.clear();
+    carsRead = false;
     DropGuestCars();
     lastUpright = -10.0;
     lastList = -10.0;
@@ -901,6 +1061,8 @@ bool UndoTeleport(const Ctx& c, std::string& result) {
 bool CanUndoTeleport() { return undo.have; }
 
 int RemoveSpawnedCars(int& skipped) {
+    FindCars();
+    carsWaiting.clear();
     skipped = 0;
     int removed = 0;
     Object* mgr = Singleton(R.manager);
@@ -927,6 +1089,7 @@ int RemoveSpawnedCars(int& skipped) {
         ++removed;
     }
     spawned.swap(keep);
+    WriteCars();
     return removed;
 }
 
