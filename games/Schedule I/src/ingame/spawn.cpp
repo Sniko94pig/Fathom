@@ -36,7 +36,7 @@ struct Refs {
     Class *registry = nullptr, *inventory = nullptr, *goonPool = nullptr, *station = nullptr, *police = nullptr, *npc = nullptr,
           *building = nullptr, *texture = nullptr, *sprite = nullptr, *renderTexture = nullptr, *graphics = nullptr,
           *texture2d = nullptr, *imageConversion = nullptr;
-    Fld defName, defId, defCat, defIcon, defStack, stations, stPool, pAuto, nMovement, nBuilding, nVehicle;
+    Fld defName, defId, defCat, defIcon, defStack, stations, stPool, pAuto, nMovement, nBuilding, nVehicle, gSpawned;
     Method *allItems = nullptr, *getItem = nullptr, *canFit = nullptr, *addItem = nullptr, *pull = nullptr, *deactivate = nullptr,
            *spawnGoon = nullptr, *despawn = nullptr, *warp = nullptr, *exitBuilding = nullptr;
     Method *spriteTex = nullptr, *spriteRect = nullptr, *spritePacked = nullptr, *texW = nullptr, *texH = nullptr, *rtGet = nullptr,
@@ -390,15 +390,38 @@ bool Warp(Object* npc, Vec3 pos) {
     return ok;
 }
 
-int AlivePeople() {
+void Prune() {
+    if (people.empty()) return;
+    std::unordered_set<Object*> pooled;
+    bool cops = false;
+    for (const Spawned& s : people) cops = cops || s.cop;
+    if (cops && R.stations && Inst(R.stPool))
+        for (Object* st : il2::ListItems(un::Static(R.stations))) {
+            Object* pool = un::Alive(st) ? un::Ref(st, R.stPool) : nullptr;
+            if (pool)
+                for (Object* o : il2::ListItems(pool)) pooled.insert(o);
+        }
     std::vector<Spawned> keep;
     for (Spawned& s : people) {
         Object* o = il2::Pinned(s.h);
-        if (o && un::Alive(o)) keep.push_back(s);
-        else il2::Unpin(s.h);
+        bool gone = !o || !un::Alive(o);
+        if (!gone && s.cop && pooled.count(o)) {
+            un::SetVal<bool>(o, R.pAuto, s.autoOff);
+            gone = true;
+        }
+        if (!gone && !s.cop && Inst(R.gSpawned) && !un::Val<bool>(o, R.gSpawned, true)) gone = true;
+        if (gone) il2::Unpin(s.h);
+        else keep.push_back(s);
     }
     people.swap(keep);
-    return (int)people.size();
+}
+
+int AlivePeople() {
+    Prune();
+    int n = 0;
+    for (const Spawned& s : people)
+        if (!NpcDead(il2::Pinned(s.h))) ++n;
+    return n;
 }
 
 Object* FreeStation(Vec3 me) {
@@ -491,6 +514,7 @@ void BringPerson(const Ctx& c, int id) {
 }
 
 void RemoveAll() {
+    Prune();
     int removed = 0;
     for (Spawned& s : people) {
         Object* o = il2::Pinned(s.h);
@@ -559,6 +583,7 @@ bool Resolve(std::string& err) {
     R.deactivate = un::M(R.police, "Deactivate", 0);
     R.spawnGoon = un::M(R.goonPool, "SpawnGoon", 1);
     R.despawn = un::M(goon, "Despawn", 0);
+    R.gSpawned = un::F(goon, "<IsGoonSpawned>k__BackingField");
     R.exitBuilding = un::M(R.npc, "ExitBuilding", std::vector<std::string>{"System.String"});
     R.warp = movement ? un::M(movement, "Warp", std::vector<std::string>{"UnityEngine.Vector3"}) : nullptr;
 
@@ -601,6 +626,7 @@ bool Resolve(std::string& err) {
 
 void Tick(const Ctx& c) {
     if (c.stopping) return;
+    if (c.inWorld) Prune();
     if (A.items && c.inWorld) {
         WatchRegistry(c.now);
         BuildItems(c.now);

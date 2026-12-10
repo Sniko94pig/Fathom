@@ -145,6 +145,11 @@ float NpcHealth(Object* npc) {
     return std::fmin(1.0f, cur / top);
 }
 
+bool NpcDead(Object* npc) {
+    Object* hp = npc ? un::Ref(npc, R.nHealth) : nullptr;
+    return hp && un::Val<bool>(hp, R.hDead, false);
+}
+
 bool NpcWaiting(Object* npc) {
     if (!npc || !NpcsReady()) return false;
     Info& in = InfoOf(npc);

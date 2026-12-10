@@ -97,6 +97,7 @@ bool NpcUp(il2::Object* npc);
 float NpcHeight(il2::Object* npc);
 bool NpcChest(il2::Object* npc, un::Vec3& out);
 float NpcHealth(il2::Object* npc);
+bool NpcDead(il2::Object* npc);
 bool NpcWaiting(il2::Object* npc);
 void ForgetNpcs();
 
