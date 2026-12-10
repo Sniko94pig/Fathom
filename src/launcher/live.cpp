@@ -139,9 +139,33 @@ Game::Game(core::Model& model, const wchar_t* name, const wchar_t* name2) : m(mo
                 sliders[x.id].first = now;
                 return;
             }
+            if (x.kind != core::Kind::Toggle && own && Asks(x)) {
+                std::string id = x.id;
+                own->Ask(x.label + "?", x.hint, x.actionLabel.empty() ? std::string("Yes") : x.actionLabel, [this, id] {
+                    core::Feature* f = m.find(id);
+                    if (f && linked && f->available && !f->building) Queue(*f, "run", flink::Now());
+                });
+                return;
+            }
             Queue(x, x.kind == core::Kind::Toggle ? "on" : "run", now);
         };
     Offline(0);
+}
+
+void Game::AskFirst(const std::string& toggle, std::vector<std::string> ids) {
+    askToggle = toggle;
+    askIds = std::move(ids);
+}
+
+bool Game::Asks(const core::Feature& f) const {
+    if (askToggle.empty() || m.inGameMenu) return false;
+    const core::Feature* t = m.find(askToggle);
+    if (!t || !t->on) return false;
+    for (const std::string& id : askIds) {
+        if (id.empty()) continue;
+        if (id.back() == '*' ? f.id.compare(0, id.size() - 1, id, 0, id.size() - 1) == 0 : f.id == id) return true;
+    }
+    return false;
 }
 
 bool Game::Waiting() const { return linked && beat && flink::Now() > beat + 3000; }
@@ -253,6 +277,7 @@ void Game::DropPages() {
     m.mapMinX = m.mapMinY = m.mapMaxX = m.mapMaxY = 0;
     m.mapPhotos = 0;
     m.canUndoTeleport = false;
+    m.askTeleport = false;
     m.mapScanning = false;
     m.mapScanProgress = 0;
     m.mapScanText.clear();
@@ -949,6 +974,7 @@ void Game::Mirror(uint64_t now) {
     m.session = (core::Session)std::clamp((int)Whole(j, "session", 0), 0, 2);
     m.guestCheats = Flag(j, "guest", false);
     m.legit = Flag(j, "legit", false);
+    m.askTeleport = Flag(j, "at", false);
     m.legitTier = std::clamp((int)Whole(j, "tier", 0), 0, 3);
     auto fs = j.find("f");
     bool list = fs != j.end() && fs->is_object();
@@ -994,6 +1020,7 @@ void Game::Pump(bool injected, ui::Menu& own, ui::Menu& shown, bool visible) {
 
 void Game::Step(bool injected, ui::Menu& own, ui::Menu& shown, bool visible) {
     uint64_t now = flink::Now();
+    this->own = &own;
     PumpJobs(now);
     if (injected) seen = now;
     bool running = injected || (seen && now < seen + kGrace);

@@ -35,6 +35,7 @@ public:
     bool Waiting() const;
     bool CanUnload() const { return linked && unloadable; }
     void Unload();
+    void AskFirst(const std::string& toggle, std::vector<std::string> ids);
 
 private:
     struct Sent {
@@ -76,6 +77,7 @@ private:
     };
 
     void Queue(core::Feature& f, const char* op, uint64_t now);
+    bool Asks(const core::Feature& f) const;
     long long Send(nlohmann::json c);
     void Mirror(uint64_t now);
     void Pages(const nlohmann::json& j, uint64_t now);
@@ -122,6 +124,9 @@ private:
     std::unordered_map<std::string, std::array<float, 4>> atlasRects;
     std::future<ui::Atlas> iconJob;
     uint32_t epoch = 0, imgEpoch = 0, iconEpoch = 0;
+    ui::Menu* own = nullptr;
+    std::string askToggle;
+    std::vector<std::string> askIds;
     bool viewMap = false, viewAdapt = false, viewLegit = false;
     int viewSheet = -1;
     uint64_t viewSent = 0;

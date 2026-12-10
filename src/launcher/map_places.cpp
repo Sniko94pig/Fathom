@@ -1,6 +1,8 @@
 #include "launcher/maps.h"
 #include "maps/places.h"
+#include <algorithm>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace launcher::maps {
@@ -393,6 +395,8 @@ const Place kGtavPlaces[] = {
 };
 
 std::vector<Place> bl3All;
+std::vector<std::string> s1Names;
+std::vector<Place> s1Places;
 std::vector<std::vector<Place>> bl3BySheet;
 
 void BuildBl3() {
@@ -408,6 +412,20 @@ void BuildBl3() {
     }
 }
 
+}
+
+void SetPlaces(int game, const std::vector<LivePlace>& list) {
+    if (game != ScheduleI) return;
+    static const char* const notes[3] = {"A property you own.", "A property you can buy.", "A building you can go into."};
+    s1Places.clear();
+    s1Names.clear();
+    s1Names.reserve(list.size());
+    for (const LivePlace& p : list) s1Names.push_back(p.name);
+    s1Places.reserve(list.size());
+    for (size_t i = 0; i < list.size(); ++i) {
+        int k = std::clamp(list[i].kind, 0, 2);
+        s1Places.push_back({k, s1Names[i].c_str(), notes[k], list[i].x, list[i].y, list[i].z});
+    }
 }
 
 const Place* SheetPlaces(int game, int sheet, int& count) {
@@ -440,6 +458,10 @@ const Place* Places(int game, int& count) {
     if (game == GrandTheftAutoV) {
         count = (int)(sizeof(kGtavPlaces) / sizeof(kGtavPlaces[0]));
         return kGtavPlaces;
+    }
+    if (game == ScheduleI && !s1Places.empty()) {
+        count = (int)s1Places.size();
+        return s1Places.data();
     }
     count = 0;
     return nullptr;

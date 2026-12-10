@@ -32,6 +32,12 @@ struct Sheet {
     bool dlc;
 };
 
+struct LivePlace {
+    int kind = 0;
+    std::string name;
+    float x = 0, y = 0, z = 0;
+};
+
 struct Image {
     int game = 0;
     int sheet = 0;
@@ -39,11 +45,14 @@ struct Image {
     std::vector<uint8_t> rgba;
     std::string note;
     bool partial = false;
+    std::vector<LivePlace> places;
+    long long stamp = 0;
 };
 
 struct Request {
     std::wstring folder[Count];
     bool found[Count] = {};
+    int only = -1;
 };
 
 const char* Title(int game);
@@ -54,6 +63,8 @@ const Place* SheetPlaces(int game, int sheet, int& count);
 const Area* Areas(int game, int& count);
 bool World(int game, float& x0, float& z0, float& x1, float& z1);
 void SetWorld(int game, float x0, float z0, float x1, float z1);
+void SetPlaces(int game, const std::vector<LivePlace>& list);
+long long Stamp(int game, const std::wstring& folder);
 const char* Axis(int game);
 
 void Start(const Request& r);

@@ -424,6 +424,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     launcher::live::Game gtLive(gtModel, gameinject::kGorillaTag.exe);
     launcher::live::Game totfLive(totfModel, gameinject::kThrillOfTheFight.exe, gameinject::kThrillOfTheFight.exe2);
     launcher::live::Game s1Live(s1Model, gameinject::kScheduleI.exe);
+    s1Live.AskFirst("ask_first", { "base_*", "remove_spawned", "tp_customer" });
 
     ui::Loader loader;
     loader.version = FATHOM_VERSION;
@@ -625,6 +626,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     ArtTex mapTex[launcher::maps::Count] = {};
     std::vector<ArtTex> sheetTex;
     bool mapsStarted = false;
+    bool mapKeepZoom[launcher::maps::Count] = {};
 
     ImGui_ImplWin32_Init(hwnd);
 
@@ -1134,9 +1136,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         }
         if ((home.mapsWanted && !mapsStarted) || (home.mapsReload && !launcher::maps::Busy()))
         {
+            launcher::maps::Request r;
+            r.only = mapsStarted ? home.mapsReloadGame : -1;
+            for (int g = 0; g < launcher::maps::Count; ++g)
+                mapKeepZoom[g] = g == r.only;
             mapsStarted = true;
             home.mapsReload = false;
-            launcher::maps::Request r;
+            home.mapsReloadGame = -1;
             const inject::Paths* gp[launcher::maps::Count] = { &home.sn1Paths, &home.paths, &home.sotfPaths, &home.bl3Paths, &home.gtavPaths, &home.s1Paths };
             for (int g = 0; g < launcher::maps::Count; ++g)
             {
@@ -1146,6 +1152,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             WaitForPendingOperations();
             for (int g = 0; g < launcher::maps::Count; ++g)
             {
+                if (r.only >= 0 && g != r.only)
+                    continue;
                 if (mapTex[g].tex)
                 {
                     mapTex[g].tex->Release();
@@ -1155,12 +1163,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 home.mapPics[g] = launcher::MapPic();
                 home.mapSheets[g].clear();
             }
-            for (const ArtTex& t : sheetTex)
+            if (r.only < 0 || r.only == launcher::maps::Borderlands3)
             {
-                t.tex->Release();
-                g_pd3dSrvDescHeapAlloc.Free(t.cpu, t.gpu);
+                for (const ArtTex& t : sheetTex)
+                {
+                    t.tex->Release();
+                    g_pd3dSrvDescHeapAlloc.Free(t.cpu, t.gpu);
+                }
+                sheetTex.clear();
             }
-            sheetTex.clear();
             launcher::maps::Start(r);
         }
         home.mapsBusy = launcher::maps::Busy();
@@ -1172,6 +1183,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             {
                 if (mi.game < 0 || mi.game >= launcher::maps::Count)
                     continue;
+                if (mi.game == launcher::maps::ScheduleI)
+                {
+                    launcher::maps::SetPlaces(mi.game, mi.places);
+                    home.mapStamp[mi.game] = mi.stamp;
+                }
                 int sheets = 0;
                 launcher::maps::Sheets(mi.game, sheets);
                 launcher::MapPic pic;
@@ -1209,7 +1225,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                     if (mi.sheet != 0)
                         continue;
                 }
-                home.mapZoom[mi.game] = 0;
+                if (!mapKeepZoom[mi.game])
+                    home.mapZoom[mi.game] = 0;
+                mapKeepZoom[mi.game] = false;
                 home.mapPics[mi.game] = std::move(pic);
             }
         }

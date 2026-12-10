@@ -93,6 +93,9 @@ struct Home {
     bool maps = false;
     bool mapsWanted = false;
     bool mapsReload = false;
+    int mapsReloadGame = -1;
+    long long mapStamp[maps::Count] = {};
+    double mapCheck = 0;
     bool mapsBusy = false;
     int mapGame = -1;
     MapPic mapPics[maps::Count];

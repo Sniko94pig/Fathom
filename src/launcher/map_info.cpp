@@ -1,6 +1,7 @@
 #include "launcher/maps.h"
 #include "ui/icons.h"
 #include "maps/places.h"
+#include <filesystem>
 #include <mutex>
 
 namespace launcher::maps {
@@ -36,6 +37,12 @@ const Kind kGtavKinds[] = {
     {"Car shops", ICON_WRENCH, 242, 200, 90},       {"Clothes, barbers and tattoos", ICON_SHIRT, 190, 140, 255},
     {"Hospitals and police", ICON_SHIELD, 90, 196, 255}, {"Airports and docks", ICON_PLANE, 236, 236, 240},
     {"Landmarks", ICON_LANDMARK, 255, 152, 64},     {"Countryside", ICON_MOUNTAIN, 140, 210, 110},
+};
+
+const Kind kS1Kinds[] = {
+    {"Your properties", ICON_HOUSE, 120, 220, 140},
+    {"For sale", ICON_WAREHOUSE, 242, 200, 90},
+    {"Buildings", ICON_LANDMARK, 90, 196, 255},
 };
 
 const Sheet kBl3Sheets[] = {
@@ -91,8 +98,25 @@ const Kind* Kinds(int game, int& count) {
         count = (int)(sizeof(kGtavKinds) / sizeof(kGtavKinds[0]));
         return kGtavKinds;
     }
+    if (game == ScheduleI) {
+        int pc = 0;
+        Places(game, pc);
+        count = pc > 0 ? (int)(sizeof(kS1Kinds) / sizeof(kS1Kinds[0])) : 0;
+        return pc > 0 ? kS1Kinds : nullptr;
+    }
     count = 0;
     return nullptr;
+}
+
+long long Stamp(int game, const std::wstring& folder) {
+    if (game != ScheduleI || folder.empty()) return 0;
+    long long s = 0;
+    for (const wchar_t* name : {L"map.png", L"map.txt", L"places.txt"}) {
+        std::error_code ec;
+        auto t = std::filesystem::last_write_time(std::filesystem::path(folder) / name, ec);
+        s = s * 31 + (ec ? 0 : (long long)t.time_since_epoch().count());
+    }
+    return s;
 }
 
 std::mutex worldLock;

@@ -286,6 +286,7 @@ std::string Menu::LiveState(long long ack) const {
               {"guest", m.guestCheats},
               {"legit", m.legit},
               {"tier", m.legitTier},
+              {"at", m.askTeleport},
               {"f", fs},
               {"pg", 1},
               {"ul", true}};

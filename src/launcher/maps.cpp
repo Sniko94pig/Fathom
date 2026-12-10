@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <sstream>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -136,6 +137,32 @@ bool LoadS1(const fs::path& folder, Image& img) {
         double top = y[0] - v[0] * sy, bottom = y[0] + (h - v[0]) * sy;
         SetWorld(ScheduleI, (float)x0, (float)-bottom, (float)x1, (float)-top);
     }
+    std::ifstream pin(folder / L"places.txt");
+    while (std::getline(pin, line) && img.places.size() < 4000) {
+        if (!line.empty() && line.back() == '') line.pop_back();
+        std::istringstream ss(line);
+        std::string tag, kind;
+        double px = 0, py = 0, pz = 0;
+        if (!(ss >> tag >> kind >> px >> py >> pz) || tag != "place") continue;
+        int k = kind == "yours" ? 0 : kind == "forsale" ? 1 : kind == "building" ? 2 : -1;
+        if (k < 0 || !std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) || std::fabs(px) > 1e6 || std::fabs(py) > 1e6 ||
+            std::fabs(pz) > 1e6)
+            continue;
+        std::string name;
+        std::getline(ss, name);
+        size_t a = name.find_first_not_of(" 	");
+        name = a == std::string::npos ? std::string() : name.substr(a);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '	')) name.pop_back();
+        if (name.size() > 80) {
+            size_t cut = 80;
+            while (cut > 0 && ((unsigned char)name[cut] & 0xC0) == 0x80) --cut;
+            name.resize(cut);
+        }
+        for (char& ch : name)
+            if ((unsigned char)ch < 32) ch = ' ';
+        if (name.empty()) name = k == 0 ? "Your property" : k == 1 ? "Property for sale" : "Building";
+        img.places.push_back({k, name, (float)px, (float)pz, (float)-py});
+    }
     return true;
 }
 
@@ -249,6 +276,7 @@ void Push(Image&& img) {
 
 void Run(Request r) {
     for (int g = 0; g < Count && !stopping; ++g) {
+        if (r.only >= 0 && g != r.only) continue;
         if (g == Borderlands3) {
             int sc = 0;
             Sheets(g, sc);
@@ -276,6 +304,7 @@ void Run(Request r) {
             if (LoadBundled(kGtavPicture, img)) img.note = "The whole map of Los Santos and Blaine County, for Story Mode.";
             else img.note = "The map could not be opened.";
         } else if (g == ScheduleI) {
+            img.stamp = Stamp(g, r.folder[g]);
             if (!r.found[g]) img.note = "Schedule I is not installed on this PC.";
             else if (LoadS1(r.folder[g], img)) img.note = "The game's own phone map, saved by the Fathom menu.";
             else img.note = "Inject the Fathom menu into Schedule I once, and the map shows here.";

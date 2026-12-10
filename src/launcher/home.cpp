@@ -289,6 +289,16 @@ void Home::DrawHelp() {
 
 void Home::DrawMaps() {
     mapsWanted = true;
+    double now = ImGui::GetTime();
+    if (!mapsBusy && !mapsReload && s1Paths.found && now >= mapCheck) {
+        mapCheck = now + 2.0;
+        long long st = mapdata::Stamp(mapdata::ScheduleI, s1Paths.folder);
+        if (st != mapStamp[mapdata::ScheduleI]) {
+            mapStamp[mapdata::ScheduleI] = st;
+            mapsReload = true;
+            mapsReloadGame = mapdata::ScheduleI;
+        }
+    }
     if (mapGame < 0 || mapGame >= mapdata::Count) DrawMapList();
     else DrawMapView();
 }
@@ -428,8 +438,10 @@ void Home::DrawMapView() {
         TextFit(dl, T().regular, 14, ImVec2(tx, o.y + S(9)), o.x + w - tx, White(0.55f), sheets[si].name);
     }
     if (gi == mapdata::Subnautica2 && pic.partial &&
-        Button("mapredo", "Refresh", ImVec2(o.x + w - S(130), o.y), ImVec2(S(130), S(34)), Btn::Ghost, ICON_REFRESH_CW, !mapsBusy))
+        Button("mapredo", "Refresh", ImVec2(o.x + w - S(130), o.y), ImVec2(S(130), S(34)), Btn::Ghost, ICON_REFRESH_CW, !mapsBusy)) {
         mapsReload = true;
+        mapsReloadGame = gi;
+    }
 
     float top = o.y + S(50), h = std::max(S(320), avail - S(50) - S(34));
     float side = sc > 0 ? S(300) : kc > 0 ? S(256) : 0.0f, sgap = side > 0 ? S(16) : 0.0f;
