@@ -109,9 +109,17 @@ void Menu::Teleport(float x, float y, float z, bool useZ, const std::string& nam
         Notify("Teleport is not available", ICON_LOCK);
         return;
     }
-    m.teleportName = name;
-    m.teleport(x, y, z, useZ);
-    if (!remote) Notify("Teleported to " + name, ICON_MAP_PIN);
+    auto go = [this, x, y, z, useZ, name] {
+        if (!m.teleport) return;
+        m.teleportName = name;
+        m.teleport(x, y, z, useZ);
+        if (!remote) Notify("Teleported to " + name, ICON_MAP_PIN);
+    };
+    if (m.askTeleport && !echo) {
+        Ask("Teleport?", "Teleport to " + name + "?", "Teleport", go);
+        return;
+    }
+    go();
 }
 
 void Menu::SpawnerPage() {
@@ -858,8 +866,13 @@ void Menu::MapView(ImVec2 b, float W, float H) {
     }
     if (Button("undo", "Undo teleport", ImVec2(x, undoY), ImVec2(iw, S(36)), Btn::Ghost, ICON_UNDO_2,
                m.undoTeleport && m.canUndoTeleport && !scanning)) {
-        m.undoTeleport();
-        if (!remote) Notify("Back where you were", ICON_UNDO_2);
+        auto back = [this] {
+            if (!m.undoTeleport || !m.canUndoTeleport) return;
+            m.undoTeleport();
+            if (!remote) Notify("Back where you were", ICON_UNDO_2);
+        };
+        if (m.askTeleport) Ask("Teleport back?", "Teleport back to where you were before?", "Teleport", back);
+        else back();
     }
     if (lineUp) {
         if (Button("lineup", calibPick ? "Click where you are" : "Line up picture", ImVec2(x, bottom - S(36)), ImVec2(iw, S(36)),
@@ -1527,6 +1540,33 @@ void Menu::SettingsPage() {
         KeyChip("kunload", ImVec2(p.x + w - S(16), y + S(22)), &m.keyUnload);
         if (!m.keyOpen) m.keyOpen = ImGuiKey_Insert;
         if (!m.keyUnload) m.keyUnload = ImGuiKey_End;
+    }
+    if (!m.settingsCard.empty()) {
+        std::vector<Feature*> rows;
+        for (Feature& f : m.features)
+            if (f.tab == core::Tab::Settings && (f.kind == Kind::Toggle || f.kind == Kind::Slider)) rows.push_back(&f);
+        if (!rows.empty()) {
+            float h = S(38) + S(8);
+            for (const Feature* f : rows) h += f->kind == Kind::Slider ? S(60) : f->hint.empty() ? S(40) : S(52);
+            ImVec2 p = ms.Place(h);
+            float y = CardBegin(p, w, h, m.settingsCard.c_str());
+            for (Feature* f : rows) {
+                const char* tip = f->available ? nullptr : f->missing.c_str();
+                if (f->kind == Kind::Toggle) {
+                    bool v = f->on;
+                    if (ToggleRow(f->id.c_str(), ImVec2(p.x + S(8), y), w - S(16), f->label.c_str(), f->hint.c_str(), &v, f->available, tip,
+                                  !f->available))
+                        Toggle(*f, v);
+                    y += f->hint.empty() ? S(40) : S(52);
+                } else {
+                    float v = f->value;
+                    if (SliderRow(f->id.c_str(), ImVec2(p.x + S(8), y), w - S(16), f->label.c_str(), &v, f->min, f->max, f->def, f->step,
+                                  f->fmt.c_str(), 1.0f, f->available))
+                        core::SetValue(m, *f, v);
+                    y += S(60);
+                }
+            }
+        }
     }
     {
         float h = S(38) + S(60) * 2 + S(52) + S(8);

@@ -226,6 +226,7 @@ struct Model {
     std::string teleportName;
     std::function<void()> undoTeleport;
     bool canUndoTeleport = false;
+    bool askTeleport = false;
     std::vector<MapSheet> mapSheets;
     std::vector<SheetKind> sheetKinds;
     std::vector<SheetSpot> sheetSpots;
@@ -263,6 +264,7 @@ struct Model {
     std::function<std::string()> backupSaves;
     std::string lastBackup;
     std::string settingsPath = "fathom_settings.json";
+    std::string settingsCard;
     std::string gameName = "Subnautica 2";
     bool requestUnload = false;
     bool menuOpen = false;
