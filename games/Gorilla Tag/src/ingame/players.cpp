@@ -30,8 +30,16 @@ enum VoiceState { VoiceOk, VoiceNoRoom, VoiceOff, VoiceMuted, VoiceMissing };
 
 struct Entry {
     std::string name, user;
+    int actor = -1;
     bool tagged = false, muted = false, talking = false, master = false, local = false;
+    bool canReport = false;
+    bool sent[3] = {false, false, false};
     un::Color color;
+};
+
+struct LineInfo {
+    int actor = -1;
+    bool sent[3] = {false, false, false};
 };
 
 struct SoundFile {
@@ -87,11 +95,37 @@ un::Fn srcSetAwake("UnityEngine.AudioSource", "set_playOnAwake", 1);
 un::Fn srcSetPriority("UnityEngine.AudioSource", "set_priority", 1);
 un::Fn srcSetDoppler("UnityEngine.AudioSource", "set_dopplerLevel", 1);
 un::Fn srcBypassZones("UnityEngine.AudioSource", "set_bypassReverbZones", 1);
+un::Fd allLines("GorillaScoreboardTotalUpdater", "allScoreboardLines");
+un::Fd lineActor("GorillaPlayerScoreboardLine", "playerActorNumber");
+un::Fd linePlayer("GorillaPlayerScoreboardLine", "linePlayer");
+un::Fd lineRig("GorillaPlayerScoreboardLine", "playerVRRig");
+un::Fd lineMute("GorillaPlayerScoreboardLine", "mute");
+un::Fd lineMuteButton("GorillaPlayerScoreboardLine", "muteButton");
+un::Fd lineHate("GorillaPlayerScoreboardLine", "reportedHateSpeech");
+un::Fd lineCheat("GorillaPlayerScoreboardLine", "reportedCheating");
+un::Fd lineToxic("GorillaPlayerScoreboardLine", "reportedToxicity");
+un::Fd buttonOn("GorillaPlayerLineButton", "isOn");
+un::Fn linePress("GorillaPlayerScoreboardLine", "PressButton", 2);
+un::Fn setMuted("RigContainer", "SetMuted", 2);
+un::Fn mutedFor("RigContainer", "IsMutedFor", 1);
+un::Fn refreshVoice("RigContainer", "RefreshVoiceChat", 0);
+
+const int kManual = 1;
+const int kAuto = 2;
+const int kMuteButton = 3;
+const char* const kReasonText[] = {"hate speech", "cheating", "toxicity"};
 
 std::mutex listLock;
 std::vector<Entry> entries;
 bool listInRoom = false, listTagGame = false;
+bool listCanMute = false, listMuteAll = false;
 std::string listMode;
+std::vector<roster::Press> asks;
+
+bool muteAll = false;
+std::vector<int> quieted, spared;
+std::vector<LineInfo> lineInfo;
+double lineScan = -1.0, quietAt = -1.0, reportAt = -1.0;
 
 std::mutex soundLock;
 std::vector<SoundFile> sounds;
@@ -574,19 +608,214 @@ void SoundTick(const Ctx& c, const World& w) {
     }
 }
 
-void PublishList(const World& w) {
+bool Has(const std::vector<int>& v, int x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+
+void Drop(std::vector<int>& v, int x) { v.erase(std::remove(v.begin(), v.end(), x), v.end()); }
+
+bool CanMute() { return setMuted.ok() && mutedFor.ok(); }
+
+bool CanReport() { return allLines.ok() && lineActor.ok() && linePlayer.ok() && lineRig.ok() && linePress.ok() && lineHate.ok() && lineCheat.ok() && lineToxic.ok(); }
+
+bool Usable(mono::Object* l) { return un::Alive(l) && linePlayer.Ref(l) && un::Alive(lineRig.Ref(l)); }
+
+mono::Object* LineFor(int actor) {
+    if (actor < 0 || !CanReport()) return nullptr;
+    mono::Object* list = allLines.Static();
+    if (!list) return nullptr;
+    for (mono::Object* l : un::ListItems(list))
+        if (un::Alive(l) && lineActor.Get<int>(l, -1) == actor && Usable(l)) return l;
+    return nullptr;
+}
+
+void Sent(mono::Object* l, bool out[3]) {
+    out[0] = lineHate.Get<uint8_t>(l) != 0;
+    out[1] = lineCheat.Get<uint8_t>(l) != 0;
+    out[2] = lineToxic.Get<uint8_t>(l) != 0;
+}
+
+void ScanLines(const Ctx& c) {
+    if (lineScan >= 0.0 && c.now - lineScan < 0.25) return;
+    lineScan = c.now;
+    lineInfo.clear();
+    if (!CanReport()) return;
+    mono::Object* list = allLines.Static();
+    if (!list) return;
+    for (mono::Object* l : un::ListItems(list)) {
+        if (!Usable(l)) continue;
+        int actor = lineActor.Get<int>(l, -1);
+        if (actor < 0) continue;
+        LineInfo* hit = nullptr;
+        for (LineInfo& li : lineInfo)
+            if (li.actor == actor) hit = &li;
+        if (!hit) {
+            lineInfo.push_back(LineInfo{});
+            hit = &lineInfo.back();
+            hit->actor = actor;
+        }
+        bool s[3];
+        Sent(l, s);
+        for (int k = 0; k < 3; ++k) hit->sent[k] = hit->sent[k] || s[k];
+    }
+}
+
+const gt::Rig* RigOf(const World& w, int actor) {
+    for (const gt::Rig& r : w.rigs)
+        if (!r.local && r.actor == actor) return &r;
+    return nullptr;
+}
+
+void Quiet(mono::Object* container, bool on) {
+    if (!un::Alive(container) || !setMuted.ok()) return;
+    int reason = kManual;
+    uint8_t m = on ? 1 : 0;
+    setMuted.Call(container, {&reason, &m});
+}
+
+bool MutedBy(mono::Object* container, int reasons) { return un::Alive(container) && mutedFor.Bool(container, {&reasons}); }
+
+bool QuietNow(mono::Object* container) { return MutedBy(container, kManual); }
+
+bool GameMuted(mono::Object* line) { return line && lineMute.ok() && lineMute.Get<int>(line, 0) != 0; }
+
+bool GameMute(mono::Object* line, bool on) {
+    if (!line || !linePress.ok()) return false;
+    mono::Object* btn = lineMuteButton.ok() ? lineMuteButton.Ref(line) : nullptr;
+    if (un::Alive(btn) && buttonOn.ok()) buttonOn.Set<uint8_t>(btn, on ? 1 : 0);
+    uint8_t isOn = on ? 1 : 0;
+    int type = kMuteButton;
+    bool ok = false;
+    linePress.Call(line, {&isOn, &type}, &ok);
+    return ok;
+}
+
+void Unquiet(const World& w) {
+    for (const gt::Rig& r : w.rigs)
+        if (!r.local && Has(quieted, r.actor) && !GameMuted(LineFor(r.actor))) Quiet(r.container, false);
+    quieted.clear();
+    spared.clear();
+    muteAll = false;
+}
+
+void QuietTick(const Ctx& c, const World& w) {
+    if (!w.inRoom) {
+        quieted.clear();
+        spared.clear();
+        muteAll = false;
+        return;
+    }
+    if (!CanMute() || (quieted.empty() && !muteAll)) return;
+    if (quietAt >= 0.0 && c.now - quietAt < 0.2) return;
+    quietAt = c.now;
+    std::vector<int> here;
+    for (const gt::Rig& r : w.rigs) {
+        if (r.local || r.actor < 0 || !r.owner) continue;
+        here.push_back(r.actor);
+        if (muteAll && !Has(spared, r.actor) && !Has(quieted, r.actor)) quieted.push_back(r.actor);
+        if (Has(quieted, r.actor) && !QuietNow(r.container)) Quiet(r.container, true);
+    }
+    quieted.erase(std::remove_if(quieted.begin(), quieted.end(), [&](int a) { return !Has(here, a); }), quieted.end());
+}
+
+void Handle(const Ctx& c, const World& w, const roster::Press& p) {
+    using roster::Ask;
+    if (!w.inRoom) return;
+    if (p.ask == Ask::MuteAll) {
+        if (!CanMute()) return;
+        muteAll = true;
+        spared.clear();
+        quietAt = -1.0;
+        QuietTick(c, w);
+        c.Note("Everyone is muted for you until you leave the room");
+        return;
+    }
+    if (p.ask == Ask::UnmuteAll) {
+        Unquiet(w);
+        c.Note("Mute all is off");
+        return;
+    }
+    const gt::Rig* r = RigOf(w, p.actor);
+    if (!r) {
+        c.Note("That player left the room");
+        return;
+    }
+    mono::Object* line = LineFor(p.actor);
+    if (p.ask == Ask::Mute) {
+        Drop(spared, p.actor);
+        if (line && GameMute(line, true)) {
+            c.Note("Muted, the same as the scoreboard's mute");
+        } else if (CanMute()) {
+            if (!Has(quieted, p.actor)) quieted.push_back(p.actor);
+            Quiet(r->container, true);
+            c.Note("Muted for you until you leave the room");
+        }
+    } else if (p.ask == Ask::Unmute) {
+        Drop(quieted, p.actor);
+        if (muteAll && !Has(spared, p.actor)) spared.push_back(p.actor);
+        Quiet(r->container, false);
+        if (line && (GameMuted(line) || MutedBy(r->container, kAuto))) {
+            GameMute(line, false);
+            if (MutedBy(r->container, kAuto) && refreshVoice.ok()) refreshVoice.Call(r->container);
+        }
+        if (MutedBy(r->container, kManual | kAuto)) c.Note("Could not unmute them");
+        else if (MutedBy(r->container, ~(kManual | kAuto))) c.Note("The game muted them itself, so they stay muted");
+        else c.Note("Unmuted");
+    } else if (p.ask == Ask::Report) {
+        if (p.reason < 0 || p.reason > 2) return;
+        if (reportAt >= 0.0 && c.now - reportAt < 1.0) return;
+        if (!line) {
+            c.Note("Reports go through the scoreboard, and this map has none for them");
+            return;
+        }
+        bool before[3];
+        Sent(line, before);
+        if (before[p.reason]) {
+            c.Note(std::string("You already reported them for ") + kReasonText[p.reason]);
+            return;
+        }
+        reportAt = c.now;
+        uint8_t isOn = 0;
+        int type = p.reason;
+        bool ok = false;
+        linePress.Call(line, {&isOn, &type}, &ok);
+        bool after[3];
+        Sent(line, after);
+        lineScan = -1.0;
+        c.Note(ok && after[p.reason] ? std::string("Report sent for ") + kReasonText[p.reason] : std::string("The game did not take that report"));
+    }
+}
+
+void AskTick(const Ctx& c, const World& w) {
+    std::vector<roster::Press> todo;
+    {
+        std::lock_guard<std::mutex> g(listLock);
+        todo.swap(asks);
+    }
+    for (const roster::Press& p : todo) Handle(c, w, p);
+}
+
+void PublishList(const Ctx& c, const World& w) {
+    ScanLines(c);
+    bool report = CanReport();
     std::vector<Entry> out;
     for (const gt::Rig& r : w.rigs) {
         if (!r.local && !r.owner) continue;
         Entry e;
         e.name = r.name;
         e.user = r.userId;
+        e.actor = r.actor;
         e.tagged = r.tagged;
         e.muted = r.muted;
         e.talking = r.talking;
         e.master = r.master;
         e.local = r.local;
         e.color = r.color;
+        if (!r.local && report) {
+            for (const LineInfo& li : lineInfo) {
+                if (li.actor != r.actor) continue;
+                for (int k = 0; k < 3; ++k) e.sent[k] = li.sent[k];
+                e.canReport = !(li.sent[0] && li.sent[1] && li.sent[2]);
+            }
+        }
         out.push_back(std::move(e));
     }
     std::stable_sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) { return a.local && !b.local; });
@@ -595,6 +824,9 @@ void PublishList(const World& w) {
     listInRoom = w.inRoom;
     listTagGame = w.tagGame;
     listMode = w.mode;
+    listCanMute = CanMute();
+    listMuteAll = muteAll;
+    if (!w.inRoom) asks.clear();
 }
 
 ImU32 Col(const un::Color& c, float a = 1.0f) {
@@ -624,11 +856,18 @@ void Tick(const Ctx& c) {
         if (play.active) StopPlayback();
         return;
     }
-    PublishList(w);
+    AskTick(c, w);
+    QuietTick(c, w);
+    PublishList(c, w);
     SoundTick(c, w);
 }
 
-void Release(const Ctx&) {
+void Release(const Ctx& c) {
+    if (c.w) Unquiet(*c.w);
+    quieted.clear();
+    spared.clear();
+    muteAll = false;
+    lineInfo.clear();
     discard = decoding.load();
     {
         std::lock_guard<std::mutex> g(decodeLock);
@@ -639,7 +878,9 @@ void Release(const Ctx&) {
     DropSpeaker();
     std::lock_guard<std::mutex> g(listLock);
     entries.clear();
+    asks.clear();
     listInRoom = false;
+    listMuteAll = false;
 }
 
 void Action(const std::string& id, const std::vector<std::string>& in, const Ctx& c) {
@@ -715,22 +956,33 @@ void PlayerPage(ImVec2 a, ImVec2 b) {
         v.inRoom = listInRoom;
         v.tagGame = listTagGame;
         v.mode = listMode;
+        v.canMute = listCanMute;
+        v.allMuted = listMuteAll;
         v.rows.reserve(entries.size());
         for (const Entry& e : entries) {
             roster::Row r;
             r.name = e.name;
             r.user = e.user;
+            r.actor = e.actor;
             r.tagged = e.tagged;
             r.muted = e.muted;
             r.talking = e.talking;
             r.master = e.master;
             r.local = e.local;
+            r.canReport = e.canReport;
+            for (int k = 0; k < 3; ++k) {
+                r.sent[k] = e.sent[k];
+                r.reported = r.reported || e.sent[k];
+            }
             r.color = Col(e.color);
             v.rows.push_back(std::move(r));
         }
     }
     v.gamemode = gtesp::GamemodeColors();
-    roster::Draw(a, b, v, kWarning);
+    roster::Press p = roster::Draw(a, b, v, kWarning);
+    if (p.ask == roster::Ask::None) return;
+    std::lock_guard<std::mutex> g(listLock);
+    if (asks.size() < 8) asks.push_back(p);
 }
 
 void SoundPage(ImVec2 a, ImVec2 b) {
