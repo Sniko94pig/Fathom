@@ -5,7 +5,7 @@
 
 namespace launcher::maps {
 
-enum Game { Subnautica = 0, Subnautica2 = 1, SonsOfTheForest = 2, Borderlands3 = 3, GrandTheftAutoV = 4, ScheduleI = 5, Count = 6 };
+enum Game { Subnautica = 0, Subnautica2 = 1, SonsOfTheForest = 2, Borderlands3 = 3, GrandTheftAutoV = 4, ScheduleI = 5, TheForest = 6, Count = 7 };
 
 struct Kind {
     const char* name;
@@ -62,6 +62,7 @@ const Place* Places(int game, int& count);
 const Place* SheetPlaces(int game, int sheet, int& count);
 const Area* Areas(int game, int& count);
 bool World(int game, float& x0, float& z0, float& x1, float& z1);
+bool Flat(int game);
 void SetWorld(int game, float x0, float z0, float x1, float z1);
 void SetPlaces(int game, const std::vector<LivePlace>& list);
 long long Stamp(int game, const std::wstring& folder);

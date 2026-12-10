@@ -1143,7 +1143,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             mapsStarted = true;
             home.mapsReload = false;
             home.mapsReloadGame = -1;
-            const inject::Paths* gp[launcher::maps::Count] = { &home.sn1Paths, &home.paths, &home.sotfPaths, &home.bl3Paths, &home.gtavPaths, &home.s1Paths };
+            static const inject::Paths noPaths;
+            const inject::Paths* gp[launcher::maps::Count] = { &home.sn1Paths, &home.paths, &home.sotfPaths, &home.bl3Paths, &home.gtavPaths, &home.s1Paths, &noPaths };
             for (int g = 0; g < launcher::maps::Count; ++g)
             {
                 r.folder[g] = gp[g]->folder;

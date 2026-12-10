@@ -12,7 +12,10 @@ using core::Tab;
 namespace {
 
 const Tab Player = Tab::Survival;
+const Tab Combat = Tab::Biomods;
+const Tab Building = Tab::Crafting;
 const Tab World = Tab::World;
+const Tab Spawner = Tab::Spawner;
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -31,34 +34,87 @@ void Toggle(Model& m, Tab tab, const char* group, const char* id, const char* la
 }
 
 void Slider(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, float mn, float mx,
-            float def, float step, const char* fmt) {
+            float def, const char* fmt = "%.1fx") {
     Feature& f = Add(m, tab, group, id, label, hint);
     f.kind = Kind::Slider;
     f.min = mn;
     f.max = mx;
     f.def = def;
     f.value = def;
-    f.step = step;
     f.fmt = fmt;
+}
+
+void Action(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, const char* button) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.kind = Kind::Action;
+    f.actionLabel = button;
 }
 
 }
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(12);
-    m.tabs = {Player, World, Tab::Settings};
+    m.features.reserve(64);
+    m.tabs = {Player, Combat, Building, World, Spawner, Tab::Settings};
+    m.plainTabs = {Combat, Spawner};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE},
-                   {World, "World", ICON_TENT}};
+                   {Combat, "Combat", ICON_CROSSHAIR},
+                   {Building, "Building", ICON_HAMMER},
+                   {World, "World", ICON_GLOBE},
+                   {Spawner, "Spawner & Map", ICON_PACKAGE}};
 
-    Toggle(m, Player, "Survival", "god_mode", "God mode", "Cannibals, mutants and falls can't kill you");
-    Toggle(m, Player, "Survival", "unlimited_stamina", "Unlimited stamina", "Run, swim and swing as long as you want");
-    Toggle(m, Player, "Survival", "no_hunger", "No hunger and thirst", "You never get hungry or thirsty");
-    Slider(m, Player, "Moving", "move_speed", "Move speed", "How fast you walk and run", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
-    Toggle(m, Player, "Moving", "fly", "Fly and noclip", "Fly around and go through walls");
-    Toggle(m, World, "Building", "unlimited_items", "Unlimited items", "Logs, sticks, rocks and other items never run out");
-    Toggle(m, World, "Building", "instant_build", "Instant build", "Everything you place is built right away");
-    Toggle(m, World, "Enemies", "enemies_ignore", "Enemies ignore you", "Cannibals and mutants don't attack you");
+    Toggle(m, Player, "Vitals", "godmode", "Godmode", "Nothing can kill you");
+    Toggle(m, Player, "Vitals", "unlimited_health", "Unlimited health", "Health refills as soon as it drops");
+    Toggle(m, Player, "Vitals", "unlimited_stamina", "Unlimited stamina", "Stamina never runs out");
+    Toggle(m, Player, "Vitals", "unlimited_energy", "Unlimited energy", "Energy stays full, so you never get tired");
+    Toggle(m, Player, "Vitals", "no_thirst", "No thirst", "You never get thirsty");
+    Toggle(m, Player, "Vitals", "unlimited_hydration", "Unlimited hydration", "Hydration stays full");
+    Toggle(m, Player, "Vitals", "stable_body_temp", "Stable body temperature", "You never get too cold or too hot");
+    Toggle(m, Player, "Vitals", "unlimited_lung", "Unlimited lung capacity", "Hold your breath underwater forever");
+    Action(m, Player, "Restore", "restore_health", "Restore health", "Health back to full once", "Apply");
+    Action(m, Player, "Restore", "restore_hunger", "Restore hunger", "Fullness back to full once", "Apply");
+    Action(m, Player, "Restore", "restore_hydration", "Restore hydration", "Hydration back to full once", "Apply");
+    Action(m, Player, "Restore", "restore_rest", "Rest", "Energy back to full once, as if you slept", "Apply");
+    Action(m, Player, "Restore", "restore_lung", "Restore lung capacity", "Breath back to full once", "Apply");
+    Action(m, Player, "Restore", "restore_temperature", "Restore temperature", "Warms you back up once", "Apply");
+    Toggle(m, Player, "Gear", "unbreakable_armor", "Unbreakable armor", "The armor you wear never breaks");
+    Toggle(m, Player, "Gear", "unlimited_battery", "Unlimited battery", "Your flashlight battery never runs out");
+    Toggle(m, Player, "Gear", "unlimited_chainsaw_fuel", "Unlimited chainsaw fuel", "The chainsaw never runs out of fuel");
+    Toggle(m, Player, "Movement", "noclip", "No-clip", "Walk normally, but go through walls and rocks");
+    Toggle(m, Player, "Movement", "fly", "Fly", "Fly freely around the map");
+    Slider(m, Player, "Movement", "fly_speed", "Fly speed", "", 0.25f, 10.0f, 1.0f);
+    Toggle(m, Player, "Movement", "unlimited_jumps", "Unlimited jumps", "Jump again in mid-air, as often as you want");
+    Slider(m, Player, "Movement", "walk_speed", "Walking speed", "", 1.0f, 10.0f, 1.0f);
+    Slider(m, Player, "Movement", "run_speed", "Running speed", "", 1.0f, 10.0f, 1.0f);
+    Slider(m, Player, "Movement", "jump_height", "Jump height", "", 1.0f, 10.0f, 1.0f);
+
+    Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "The flintlock pistol never runs out of ammo");
+    Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without reloading");
+    Toggle(m, Combat, "Weapons", "no_recoil", "No weapon recoil", "Every shot goes exactly where you aim");
+    Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "", 1.0f, 10.0f, 1.0f);
+    Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "", 1.0f, 10.0f, 1.0f);
+    Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies die from one hit");
+    Toggle(m, Combat, "Enemies", "block_every_hit", "Block every hit", "Every hit on you is blocked");
+    Slider(m, Combat, "Enemies", "enemy_range", "Range", "For the three buttons below", 5.0f, 200.0f, 50.0f, "%.0f m");
+    Action(m, Combat, "Enemies", "kill_in_range", "Kill enemies in range", "Kills every enemy within the range", "Apply");
+    Action(m, Combat, "Enemies", "dismember_in_range", "Dismember enemies in range", "Cuts the limbs off enemies within the range", "Apply");
+    Action(m, Combat, "Enemies", "fling_in_range", "Fling enemies in range", "Throws every enemy within the range away from you", "Apply");
+    Toggle(m, Combat, "Stealth", "invisibility", "Invisibility", "Enemies and animals can't see you");
+
+    Toggle(m, Building, "Building", "free_building", "Free building", "Build without logs, sticks, rocks or other materials");
+    Action(m, Building, "Blueprints", "fill_blueprints", "Fill blueprints", "Finishes every blueprint you have placed", "Apply");
+    Toggle(m, Building, "Trees", "one_hit_trees", "One hit trees", "One swing cuts a tree");
+
+    Action(m, World, "Game", "save_game", "Save game", "Saves the game wherever you are", "Apply");
+
+    Action(m, Spawner, "Items", "add_items", "Add items", "Put items in your inventory", "Open");
+    Action(m, Spawner, "Items", "spawner", "Spawn items", "Drop items in front of you", "Open");
+    Action(m, Spawner, "Map", "map", "Map with teleport", "See the whole map and teleport anywhere", "Open");
+
+    for (const char* id : {"add_items", "spawner", "map"})
+        if (Feature* f = m.find(id)) f->page = id;
+    for (const char* id : {"fly_speed", "enemy_range"})
+        if (Feature* f = m.find(id)) f->counts = false;
 
     m.gameName = "The Forest";
     m.keyOpen = ImGuiKey_RightShift;

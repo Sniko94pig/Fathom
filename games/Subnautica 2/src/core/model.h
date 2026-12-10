@@ -226,7 +226,7 @@ struct Model {
     std::string teleportName;
     std::function<void()> undoTeleport;
     bool canUndoTeleport = false;
-    bool askTeleport = false;
+    bool askTeleport = true;
     std::vector<MapSheet> mapSheets;
     std::vector<SheetKind> sheetKinds;
     std::vector<SheetSpot> sheetSpots;

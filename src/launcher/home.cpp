@@ -413,7 +413,7 @@ void Home::DrawMapView() {
     const mapdata::Place* places = sc > 0 ? mapdata::SheetPlaces(gi, si, pc) : mapdata::Places(gi, pc);
     const mapdata::Area* areas = mapdata::Areas(gi, ac);
     float wx0 = 0, wz0 = 0, wx1 = 1, wz1 = 1;
-    bool flat = sc > 0;
+    bool flat = sc > 0 || mapdata::Flat(gi);
     bool world = flat || mapdata::World(gi, wx0, wz0, wx1, wz1);
     auto toUv = [&](float x, float z) { return flat ? ImVec2(x, z) : ImVec2((x - wx0) / (wx1 - wx0), (wz1 - z) / (wz1 - wz0)); };
     auto kindCol = [&](int k, float alpha) { return IM_COL32(kinds[k].r, kinds[k].g, kinds[k].b, (int)(alpha * 255)); };
@@ -865,7 +865,7 @@ void Home::DrawMapView() {
             float ry = da.y + S(34) + noteH + S(12);
             dl->AddLine(ImVec2(da.x + S(12), ry - S(4)), ImVec2(db.x - S(12), ry - S(4)), White(0.06f));
             char where[128];
-            if (flat) std::snprintf(where, sizeof(where), "%s", sheets[si].name);
+            if (flat) std::snprintf(where, sizeof(where), "%s", sc > 0 ? sheets[si].name : mapdata::Title(gi));
             else std::snprintf(where, sizeof(where), "X %d   %s %d", (int)std::lround(p.x), mapdata::Axis(gi), (int)std::lround(p.z));
             Text(dl, T().regular, 12, ImVec2(da.x + S(12), ry + S(3)), White(0.45f), flat ? "Map" : "Position");
             float lw = S(74);

@@ -57,7 +57,7 @@ The Schedule I menu has god mode, unlimited health and stamina, invisibility, dr
 
 Minecraft: Java Edition needs Fabric. Press **Start game** on its page and Fathom makes a **Fathom** install in the Minecraft Launcher, with the newest Fabric API and the Fathom mod, `fathom_mc.jar`, which has all the cheats and Baritone inside. In the game, **Right Shift** opens the Fathom menu while you play. The menu needs OpenGL, so leave Graphics API on Default or Prefer OpenGL.
 
-The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of the Forest. Pick a game to open its map, then filter and search the places on it: lifepods, wrecks, Degasi bases and alien sites in Subnautica, signals, black boxes, supply crates and quartz chips in Subnautica 2, and caves, bunkers and villages in Sons of the Forest. Scroll to zoom, drag to move and click a place to see where it is. All three maps come with Fathom, so they show even before you play. The Subnautica and Sons of the Forest maps are drawn from the games' own world data. The Subnautica 2 map shows every area with its name, from the Shallows to the Tar Delta and the Collection Zone, and stays sharp when you zoom in. The Schedule I map is the game's own phone map, with your properties, properties for sale and buildings on it, and shows up after the Fathom menu has run in the game once.
+The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of the Forest. Pick a game to open its map, then filter and search the places on it: lifepods, wrecks, Degasi bases and alien sites in Subnautica, signals, black boxes, supply crates and quartz chips in Subnautica 2, and caves, bunkers and villages in Sons of the Forest. Scroll to zoom, drag to move and click a place to see where it is. All three maps come with Fathom, so they show even before you play. The Subnautica and Sons of the Forest maps are drawn from the games' own world data. The Subnautica 2 map shows every area with its name, from the Shallows to the Tar Delta and the Collection Zone, and stays sharp when you zoom in. The Forest map marks every cave and the Sinkhole. The Schedule I map is the game's own phone map, with your properties, properties for sale and buildings on it, and shows up after the Fathom menu has run in the game once.
 
 ## Showcase
 
@@ -86,7 +86,7 @@ The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of 
 1. Download `FathomSetup.exe` from the [latest release](https://github.com/Sniko94pig/Fathom/releases/latest).
 2. Run it and press **Install**. Fathom goes into `C:\Users\<you>\Fathom` with a `save-backups` and an `old-builds` folder, and you get a **Fathom** shortcut on your desktop.
 3. Open Fathom from the shortcut, pick your game, start it and press **Inject**.
-4. Turn cheats on in the game's pages in Fathom, like in a trainer app, or press **Right Shift** in the game to open the menu there. The item giver, spawners, loadout, the map with teleport and Subnautica 2's Base Hub and Legit Run work from Fathom too. **End** unloads it.
+4. Turn cheats on in the game's pages in Fathom, like in a trainer app, or press **Right Shift** in the game to open the menu there. The item giver, spawners, loadout, the map with teleport and Subnautica 2's Base Hub and Legit Run work from Fathom too. Every teleport from a map asks "Are you sure?" first. **End** unloads it.
 
 Windows may say the installer is from an unknown publisher, because it isn't signed. Click **More info**, then **Run anyway**.
 

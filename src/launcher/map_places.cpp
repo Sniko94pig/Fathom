@@ -176,6 +176,22 @@ const Place kSotfPlaces[] = {
     {4, "Cannibal village", "", -1195.1f, 241.4f, -1680.7f},
 };
 
+const Place kTfPlaces[] = {
+    {0, "Artifact Cave", "", 0.6513f, 0.0f, 0.0173f},
+    {0, "Chasm Cave", "", 0.3813f, 0.0f, 0.2921f},
+    {0, "Ledge Cave", "", 0.5306f, 0.0f, 0.4213f},
+    {0, "Wet Cave", "", 0.7165f, 0.0f, 0.5145f},
+    {0, "Kanji Cave", "", 0.0816f, 0.0f, 0.5347f},
+    {0, "Lawyer Cave", "", 0.2418f, 0.0f, 0.5490f},
+    {0, "Dead Cave", "", 0.5479f, 0.0f, 0.6630f},
+    {0, "Submerged Cave", "", 0.3348f, 0.0f, 0.7054f},
+    {0, "Hanging Cave", "", 0.6353f, 0.0f, 0.8300f},
+    {0, "Coaster Cave", "", 0.8848f, 0.0f, 0.8282f},
+    {0, "Baby Cave", "", 0.5005f, 0.0f, 0.8862f},
+    {0, "Shipwreck Cave", "", 0.1571f, 0.0f, 0.9354f},
+    {1, "Sinkhole", "", 0.4504f, 0.0f, 0.5070f},
+};
+
 const Place kSn2Places[] = {
     {0, "Alien Ruins", "127 m deep", -2091.3f, -126.6f, 4258.3f},
     {0, "Blackbox - Anita (depth 20m)", "21 m deep", -3301.1f, -20.6f, 4190.8f},
@@ -458,6 +474,10 @@ const Place* Places(int game, int& count) {
     if (game == GrandTheftAutoV) {
         count = (int)(sizeof(kGtavPlaces) / sizeof(kGtavPlaces[0]));
         return kGtavPlaces;
+    }
+    if (game == TheForest) {
+        count = (int)(sizeof(kTfPlaces) / sizeof(kTfPlaces[0]));
+        return kTfPlaces;
     }
     if (game == ScheduleI && !s1Places.empty()) {
         count = (int)s1Places.size();

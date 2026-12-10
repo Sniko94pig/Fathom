@@ -258,6 +258,7 @@ void LoadShotMaps(launcher::Home& home) {
         LoadShotPicture("assets/maps/subnautica.jpg", pics[0], "The whole map, drawn from Subnautica's world files.", false);
         LoadShotPicture("assets/maps/sonsoftheforest.jpg", pics[2], "The whole island, drawn from the game's terrain.", false);
         LoadShotPicture("assets/maps/subnautica2.jpg", pics[1], "The whole map of Subnautica 2, with the name of every area.", false);
+        LoadShotPicture("assets/maps/theforest.jpg", pics[launcher::maps::TheForest], "The whole map of The Forest, with every cave.", false);
         LoadShotPicture("games/Grand Theft Auto V/src/map/map.png", pics[launcher::maps::GrandTheftAutoV], "The whole map of Los Santos and Blaine County, for Story Mode.", false);
     }
     for (int g = 0; g < launcher::maps::Count; ++g) home.mapPics[g] = pics[g];
