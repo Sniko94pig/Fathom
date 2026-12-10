@@ -149,7 +149,7 @@ un::Fd instObjects("GorillaNetworking.CosmeticItemInstance", "objects");
 un::Fd instLeft("GorillaNetworking.CosmeticItemInstance", "leftObjects");
 un::Fd instRight("GorillaNetworking.CosmeticItemInstance", "rightObjects");
 un::Fd instHoldable("GorillaNetworking.CosmeticItemInstance", "holdableObjects");
-un::Fn toDock("TransferrableObject", "GetTargetDock", {"TransferrableObject/PositionState", "VRRig"});
+un::Fn toDock("TransferrableObject", "GetTargetDock", {"TransferrableObject.PositionState", "VRRig"});
 un::Fd toRightMatrix("TransferrableObject", "rightHandMatrix");
 un::Fn objInstantiate("UnityEngine.Object", "Instantiate", {"UnityEngine.Object", "UnityEngine.Transform", "System.Boolean"});
 un::Fn objSetFlags("UnityEngine.Object", "set_hideFlags", 1);
