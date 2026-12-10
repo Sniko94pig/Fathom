@@ -139,7 +139,7 @@ bool LoadS1(const fs::path& folder, Image& img) {
     }
     std::ifstream pin(folder / L"places.txt");
     while (std::getline(pin, line) && img.places.size() < 4000) {
-        if (!line.empty() && line.back() == '') line.pop_back();
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         std::istringstream ss(line);
         std::string tag, kind;
         double px = 0, py = 0, pz = 0;
@@ -150,9 +150,9 @@ bool LoadS1(const fs::path& folder, Image& img) {
             continue;
         std::string name;
         std::getline(ss, name);
-        size_t a = name.find_first_not_of(" 	");
+        size_t a = name.find_first_not_of(" \t");
         name = a == std::string::npos ? std::string() : name.substr(a);
-        while (!name.empty() && (name.back() == ' ' || name.back() == '	')) name.pop_back();
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
         if (name.size() > 80) {
             size_t cut = 80;
             while (cut > 0 && ((unsigned char)name[cut] & 0xC0) == 0x80) --cut;
