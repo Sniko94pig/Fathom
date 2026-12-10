@@ -68,7 +68,6 @@ void BuildFeatures(Model& m) {
     Toggle(m, Player, "Vitals", "unlimited_stamina", "Unlimited stamina", "Stamina never runs out");
     Toggle(m, Player, "Vitals", "unlimited_energy", "Unlimited energy", "Energy stays full, so you never get tired");
     Toggle(m, Player, "Vitals", "no_thirst", "No thirst", "You never get thirsty");
-    Toggle(m, Player, "Vitals", "unlimited_hydration", "Unlimited hydration", "Hydration stays full");
     Toggle(m, Player, "Vitals", "stable_body_temp", "Stable body temperature", "You never get too cold or too hot");
     Toggle(m, Player, "Vitals", "unlimited_lung", "Unlimited lung capacity", "Hold your breath underwater forever");
     Action(m, Player, "Restore", "restore_health", "Restore health", "Health back to full once", "Apply");
