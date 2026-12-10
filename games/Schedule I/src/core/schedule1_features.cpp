@@ -136,7 +136,7 @@ void BuildFeatures(Model& m) {
            "Tells you when a property with workers runs out of soil, ingredients, packaging or wage cash");
     Action(m, Business, "Base", "base_undo", "Undo last build", "Removes what the last build placed and fires the workers it hired", "Undo");
     Action(m, Business, "Base builds", "base_weed", "Weed farm",
-           "Pots under grow lights, a drying rack, packaging and shelves, with botanists and a handler", "Build");
+           "Pots under grow lights, packaging and shelves, with botanists and a handler", "Build");
     Action(m, Business, "Base builds", "base_coke", "Cocaine farm and lab",
            "Coca plants, a cauldron, a lab oven and packaging, with botanists, a chemist and a handler", "Build");
     Action(m, Business, "Base builds", "base_meth", "Meth lab", "Chemistry stations, lab ovens and packaging, with chemists and a handler",
