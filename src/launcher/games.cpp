@@ -46,7 +46,7 @@ const std::vector<GameDef>& Games() {
         {"lethalcompany", "Lethal Company", 1966720, "LC", false},
         {"littlenightmares2", "Little Nightmares II", 860510, "LN2", false},
         {"minecraft", "Minecraft: Java Edition", -1, "MC", true, false, "https://www.minecraft.net/"},
-        {"minecraftbedrock", "Minecraft: Bedrock Edition", -1, "MCBE", false, false, "https://www.minecraft.net/"},
+        {"minecraftbedrock", "Minecraft: Bedrock Edition", -2, "MCBE", false, true, "https://www.minecraft.net/"},
         {"nomanssky", "No Man's Sky", 275850, "NMS", false},
         {"outlast", "Outlast", 238320, "OL", false},
         {"poppyplaytime", "Poppy Playtime", 1721470, "PP", false},
@@ -575,11 +575,12 @@ bool NameMatches(const std::string& key, const std::string& base) {
 std::optional<Found> FindInstall(const GameDef& g) {
     if (std::strcmp(g.id, "minecraft") == 0) return std::nullopt;
     std::string base = Squash(Wide(g.name));
-    const wchar_t* need = std::strcmp(g.id, "gtav") == 0 ? L"GTA5_Enhanced.exe" : nullptr;
+    bool bedrock = std::strcmp(g.id, "minecraftbedrock") == 0;
+    const wchar_t* need = std::strcmp(g.id, "gtav") == 0 ? L"GTA5_Enhanced.exe" : bedrock ? L"Minecraft.Windows.exe" : nullptr;
     std::string meta = g.meta ? std::string("meta:") + g.meta : std::string();
     std::shared_ptr<const std::vector<Found>> list = Installs();
     for (const Found& f : *list) {
-        if (!(!meta.empty() && f.key == meta) && !NameMatches(f.key, base)) continue;
+        if (!(!meta.empty() && f.key == meta) && !NameMatches(f.key, base) && !(bedrock && f.key == "minecraftforwindows")) continue;
         std::error_code ec;
         if (need && !fs::exists(fs::path(f.folder) / need, ec)) continue;
         return f;
@@ -633,7 +634,31 @@ std::wstring LaunchTarget(const GameDef& g) {
     return {};
 }
 
+std::wstring BedrockArt() {
+    for (const fs::path& dir : XboxRoots()) {
+        fs::path assets = dir / L"Minecraft for Windows" / L"Content" / L"data" / L"gui" / L"dist" / L"hbui" / L"assets";
+        for (const wchar_t* prefix : {L"default-", L"Realms_Default_Thumbnail_"}) {
+            fs::path best;
+            uintmax_t bestSize = 0;
+            std::error_code ec;
+            for (fs::directory_iterator it(assets, ec), end; !ec && it != end; it.increment(ec)) {
+                std::wstring name = it->path().filename().wstring(), ext = it->path().extension().wstring();
+                if (name.rfind(prefix, 0) != 0 || (ext != L".png" && ext != L".jpg")) continue;
+                std::error_code sc;
+                uintmax_t size = it->file_size(sc);
+                if (!sc && size > bestSize) {
+                    bestSize = size;
+                    best = it->path();
+                }
+            }
+            if (!best.empty()) return best.wstring();
+        }
+    }
+    return {};
+}
+
 std::wstring LocalArt(int appId) {
+    if (appId == -2) return BedrockArt();
     if (appId != -1) return {};
     std::error_code ec;
     for (const fs::path& dir : XboxRoots()) {

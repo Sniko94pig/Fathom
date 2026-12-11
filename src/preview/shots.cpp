@@ -1168,6 +1168,24 @@ int main(int argc, char** argv) {
              u.status = "Being built";
              u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
+        {"100-launcher-mcbe-building", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             for (const launcher::SoonMenu& s : launcher::SoonMenus())
+                 if (std::strcmp(s.id, "minecraftbedrock") == 0) s.build(m);
+             home.game = launcher::FindGame("minecraftbedrock");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Minecraft: Bedrock Edition";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Survival;
+             u.status = "Being built";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
         {"88-launcher-schedule1-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);

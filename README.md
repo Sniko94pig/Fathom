@@ -17,7 +17,7 @@ Every game has its own folder in [games](games).
 | [Gorilla Tag](<games/Gorilla Tag>) | Ready, VR, online: can get you banned in public lobbies |
 | [The Thrill of the Fight](<games/The Thrill of the Fight>) | Ready, VR |
 | [Schedule I](<games/Schedule I>) | Ready, alone, as host or as a guest |
-| [DOOM + DOOM II](<games/DOOM + DOOM II>), [Escape the Backrooms](<games/Escape the Backrooms>), [Side Effects](<games/Side Effects>), [Terraria](<games/Terraria>), [The Forest](<games/The Forest>), [Waterpark Simulator](<games/Waterpark Simulator>), [Blade and Sorcery](<games/Blade and Sorcery>) | Being built: the app lists their modules, none work yet |
+| [DOOM + DOOM II](<games/DOOM + DOOM II>), [Escape the Backrooms](<games/Escape the Backrooms>), [Side Effects](<games/Side Effects>), [Terraria](<games/Terraria>), [The Forest](<games/The Forest>), [Waterpark Simulator](<games/Waterpark Simulator>), [Blade and Sorcery](<games/Blade and Sorcery>), [Minecraft: Bedrock Edition](<games/Minecraft Bedrock>) | Being built: the app lists their modules, none work yet |
 | [Borderlands](<games/Borderlands>), [Borderlands 2](<games/Borderlands 2>), [Borderlands 4](<games/Borderlands 4>) | Coming soon |
 | [Fallout 4](<games/Fallout 4>), [Fallout: New Vegas](<games/Fallout New Vegas>) | Coming soon |
 | [Outlast](<games/Outlast>) | Coming soon |
@@ -36,7 +36,6 @@ Every game has its own folder in [games](games).
 | [Green Hell](<games/Green Hell>), [RV There Yet?](<games/RV There Yet>) | Coming soon |
 | [Little Nightmares II](<games/Little Nightmares II>) | Coming soon |
 | [Titanfall 2](<games/Titanfall 2>) | Coming soon |
-| [Minecraft: Bedrock Edition](<games/Minecraft Bedrock>) | Coming soon |
 
 The Subnautica 2 menu has survival cheats, no-clip and fly, a free camera, creature and item ESP, an item spawner, a photo map of the seabed with teleport, base tools, and a Legit Run mode that unlocks things the normal way, step by step. In co-op as a guest, ESP, item ESP, the free camera, fog and performance mode work; the rest only works for the host and says so on its row.
 

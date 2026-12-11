@@ -1,0 +1,252 @@
+#include "core/mcbe_features.h"
+#include "imgui.h"
+#include "ui/icons.h"
+#include <algorithm>
+#include <iterator>
+#include <utility>
+
+namespace mcbe {
+
+using core::Feature;
+using core::Kind;
+using core::Model;
+using core::Tab;
+
+namespace {
+
+const Tab Combat = Tab::Survival;
+const Tab Movement = Tab::Biomods;
+const Tab Visuals = Tab::Crafting;
+const Tab World = Tab::World;
+const Tab Building = Tab::BaseHub;
+const Tab Spawner = Tab::Spawner;
+
+const char* const kOwnWorld[] = {
+    "nuker", "nuker_range", "infinite_reach", "worldedit", "we_corner1",
+    "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste",
+    "we_undo", "brush", "brush_size", "schematic_paste", "gamemode_survival",
+    "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_items",
+    "item_duper", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end",
+    "goto_village", "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city",
+    "goto_trial_chambers", "goto_fortress", "goto_bastion", "goto_end_city"};
+
+Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
+    Feature f;
+    f.tab = tab;
+    f.group = group;
+    f.id = id;
+    f.label = label;
+    f.hint = hint;
+    f.building = true;
+    m.features.push_back(std::move(f));
+    return m.features.back();
+}
+
+Feature& Toggle(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
+    return Add(m, tab, group, id, label, hint);
+}
+
+Feature& Option(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.counts = false;
+    f.on = true;
+    return f;
+}
+
+Feature& Slider(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, float mn, float mx, float def,
+                float step, const char* fmt, bool counts = false) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.kind = Kind::Slider;
+    f.min = mn;
+    f.max = mx;
+    f.def = def;
+    f.value = def;
+    f.step = step;
+    f.fmt = fmt;
+    f.counts = counts;
+    return f;
+}
+
+Feature& Action(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, const char* button,
+                bool counts = true) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.kind = Kind::Action;
+    f.actionLabel = button;
+    f.counts = counts;
+    return f;
+}
+
+Feature& Input(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint,
+               std::initializer_list<const char*> boxes, const char* button, bool counts = false) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.kind = Kind::Input;
+    for (const char* b : boxes) {
+        f.inputs.push_back("");
+        f.inputHints.push_back(b);
+    }
+    f.actionLabel = button;
+    f.counts = counts;
+    return f;
+}
+
+}
+
+bool OwnWorldOnly(const std::string& id) {
+    return std::any_of(std::begin(kOwnWorld), std::end(kOwnWorld), [&](const char* a) { return id == a; });
+}
+
+void BuildFeatures(Model& m) {
+    m.features.clear();
+    m.features.reserve(128);
+    m.tabs = {Combat, Movement, Visuals, World, Building, Spawner, Tab::Settings};
+    m.plainTabs = {Building, Spawner};
+    m.tabLabels = {{Combat, "Combat", ICON_CROSSHAIR},
+                   {Movement, "Movement", ICON_ZAP},
+                   {Visuals, "Visuals", ICON_EYE},
+                   {World, "World", ICON_GLOBE},
+                   {Building, "Building", ICON_HAMMER},
+                   {Spawner, "Spawner", ICON_PACKAGE}};
+
+    Toggle(m, Combat, "Aura", "killaura", "Killaura", "Hits the players and mobs around you by itself");
+    Slider(m, Combat, "Aura", "killaura_range", "Killaura range", "", 3.0f, 6.0f, 4.0f, 0.1f, "%.1f blocks");
+    Slider(m, Combat, "Aura", "killaura_speed", "Killaura hits per second", "", 1.0f, 20.0f, 10.0f, 1.0f, "%.0f");
+    Toggle(m, Combat, "Aim", "triggerbot", "TriggerBot", "Hits as soon as your crosshair is on a target");
+    Toggle(m, Combat, "Aim", "aimassist", "AimAssist", "Slowly turns your aim to the nearest target");
+    Slider(m, Combat, "Aim", "aimassist_strength", "AimAssist strength", "", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f");
+    Toggle(m, Combat, "Aim", "autoclicker", "AutoClicker", "Clicks for you while you hold the attack button");
+    Slider(m, Combat, "Aim", "autoclicker_speed", "Clicks per second", "", 1.0f, 20.0f, 12.0f, 1.0f, "%.0f");
+    Option(m, Combat, "Targets", "target_players", "Target players", "Killaura, TriggerBot and AimAssist go for players");
+    Option(m, Combat, "Targets", "target_monsters", "Target hostile mobs", "Zombies, skeletons, creepers, spiders and the like");
+    Option(m, Combat, "Targets", "target_animals", "Target animals", "Cows, pigs, sheep, chickens and other friendly mobs").on = false;
+    Option(m, Combat, "Targets", "target_skip_team", "Skip teammates", "Never goes for players on your team");
+    Toggle(m, Combat, "Hits", "reach", "Reach", "Hit players and mobs from further away");
+    Slider(m, Combat, "Hits", "reach_distance", "Reach distance", "", 3.0f, 6.0f, 4.0f, 0.1f, "%.1f blocks");
+    Toggle(m, Combat, "Hits", "hitbox", "Hitbox", "Makes players and mobs bigger to hit, so you miss less");
+    Slider(m, Combat, "Hits", "hitbox_size", "Hitbox size", "", 1.0f, 3.0f, 1.5f, 0.1f, "%.1fx");
+    Toggle(m, Combat, "Hits", "criticals", "Criticals", "Every hit is a critical hit");
+    Toggle(m, Combat, "Defense", "velocity", "Velocity", "You take less or no knockback when you get hit");
+    Slider(m, Combat, "Defense", "velocity_knockback", "Knockback left", "", 0.0f, 100.0f, 0.0f, 5.0f, "%.0f%%");
+    Toggle(m, Combat, "Defense", "autoarmor", "AutoArmor", "Puts on the best armor from your inventory by itself");
+
+    Toggle(m, Movement, "Flying", "fly", "Fly", "Fly freely, like in creative mode");
+    Slider(m, Movement, "Flying", "fly_speed", "Fly speed", "", 0.5f, 10.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "Flying", "glide", "Glide", "Fall slowly, like with a parachute");
+    Toggle(m, Movement, "Speed", "speed", "Speed", "Move much faster on the ground and in the air");
+    Slider(m, Movement, "Speed", "speed_amount", "Speed amount", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
+    Slider(m, Movement, "Speed", "walk_speed", "Walk speed", "How fast you walk", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx", true);
+    Slider(m, Movement, "Speed", "sprint_speed", "Sprint speed", "How fast you sprint", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx", true);
+    Toggle(m, Movement, "Speed", "autosprint", "AutoSprint", "Always sprint when you walk forward");
+    Toggle(m, Movement, "Speed", "timer", "Timer", "Speeds up your game, so everything you do goes faster");
+    Slider(m, Movement, "Speed", "timer_speed", "Timer speed", "", 0.5f, 5.0f, 1.5f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "Jumping", "airjump", "AirJump", "Jump again in mid-air, as often as you want");
+    Toggle(m, Movement, "Jumping", "highjump", "HighJump", "Jump much higher");
+    Slider(m, Movement, "Jumping", "jump_height", "Jump height", "", 1.0f, 10.0f, 2.0f, 0.5f, "%.1fx");
+    Toggle(m, Movement, "Jumping", "step", "Step", "Walk straight up blocks without jumping");
+    Slider(m, Movement, "Jumping", "step_height", "Step height", "", 1.0f, 5.0f, 1.0f, 1.0f, "%.0f blocks");
+    Toggle(m, Movement, "Through things", "jesus", "Jesus", "Walk on water and lava");
+    Toggle(m, Movement, "Through things", "phase", "Phase", "Slip through the wall in front of you");
+    Toggle(m, Movement, "Through things", "noclip", "NoClip", "Walk and fly through every block");
+    Toggle(m, Movement, "Through things", "blink", "Blink", "Others don't see you move while it's on. Turn it off and you show up where you are");
+    Toggle(m, Movement, "Through things", "nofall", "NoFall", "No fall damage");
+    Toggle(m, Movement, "Through things", "inventory_move", "InventoryMove", "Walk around while your inventory or a chest is open");
+
+    Toggle(m, Visuals, "ESP", "esp", "ESP", "Shows players and mobs through walls with a box around them");
+    Slider(m, Visuals, "ESP", "esp_range", "ESP range", "", 16.0f, 256.0f, 128.0f, 8.0f, "%.0f blocks");
+    Option(m, Visuals, "ESP", "esp_players", "Show players", "Other players, with their name");
+    Option(m, Visuals, "ESP", "esp_monsters", "Show hostile mobs", "Zombies, skeletons, creepers, spiders, endermen and the like");
+    Option(m, Visuals, "ESP", "esp_animals", "Show animals", "Cows, pigs, sheep, horses, wolves and other friendly mobs");
+    Option(m, Visuals, "ESP", "esp_villagers", "Show villagers", "Villagers, wandering traders and iron golems");
+    Option(m, Visuals, "ESP", "esp_water", "Show water mobs", "Fish, squid, dolphins, guardians and drowned");
+    Option(m, Visuals, "ESP", "esp_bosses", "Show bosses", "The Ender Dragon, the Wither, the Warden and elder guardians");
+    Option(m, Visuals, "ESP", "esp_items", "Show dropped items", "Items lying on the ground").on = false;
+    Option(m, Visuals, "ESP", "esp_health", "Health bars", "A bar next to each box that shows how much health is left");
+    Option(m, Visuals, "ESP", "esp_distance", "Distance", "How far away each one is, under the box");
+    Action(m, Visuals, "ESP", "esp_pick", "Pick mobs", "Choose exactly which mobs ESP shows, one by one", "Open", false);
+    Toggle(m, Visuals, "Players", "tracers", "Tracers", "Draws a line from you to every player and mob ESP shows");
+    Toggle(m, Visuals, "Players", "nametags", "Nametags", "Big name tags over players with their health and what they hold, also through walls");
+    Toggle(m, Visuals, "Storage ESP", "storage_esp", "StorageESP", "Shows chests and other storage through walls");
+    Slider(m, Visuals, "Storage ESP", "storage_range", "Storage ESP range", "", 16.0f, 256.0f, 64.0f, 8.0f, "%.0f blocks");
+    Option(m, Visuals, "Storage ESP", "storage_chests", "Chests", "Chests and trapped chests");
+    Option(m, Visuals, "Storage ESP", "storage_ender", "Ender chests", "");
+    Option(m, Visuals, "Storage ESP", "storage_barrels", "Barrels", "");
+    Option(m, Visuals, "Storage ESP", "storage_shulkers", "Shulker boxes", "Every color");
+    Option(m, Visuals, "Storage ESP", "storage_furnaces", "Furnaces", "Furnaces, smokers and blast furnaces");
+    Option(m, Visuals, "Storage ESP", "storage_hoppers", "Hoppers, droppers and dispensers", "");
+    Option(m, Visuals, "Storage ESP", "storage_brewing", "Brewing stands", "");
+    Option(m, Visuals, "Storage ESP", "storage_minecarts", "Minecarts with a chest or hopper", "");
+    Option(m, Visuals, "Storage ESP", "storage_spawners", "Mob spawners", "");
+    Toggle(m, Visuals, "World", "xray", "XRay", "See ores through stone and dirt");
+    Action(m, Visuals, "World", "xray_pick", "XRay ores", "Choose which ores XRay shows", "Open", false);
+    Toggle(m, Visuals, "World", "fullbright", "Fullbright", "Everything is fully lit, also caves and the night");
+    Toggle(m, Visuals, "World", "nofog", "NoFog", "No fog, also in water, lava and the Nether");
+    Toggle(m, Visuals, "World", "chunkborders", "ChunkBorders", "Shows the edges of the chunk you are in");
+    Toggle(m, Visuals, "Camera", "freecam", "Freecam", "Fly the camera around while your character stays where it is");
+    Slider(m, Visuals, "Camera", "freecam_speed", "Freecam speed", "", 0.5f, 10.0f, 1.0f, 0.1f, "%.1fx");
+    Toggle(m, Visuals, "Camera", "zoom", "Zoom", "Zooms the view in, like a spyglass");
+    Slider(m, Visuals, "Camera", "zoom_amount", "Zoom amount", "", 2.0f, 10.0f, 4.0f, 0.5f, "%.1fx");
+    Toggle(m, Visuals, "Camera", "nohurtcam", "NoHurtCam", "The screen doesn't shake when you get hurt");
+
+    Toggle(m, World, "Placing", "scaffold", "Scaffold", "Puts blocks under your feet as you walk, so you never fall");
+    Toggle(m, World, "Placing", "airplace", "AirPlace", "Place blocks in mid-air, with nothing next to them");
+    Toggle(m, World, "Placing", "fastplace", "FastPlace", "Place blocks with no wait between them");
+    Toggle(m, World, "Breaking", "fastbreak", "FastBreak", "Break blocks faster");
+    Slider(m, World, "Breaking", "fastbreak_speed", "FastBreak speed", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
+    Toggle(m, World, "Breaking", "instabreak", "InstaBreak", "Break any block with one hit");
+    Toggle(m, World, "Breaking", "nuker", "Nuker", "Breaks every block around you");
+    Slider(m, World, "Breaking", "nuker_range", "Nuker range", "", 1.0f, 6.0f, 3.0f, 1.0f, "%.0f blocks");
+    Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Hit, break and place blocks from far away");
+    Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break");
+    Toggle(m, World, "Inventory", "cheststealer", "ChestStealer", "Takes everything out of a chest as soon as you open it");
+    Toggle(m, World, "Chat", "chat_spammer", "Chat spammer", "Sends your message in chat again and again");
+    Input(m, World, "Chat", "chat_message", "Message", "What Chat spammer sends", {"Message"}, "Set");
+    Slider(m, World, "Chat", "chat_delay", "Time between messages", "", 3.0f, 60.0f, 5.0f, 1.0f, "%.0f s");
+
+    Toggle(m, Building, "WorldEdit", "worldedit", "WorldEdit", "Shows the box between your two corners. The buttons below change everything in it");
+    Action(m, Building, "WorldEdit", "we_corner1", "Corner 1", "Sets the first corner to the block you look at", "Set", false);
+    Action(m, Building, "WorldEdit", "we_corner2", "Corner 2", "Sets the second corner to the block you look at", "Set", false);
+    Input(m, Building, "WorldEdit", "we_fill", "Fill", "Fills the box with one block, like stone. Type air to clear it", {"Block"}, "Fill");
+    Input(m, Building, "WorldEdit", "we_replace", "Replace", "Swaps one block for another in the box", {"Replace", "With"}, "Replace");
+    Action(m, Building, "WorldEdit", "we_copy", "Copy", "Copies everything in the box", "Apply", false);
+    Action(m, Building, "WorldEdit", "we_paste", "Paste", "Pastes the copy where you stand", "Apply", false);
+    Action(m, Building, "WorldEdit", "we_undo", "Undo", "Takes back the last WorldEdit change", "Apply", false);
+    Toggle(m, Building, "Brush", "brush", "BrushTool", "Hold a block and right click: a ball of it is painted where you look");
+    Slider(m, Building, "Brush", "brush_size", "Brush size", "", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f blocks");
+    Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more. It shows as see-through ghost blocks where you look", "Open");
+    Slider(m, Building, "Schematics", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
+    Slider(m, Building, "Schematics", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 64.0f, 0.0f, 1.0f, "%.0f");
+    Action(m, Building, "Schematics", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Apply", false);
+    Action(m, Building, "Schematics", "schematic_paste", "Paste instantly", "Builds the whole build at once", "Apply", false);
+    Action(m, Building, "Schematics", "schematic_clear", "Remove ghost", "Hides the ghost blocks", "Apply", false);
+
+    Action(m, Spawner, "Gamemode", "gamemode_survival", "Survival", "Switch gamemode without turning on cheats, so achievements stay on", "Apply");
+    Action(m, Spawner, "Gamemode", "gamemode_creative", "Creative", "", "Apply", false);
+    Action(m, Spawner, "Gamemode", "gamemode_adventure", "Adventure", "", "Apply", false);
+    Action(m, Spawner, "Gamemode", "gamemode_spectator", "Spectator", "", "Apply", false);
+    Action(m, Spawner, "Items", "add_items", "Add items", "Put any item in your inventory", "Open");
+    Action(m, Spawner, "Items", "spawn_items", "Spawn items", "Drop any item in front of you", "Open");
+    Action(m, Spawner, "Items", "item_duper", "ItemDuper", "Copies the stack you hold into a free slot in your inventory", "Apply");
+    Action(m, Spawner, "Mobs", "spawn_mobs", "Spawn mobs", "Spawn any mob in front of you", "Open");
+    Toggle(m, Spawner, "Teleport", "teleport_click", "Teleport click", "Press the middle mouse button to teleport to the block you look at");
+    Action(m, Spawner, "Go to", "goto_overworld", "Overworld", "Takes you there with one click", "Go");
+    Action(m, Spawner, "Go to", "goto_nether", "Nether", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_end", "The End", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_village", "Nearest village", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_mansion", "Nearest woodland mansion", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_stronghold", "Nearest stronghold", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_monument", "Nearest ocean monument", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_ancient_city", "Nearest ancient city", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_trial_chambers", "Nearest trial chambers", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_fortress", "Nearest Nether fortress", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_bastion", "Nearest bastion", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto_end_city", "Nearest End city", "", "Go", false);
+
+    const std::pair<const char*, const char*> pages[] = {{"add_items", "add_items"}, {"spawn_items", "spawner"}, {"spawn_mobs", "creature_spawner"}};
+    for (const auto& [id, page] : pages)
+        if (Feature* f = m.find(id)) f->page = page;
+
+    m.gameName = "Minecraft: Bedrock Edition";
+    m.keyOpen = ImGuiKey_RightShift;
+    m.keyUnload = ImGuiKey_End;
+}
+
+}

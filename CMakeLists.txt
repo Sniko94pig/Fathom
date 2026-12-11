@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.47.2)
+set(FATHOM_VERSION 1.47.3)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,7 +57,8 @@ set(SOON_DIRS
   "${CMAKE_SOURCE_DIR}/games/Waterpark Simulator/src"
   "${CMAKE_SOURCE_DIR}/games/Terraria/src"
   "${CMAKE_SOURCE_DIR}/games/The Forest/src"
-  "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src")
+  "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src"
+  "${CMAKE_SOURCE_DIR}/games/Minecraft Bedrock/src")
 set(SOON_SOURCES
   src/launcher/soon.cpp
   "${CMAKE_SOURCE_DIR}/games/DOOM + DOOM II/src/core/doom_features.cpp"
@@ -66,7 +67,8 @@ set(SOON_SOURCES
   "${CMAKE_SOURCE_DIR}/games/Waterpark Simulator/src/core/waterpark_features.cpp"
   "${CMAKE_SOURCE_DIR}/games/Terraria/src/core/terraria_features.cpp"
   "${CMAKE_SOURCE_DIR}/games/The Forest/src/core/theforest_features.cpp"
-  "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src/core/bladeandsorcery_features.cpp")
+  "${CMAKE_SOURCE_DIR}/games/Blade and Sorcery/src/core/bladeandsorcery_features.cpp"
+  "${CMAKE_SOURCE_DIR}/games/Minecraft Bedrock/src/core/mcbe_features.cpp")
 set(GEN ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GEN})
 function(fathom_embed out name file)

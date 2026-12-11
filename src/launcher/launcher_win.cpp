@@ -632,11 +632,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         home.installedWith[i] = launcher::InstalledWith(games[i]);
         home.installed[i] = home.installedWith[i] != nullptr;
         home.lastPlayed[i] = launcher::LastPlayed(games[i].appId);
-        if ((games[i].appId > 0 || games[i].appId == -1) && std::find(wantedArt.begin(), wantedArt.end(), std::make_pair(games[i].appId, (int)launcher::art::Capsule)) == wantedArt.end())
+        if (games[i].appId != 0 && std::find(wantedArt.begin(), wantedArt.end(), std::make_pair(games[i].appId, (int)launcher::art::Capsule)) == wantedArt.end())
             wantedArt.push_back({ games[i].appId, launcher::art::Capsule });
     }
     for (const auto& g : games)
-        if ((g.appId > 0 || g.appId == -1) && std::find(wantedArt.begin(), wantedArt.end(), std::make_pair(g.appId, (int)launcher::art::Hero)) == wantedArt.end())
+        if (g.appId != 0 && std::find(wantedArt.begin(), wantedArt.end(), std::make_pair(g.appId, (int)launcher::art::Hero)) == wantedArt.end())
             wantedArt.push_back({ g.appId, launcher::art::Hero });
     const std::wstring artDir = (std::filesystem::path(ExeDir()) / L"art").wstring();
     launcher::art::Start(wantedArt, artDir, loader.s.webArt);

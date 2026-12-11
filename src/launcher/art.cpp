@@ -301,14 +301,21 @@ void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool we
     fs::create_directories(cacheDir, ec);
     fs::remove(fs::path(cacheDir) / L"-1_hero.jpg", ec);
     fs::remove(fs::path(cacheDir) / L"-1_capsule.jpg", ec);
-    bool mcChecked = false, mcHave = false;
+    bool mcChecked = false, mcHave = false, beChecked = false, beHave = false;
     for (const auto& [appId, kind] : wanted) {
         if (stopping) break;
         bool shot = kind == Capsule && ShotCover(appId);
-        fs::path file = appId < 0 ? fs::path(cacheDir) / L"mc_java_art.img"
+        fs::path file = appId == -2 ? fs::path(cacheDir) / L"mc_bedrock_art.img"
+                      : appId < 0   ? fs::path(cacheDir) / L"mc_java_art.img"
                                   : fs::path(cacheDir) / (std::to_wstring(appId) + (kind == Hero ? L"_hero.jpg" : shot ? L"_cover.jpg" : L"_capsule.jpg"));
         bool have;
-        if (appId < 0) {
+        if (appId == -2) {
+            if (!beChecked) {
+                beChecked = true;
+                beHave = FromLocal(-2, file) || fs::exists(file, ec);
+            }
+            have = beHave;
+        } else if (appId < 0) {
             if (!mcChecked) {
                 mcChecked = true;
                 mcHave = MinecraftArt(file, web);
