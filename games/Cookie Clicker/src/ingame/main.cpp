@@ -8,6 +8,7 @@
 #include "ui/menu.h"
 #include "ui/ui.h"
 #include "imgui.h"
+#include "stb_image.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <atomic>
@@ -107,6 +108,31 @@ void LoadSettingsFile() {
     LOG("%s", note.c_str());
 }
 
+void LoadBuildingIcons() {
+    wchar_t exe[MAX_PATH * 2] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH * 2);
+    fs::path sheet = fs::path(exe).parent_path() / L"resources" / L"app" / L"src" / L"img" / L"buildings.png";
+    std::ifstream f(sheet, std::ios::binary);
+    std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.empty() || bytes.size() > 64u * 1024 * 1024) {
+        LOG("building pictures not found, the lists show plain icons");
+        return;
+    }
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
+    if (!px) {
+        LOG("building pictures could not be read, the lists show plain icons");
+        return;
+    }
+    uint64_t tex = overlay::AddTexture(px, w, h);
+    stbi_image_free(px);
+    if (!tex) return;
+    std::lock_guard<std::mutex> g(modelLock);
+    model.iconTexture = tex;
+    ccgame::SetIconSheet(w, h);
+    LOG("building pictures loaded: %dx%d", w, h);
+}
+
 void Frame() {
     std::lock_guard<std::mutex> g(modelLock);
     if (!greeted) {
@@ -163,6 +189,11 @@ bool Unload() {
     {
         std::lock_guard<std::mutex> g(modelLock);
         core::SaveSettings(model);
+    }
+    {
+        std::lock_guard<std::mutex> g(modelLock);
+        model.iconTexture = 0;
+        model.logoTexture = 0;
     }
     bool safe = overlay::Stop();
     menu.reset();
@@ -232,6 +263,7 @@ DWORD WINAPI MainThread(void*) {
         ExitThread(0);
     }
 
+    LoadBuildingIcons();
     std::wstring settingsFile = dir + L"\\settings.json";
     std::string lastText;
     {

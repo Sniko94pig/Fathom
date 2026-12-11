@@ -165,7 +165,7 @@ function (V) {
         if (on && !W.price) {
             var mbp = Game.modifyBuildingPrice;
             var mine = function (building, price) {
-                if (S.f && !stopped && sellDepth === 0) return 0;
+                if (S.f && !stopped && sellDepth === 0 && price < 1e300) return 0;
                 return mbp.apply(this, arguments);
             };
             W.price = { orig: mbp, mine: mine };
@@ -375,13 +375,50 @@ function (V) {
         return 'Bought ' + commas(total) + ' buildings, then your cookies ran out';
     }
 
+    function icon(o) {
+        var ic = [0, o.icon];
+        if (typeof o.iconFunc === 'function') {
+            try {
+                var got = o.iconFunc();
+                if (got && got.length >= 2) ic = got;
+            } catch (e) {}
+        }
+        return [Number(ic[0]), Number(ic[1])];
+    }
+
     function owned() {
         var out = [];
         for (var i = 0; i < Game.ObjectsById.length; i++) {
             var o = Game.ObjectsById[i];
-            out.push([Number(o.amount) || 0, o.locked ? 1 : 0]);
+            var ic = icon(o);
+            out.push([Number(o.amount) || 0, o.locked ? 1 : 0, ic[0], ic[1], Number(o.icon)]);
         }
         return out;
+    }
+
+    function buyOne(key, n) {
+        var o = Game.Objects[key];
+        if (!o || typeof o.buy !== 'function') return 'No building called ' + key;
+        n = Math.floor(num(n, 0, 1000, 0));
+        if (n < 1) return 'Pick how many to buy';
+        var name = o.dname || key;
+        var grow = Number(Game.priceIncrease) || 1.15;
+        var room = 0;
+        while (room < n && o.basePrice * Math.pow(grow, Math.max(0, o.amount + room + 1 - (o.free || 0))) < 1e300) room++;
+        if (!room) return 'No more ' + name + ' can be bought: the price would get too big for the game';
+        var mode = Game.buyMode;
+        var before = o.amount;
+        Game.buyMode = 1;
+        try {
+            o.buy(room);
+        } finally {
+            Game.buyMode = mode;
+        }
+        var got = o.amount - before;
+        if (got > 0) Game.storeToRefresh = 1;
+        if (!got) return 'Not enough cookies for ' + name;
+        if (got < n) return 'Bought ' + commas(got) + ' x ' + name + (got === room ? ': more would make the price too big for the game' : ', then your cookies ran out');
+        return 'Bought ' + commas(got) + ' x ' + name;
     }
 
     function run(act) {
@@ -395,6 +432,7 @@ function (V) {
         }
         if (kind === 'building') return addBuilding(String(act[2]), act[3]);
         if (kind === 'buyall') return buyAll(act[2]);
+        if (kind === 'buyone') return buyOne(String(act[2]), act[3]);
         return 'Unknown action';
     }
 

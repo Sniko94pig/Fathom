@@ -415,7 +415,8 @@ void Menu::Content(ImVec2 p, ImVec2 size) {
         homePage();
     } else {
         Banner();
-        switch (tab) {
+        if (tab == m.shopTab) ShopPage();
+        else switch (tab) {
         case Tab::Spawner:
             if (Plain(m, tab)) {
                 if (page.empty()) FeaturePage(tab);

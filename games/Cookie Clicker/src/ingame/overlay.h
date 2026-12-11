@@ -18,6 +18,7 @@ bool Start(void* gameWindow, Callbacks cb, std::string& err);
 void Frame();
 bool GameGone();
 void Hide();
+uint64_t AddTexture(const uint8_t* rgba, int w, int h);
 void PostTick();
 bool Stop();
 

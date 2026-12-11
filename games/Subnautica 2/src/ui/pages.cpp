@@ -137,6 +137,26 @@ void Menu::SpawnerPage() {
     ImGui::Dummy(av);
 }
 
+void Menu::ShopPage() {
+    ImVec2 o = ImGui::GetCursorScreenPos();
+    ImVec2 av = ImGui::GetContentRegionAvail();
+    BrowserSpec sp;
+    sp.items = &m.items;
+    sp.categories = &m.categories;
+    sp.key = "shop";
+    sp.actionLabel = "Buy";
+    sp.actionIcon = ICON_COOKIE;
+    sp.doneVerb = "Bought";
+    sp.action = m.buyItem;
+    sp.guarded = true;
+    sp.allLabel = "Buy %d of every unlocked";
+    sp.allIcon = ICON_LAYERS;
+    sp.all = m.buyAll;
+    Browser(o, av.x, av.y, sp);
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(av);
+}
+
 void Menu::SpawnerView(ImVec2 b, float W, float H) {
     BrowserSpec sp;
     sp.items = &m.items;
@@ -329,10 +349,23 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
         act(*sel, amount);
 
     bool dupe = sp.duplicate && m.duplicateButton;
-    int extras = (sp.addAll ? 1 : 0) + (dupe ? 1 : 0);
+    bool every = sp.all && sp.allLabel;
+    int extras = (sp.addAll ? 1 : 0) + (dupe ? 1 : 0) + (every ? 1 : 0);
     if (extras == 0) return;
     float by = rp.y + H - S(16) - S(36) * extras - S(8) * (extras - 1);
     dl->AddLine(ImVec2(x, by - S(16)), ImVec2(x + iw, by - S(16)), White(0.06f));
+    if (every) {
+        char lbl[96];
+        std::snprintf(lbl, sizeof(lbl), sp.allLabel, amount);
+        if (Button("every", lbl, ImVec2(x, by), ImVec2(iw, S(36)), Btn::Ghost, sp.allIcon ? sp.allIcon : ICON_LAYERS, allowed)) {
+            auto fn = sp.all;
+            int n = amount;
+            auto run = [fn, n] { fn(n); };
+            if (sp.guarded) GuardedSpawn(run);
+            else run();
+        }
+        by += S(44);
+    }
     if (sp.addAll) {
         if (Button("allres", "Add all resources", ImVec2(x, by), ImVec2(iw, S(36)), Btn::Ghost, ICON_LAYERS, m.addAllResources && allowed)) {
             auto run = [this] {

@@ -426,12 +426,16 @@ ID3D11ShaderResourceView* MakeTexture(const uint8_t* rgba, int w, int h) {
     return srv;
 }
 
+std::vector<ID3D11ShaderResourceView*> extraTextures;
+
 void ReleaseD3D() {
     if (backend) ImGui_ImplDX11_Shutdown();
     backend = false;
     ReleaseTarget();
     if (logoSrv) logoSrv->Release();
     logoSrv = nullptr;
+    for (ID3D11ShaderResourceView* t : extraTextures) t->Release();
+    extraTextures.clear();
     if (chain) chain->Release();
     chain = nullptr;
     if (context) {
@@ -673,6 +677,14 @@ void Frame() {
 }
 
 bool GameGone() { return gone.load(); }
+
+uint64_t AddTexture(const uint8_t* rgba, int w, int h) {
+    if (!device || !rgba || w <= 0 || h <= 0) return 0;
+    ID3D11ShaderResourceView* srv = MakeTexture(rgba, w, h);
+    if (!srv) return 0;
+    extraTextures.push_back(srv);
+    return (uint64_t)srv;
+}
 
 void Hide() {
     wantInteractive = false;

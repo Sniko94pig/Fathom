@@ -82,6 +82,9 @@ private:
         bool guarded = false;
         bool addAll = false;
         bool duplicate = false;
+        const char* allLabel = nullptr;
+        const char* allIcon = nullptr;
+        std::function<void(int)> all;
     };
 
     struct LiveHost;
@@ -124,6 +127,7 @@ private:
     void FeaturePage(core::Tab t);
 
     void SpawnerPage();
+    void ShopPage();
     void SpawnerView(ImVec2 b, float W, float H);
     void Browser(ImVec2 b, float W, float H, const BrowserSpec& spec);
     void SubPage();

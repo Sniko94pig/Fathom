@@ -13,6 +13,7 @@ namespace {
 
 const Tab Cookies = Tab::Survival;
 const Tab Extras = Tab::Crafting;
+const Tab Buy = Tab::World;
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -62,9 +63,11 @@ void Number(Model& m, Tab tab, const char* group, const char* id, const char* la
 void BuildFeatures(Model& m) {
     m.features.clear();
     m.features.reserve(16);
-    m.tabs = {Cookies, Extras, Tab::Settings};
+    m.tabs = {Cookies, Extras, Buy, Tab::Settings};
     m.tabLabels = {{Cookies, "Cookies", ICON_COOKIE},
-                   {Extras, "Extras", ICON_SPARKLES}};
+                   {Extras, "Extras", ICON_SPARKLES},
+                   {Buy, "Buy", ICON_LANDMARK}};
+    m.shopTab = Buy;
 
     Number(m, Cookies, "Cookies", "add_cookies", "Add cookies", "Adds that many cookies to your bank", "Cookies", "Apply");
     Toggle(m, Cookies, "Cookies", "unlimited_cookies", "Unlimited cookies", "Your cookies never go down when you buy something");
@@ -78,7 +81,6 @@ void BuildFeatures(Model& m) {
     building.kind = Kind::Action;
     building.page = "add_items";
     building.actionLabel = "Open";
-    Number(m, Extras, "Buildings", "buy_all", "Buy all", "Buys every building you have unlocked this many times, with your own cookies", "Times", "Buy");
     Slider(m, Extras, "Speed", "game_speed", "Game speed", "Speeds up the whole game: cookies per second, golden cookies and timers", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
 
     if (Feature* f = m.find("auto_click_rate")) f->counts = false;

@@ -59,7 +59,13 @@ bool flightStop = false;
 int pageErrors = 0;
 std::string lastState;
 std::vector<std::vector<std::string>> names;
-std::vector<std::pair<double, bool>> owned;
+struct Owned {
+    double amount = 0;
+    bool locked = false;
+    int col = 0, row = 0, base = 0;
+};
+std::vector<Owned> owned;
+int sheetW = 0, sheetH = 0;
 std::vector<std::string> notes;
 std::vector<std::string> failsShown;
 
@@ -100,7 +106,13 @@ float Value(core::Model& m, const char* id, float def) {
 std::string Label(core::Model& m, const std::string& id) {
     for (Feature& f : m.features)
         if (f.id == id) return f.label;
-    return id;
+    return id == "buy" ? "Buy" : id;
+}
+
+std::string Prefix(core::Model& m, const std::string& id) {
+    for (Feature& f : m.features)
+        if (f.id == id) return f.label + ": ";
+    return {};
 }
 
 void Note(const std::string& s) {
@@ -182,25 +194,6 @@ void AddCookies(Feature& row) {
     row.result = "Added " + Count(n) + " cookies";
 }
 
-void BuyAll(Feature& row) {
-    std::string raw = Clean(Trim(row.inputs.empty() ? std::string() : row.inputs[0]));
-    if (!Digits(raw) || raw.size() > 12) {
-        row.result = Digits(raw) ? "That number is too big" : "Type how many times to buy";
-        return;
-    }
-    long long n = std::strtoll(raw.c_str(), nullptr, 10);
-    if (n < 1) {
-        row.result = "Type how many times to buy";
-        return;
-    }
-    if (Blocked(row)) return;
-    bool capped = n > kMaxBuyRounds;
-    if (capped) n = kMaxBuyRounds;
-    Queue(row.id, json::array({"buyall", n}));
-    row.result = "Buying every unlocked building " + Count((double)n) + (n == 1 ? " time" : " times") +
-                 (capped ? " (1,000 at most each time)" : "");
-}
-
 void ListAdd(const core::Item& it, int n) {
     std::string why = BlockReason();
     if (!why.empty()) {
@@ -213,13 +206,35 @@ void ListAdd(const core::Item& it, int n) {
     Note("Added " + Count((double)n) + " x " + it.name);
 }
 
+void ListBuy(const core::Item& it, int n) {
+    std::string why = BlockReason();
+    if (!why.empty()) {
+        Note("Buy: " + why);
+        return;
+    }
+    if (n < 1 || it.id.empty()) return;
+    if (n > kMaxBuyRounds) n = kMaxBuyRounds;
+    Queue("buy", json::array({"buyone", it.id, n}));
+}
+
+void ListBuyAll(int n) {
+    std::string why = BlockReason();
+    if (!why.empty()) {
+        Note("Buy all: " + why);
+        return;
+    }
+    if (n < 1) return;
+    if (n > kMaxBuyRounds) n = kMaxBuyRounds;
+    Queue("buy", json::array({"buyall", n}));
+}
+
 void RefreshItems(core::Model& m) {
     std::vector<core::Item> list;
     for (size_t i = 0; i < names.size(); ++i) {
         core::Item it;
         it.id = names[i][0];
         it.name = names[i].size() > 1 && !names[i][1].empty() ? names[i][1] : names[i][0];
-        if (i < owned.size()) it.category = owned[i].second ? "Locked" : Count(owned[i].first) + " owned";
+        if (i < owned.size()) it.category = owned[i].locked ? "Locked" : Count(owned[i].amount) + " owned";
         if (it.name != it.id) it.desc = it.id;
         list.push_back(std::move(it));
     }
@@ -228,6 +243,18 @@ void RefreshItems(core::Model& m) {
         same = list[i].id == m.items[i].id && list[i].name == m.items[i].name && list[i].category == m.items[i].category &&
                list[i].desc == m.items[i].desc;
     if (!same) m.items = std::move(list);
+    if (sheetW <= 0 || sheetH <= 0) return;
+    float cw = 64.0f / sheetW, ch = 64.0f / sheetH;
+    for (size_t i = 0; i < names.size() && i < owned.size(); ++i) {
+        const Owned& o = owned[i];
+        int col = o.locked ? 1 : o.col;
+        int row = o.locked ? o.base : o.row;
+        if (col < 0 || row < 0 || (col + 1) * 64 > sheetW || (row + 1) * 64 > sheetH) {
+            m.icons.erase(names[i][0]);
+            continue;
+        }
+        m.icons[names[i][0]] = {col * cw, row * ch, (col + 1) * cw, (row + 1) * ch};
+    }
 }
 
 void SpawnGolden(Feature& row) {
@@ -328,10 +355,19 @@ void HandlePage(core::Model& m, const std::string& text) {
         }
     }
     if (j.contains("own") && j["own"].is_array()) {
-        std::vector<std::pair<double, bool>> list;
+        std::vector<Owned> list;
+        auto whole = [](const json& v) { return v.is_number() ? (int)v.get<double>() : -1; };
         for (const auto& row : j["own"]) {
             if (!row.is_array() || row.size() < 2 || !row[0].is_number()) break;
-            list.push_back({row[0].get<double>(), row[1].is_number() && row[1].get<double>() != 0});
+            Owned o;
+            o.amount = row[0].get<double>();
+            o.locked = row[1].is_number() && row[1].get<double>() != 0;
+            if (row.size() >= 5) {
+                o.col = whole(row[2]);
+                o.row = whole(row[3]);
+                o.base = whole(row[4]);
+            }
+            list.push_back(o);
         }
         owned = std::move(list);
     }
@@ -344,7 +380,7 @@ void HandlePage(core::Model& m, const std::string& text) {
             for (size_t i = 0; i < acts.size(); ++i) {
                 if (acts[i].id != id) continue;
                 if (!msg.empty()) {
-                    Note(Label(m, acts[i].label) + ": " + msg);
+                    Note(Prefix(m, acts[i].label) + msg);
                     LOG("%s: %s", acts[i].label.c_str(), msg.c_str());
                 }
                 acts.erase(acts.begin() + (long long)i);
@@ -376,10 +412,16 @@ void Wire(core::Model& m) {
         f.missing.clear();
         if (f.id == "add_cookies") f.apply = AddCookies;
         else if (f.id == "spawn_golden_cookie") f.apply = SpawnGolden;
-        else if (f.id == "buy_all") f.apply = BuyAll;
         else f.apply = [](Feature&) {};
     }
     m.spawn = ListAdd;
+    m.buyItem = ListBuy;
+    m.buyAll = ListBuyAll;
+}
+
+void SetIconSheet(int w, int h) {
+    sheetW = w;
+    sheetH = h;
 }
 
 void Step(core::Model& m, unsigned long long now) {

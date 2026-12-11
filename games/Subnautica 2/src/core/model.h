@@ -181,6 +181,9 @@ struct Model {
     uint64_t logoTexture = 0;
     std::unordered_map<std::string, std::array<float, 4>> icons;
     std::function<void(const Item&, int)> spawn;
+    Tab shopTab = Tab::Count;
+    std::function<void(const Item&, int)> buyItem;
+    std::function<void(int)> buyAll;
     std::function<void()> addAllResources;
     std::function<void()> duplicateHeld;
 
