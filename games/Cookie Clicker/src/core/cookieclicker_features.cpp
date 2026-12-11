@@ -21,7 +21,6 @@ Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* l
     f.id = id;
     f.label = label;
     f.hint = hint;
-    f.building = true;
     m.features.push_back(std::move(f));
     return m.features.back();
 }
@@ -70,7 +69,7 @@ void BuildFeatures(Model& m) {
     Number(m, Cookies, "Cookies", "add_cookies", "Add cookies", "Adds that many cookies to your bank", "Cookies", "Apply");
     Toggle(m, Cookies, "Cookies", "unlimited_cookies", "Unlimited cookies", "Your cookies never go down when you buy something");
     Toggle(m, Cookies, "Clicking", "auto_click", "Auto click", "Clicks the big cookie for you");
-    Slider(m, Cookies, "Clicking", "auto_click_rate", "Clicks per second", "How many times Auto click clicks each second", 1.0f, 100.0f, 10.0f, 1.0f, "%.0f");
+    Slider(m, Cookies, "Clicking", "auto_click_rate", "Clicks per second", "How many times Auto click clicks each second. The game counts at most 50", 1.0f, 100.0f, 10.0f, 1.0f, "%.0f");
     Slider(m, Cookies, "Clicking", "click_power", "Click power", "Each click on the big cookie counts this many times", 1.0f, 100.0f, 1.0f, 1.0f, "%.0fx");
     Toggle(m, Extras, "Extras", "golden_cookies", "Golden cookies all the time", "A new golden cookie shows up as soon as one is gone");
     Action(m, Extras, "Extras", "spawn_golden_cookie", "Spawn golden cookie", "Makes one golden cookie show up right now", "Apply");
