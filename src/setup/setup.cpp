@@ -37,9 +37,9 @@ const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
 const wchar_t* kSetup = L"FathomSetup.exe";
 const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.exe", L"SonsOfTheForest.exe", L"ULTRAKILL.exe", L"GeometryDash.exe", L"Borderlands3.exe",
                               L"GTA5_Enhanced.exe", L"Cyberpunk2077.exe", L"FiveNightsatFreddys.exe", L"Gorilla Tag.exe", L"totf_oculus.exe",
-                              L"The Thrill of the Fight.exe", L"Schedule I.exe"};
+                              L"The Thrill of the Fight.exe", L"Schedule I.exe", L"Cookie Clicker.exe"};
 const wchar_t* kSteamMenus[] = {L"Subnautica2/Subnautica2/Binaries/Win64", L"Subnautica", L"Sons Of The Forest", L"ULTRAKILL", L"Geometry Dash",
-                                L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64"};
+                                L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64", L"Cookie Clicker"};
 const wchar_t* kMenuList = L"menu-folders.txt";
 const wchar_t* kLocalMenus[] = {L"Grand Theft Auto V", L"Gorilla Tag", L"The Thrill of the Fight", L"Schedule I"};
 const UINT WM_REFRESH = WM_APP + 1;

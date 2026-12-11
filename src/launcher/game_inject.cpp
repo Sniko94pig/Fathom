@@ -34,17 +34,16 @@ bool IsExe(const Spec& s, const wchar_t* name) {
 }
 
 DWORD FindGame(const Spec& s) {
-    DWORD pid = 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
+    std::vector<std::pair<DWORD, DWORD>> found;
     PROCESSENTRY32W pe{sizeof(pe)};
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-        if (IsExe(s, pe.szExeFile)) {
-            pid = pe.th32ProcessID;
-            break;
-        }
+        if (IsExe(s, pe.szExeFile)) found.push_back({pe.th32ProcessID, pe.th32ParentProcessID});
     CloseHandle(snap);
-    return pid;
+    for (const auto& [pid, parent] : found)
+        if (std::none_of(found.begin(), found.end(), [parent](const auto& f) { return f.first == parent; })) return pid;
+    return found.empty() ? 0 : found.front().first;
 }
 
 uintptr_t RemoteModule(DWORD pid, const wchar_t* name) {
@@ -235,6 +234,8 @@ fs::path S1Saves(const inject::Paths&) {
 }
 
 fs::path UkSaves(const inject::Paths& p) { return fs::path(p.win64) / L"Saves"; }
+
+fs::path CookieClickerSaves(const inject::Paths& p) { return fs::path(p.win64) / L"resources" / L"app" / L"save"; }
 
 fs::path GdSaves(const inject::Paths&) {
     wchar_t buf[MAX_PATH * 2];
@@ -745,6 +746,8 @@ const Spec kThrillOfTheFight{L"totf_oculus.exe", L"The Thrill of the Fight", L"f
                              L"The Thrill of the Fight.exe"};
 const Spec kScheduleI{L"Schedule I.exe", L"Schedule I", L"fathom_schedule1.dll", L"fathom_schedule1.run.dll", "Schedule I", 3164500, L"ScheduleI", S1Saves,
                       nullptr, nullptr, ScheduleIMenu};
+const Spec kCookieClicker{L"Cookie Clicker.exe", L"Cookie Clicker", L"fathom_cookieclicker.dll", L"fathom_cookieclicker.run.dll", "Cookie Clicker", 1454400,
+                          L"CookieClicker", CookieClickerSaves};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -889,6 +892,8 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
                 result = "This is not " + std::string(s.name) + ". Start the game from Steam";
             } else if (code == 6) {
                 result = "This " + std::string(s.name) + " version is newer than this Fathom. Wait for a Fathom update.";
+            } else if (code == 7) {
+                result = "Wait until the game window is open and press Inject again";
             } else {
                 ok = true;
                 if (code == 2 && s.solo && !s.x86) {

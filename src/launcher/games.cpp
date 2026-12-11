@@ -23,7 +23,7 @@ const std::vector<GameDef>& Games() {
         {"borderlands2", "Borderlands 2", 49520, "BL2", false},
         {"borderlands3", "Borderlands 3", 397540, "BL3", true},
         {"borderlands4", "Borderlands 4", 1285190, "BL4", false},
-        {"cookieclicker", "Cookie Clicker", 1454400, "CC", false, true},
+        {"cookieclicker", "Cookie Clicker", 1454400, "CC", true},
         {"thrillofthefight", "The Thrill of the Fight", 494150, "TOTF", true, false, nullptr, "ian-fitz-the-thrill-of-the-fight"},
         {"gorillatag", "Gorilla Tag", 1533390, "GT", true, false, nullptr, "another-axiom-gorilla-tag"},
         {"bladeandsorcery", "Blade and Sorcery", 629730, "B&S", false, true, nullptr, "warpfrog-blade-sorcery"},

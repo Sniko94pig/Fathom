@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <algorithm>
+#include <vector>
 #include <cstddef>
 #include <cstring>
 #include <cwchar>
@@ -95,17 +96,16 @@ bool InsideDll() {
 
 unsigned long FindProcess(const wchar_t* exe) {
     if (!exe || !*exe) return 0;
-    DWORD pid = 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
+    std::vector<std::pair<DWORD, DWORD>> found;
     PROCESSENTRY32W pe{sizeof(pe)};
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-        if (_wcsicmp(pe.szExeFile, exe) == 0) {
-            pid = pe.th32ProcessID;
-            break;
-        }
+        if (_wcsicmp(pe.szExeFile, exe) == 0) found.push_back({pe.th32ProcessID, pe.th32ParentProcessID});
     CloseHandle(snap);
-    return pid;
+    for (const auto& [pid, parent] : found)
+        if (std::none_of(found.begin(), found.end(), [parent](const auto& f) { return f.first == parent; })) return pid;
+    return found.empty() ? 0 : found.front().first;
 }
 
 void* MakeBlob(char kind, uint32_t gen, const void* data, size_t size, uint32_t w, uint32_t h) {
