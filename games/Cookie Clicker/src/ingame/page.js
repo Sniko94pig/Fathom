@@ -309,8 +309,79 @@ function (V) {
         if (typeof o.refresh === 'function') o.refresh();
         Game.storeToRefresh = 1;
         if (typeof PlaySound === 'function') PlaySound('snd/buy' + (1 + Math.floor(Math.random() * 4)) + '.mp3', 0.75);
-        if (added < n) return 'Only ' + String(added).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' added: more would make the price too big for the game';
+        if (added < n) return 'Only ' + commas(added) + ' added: more would make the price too big for the game';
         return '';
+    }
+
+    function commas(n) {
+        return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+
+    function buyAll(n) {
+        n = Math.floor(num(n, 0, 1000, 0));
+        if (n < 1) return 'Type how many times to buy';
+        var list = [];
+        for (var i = 0; i < Game.ObjectsById.length; i++) {
+            var o = Game.ObjectsById[i];
+            if (o && !o.locked && typeof o.buy === 'function') list.push(o);
+        }
+        if (!list.length) return 'No building is unlocked yet';
+        var grow = Number(Game.priceIncrease) || 1.15;
+        var keep = !!(S.u && W.spend && !stopped);
+        var bank = Number(Game.cookies) || 0;
+        var plan = [];
+        for (var k = 0; k < list.length; k++) plan.push(0);
+        for (var r = 0; r < n; r++) {
+            var any = false;
+            for (var j = 0; j < list.length; j++) {
+                var b = list[j];
+                var raw = b.basePrice * Math.pow(grow, Math.max(0, b.amount + plan[j] - (b.free || 0)));
+                if (!(raw < 1e300)) continue;
+                var cost = Math.ceil(Game.modifyBuildingPrice(b, raw));
+                if (!(cost <= bank)) continue;
+                if (!keep) bank -= cost;
+                plan[j]++;
+                any = true;
+            }
+            if (!any) break;
+        }
+        var mode = Game.buyMode;
+        var sound = w.PlaySound;
+        var quiet = function () {};
+        var total = 0;
+        var full = true;
+        Game.buyMode = 1;
+        if (typeof sound === 'function') w.PlaySound = quiet;
+        try {
+            for (var q = 0; q < list.length; q++) {
+                if (!plan[q]) {
+                    full = false;
+                    continue;
+                }
+                var before = list[q].amount;
+                list[q].buy(plan[q]);
+                var got = list[q].amount - before;
+                if (got > 0) total += got;
+                if (got < n) full = false;
+            }
+        } finally {
+            Game.buyMode = mode;
+            if (w.PlaySound === quiet) w.PlaySound = sound;
+        }
+        if (!total) return 'Your cookies are not enough for any building';
+        Game.storeToRefresh = 1;
+        if (typeof w.PlaySound === 'function') w.PlaySound('snd/buy' + (1 + Math.floor(Math.random() * 4)) + '.mp3', 0.75);
+        if (full) return 'Bought ' + commas(n) + ' of each unlocked building (' + commas(total) + ' in all)';
+        return 'Bought ' + commas(total) + ' buildings, then your cookies ran out';
+    }
+
+    function owned() {
+        var out = [];
+        for (var i = 0; i < Game.ObjectsById.length; i++) {
+            var o = Game.ObjectsById[i];
+            out.push([Number(o.amount) || 0, o.locked ? 1 : 0]);
+        }
+        return out;
     }
 
     function run(act) {
@@ -323,6 +394,7 @@ function (V) {
             return '';
         }
         if (kind === 'building') return addBuilding(String(act[2]), act[3]);
+        if (kind === 'buyall') return buyAll(act[2]);
         return 'Unknown action';
     }
 
@@ -411,6 +483,7 @@ function (V) {
             out.names = names();
             namesSent = true;
         }
+        if (G) out.own = owned();
         return JSON.stringify(out);
     }
 

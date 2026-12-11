@@ -20,6 +20,7 @@ using core::Feature;
 using json = nlohmann::json;
 
 constexpr int kMaxBuildings = 10000;
+constexpr int kMaxBuyRounds = 1000;
 constexpr unsigned long long kKeepAlive = 1000;
 constexpr unsigned long long kReplyWait = 10000;
 constexpr unsigned long long kActWait = 20000;
@@ -58,6 +59,7 @@ bool flightStop = false;
 int pageErrors = 0;
 std::string lastState;
 std::vector<std::vector<std::string>> names;
+std::vector<std::pair<double, bool>> owned;
 std::vector<std::string> notes;
 std::vector<std::string> failsShown;
 
@@ -105,41 +107,11 @@ void Note(const std::string& s) {
     if (notes.size() < 32) notes.push_back(s);
 }
 
-std::wstring Wide(const std::string& s) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-    return w;
-}
-
-std::wstring Norm(const std::string& s) {
-    std::wstring w = Wide(s), out;
-    bool tag = false;
-    for (wchar_t c : w) {
-        if (c == L'<') tag = true;
-        if (tag) {
-            if (c == L'>') tag = false;
-            continue;
-        }
-        if (IsCharAlphaNumericW(c)) out.push_back(c);
-    }
-    if (!out.empty()) CharLowerBuffW(out.data(), (DWORD)out.size());
-    return out;
-}
-
 std::string Trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
     if (a == std::string::npos) return {};
     size_t b = s.find_last_not_of(" \t\r\n");
     return s.substr(a, b - a + 1);
-}
-
-std::string Plural(const std::string& name, long long n) {
-    if (n == 1 || name.empty() || name == "You") return name;
-    char last = name.back();
-    char before = name.size() > 1 ? name[name.size() - 2] : 'a';
-    if (last == 'y' && std::string("aeiou").find(before) == std::string::npos) return name.substr(0, name.size() - 1) + "ies";
-    return name + "s";
 }
 
 std::string Count(double n) {
@@ -173,20 +145,16 @@ std::string Clean(const std::string& s) {
     return out;
 }
 
+std::string BlockReason() {
+    if (broken) return "Could not connect to the game";
+    if (!pageSeen || !ready) return "Wait until the game has loaded";
+    if (ascending) return "Not while ascending";
+    return {};
+}
+
 bool Blocked(Feature& row) {
-    if (broken) {
-        row.result = "Could not connect to the game";
-        return true;
-    }
-    if (!pageSeen || !ready) {
-        row.result = "Wait until the game has loaded";
-        return true;
-    }
-    if (ascending) {
-        row.result = "Not while ascending";
-        return true;
-    }
-    return false;
+    row.result = BlockReason();
+    return !row.result.empty();
 }
 
 void Queue(const std::string& id, json body) {
@@ -196,36 +164,6 @@ void Queue(const std::string& id, json body) {
     a.body = std::move(body);
     a.made = GetTickCount64();
     if (acts.size() < 32) acts.push_back(std::move(a));
-}
-
-int MatchBuilding(const std::string& typed, std::string& err) {
-    std::wstring n = Norm(typed);
-    if (n.empty()) {
-        err = "Type a building name, like Grandma or Farm";
-        return -1;
-    }
-    for (size_t i = 0; i < names.size(); ++i)
-        for (const std::string& s : names[i])
-            if (!s.empty() && Norm(s) == n) return (int)i;
-    std::vector<int> hits;
-    if (n.size() >= 3) {
-        for (size_t i = 0; i < names.size(); ++i)
-            for (const std::string& s : names[i]) {
-                std::wstring k = Norm(s);
-                if (!k.empty() && k.compare(0, n.size(), n) == 0) {
-                    hits.push_back((int)i);
-                    break;
-                }
-            }
-    }
-    if (hits.size() == 1) return hits[0];
-    if (hits.size() > 1) {
-        err = "More than one building fits: ";
-        for (size_t i = 0; i < hits.size() && i < 4; ++i) err += (i ? ", " : "") + names[hits[i]][0];
-        return -1;
-    }
-    err = "No building called \"" + Trim(typed) + "\"";
-    return -1;
 }
 
 void AddCookies(Feature& row) {
@@ -244,39 +182,58 @@ void AddCookies(Feature& row) {
     row.result = "Added " + Count(n) + " cookies";
 }
 
+void BuyAll(Feature& row) {
+    std::string raw = Clean(Trim(row.inputs.empty() ? std::string() : row.inputs[0]));
+    if (!Digits(raw) || raw.size() > 12) {
+        row.result = Digits(raw) ? "That number is too big" : "Type how many times to buy";
+        return;
+    }
+    long long n = std::strtoll(raw.c_str(), nullptr, 10);
+    if (n < 1) {
+        row.result = "Type how many times to buy";
+        return;
+    }
+    if (Blocked(row)) return;
+    bool capped = n > kMaxBuyRounds;
+    if (capped) n = kMaxBuyRounds;
+    Queue(row.id, json::array({"buyall", n}));
+    row.result = "Buying every unlocked building " + Count((double)n) + (n == 1 ? " time" : " times") +
+                 (capped ? " (1,000 at most each time)" : "");
+}
+
+void ListAdd(const core::Item& it, int n) {
+    std::string why = BlockReason();
+    if (!why.empty()) {
+        Note("Add buildings: " + why);
+        return;
+    }
+    if (n < 1 || it.id.empty()) return;
+    if (n > kMaxBuildings) n = kMaxBuildings;
+    Queue("add_building", json::array({"building", it.id, n}));
+    Note("Added " + Count((double)n) + " x " + it.name);
+}
+
+void RefreshItems(core::Model& m) {
+    std::vector<core::Item> list;
+    for (size_t i = 0; i < names.size(); ++i) {
+        core::Item it;
+        it.id = names[i][0];
+        it.name = names[i].size() > 1 && !names[i][1].empty() ? names[i][1] : names[i][0];
+        if (i < owned.size()) it.category = owned[i].second ? "Locked" : Count(owned[i].first) + " owned";
+        if (it.name != it.id) it.desc = it.id;
+        list.push_back(std::move(it));
+    }
+    bool same = list.size() == m.items.size();
+    for (size_t i = 0; same && i < list.size(); ++i)
+        same = list[i].id == m.items[i].id && list[i].name == m.items[i].name && list[i].category == m.items[i].category &&
+               list[i].desc == m.items[i].desc;
+    if (!same) m.items = std::move(list);
+}
+
 void SpawnGolden(Feature& row) {
     if (Blocked(row)) return;
     Queue(row.id, json::array({"golden"}));
     row.result = "Golden cookie spawned";
-}
-
-void AddBuilding(Feature& row) {
-    std::string typed = row.inputs.size() > 0 ? row.inputs[0] : std::string();
-    std::string amount = Clean(Trim(row.inputs.size() > 1 ? row.inputs[1] : std::string()));
-    long long n = 1;
-    if (!amount.empty()) {
-        if (!Digits(amount) || amount.size() > 12) {
-            row.result = Digits(amount) ? "That number is too big" : "Type how many to add";
-            return;
-        }
-        n = std::strtoll(amount.c_str(), nullptr, 10);
-        if (n < 1) {
-            row.result = "Type how many to add";
-            return;
-        }
-    }
-    if (Blocked(row)) return;
-    std::string err;
-    int idx = MatchBuilding(typed, err);
-    if (idx < 0) {
-        row.result = err;
-        return;
-    }
-    bool capped = n > kMaxBuildings;
-    if (capped) n = kMaxBuildings;
-    const std::string& key = names[idx][0];
-    Queue(row.id, json::array({"building", key, n}));
-    row.result = "Added " + Count((double)n) + " " + Plural(key, n) + (capped ? " (10,000 at most each time)" : "");
 }
 
 json State(core::Model& m) {
@@ -370,6 +327,15 @@ void HandlePage(core::Model& m, const std::string& text) {
             LOG("buildings found: %d", (int)names.size());
         }
     }
+    if (j.contains("own") && j["own"].is_array()) {
+        std::vector<std::pair<double, bool>> list;
+        for (const auto& row : j["own"]) {
+            if (!row.is_array() || row.size() < 2 || !row[0].is_number()) break;
+            list.push_back({row[0].get<double>(), row[1].is_number() && row[1].get<double>() != 0});
+        }
+        owned = std::move(list);
+    }
+    RefreshItems(m);
     if (j.contains("done") && j["done"].is_array()) {
         for (const auto& d : j["done"]) {
             if (!d.is_array() || d.size() < 2 || !d[0].is_number_integer()) continue;
@@ -410,9 +376,10 @@ void Wire(core::Model& m) {
         f.missing.clear();
         if (f.id == "add_cookies") f.apply = AddCookies;
         else if (f.id == "spawn_golden_cookie") f.apply = SpawnGolden;
-        else if (f.id == "add_building") f.apply = AddBuilding;
+        else if (f.id == "buy_all") f.apply = BuyAll;
         else f.apply = [](Feature&) {};
     }
+    m.spawn = ListAdd;
 }
 
 void Step(core::Model& m, unsigned long long now) {

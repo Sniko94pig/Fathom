@@ -74,16 +74,19 @@ void BuildFeatures(Model& m) {
     Toggle(m, Extras, "Extras", "golden_cookies", "Golden cookies all the time", "A new golden cookie shows up as soon as one is gone");
     Action(m, Extras, "Extras", "spawn_golden_cookie", "Spawn golden cookie", "Makes one golden cookie show up right now", "Apply");
     Toggle(m, Extras, "Extras", "free_shopping", "Free shopping", "Buildings and upgrades cost nothing");
-    Feature& building = Add(m, Extras, "Buildings", "add_building", "Add building", "Adds that many of a building, like Cursor, Grandma or Farm, for free");
-    building.kind = Kind::Input;
-    building.inputs = {"", ""};
-    building.inputHints = {"Building", "Amount"};
-    building.inputSizes = {2.0f, 1.0f};
-    building.actionLabel = "Apply";
+    Feature& building = Add(m, Extras, "Buildings", "add_building", "Add buildings", "Pick a building from the list and add as many as you want, for free");
+    building.kind = Kind::Action;
+    building.page = "add_items";
+    building.actionLabel = "Open";
+    Number(m, Extras, "Buildings", "buy_all", "Buy all", "Buys every building you have unlocked this many times, with your own cookies", "Times", "Buy");
     Slider(m, Extras, "Speed", "game_speed", "Game speed", "Speeds up the whole game: cookies per second, golden cookies and timers", 1.0f, 10.0f, 1.0f, 0.5f, "%.1fx");
 
     if (Feature* f = m.find("auto_click_rate")) f->counts = false;
 
+    m.categories.clear();
+    m.itemNote = false;
+    m.itemIds = false;
+    m.duplicateButton = false;
     m.gameName = "Cookie Clicker";
     m.keyOpen = ImGuiKey_RightShift;
     m.keyUnload = ImGuiKey_End;
