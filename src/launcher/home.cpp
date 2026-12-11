@@ -669,7 +669,6 @@ void Home::DrawMapView() {
     ImVec2 a(o.x + side + sgap, top), b(o.x + w, top + h), c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
     float cw = b.x - a.x;
     dl->AddRectFilled(a, b, sc > 0 && pic.bg ? pic.bg : ImGui::GetColorU32(ImVec4(0.027f, 0.063f, 0.122f, 1.0f)));
-    if (const Art* hero = MapArt(gi)) Cover(dl, *hero, a, b, 0.0f, White(0.16f));
     auto wrapH = [&](ImFont* f, float size, const char* text, float width) {
         ImGui::PushFont(f, S(size));
         float hh = ImGui::CalcTextSize(text, nullptr, false, width).y;
@@ -739,6 +738,7 @@ void Home::DrawMapView() {
         cv = std::clamp(cv, 0.0f, 1.0f);
         auto toScreen = [&](float u, float v) { return ImVec2(c.x + (u - cu) * pic.w * zoom, c.y + (v - cv) * pic.h * zoom); };
         dl->PushClipRect(a, b, true);
+        if (const Art* hero = MapArt(gi)) Cover(dl, *hero, toScreen(0, 0), toScreen(1, 1), 0.0f, White(0.16f));
         dl->AddImage(pic.tex, toScreen(0, 0), toScreen(1, 1));
         std::vector<ImVec4> used;
         auto room = [&](ImVec2 p0, ImVec2 p1) {

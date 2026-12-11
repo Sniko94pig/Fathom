@@ -286,6 +286,7 @@ void Run(Request r) {
                 one.game = g;
                 one.sheet = s;
                 if (!LoadBundled(kBorderlands3Pictures + s, one)) one.note = "The map could not be opened.";
+                Clear(one);
                 Push(std::move(one));
             }
             continue;
@@ -329,6 +330,7 @@ void Run(Request r) {
                 img.note = "Nothing is drawn yet. Open Spawner & Map in the game menu, then Map, and press Scan whole map.";
         }
         SetStatus(g, "");
+        Clear(img);
         Push(std::move(img));
     }
     busy = false;

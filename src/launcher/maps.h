@@ -68,6 +68,7 @@ void SetPlaces(int game, const std::vector<LivePlace>& list);
 long long Stamp(int game, const std::wstring& folder);
 const char* Axis(int game);
 
+void Clear(Image& img);
 void Start(const Request& r);
 bool Take(Image& out);
 std::string Status(int game);

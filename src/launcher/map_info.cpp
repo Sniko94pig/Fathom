@@ -1,6 +1,8 @@
 #include "launcher/maps.h"
 #include "ui/icons.h"
 #include "maps/places.h"
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <mutex>
 
@@ -173,6 +175,54 @@ bool World(int game, float& x0, float& z0, float& x1, float& z1) {
     x0 = z0 = -e;
     x1 = z1 = e;
     return true;
+}
+
+namespace {
+
+void KeyOut(Image& img, int r, int g, int b, int lo, int hi) {
+    const int w = img.width, h = img.height;
+    if (w <= 0 || h <= 0 || hi <= lo || img.rgba.size() < (size_t)w * h * 4) return;
+    uint8_t* px = img.rgba.data();
+    auto dist = [&](size_t i) {
+        const uint8_t* p = px + i * 4;
+        return std::max({std::abs(p[0] - r), std::abs(p[1] - g), std::abs(p[2] - b)});
+    };
+    std::vector<uint8_t> seen((size_t)w * h, 0);
+    std::vector<size_t> todo;
+    auto add = [&](int x, int y) {
+        size_t i = (size_t)y * w + x;
+        if (seen[i] || dist(i) >= hi) return;
+        seen[i] = 1;
+        todo.push_back(i);
+    };
+    for (int x = 0; x < w; ++x) {
+        add(x, 0);
+        add(x, h - 1);
+    }
+    for (int y = 0; y < h; ++y) {
+        add(0, y);
+        add(w - 1, y);
+    }
+    while (!todo.empty()) {
+        size_t i = todo.back();
+        todo.pop_back();
+        int x = (int)(i % w), y = (int)(i / w);
+        int a = std::clamp((dist(i) - lo) * 255 / (hi - lo), 0, 255);
+        px[i * 4 + 3] = (uint8_t)std::min<int>(px[i * 4 + 3], a);
+        if (x > 0) add(x - 1, y);
+        if (x + 1 < w) add(x + 1, y);
+        if (y > 0) add(x, y - 1);
+        if (y + 1 < h) add(x, y + 1);
+    }
+}
+
+}
+
+void Clear(Image& img) {
+    if (img.width <= 0 || img.height <= 0 || img.rgba.size() < 4) return;
+    if (img.game == Subnautica || (img.game == Subnautica2 && img.partial)) KeyOut(img, 7, 16, 31, 4, 24);
+    else if (img.game == Subnautica2) KeyOut(img, 0, 0, 0, 6, 48);
+    else if (img.game == Borderlands3) KeyOut(img, img.rgba[0], img.rgba[1], img.rgba[2], 4, 24);
 }
 
 }

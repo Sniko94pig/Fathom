@@ -223,7 +223,7 @@ void LoadShotArt(launcher::Home& home, const std::string& outDir) {
     for (const auto& [k, a] : loaded) home.art[k] = a;
 }
 
-void LoadShotPicture(const std::string& path, launcher::MapPic& pic, const char* note, bool partial) {
+void LoadShotPicture(const std::string& path, launcher::MapPic& pic, const char* note, bool partial, int game = -1) {
     int w = 0, h = 0, n = 0;
     unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
     pic.loaded = true;
@@ -231,14 +231,21 @@ void LoadShotPicture(const std::string& path, launcher::MapPic& pic, const char*
     pic.partial = partial;
     if (!px) return;
     pic.bg = IM_COL32(px[0], px[1], px[2], 255);
+    launcher::maps::Image img;
+    img.game = game;
+    img.partial = partial;
+    img.width = w;
+    img.height = h;
+    img.rgba.assign(px, px + (size_t)w * h * 4);
+    stbi_image_free(px);
+    launcher::maps::Clear(img);
     ImTextureData* t = IM_NEW(ImTextureData)();
     t->Format = ImTextureFormat_RGBA32;
     t->Width = w;
     t->Height = h;
     t->BytesPerPixel = 4;
     t->Pixels = (unsigned char*)IM_ALLOC((size_t)w * h * 4);
-    std::memcpy(t->Pixels, px, (size_t)w * h * 4);
-    stbi_image_free(px);
+    std::memcpy(t->Pixels, img.rgba.data(), (size_t)w * h * 4);
     pic.tex = (ImTextureID)(intptr_t)t;
     pic.w = (float)w;
     pic.h = (float)h;
@@ -253,13 +260,13 @@ void LoadShotMaps(launcher::Home& home) {
         int sc = 0;
         const launcher::maps::Sheet* list = launcher::maps::Sheets(launcher::maps::Borderlands3, sc);
         sheets.resize(sc);
-        for (int s = 0; s < sc; ++s) LoadShotPicture(std::string("games/Borderlands 3/src/maps/") + list[s].file, sheets[s], "", false);
+        for (int s = 0; s < sc; ++s) LoadShotPicture(std::string("games/Borderlands 3/src/maps/") + list[s].file, sheets[s], "", false, launcher::maps::Borderlands3);
         if (sc > 0) pics[launcher::maps::Borderlands3] = sheets[0];
-        LoadShotPicture("assets/maps/subnautica.jpg", pics[0], "The whole map, drawn from Subnautica's world files.", false);
-        LoadShotPicture("assets/maps/sonsoftheforest.jpg", pics[2], "The whole island, drawn from the game's terrain.", false);
-        LoadShotPicture("assets/maps/subnautica2.jpg", pics[1], "The whole map of Subnautica 2, with the name of every area.", false);
-        LoadShotPicture("assets/maps/theforest.jpg", pics[launcher::maps::TheForest], "The whole map of The Forest, with every cave.", false);
-        LoadShotPicture("games/Grand Theft Auto V/src/map/map.png", pics[launcher::maps::GrandTheftAutoV], "The whole map of Los Santos and Blaine County, for Story Mode.", false);
+        LoadShotPicture("assets/maps/subnautica.jpg", pics[0], "The whole map, drawn from Subnautica's world files.", false, launcher::maps::Subnautica);
+        LoadShotPicture("assets/maps/sonsoftheforest.jpg", pics[2], "The whole island, drawn from the game's terrain.", false, launcher::maps::SonsOfTheForest);
+        LoadShotPicture("assets/maps/subnautica2.jpg", pics[1], "The whole map of Subnautica 2, with the name of every area.", false, launcher::maps::Subnautica2);
+        LoadShotPicture("assets/maps/theforest.jpg", pics[launcher::maps::TheForest], "The whole map of The Forest, with every cave.", false, launcher::maps::TheForest);
+        LoadShotPicture("games/Grand Theft Auto V/src/map/map.png", pics[launcher::maps::GrandTheftAutoV], "The whole map of Los Santos and Blaine County, for Story Mode.", false, launcher::maps::GrandTheftAutoV);
     }
     for (int g = 0; g < launcher::maps::Count; ++g) home.mapPics[g] = pics[g];
     home.mapSheets[launcher::maps::Borderlands3] = sheets;
