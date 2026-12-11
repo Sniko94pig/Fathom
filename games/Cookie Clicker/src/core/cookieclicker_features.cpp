@@ -64,7 +64,7 @@ void BuildFeatures(Model& m) {
     m.features.clear();
     m.features.reserve(16);
     m.tabs = {Cookies, Extras, Tab::Settings};
-    m.tabLabels = {{Cookies, "Cookies", ICON_CIRCLE},
+    m.tabLabels = {{Cookies, "Cookies", ICON_COOKIE},
                    {Extras, "Extras", ICON_SPARKLES}};
 
     Number(m, Cookies, "Cookies", "add_cookies", "Add cookies", "Adds that many cookies to your bank", "Cookies", "Apply");

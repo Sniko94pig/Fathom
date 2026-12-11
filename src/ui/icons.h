@@ -45,6 +45,7 @@
 #define ICON_CHEVRON_RIGHT "\xee\x81\xaf"
 #define ICON_CIRCLE_CHECK "\xee\x88\xa6"
 #define ICON_CIRCLE "\xee\x81\xb6"
+#define ICON_COOKIE "\xee\x89\xab"
 #define ICON_SPARKLES "\xee\x90\x92"
 #define ICON_USERS "\xee\x86\xa4"
 #define ICON_GITHUB "\xee\x83\xa6"
