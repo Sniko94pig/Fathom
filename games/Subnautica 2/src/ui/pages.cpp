@@ -376,7 +376,7 @@ void Menu::SubPage() {
         ImGui::Dummy(av);
         return;
     }
-    Text(dl, T().semibold, 16, ImVec2(o.x + S(112), o.y + S(8)), White(0.95f), f->label.c_str());
+    TextFit(dl, T().semibold, 16, ImVec2(o.x + S(112), o.y + S(8)), av.x - S(112), White(0.95f), f->label.c_str());
     float fade = Ease(ImGui::GetID("pagefade"), 1.0f, 14.0f, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
     ImVec2 b(o.x, o.y + S(52));
@@ -1409,11 +1409,14 @@ void Menu::LegitPage() {
     else std::snprintf(buf, sizeof(buf), "%d%%", (int)std::round(overall * 100));
     Text(dl, T().semibold, 10.5f, ImVec2(o.x + S(16), y + S(16)), White(0.42f), pw.title.c_str());
     Text(dl, T().semibold, 26, ImVec2(o.x + S(16), y + S(36)), m.progressStats.empty() ? White(0.3f) : Accent(), m.progressStats.empty() ? "--" : buf);
-    Text(dl, T().regular, 11.5f, ImVec2(o.x + S(16), y + S(74)), White(0.42f), m.inWorld ? pw.sub.c_str() : pw.noSave.c_str());
+    float subW = W - S(32);
     if (m.inWorld && !m.progressStage.empty()) {
         std::string stage = "Showing what fits " + m.progressStage + " and the next step";
-        TextRight(dl, T().regular, 11.5f, ImVec2(o.x + W - S(16), y + S(74)), Accent(0.75f), stage.c_str());
+        float stageW = std::min(Measure(T().regular, 11.5f, stage.c_str()).x, (W - S(32)) * 0.5f);
+        TextFit(dl, T().regular, 11.5f, ImVec2(o.x + W - S(16) - stageW, y + S(74)), stageW, Accent(0.75f), stage.c_str());
+        subW -= stageW + S(16);
     }
+    TextFit(dl, T().regular, 11.5f, ImVec2(o.x + S(16), y + S(74)), subW, White(0.42f), m.inWorld ? pw.sub.c_str() : pw.noSave.c_str());
     float sx = o.x + S(120), sw = W - S(120) - S(16);
     int ns = (int)m.progressStats.size();
     if (ns > 0) {
@@ -1421,9 +1424,9 @@ void Menu::LegitPage() {
         for (int i = 0; i < ns; ++i) {
             const core::ProgressStat& s = m.progressStats[i];
             float px = sx + i * (cw + S(12));
-            Text(dl, T().medium, 12.5f, ImVec2(px, y + S(30)), White(0.85f), s.name.c_str());
             if (pw.counts) std::snprintf(buf, sizeof(buf), "%d", s.done);
             else std::snprintf(buf, sizeof(buf), "%d / %d", s.done, s.total);
+            TextFit(dl, T().medium, 12.5f, ImVec2(px, y + S(30)), cw - Measure(T().regular, 11.5f, buf).x - S(8), White(0.85f), s.name.c_str());
             TextRight(dl, T().regular, 11.5f, ImVec2(px + cw, y + S(31)), White(0.45f), buf);
             float f = s.total ? (float)s.done / (float)s.total : 0.0f;
             ImGui::PushID(i);

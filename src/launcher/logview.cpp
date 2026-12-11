@@ -265,15 +265,17 @@ void LogView::Draw() {
     ImVec2 ps = Measure(mono, 12.5f, ">_");
     Text(dl, mono, 12.5f, ImVec2(tx + S(17) - ps.x * 0.5f, cy - ps.y * 0.5f), White(), ">_");
     tx += S(34) + S(12);
-    Text(dl, T().semibold, 13.5f, ImVec2(tx, cy - Measure(T().semibold, 13.5f, file.c_str()).y * 0.5f), White(0.95f), file.c_str());
-    tx += Measure(T().semibold, 13.5f, file.c_str()).x + S(10);
-    Text(dl, T().regular, 13, ImVec2(tx, cy - Measure(T().regular, 13, title.c_str()).y * 0.5f), White(0.45f), title.c_str());
-    tx += Measure(T().regular, 13, title.c_str()).x + S(14);
-
     double t = ImGui::GetTime();
     bool fresh = !missing && t - changedAt < 2.5;
     const char* chip = missing ? "NO FILE" : "LIVE";
     ImVec2 cs = Measure(T().semibold, 10, chip);
+    float headW = b.x - S(10) - S(32) * 3 - S(12) - S(70) - (cs.x + S(32)) - S(14) - tx;
+    float fileW = std::min(Measure(T().semibold, 13.5f, file.c_str()).x, std::max(S(60), headW * 0.6f));
+    TextFit(dl, T().semibold, 13.5f, ImVec2(tx, cy - Measure(T().semibold, 13.5f, file.c_str()).y * 0.5f), fileW, White(0.95f), file.c_str());
+    tx += fileW + S(10);
+    float titleW = std::min(Measure(T().regular, 13, title.c_str()).x, std::max(0.0f, headW - fileW - S(10)));
+    TextFit(dl, T().regular, 13, ImVec2(tx, cy - Measure(T().regular, 13, title.c_str()).y * 0.5f), titleW, White(0.45f), title.c_str());
+    tx += titleW + S(14);
     ImVec2 ca(tx, cy - S(10)), cb(tx + cs.x + S(32), cy + S(10));
     ImU32 chipCol = missing ? White(0.5f) : Accent();
     Para(dl, ca, cb, missing ? White(0.06f) : Accent(0.14f));

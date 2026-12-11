@@ -249,7 +249,9 @@ void Menu::Sidebar(ImVec2 p, ImVec2 size) {
         Icon(dl, ImVec2(lp.x + S(17), lp.y + S(16)), S(18), White(), ICON_WAVES);
     }
     Upper(dl, T().semibold, 14, ImVec2(lp.x + S(44), lp.y), White(0.97f), "Fathom");
-    Text(dl, T().regular, 11, ImVec2(lp.x + S(44), lp.y + S(18)), White(0.45f), embedded ? "Universal mod menu" : m.gameName.c_str());
+    const char* sub = embedded ? "Universal mod menu" : m.gameName.c_str();
+    float subW = w - S(44) - S(20) - S(8);
+    TextFit(dl, T().regular, FitSize(T().regular, 11, sub, subW, 9.5f), ImVec2(lp.x + S(44), lp.y + S(18)), subW, White(0.45f), sub);
 
     float top = p.y + S(80), th = S(40), gap = S(4);
     struct Entry {
@@ -272,6 +274,11 @@ void Menu::Sidebar(ImVec2 p, ImVec2 size) {
     for (Tab t : order)
         if (showGameTabs || t == Tab::Settings) list.push_back({2, &kTabs[(int)t], TabName(m, t), TabIcon(m, t)});
     int count = (int)list.size();
+    float room = p.y + size.y - S(68) - S(24) - top;
+    if (count > 0 && count * (th + gap) - gap > room) {
+        gap = S(2);
+        th = std::max(S(28), std::floor((room + gap) / count - gap));
+    }
     int idx = -1;
     for (int i = 0; i < count; ++i)
         if ((onHome && list[i].kind == 1 && list[i].sub == hi) || (!onHome && list[i].kind == 2 && list[i].td->tab == tab)) idx = i;
@@ -294,7 +301,9 @@ void Menu::Sidebar(ImVec2 p, ImVec2 size) {
         ImGui::SetCursorScreenPos(tp);
         ImGui::PushID(i);
         ImGui::PushID(name);
-        if (ImGui::InvisibleButton("t", ImVec2(w - S(24), th))) {
+        bool pressedTab = ImGui::InvisibleButton("t", ImVec2(w - S(24), th));
+        bool hovered = ImGui::IsItemHovered();
+        if (pressedTab) {
             if (e.kind == 0) {
                 onBack();
             } else {
@@ -303,15 +312,15 @@ void Menu::Sidebar(ImVec2 p, ImVec2 size) {
                 if (e.td) tab = e.td->tab;
             }
         }
-        float h = Ease(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.0f : 0.0f, 18.0f);
+        float h = Ease(ImGui::GetID("h"), hovered ? 1.0f : 0.0f, 18.0f);
         float a = Ease(ImGui::GetID("a"), sel ? 1.0f : 0.0f, 18.0f, sel ? 1.0f : 0.0f);
         ImGui::PopID();
         ImGui::PopID();
         if (h > 0.01f && a < 0.99f) Para(dl, tp, ImVec2(tp.x + w - S(24), tp.y + th), White(0.045f * h * (1 - a)));
         ImU32 col = Mix(ImVec4(1, 1, 1, 0.58f + 0.34f * h), ImVec4(1, 1, 1, 1), a);
         Icon(dl, ImVec2(tp.x + S(26), tp.y + th * 0.5f), S(17), col, icon);
-        ImVec2 ts = Measure(sel ? T().semibold : T().medium, 13.5f, name);
-        Text(dl, sel ? T().semibold : T().medium, 13.5f, ImVec2(tp.x + S(46), tp.y + (th - ts.y) * 0.5f), col, name);
+        ImVec2 na(tp.x + S(46), tp.y + S(2)), nb(tp.x + w - S(24) - Slant(th) - S(8), tp.y + th - S(2));
+        if (TextBox(dl, sel ? T().semibold : T().medium, 13.5f, 12.0f, na, nb, col, name) && hovered) Tip(name);
     }
 
     float by = p.y + size.y - S(68);
@@ -324,20 +333,26 @@ void Menu::Sidebar(ImVec2 p, ImVec2 size) {
     }
     dl->AddLine(ImVec2(p.x + S(12), by - S(14)), ImVec2(p.x + S(kSide) - S(12), by - S(14)), White(0.07f));
     Diamond(dl, ImVec2(p.x + S(26), by + S(8)), S(4), dot);
-    Text(dl, T().medium, 12, ImVec2(p.x + S(38), by), White(0.72f), st);
+    TextFit(dl, T().medium, 12, ImVec2(p.x + S(38), by), w - S(38) - S(12), White(0.72f), st);
     std::string hint = embedded  ? std::string("Changes are saved automatically")
                        : !focused ? std::string(core::KeyName(m.keyOpen)) + " to use the menu"
                                   : std::string(core::KeyName(m.keyOpen)) + " hide  \xc2\xb7  click outside to play";
-    Text(dl, T().regular, 11, ImVec2(p.x + S(20), by + S(26)), White(0.36f), hint.c_str());
+    float hintW = w - S(20) - S(12);
+    TextFit(dl, T().regular, FitSize(T().regular, 11, hint.c_str(), hintW, 9.5f), ImVec2(p.x + S(20), by + S(26)), hintW, White(0.36f), hint.c_str());
 }
 
 void Menu::TopBar(ImVec2 p, ImVec2 size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     int hi = ActiveHome();
     const char* title = homePage && onHome ? (hi ? homeTabs[hi - 1].name : homeName) : TabName(m, tab);
-    ImVec2 ts = MeasureUpper(T().semibold, 20, title);
-    float tx = p.x + S(kSide) + S(24), ty = p.y + std::floor((S(kTop) - ts.y) * 0.5f) - S(2);
-    Upper(dl, T().semibold, 20, ImVec2(tx, ty), White(0.98f), title);
+    float tx = p.x + S(kSide) + S(24);
+    float titleW = p.x + size.x - S(24) - (embedded ? 0.0f : S(250)) - tx;
+    std::string caps = title ? title : "";
+    for (char& c : caps) c = (char)std::toupper((unsigned char)c);
+    float fs = FitSize(T().semibold, 20, caps.c_str(), titleW, 15);
+    ImVec2 ts = Measure(T().semibold, fs, caps.c_str());
+    float ty = p.y + std::floor((S(kTop) - ts.y) * 0.5f) - S(2);
+    TextFit(dl, T().semibold, fs, ImVec2(tx, ty), titleW, White(0.98f), caps.c_str());
     dl->AddRectFilled(ImVec2(tx, ty + ts.y + S(6)), ImVec2(tx + S(36), ty + ts.y + S(9)), Accent());
 
     fpsTimer += Dt();
@@ -368,13 +383,13 @@ void Menu::Banner() {
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Danger(0.12f));
         dl->AddRectFilled(p, ImVec2(p.x + S(3), p.y + h), Danger());
         Icon(dl, ImVec2(p.x + S(20), p.y + h * 0.5f), S(15), Danger(), ICON_USERS);
-        Text(dl, T().medium, 12.5f, ImVec2(p.x + S(36), p.y + S(12)), Danger(), "You are not the host, so cheats are switched off in this session.");
+        TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(36), p.y + S(12)), w - S(48), Danger(), "You are not the host, so cheats are switched off in this session.");
     } else {
         std::snprintf(buf, sizeof(buf), "Legit Run is on. Sliders are capped to Tier %d limits.", m.legitTier + 1);
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Accent(0.10f));
         dl->AddRectFilled(p, ImVec2(p.x + S(3), p.y + h), Accent());
         Icon(dl, ImVec2(p.x + S(20), p.y + h * 0.5f), S(15), Accent(), ICON_SHIELD_CHECK);
-        Text(dl, T().medium, 12.5f, ImVec2(p.x + S(36), p.y + S(12)), Accent(), buf);
+        TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(36), p.y + S(12)), w - S(48), Accent(), buf);
     }
     ImGui::Dummy(ImVec2(w, h + S(12)));
 }
@@ -508,10 +523,13 @@ bool Menu::SliderRow(const char* id, ImVec2 pos, float w, const char* label, flo
     ImGui::PushID(id);
     float dim = enabled ? 1.0f : 0.38f;
     float top = cap > 0 ? std::min(mx, cap) : mx;
-    Text(dl, T().medium, 13.5f, ImVec2(pos.x + S(8), pos.y + S(9)), White(0.95f * dim), label);
     char buf[32];
     std::snprintf(buf, sizeof(buf), fmt, *v * fmtMul);
     bool moved = std::fabs(*v - def) > 0.001f;
+    float labelW = w - S(16) - Measure(T().medium, 13, buf).x - S(12);
+    if (TextFit(dl, T().medium, 13.5f, ImVec2(pos.x + S(8), pos.y + S(9)), labelW, White(0.95f * dim), label) &&
+        ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + w, pos.y + S(30))))
+        Tip(label);
     TextRight(dl, T().medium, 13, ImVec2(pos.x + w - S(8), pos.y + S(10)), moved ? Accent(dim) : White(0.55f * dim), buf);
 
     float kr = S(7);
@@ -806,7 +824,10 @@ void Menu::Confirm() {
     dl->AddRectFilled(c, ImVec2(c.x + w, c.y + h), Bg(0.985f));
     dl->AddRect(c, ImVec2(c.x + w, c.y + h), White(0.10f));
     dl->AddRectFilled(c, ImVec2(c.x + w, c.y + S(3)), Accent());
-    Upper(dl, T().semibold, 16, ImVec2(c.x + S(24), c.y + S(24)), White(0.97f), confirmTitle.c_str());
+    std::string titleCaps = confirmTitle;
+    for (char& ch : titleCaps) ch = (char)std::toupper((unsigned char)ch);
+    TextFit(dl, T().semibold, FitSize(T().semibold, 16, titleCaps.c_str(), w - S(48), 12), ImVec2(c.x + S(24), c.y + S(24)), w - S(48),
+            White(0.97f), titleCaps.c_str());
     Text(dl, T().regular, 13, ImVec2(c.x + S(24), c.y + S(56)), White(0.68f), confirmBody.c_str(), wrap);
     std::string yesCaps = confirmYes;
     for (char& ch : yesCaps) ch = (char)std::toupper((unsigned char)ch);
@@ -837,7 +858,8 @@ void Menu::Toasts() {
         float a = std::min(in, out);
         a = a * a * (3.0f - 2.0f * a);
         ImVec2 ts = Measure(T().medium, 13, t.text.c_str());
-        float h = S(40), w = ts.x + S(66);
+        float tw = std::min(ts.x, std::max(S(120), vp->Size.x - S(48) - S(66)));
+        float h = S(40), w = tw + S(66);
         float target = y - h;
         if (!t.placed) {
             t.y = target;
@@ -852,7 +874,7 @@ void Menu::Toasts() {
         ParaLine(dl, p, q, White(0.09f));
         Para(dl, p, ImVec2(p.x + Slant(h) + S(4), q.y), Accent());
         Icon(dl, ImVec2(x + S(28), t.y + h * 0.5f), S(15), Accent(), t.icon);
-        Text(dl, T().medium, 13, ImVec2(x + S(44), t.y + (h - ts.y) * 0.5f), White(0.93f), t.text.c_str());
+        TextFit(dl, T().medium, 13, ImVec2(x + S(44), t.y + (h - ts.y) * 0.5f), tw, White(0.93f), t.text.c_str());
         ImGui::PopStyleVar();
         y -= (h + S(8)) * out;
     }

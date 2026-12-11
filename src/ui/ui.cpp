@@ -1,6 +1,7 @@
 #include "ui/ui.h"
 #include "ui/icons.h"
 #include "imgui_stdlib.h"
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <cstdlib>
@@ -176,21 +177,47 @@ void TextRight(ImDrawList* dl, ImFont* font, float size, ImVec2 rightTop, ImU32 
     Text(dl, font, size, ImVec2(rightTop.x - sz.x, rightTop.y), col, text);
 }
 
-void TextFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text) {
+bool TextFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text) {
     if (Measure(font, size, text).x <= maxW) {
         Text(dl, font, size, pos, col, text);
-        return;
+        return false;
     }
     std::string s = text;
     while (!s.empty()) {
         s.pop_back();
         while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back();
+        while (!s.empty() && (s.back() == ' ' || s.back() == ',' || s.back() == ':' || s.back() == '.' || s.back() == ';')) s.pop_back();
         std::string t = s + "\xe2\x80\xa6";
         if (Measure(font, size, t.c_str()).x <= maxW) {
             Text(dl, font, size, pos, col, t.c_str());
-            return;
+            return true;
         }
     }
+    return true;
+}
+
+float FitSize(ImFont* font, float size, const char* text, float maxW, float minSize) {
+    while (size > minSize && Measure(font, size, text).x > maxW) size = std::max(minSize, size - 0.5f);
+    return size;
+}
+
+bool TextBox(ImDrawList* dl, ImFont* font, float size, float minSize, ImVec2 a, ImVec2 b, ImU32 col, const char* text) {
+    float w = b.x - a.x, h = b.y - a.y;
+    float fs = FitSize(font, size, text, w, minSize);
+    ImVec2 ts = Measure(font, fs, text);
+    if (ts.x <= w) {
+        Text(dl, font, fs, ImVec2(a.x, a.y + (h - ts.y) * 0.5f), col, text);
+        return false;
+    }
+    ImGui::PushFont(font, S(minSize));
+    float line = ImGui::GetFontSize();
+    ImVec2 ws = ImGui::CalcTextSize(text, nullptr, false, w);
+    ImGui::PopFont();
+    if (ws.y <= line * 2.0f + 0.5f && ws.y <= h && ws.x <= w) {
+        Text(dl, font, minSize, ImVec2(a.x, a.y + (h - ws.y) * 0.5f), col, text, w);
+        return false;
+    }
+    return TextFit(dl, font, fs, ImVec2(a.x, a.y + (h - ts.y) * 0.5f), w, col, text);
 }
 
 void Icon(ImDrawList* dl, ImVec2 center, float size, ImU32 col, const char* icon) {
@@ -251,6 +278,10 @@ void Upper(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, cons
 
 ImVec2 MeasureUpper(ImFont* font, float size, const char* text) {
     return Measure(font, size, Caps(text).c_str());
+}
+
+bool UpperFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text) {
+    return TextFit(dl, font, size, pos, maxW, col, Caps(text).c_str());
 }
 
 void Title(ImDrawList* dl, ImVec2 pos, const char* text) {
@@ -316,11 +347,13 @@ bool Button(const char* id, const char* label, ImVec2 pos, ImVec2 size, Btn styl
     bool caps = style == Btn::Primary;
     ImFont* font = caps ? g_theme.semibold : g_theme.medium;
     std::string text = caps ? Caps(label) : std::string(label);
-    ImVec2 ts = Measure(font, 13, text.c_str());
     float iw = icon ? S(22) : 0.0f;
-    float x = pos.x + (size.x - ts.x - iw) * 0.5f;
+    float room = std::max(0.0f, size.x - Slant(size.y) - S(16) - iw);
+    float fs = FitSize(font, 13, text.c_str(), room, 11);
+    ImVec2 ts = Measure(font, fs, text.c_str());
+    float x = pos.x + (size.x - std::min(ts.x, room) - iw) * 0.5f;
     if (icon) Icon(dl, ImVec2(x + S(8), pos.y + size.y * 0.5f), S(15), fg, icon);
-    Text(dl, font, 13, ImVec2(x + iw, pos.y + (size.y - ts.y) * 0.5f), fg, text.c_str());
+    if (TextFit(dl, font, fs, ImVec2(x + iw, pos.y + (size.y - ts.y) * 0.5f), room, fg, text.c_str()) && hov) Tip(label);
     return pressed;
 }
 
@@ -358,9 +391,11 @@ bool Chip(const char* id, const char* label, ImVec2 pos, bool selected, float wi
     ImVec2 b(pos.x + w, pos.y + hgt);
     Para(dl, pos, b, Mix(ImVec4(1, 1, 1, 0.05f + 0.04f * h), g_theme.accent, s));
     if (s < 0.99f) ParaLine(dl, pos, b, White(0.08f * (1.0f - s)));
-    ImVec2 ts = Measure(g_theme.medium, 12, label);
-    Text(dl, g_theme.medium, 12, ImVec2(pos.x + (w - ts.x) * 0.5f, pos.y + (hgt - ts.y) * 0.5f),
-         Mix(ImVec4(1, 1, 1, 0.62f + 0.3f * h), ImVec4(1, 1, 1, 1), s), label);
+    float room = std::max(0.0f, w - Slant(hgt) - S(12));
+    float fs = FitSize(g_theme.medium, 12, label, room, 10.5f);
+    ImVec2 ts = Measure(g_theme.medium, fs, label);
+    TextFit(dl, g_theme.medium, fs, ImVec2(pos.x + (w - std::min(ts.x, room)) * 0.5f, pos.y + (hgt - ts.y) * 0.5f), room,
+            Mix(ImVec4(1, 1, 1, 0.62f + 0.3f * h), ImVec4(1, 1, 1, 1), s), label);
     return pressed;
 }
 
@@ -387,10 +422,13 @@ bool Segmented(const char* id, const char* const* labels, int count, int* index,
         float h = Ease(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.0f : 0.0f, 18.0f);
         float a = Ease(ImGui::GetID("a"), *index == i ? 1.0f : 0.0f, 18.0f, *index == i ? 1.0f : 0.0f);
         ImGui::PopID();
-        ImVec2 ts = MeasureUpper(g_theme.semibold, 12, labels[i]);
+        std::string cap = Caps(labels[i]);
+        float room = std::max(0.0f, cell - Slant(hgt - pad * 2) - S(12));
+        float fs = FitSize(g_theme.semibold, 12, cap.c_str(), room, 10);
+        ImVec2 ts = Measure(g_theme.semibold, fs, cap.c_str());
         float al = 0.55f + 0.2f * h + 0.45f * a;
-        Upper(dl, g_theme.semibold, 12, ImVec2(cp.x + (cell - ts.x) * 0.5f, cp.y + (hgt - pad * 2 - ts.y) * 0.5f),
-              White(al > 1.0f ? 1.0f : al), labels[i]);
+        TextFit(dl, g_theme.semibold, fs, ImVec2(cp.x + (cell - std::min(ts.x, room)) * 0.5f, cp.y + (hgt - pad * 2 - ts.y) * 0.5f), room,
+                White(al > 1.0f ? 1.0f : al), cap.c_str());
     }
     ImGui::PopID();
     return changed;
@@ -457,18 +495,21 @@ void DrawTip() {
     if (g_tipAnim < 0.02f || g_tipShown.empty()) return;
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, g_tipAnim);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    ImVec2 ts = Measure(g_theme.regular, 12, g_tipShown.c_str());
-    ImVec2 m = ImGui::GetIO().MousePos;
     ImVec2 vp = ImGui::GetMainViewport()->Size;
+    float wrap = std::min(S(420), vp.x - S(40));
+    ImGui::PushFont(g_theme.regular, S(12));
+    ImVec2 ts = ImGui::CalcTextSize(g_tipShown.c_str(), nullptr, false, wrap);
+    ImGui::PopFont();
+    ImVec2 m = ImGui::GetIO().MousePos;
     ImVec2 p(m.x + S(14), m.y + S(18));
     ImVec2 sz(ts.x + S(22), ts.y + S(14));
-    if (p.x + sz.x > vp.x - S(8)) p.x = vp.x - S(8) - sz.x;
-    if (p.y + sz.y > vp.y - S(8)) p.y = m.y - S(10) - sz.y;
+    if (p.x + sz.x > vp.x - S(8)) p.x = std::max(S(8), vp.x - S(8) - sz.x);
+    if (p.y + sz.y > vp.y - S(8)) p.y = std::max(S(8), m.y - S(10) - sz.y);
     ImVec2 q(p.x + sz.x, p.y + sz.y);
     dl->AddRectFilled(p, q, Bg(0.97f));
     dl->AddRect(p, q, White(0.10f));
     dl->AddRectFilled(p, ImVec2(p.x + S(2), q.y), Accent());
-    Text(dl, g_theme.regular, 12, ImVec2(p.x + S(12), p.y + S(7)), White(0.9f), g_tipShown.c_str());
+    Text(dl, g_theme.regular, 12, ImVec2(p.x + S(12), p.y + S(7)), White(0.9f), g_tipShown.c_str(), wrap);
     ImGui::PopStyleVar();
 }
 

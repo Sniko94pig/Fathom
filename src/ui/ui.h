@@ -40,7 +40,9 @@ void SetAnim(ImGuiID id, float v);
 ImVec2 Measure(ImFont* font, float size, const char* text);
 void Text(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float wrap = 0.0f);
 void TextRight(ImDrawList* dl, ImFont* font, float size, ImVec2 rightTop, ImU32 col, const char* text);
-void TextFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text);
+bool TextFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text);
+float FitSize(ImFont* font, float size, const char* text, float maxW, float minSize);
+bool TextBox(ImDrawList* dl, ImFont* font, float size, float minSize, ImVec2 a, ImVec2 b, ImU32 col, const char* text);
 void Icon(ImDrawList* dl, ImVec2 center, float size, ImU32 col, const char* icon);
 void Glow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, const ImVec4& col, float strength, float spread);
 float Slant(float h);
@@ -49,6 +51,7 @@ void ParaLine(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thickness = 1
 void Diamond(ImDrawList* dl, ImVec2 c, float r, ImU32 col);
 void Upper(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text);
 ImVec2 MeasureUpper(ImFont* font, float size, const char* text);
+bool UpperFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text);
 void Title(ImDrawList* dl, ImVec2 pos, const char* text);
 void Switch(ImDrawList* dl, ImVec2 pos, float t, float dim);
 ImVec2 SwitchSize();

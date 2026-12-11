@@ -55,12 +55,13 @@ void Step(ImDrawList* dl, ImVec2 p, float w, int n, const char* title, const cha
         ImVec2 ts = Measure(T().semibold, 12, num);
         Text(dl, T().semibold, 12, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), White(0.9f), num);
     }
-    Text(dl, T().medium, 13.5f, ImVec2(p.x + S(40), p.y + S(1)), White(done ? 0.55f : 0.95f), title);
-    TextFit(dl, T().regular, 12, ImVec2(p.x + S(40), p.y + S(19)), w - S(40), White(0.45f), body);
+    bool cut = TextFit(dl, T().medium, 13.5f, ImVec2(p.x + S(40), p.y + S(1)), w - S(40), White(done ? 0.55f : 0.95f), title);
+    cut = TextFit(dl, T().regular, 12, ImVec2(p.x + S(40), p.y + S(19)), w - S(40), White(0.45f), body) || cut;
+    if (cut && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + w, p.y + S(36))) && ImGui::IsWindowHovered()) Tip((std::string(title) + ": " + body).c_str());
 }
 
 void Row(ImDrawList* dl, ImVec2 p, float w, const char* label, const std::string& value, bool good) {
-    Text(dl, T().medium, 12.5f, p, White(0.55f), label);
+    TextFit(dl, T().medium, 12.5f, p, S(112), White(0.55f), label);
     Icon(dl, ImVec2(p.x + w - S(8), p.y + S(8)), S(14), good ? Good() : Danger(), good ? ICON_CIRCLE_CHECK : ICON_TRIANGLE_ALERT);
     TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(120), p.y), w - S(150), White(0.9f), value.c_str());
     dl->AddLine(ImVec2(p.x, p.y + S(22)), ImVec2(p.x + w, p.y + S(22)), White(0.06f));
@@ -366,7 +367,11 @@ void Home::DrawMapList() {
         ImU32 bcol = !pic.tex ? Black(0.72f) : pic.partial ? ImGui::GetColorU32(ImVec4(0.98f, 0.74f, 0.30f, 1.0f)) : Accent();
         Para(dl, ba, bb, bcol);
         Upper(dl, T().semibold, 10, ImVec2(ba.x + S(9), ba.y + (S(20) - bs.y) * 0.5f), pic.partial && pic.tex ? Black(0.9f) : White(0.95f), badge);
-        Upper(dl, T().semibold, 18, ImVec2(pa.x + S(14), pb.y - S(36)), White(0.98f), mapdata::Title(g));
+        {
+            float titleW = cw - S(28), titleSize = 18.0f;
+            while (titleSize > 14.0f && MeasureUpper(T().semibold, titleSize, mapdata::Title(g)).x > titleW) titleSize -= 1.0f;
+            UpperFit(dl, T().semibold, titleSize, ImVec2(pa.x + S(14), pb.y - S(36)), titleW, White(0.98f), mapdata::Title(g));
+        }
         int kc = 0, pc = 0;
         const mapdata::Kind* kinds = mapdata::Kinds(g, kc);
         const mapdata::Place* places = mapdata::Places(g, pc);
@@ -388,7 +393,7 @@ void Home::DrawMapList() {
             x += S(11);
         }
         TextFit(dl, T().regular, 12, ImVec2(x + (kc ? S(4) : 0), ly), a.x + cw - x - S(4), White(0.6f), line.c_str());
-        Text(dl, T().regular, 11.5f, ImVec2(a.x, ly + S(22)), White(0.38f), pc ? (std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string()) + ", click to open").c_str() : sc > 0 ? (many + ", click to open").c_str() : "Click to open");
+        TextFit(dl, T().regular, 11.5f, ImVec2(a.x, ly + S(22)), cw, White(0.38f), pc ? (std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string()) + ", click to open").c_str() : sc > 0 ? (many + ", click to open").c_str() : "Click to open");
         if (clicked) {
             mapGame = g;
             mapSearch = q.empty() || Lower(mapdata::Title(g)).find(q) != std::string::npos ? std::string() : mapListSearch;
@@ -1074,7 +1079,7 @@ void Home::DrawLibrary() {
             }
             float ty = b.y - S(18) - S(16) - S(8) - ts.y;
             Badge(dl, ImVec2(x, ty - S(28)), g);
-            Upper(dl, T().semibold, size, ImVec2(x, ty), White(0.98f), g.name);
+            UpperFit(dl, T().semibold, size, ImVec2(x, ty), fw - S(44), White(0.98f), g.name);
             bool inst = idx < (int)installed.size() && installed[idx];
             Text(dl, T().regular, 12, ImVec2(x, b.y - S(18) - S(15)), White(0.6f), inst ? "Installed on this PC" : "Not installed");
             if (clicked) game = idx;
@@ -1219,9 +1224,12 @@ void Home::DrawGame() {
     else if (injected) line = "The menu is running. Press " + openKey + " in the game to open it, " + unloadKey + " to unload it.";
     else if (running) line = "The game is open. Press Inject to load the menu into it.";
     else line = "Start the game first, then press Inject.";
-    ImVec2 ns = MeasureUpper(T().semibold, 32, g.name);
-    Upper(dl, T().semibold, 32, ImVec2(a.x + S(28), b.y - S(50) - ns.y), White(0.98f), g.name);
     bool unloadButton = !mc && g.ready && injected && liveLinked && canUnload && !busy;
+    float nameW = w - S(28) - S(28) - S(196) - S(16) - (unloadButton ? S(152) : 0.0f);
+    float nameSize = 32.0f;
+    while (nameSize > 20.0f && MeasureUpper(T().semibold, nameSize, g.name).x > nameW) nameSize -= 1.0f;
+    ImVec2 ns = MeasureUpper(T().semibold, nameSize, g.name);
+    UpperFit(dl, T().semibold, nameSize, ImVec2(a.x + S(28), b.y - S(50) - ns.y), nameW, White(0.98f), g.name);
     Text(dl, T().regular, 13, ImVec2(a.x + S(28), b.y - S(40)), White(0.8f), line.c_str(), w - S(unloadButton ? 440.0f : 280.0f));
 
     ImVec2 bs(S(196), S(50));
@@ -1309,7 +1317,7 @@ void Home::DrawMinecraftCards(float y, float w, ImVec2 o) {
             ShellExecuteW(nullptr, L"open", L"https://fabricmc.net/use/installer/", nullptr, nullptr, SW_SHOWNORMAL);
     } else {
         bool hasMods = !mcMods.empty() && std::filesystem::is_directory(mcMods, ec);
-        if (Button("mcmods", "Open mods folder", ImVec2(c2.x + S(16), y + ch - S(52)), ImVec2(bw, S(34)), Btn::Ghost, ICON_FOLDER_OPEN, hasMods))
+        if (Button("mcmods", "Mods folder", ImVec2(c2.x + S(16), y + ch - S(52)), ImVec2(bw, S(34)), Btn::Ghost, ICON_FOLDER_OPEN, hasMods))
             ShellExecuteW(nullptr, L"open", mcMods.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     bool hasLog = !mcLog.empty() && std::filesystem::exists(mcLog, ec);
@@ -1400,7 +1408,7 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
         float cw = std::floor((w - S(48)) * 0.5f);
         for (int i = 0; i < (int)controls.size(); ++i) {
             ImVec2 p(o.x + S(16) + (i % 2) * (cw + S(16)), y + S(46) + (i / 2) * S(28));
-            Text(dl, T().medium, 12.5f, p, White(0.55f), controls[i][0].c_str());
+            TextFit(dl, T().medium, 12.5f, p, S(132), White(0.55f), controls[i][0].c_str());
             TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(140), p.y), cw - S(140), White(0.9f), controls[i][1].c_str());
             dl->AddLine(ImVec2(p.x, p.y + S(22)), ImVec2(p.x + cw, p.y + S(22)), White(0.06f));
         }
