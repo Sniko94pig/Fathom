@@ -36,6 +36,7 @@ Every game has its own folder in [games](games).
 | [Green Hell](<games/Green Hell>), [RV There Yet?](<games/RV There Yet>) | Coming soon |
 | [Little Nightmares II](<games/Little Nightmares II>) | Coming soon |
 | [Titanfall 2](<games/Titanfall 2>) | Coming soon |
+| [Minecraft: Bedrock Edition](<games/Minecraft Bedrock>) | Coming soon |
 
 The Subnautica 2 menu has survival cheats, no-clip and fly, a free camera, creature and item ESP, an item spawner, a photo map of the seabed with teleport, base tools, and a Legit Run mode that unlocks things the normal way, step by step. In co-op as a guest, ESP, item ESP, the free camera, fog and performance mode work; the rest only works for the host and says so on its row.
 
@@ -57,7 +58,7 @@ The Schedule I menu has god mode, unlimited health and stamina, invisibility, dr
 
 Minecraft: Java Edition needs Fabric. Press **Start game** on its page and Fathom makes a **Fathom** install in the Minecraft Launcher, with the newest Fabric API and the Fathom mod, `fathom_mc.jar`, which has all the cheats and Baritone inside. In the game, **Right Shift** opens the Fathom menu while you play. The menu needs OpenGL, so leave Graphics API on Default or Prefer OpenGL.
 
-The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of the Forest. Pick a game to open its map, then filter and search the places on it: lifepods, wrecks, Degasi bases and alien sites in Subnautica, signals, black boxes, supply crates and quartz chips in Subnautica 2, and caves, bunkers and villages in Sons of the Forest. Scroll to zoom, drag to move and click a place to see where it is. All three maps come with Fathom, so they show even before you play. The Subnautica and Sons of the Forest maps are drawn from the games' own world data. The Subnautica 2 map shows every area with its name, from the Shallows to the Tar Delta and the Collection Zone, and stays sharp when you zoom in. The Forest map marks every cave and the Sinkhole. The Schedule I map is the game's own phone map, with your properties, properties for sale and buildings on it, and shows up after the Fathom menu has run in the game once.
+The **Maps** tab in Fathom has the maps of Subnautica, Subnautica 2 and Sons of the Forest. Pick a game to open its map, then filter and search the places on it: lifepods, wrecks, Degasi bases and alien sites in Subnautica, signals, black boxes, supply crates and quartz chips in Subnautica 2, and caves, bunkers and villages in Sons of the Forest. Scroll to zoom, drag to move and click a place to see where it is. All three maps come with Fathom, so they show even before you play. The Subnautica and Sons of the Forest maps are drawn from the games' own world data. The Subnautica 2 map shows every area with its name, from the Shallows to the Tar Delta and the Collection Zone, and stays sharp when you zoom in. The Forest map marks every cave and the Sinkhole. The search bar on top finds a map by its game or by a place on it, and each map shows its game's art faintly behind it. Schedule I's places show after you start the game with Fathom once. The Schedule I map is the game's own phone map, with your properties, properties for sale and buildings on it, and shows up after the Fathom menu has run in the game once.
 
 ## Showcase
 

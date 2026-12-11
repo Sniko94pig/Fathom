@@ -101,6 +101,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Combat, "Stealth", "invisibility", "Invisibility", "Enemies and animals can't see you");
 
     Toggle(m, Building, "Building", "free_building", "Free building", "Build without logs, sticks, rocks or other materials");
+    Toggle(m, Building, "Crafting", "free_crafting", "Free crafting", "Craft anything without the items it needs");
     Action(m, Building, "Blueprints", "fill_blueprints", "Fill blueprints", "Finishes every blueprint you have placed", "Apply");
     Toggle(m, Building, "Trees", "one_hit_trees", "One hit trees", "One swing cuts a tree");
 

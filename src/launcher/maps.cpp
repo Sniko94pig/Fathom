@@ -307,7 +307,9 @@ void Run(Request r) {
         } else if (g == ScheduleI) {
             img.stamp = Stamp(g, r.folder[g]);
             if (!r.found[g]) img.note = "Schedule I is not installed on this PC.";
-            else if (LoadS1(r.folder[g], img)) img.note = "The game's own phone map, saved by the Fathom menu.";
+            else if (LoadS1(r.folder[g], img))
+                img.note = img.places.empty() ? "The game's own phone map, saved by the Fathom menu. Start Schedule I with Fathom once and its places, like your properties and the buildings you can go into, show here."
+                                              : "The game's own phone map, saved by the Fathom menu.";
             else img.note = "Inject the Fathom menu into Schedule I once, and the map shows here.";
         } else if (g == TheForest) {
             if (LoadBundled(kTheForestPicture, img)) img.note = "The whole map of The Forest, with every cave.";

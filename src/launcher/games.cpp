@@ -46,6 +46,7 @@ const std::vector<GameDef>& Games() {
         {"lethalcompany", "Lethal Company", 1966720, "LC", false},
         {"littlenightmares2", "Little Nightmares II", 860510, "LN2", false},
         {"minecraft", "Minecraft: Java Edition", -1, "MC", true, false, "https://www.minecraft.net/"},
+        {"minecraftbedrock", "Minecraft: Bedrock Edition", -1, "MCBE", false, false, "https://www.minecraft.net/"},
         {"nomanssky", "No Man's Sky", 275850, "NMS", false},
         {"outlast", "Outlast", 238320, "OL", false},
         {"poppyplaytime", "Poppy Playtime", 1721470, "PP", false},

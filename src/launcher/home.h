@@ -118,6 +118,7 @@ struct Home {
     std::wstring mapFoundPath;
     bool mapFoundRead = false;
     std::string mapSearch;
+    std::string mapListSearch;
     std::unordered_map<long long, Art> art;
     void Draw();
 
@@ -133,6 +134,7 @@ private:
     void ReadFound();
     void SaveFound();
     const Art* Find(int appId, int kind) const;
+    const Art* MapArt(int g) const;
 };
 
 long long ArtKey(int appId, int kind);

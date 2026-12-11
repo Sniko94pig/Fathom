@@ -118,6 +118,13 @@ const Art* Home::Find(int appId, int kind) const {
     return it != art.end() && it->second.tex ? &it->second : nullptr;
 }
 
+const Art* Home::MapArt(int g) const {
+    static const char* const ids[maps::Count] = {"subnautica", "subnautica2", "sonsoftheforest", "borderlands3", "gtav", "schedule1", "theforest"};
+    if (g < 0 || g >= maps::Count) return nullptr;
+    int i = FindGame(ids[g]);
+    return i >= 0 ? Find(Games()[i].appId, art::Hero) : nullptr;
+}
+
 void Home::Draw() {
     if (game >= 0 && game < (int)Games().size()) DrawGame();
     else if (maps) DrawMaps();
@@ -307,15 +314,27 @@ void Home::DrawMapList() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 o = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
-    Text(dl, T().regular, 13, o, White(0.55f), "Pick a game to open its map. Every place is marked, and you can filter and search them.");
-    float gap = S(16), top = o.y + S(36);
+    Input("maplistsearch", &mapListSearch, "Search maps or places", o, S(280), ICON_SEARCH);
+    TextFit(dl, T().regular, 13, ImVec2(o.x + S(296), o.y + S(10)), w - S(296), White(0.55f), "Pick a game to open its map. Every place is marked, and you can filter and search them.");
+    std::string q = Lower(mapListSearch);
+    std::vector<int> shown;
+    for (int g = 0; g < mapdata::Count; ++g) {
+        bool match = q.empty() || Lower(mapdata::Title(g)).find(q) != std::string::npos;
+        int pc = 0;
+        const mapdata::Place* ps = match ? nullptr : mapdata::Places(g, pc);
+        for (int i = 0; i < pc && !match; ++i) match = ps[i].name && Lower(ps[i].name).find(q) != std::string::npos;
+        if (match) shown.push_back(g);
+    }
+    float gap = S(16), top = o.y + S(56);
     int cols = w >= S(600) ? 3 : 2;
     float cw = std::floor((w - gap * (cols - 1)) / cols), ph = std::floor(cw * 0.66f), ch = ph + S(64);
-    for (int g = 0; g < mapdata::Count; ++g) {
+    if (shown.empty()) Text(dl, T().regular, 13, ImVec2(o.x, top + S(8)), White(0.45f), "No map or place matches your search.");
+    for (int n = 0; n < (int)shown.size(); ++n) {
+        const int g = shown[n];
         const MapPic& pic = mapPics[g];
         int sc = 0;
         const mapdata::Sheet* sheets = mapdata::Sheets(g, sc);
-        ImVec2 a(o.x + (g % cols) * (cw + gap), top + (g / cols) * (ch + gap));
+        ImVec2 a(o.x + (n % cols) * (cw + gap), top + (n / cols) * (ch + gap));
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(g);
         bool clicked = ImGui::InvisibleButton("mapcard", ImVec2(cw, ch));
@@ -325,6 +344,7 @@ void Home::DrawMapList() {
         float lift = std::floor(hv * S(3));
         ImVec2 pa(a.x, a.y - lift), pb(a.x + cw, a.y + ph - lift);
         dl->AddRectFilled(pa, pb, sc > 0 && pic.bg ? pic.bg : ImGui::GetColorU32(ImVec4(0.027f, 0.063f, 0.122f, 1.0f)));
+        if (const Art* hero = MapArt(g)) Cover(dl, *hero, pa, pb, 0.0f, White(0.16f));
         if (pic.tex && pic.w > 0 && pic.h > 0) {
             float zoom = 1.0f + 0.05f * hv;
             float ar = (pb.x - pa.x) / (pb.y - pa.y), pr = pic.w / pic.h;
@@ -357,7 +377,10 @@ void Home::DrawMapList() {
             if (!line.empty()) line += "  \xc2\xb7  ";
             line += std::to_string(n) + " " + Lower(kinds[k].name);
         }
-        if (line.empty()) line = pic.partial ? "Shows the places you have been to" : "No places marked for this game yet";
+        if (line.empty())
+            line = pic.partial ? "Shows the places you have been to"
+                 : g == mapdata::ScheduleI ? "Places show after you start the game with Fathom once"
+                                           : "No places marked for this game yet";
         float ly = a.y + ph + S(12);
         float x = a.x;
         for (int k = 0; k < kc && k < 6; ++k) {
@@ -368,10 +391,10 @@ void Home::DrawMapList() {
         Text(dl, T().regular, 11.5f, ImVec2(a.x, ly + S(22)), White(0.38f), pc ? (std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string()) + ", click to open").c_str() : sc > 0 ? (many + ", click to open").c_str() : "Click to open");
         if (clicked) {
             mapGame = g;
-            mapSearch.clear();
+            mapSearch = q.empty() || Lower(mapdata::Title(g)).find(q) != std::string::npos ? std::string() : mapListSearch;
         }
     }
-    int rows = (mapdata::Count + cols - 1) / cols;
+    int rows = std::max(1, ((int)shown.size() + cols - 1) / cols);
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(w, top + rows * (ch + gap) - o.y));
 }
@@ -641,6 +664,7 @@ void Home::DrawMapView() {
     ImVec2 a(o.x + side + sgap, top), b(o.x + w, top + h), c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
     float cw = b.x - a.x;
     dl->AddRectFilled(a, b, sc > 0 && pic.bg ? pic.bg : ImGui::GetColorU32(ImVec4(0.027f, 0.063f, 0.122f, 1.0f)));
+    if (const Art* hero = MapArt(gi)) Cover(dl, *hero, a, b, 0.0f, White(0.16f));
     auto wrapH = [&](ImFont* f, float size, const char* text, float width) {
         ImGui::PushFont(f, S(size));
         float hh = ImGui::CalcTextSize(text, nullptr, false, width).y;
