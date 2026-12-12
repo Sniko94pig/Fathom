@@ -448,10 +448,109 @@ void Menu::SubPage() {
         LoadoutView(b, W, H);
     } else if (page == "map") {
         MapView(b, W, H);
+    } else if (m.pickTab != core::Tab::Count && page.rfind("pick_", 0) == 0) {
+        PickView(b, W, H);
     }
     ImGui::PopStyleVar();
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(av);
+}
+
+void Menu::PickView(ImVec2 b, float W, float H) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (pickPage != page) {
+        pickPage = page;
+        pickSearch.clear();
+        pickCat = "All";
+    }
+    std::vector<Feature*> all;
+    std::vector<std::string> cats;
+    for (Feature& f : m.features) {
+        if (f.tab != m.pickTab || f.group != page) continue;
+        all.push_back(&f);
+        if (!f.hint.empty() && std::find(cats.begin(), cats.end(), f.hint) == cats.end()) cats.push_back(f.hint);
+    }
+    float bw = S(120), gap = S(8);
+    float sw = W - bw * 2 - gap * 2;
+    Input("picksearch", &pickSearch, "Search", b, sw, ICON_SEARCH);
+    std::vector<std::string> words = FindWords(pickSearch);
+    std::vector<Feature*> rows;
+    for (Feature* f : all) {
+        if (pickCat != "All" && f->hint != pickCat) continue;
+        if (!Finds(words, f->label) && !Finds(words, f->hint)) continue;
+        rows.push_back(f);
+    }
+    bool allowed = m.cheatsAllowed();
+    auto setAll = [&](bool on) {
+        int n = 0;
+        for (Feature* f : rows) {
+            if (f->on == on) continue;
+            if (on) core::SetFeature(m, *f, true);
+            else {
+                f->on = false;
+                if (f->apply) f->apply(*f);
+            }
+            ++n;
+        }
+        if (n && !remote) Notify(on ? "Selected " + std::to_string(n) : "Deselected " + std::to_string(n), on ? ICON_CHECK : ICON_X);
+    };
+    if (Button("pickall", "Select all", ImVec2(b.x + sw + gap, b.y), ImVec2(bw, S(36)), Btn::Tint, ICON_CHECK, allowed)) setAll(true);
+    if (Button("picknone", "Deselect all", ImVec2(b.x + sw + gap * 2 + bw, b.y), ImVec2(bw, S(36)), Btn::Ghost, ICON_X, allowed)) setAll(false);
+
+    int shown = 0;
+    for (Feature* f : all) shown += f->on ? 1 : 0;
+    char count[64];
+    std::snprintf(count, sizeof(count), "%d of %d picked", shown, (int)all.size());
+    float countW = Measure(T().regular, 11.5f, count).x;
+
+    float cx = b.x, cy = b.y + S(48);
+    auto chip = [&](const std::string& name) {
+        float cw = ChipWidth(name.c_str());
+        if (cx + cw > b.x + W - countW - S(24)) {
+            cx = b.x;
+            cy += S(36);
+        }
+        if (Chip(("pc_" + name).c_str(), name.c_str(), ImVec2(cx, cy), pickCat == name)) pickCat = name;
+        cx += cw + S(8);
+    };
+    chip("All");
+    for (const std::string& c : cats) chip(c);
+
+    ImVec2 lp(b.x, cy + S(40));
+    ImVec2 ls(W, b.y + H - lp.y);
+    Text(dl, T().regular, 11.5f, ImVec2(b.x + W - S(8) - countW, cy + S(10)), White(0.4f), count);
+    Panel(dl, lp, ls);
+    if (rows.empty()) {
+        Empty(dl, lp, ls, ICON_SEARCH, "Nothing matches");
+        return;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(lp.x + S(6), lp.y + S(6)));
+    ImGui::BeginChild("picks", ImVec2(ls.x - S(12), ls.y - S(12)), 0, ImGuiWindowFlags_NoBackground);
+    float rh = S(52), cw = (ImGui::GetContentRegionAvail().x - S(8)) * 0.5f;
+    int lines = ((int)rows.size() + 1) / 2;
+    ImGuiListClipper clip;
+    clip.Begin(lines, rh);
+    while (clip.Step()) {
+        for (int r = clip.DisplayStart; r < clip.DisplayEnd; ++r) {
+            ImVec2 rp = ImGui::GetCursorScreenPos();
+            for (int c = 0; c < 2; ++c) {
+                int i = r * 2 + c;
+                if (i >= (int)rows.size()) break;
+                Feature& f = *rows[i];
+                bool v = f.on;
+                if (ToggleRow(f.id.c_str(), ImVec2(rp.x + c * (cw + S(8)), rp.y), cw, f.label.c_str(), f.hint.c_str(), &v, allowed)) {
+                    if (v) core::SetFeature(m, f, true);
+                    else {
+                        f.on = false;
+                        if (f.apply) f.apply(f);
+                    }
+                }
+            }
+            ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + rh));
+            ImGui::Dummy(ImVec2(1, 0));
+        }
+    }
+    ImGui::EndChild();
 }
 
 void Menu::LoadoutView(ImVec2 b, float W, float H) {

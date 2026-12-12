@@ -174,6 +174,8 @@ struct Model {
     Session session = Session::Solo;
     bool guestCheats = false;
     bool inWorld = false;
+    std::string warning;
+    Tab pickTab = Tab::Count;
 
     std::vector<Item> items;
     std::vector<std::string> categories{"Resources", "Food", "Healing", "Tools", "Equipment", "Creatures", "Plants", "Other"};

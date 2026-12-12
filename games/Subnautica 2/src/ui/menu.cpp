@@ -374,12 +374,18 @@ void Menu::TopBar(ImVec2 p, ImVec2 size) {
 void Menu::Banner() {
     bool client = m.session == core::Session::Client && !m.cheatsAllowed() && tab != Tab::Settings;
     bool legit = m.legit && (int)tab <= (int)Tab::World;
-    if (!client && !legit) return;
+    bool warn = !m.warning.empty() && tab != Tab::Settings;
+    if (!client && !legit && !warn) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(40);
     char buf[96];
-    if (client) {
+    if (warn) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Danger(0.12f));
+        dl->AddRectFilled(p, ImVec2(p.x + S(3), p.y + h), Danger());
+        Icon(dl, ImVec2(p.x + S(20), p.y + h * 0.5f), S(15), Danger(), ICON_TRIANGLE_ALERT);
+        TextFit(dl, T().medium, 12.5f, ImVec2(p.x + S(36), p.y + S(12)), w - S(48), Danger(), m.warning.c_str());
+    } else if (client) {
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Danger(0.12f));
         dl->AddRectFilled(p, ImVec2(p.x + S(3), p.y + h), Danger());
         Icon(dl, ImVec2(p.x + S(20), p.y + h * 0.5f), S(15), Danger(), ICON_USERS);

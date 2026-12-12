@@ -132,6 +132,7 @@ private:
     void Browser(ImVec2 b, float W, float H, const BrowserSpec& spec);
     void SubPage();
     void LoadoutView(ImVec2 b, float W, float H);
+    void PickView(ImVec2 b, float W, float H);
     void GuardedSpawn(std::function<void()> fn);
     void MapView(ImVec2 b, float W, float H);
     void SheetView(ImVec2 b, float W, float H);
@@ -168,6 +169,9 @@ private:
     int lastTab = -2;
 
     std::string search;
+    std::string pickSearch;
+    std::string pickCat = "All";
+    std::string pickPage;
     std::string category = "All";
     int selected = -1;
     int amount = 1;
