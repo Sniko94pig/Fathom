@@ -53,6 +53,11 @@ enum T {
     tNetwork,
     tLeave,
     tNameTag,
+    tAdvance,
+    tEmitter,
+    tJumpTick,
+    tInputTick,
+    tFeed,
     tCount
 };
 
@@ -69,6 +74,11 @@ Target targets[tCount] = {
     {"server list join", 0xa9d020, "5541574156415541545657534881eca80b0000488dac24800000000f29b5100b"},
     {"leave world", 0x7949730, "5541565657534881ec00010000488dac248000000048c74578feffffff4489c3"},
     {"name tag", 0x1bd37b0, "564883ec20488b81500100004885c0744a8b5008488b0829ca81e2f8ff070048"},
+    {"timer", 0x3012bf0, "56534883ec380f297424200f28f14889cef30f1041280f57c90f2ec10f83bf00"},
+    {"particles", 0x3868f30, "5541574156415541545657534881ec68010000488dac248000000048c785e000"},
+    {"movement tick", 0xc334dc0, "564883ec40488b05b40459074831e0488944243880b9a800000000750b4889ce"},
+    {"input tick", 0x7b42da0, "5541574156415541545657534881ec88020000488dac24800000000f29b5f001"},
+    {"mouse", 0xf256c0, "4157415641554154565755534883ec484489cf4489c389d54889ce448bb424c8"},
 };
 
 constexpr uint32_t Fnv(const char* t) {
@@ -90,6 +100,17 @@ constexpr uint32_t kInLava = Fnv("WasInLavaFlagComponent");
 constexpr uint32_t kWaterTravel = Fnv("WaterTravelFlagComponent");
 constexpr uint32_t kLavaTravel = Fnv("LavaTravelFlagComponent");
 constexpr uint32_t kScreen = Fnv("ContainerScreenContextComponent");
+constexpr uint32_t kMoveInput = Fnv("MoveInputComponent");
+constexpr uint32_t kUid = Fnv("ActorUniqueIDComponent");
+constexpr uint32_t kFlags = Fnv("ActorDataFlagComponent");
+constexpr uint32_t kCamera = Fnv("MinecraftCamera::CameraComponent");
+constexpr uint32_t kMoveSpeed = Fnv("MovementSpeedComponent");
+constexpr uint32_t kAbilities = Fnv("AbilitiesComponent");
+static_assert(kMoveSpeed == 0x1268662eu && kAbilities == 0x68b75d48u);
+constexpr uint32_t kClientInstanceVtable = 0x105b31b0;
+constexpr uintptr_t kServerTimerReturn = 0x2084fc6;
+static_assert(kInWater == 0x78e89f39u && kInLava == 0x832a2768u && kUid == 0x18f957afu && kMoveInput == 0x18b1887u);
+static_assert(kFlags == 0xc67426f3u && kScreen == 0x744a4d6au && kCamera == 0x4f6047c7u);
 constexpr uint32_t kRotation = Fnv("ActorRotationComponent");
 constexpr uint32_t kHealthAttr = 0x13a0d650;
 constexpr uint32_t kSpeedAttr = 0x13a0d5a0;
@@ -131,7 +152,17 @@ std::atomic<bool> wantEnts{false};
 std::atomic<bool> healthOn{false};
 std::atomic<bool> flyOn{false}, glideOn{false}, airJumpOn{false}, highJumpOn{false}, stepOn{false}, jesusOn{false}, invMoveOn{false};
 std::atomic<float> flySpeed{1.0f}, speedMul{1.0f}, walkMul{1.0f}, sprintMul{1.0f}, jumpMul{2.0f}, stepHeight{1.0f};
-std::atomic<bool> moveHeld{false};
+std::atomic<bool> noFallOn{false}, noFogOn{false}, timerOn{false}, npOn{false}, freecamOn{false}, noclipOn{false};
+std::atomic<uint32_t> npMask{0};
+std::atomic<bool> pubJump{false}, pubSneak{false};
+std::atomic<uint32_t> airJumps{0};
+std::atomic<uint64_t> pauseUntil{0};
+std::atomic<float> timerSpeed{1.0f}, freecamSpeed{1.0f};
+std::atomic<bool> ownWorld{false};
+std::atomic<uintptr_t> clientReg{0};
+std::atomic<uint32_t> clientEnt{0};
+std::atomic<uint64_t> clientUid{0};
+std::atomic<int> heldSides{0};
 std::atomic<bool> xrayOn{false}, storageOn{false}, cartsOn{false};
 std::atomic<float> xrayRange{32.0f}, storageRange{64.0f};
 int keyFwd = 'W', keyBack = 'S', keyLeft = 'A', keyRight = 'D', keyJump = VK_SPACE, keySneak = VK_SHIFT, keySprint = VK_CONTROL;
@@ -548,16 +579,6 @@ void ClearHurt(uintptr_t actor) {
 
 bool Has(uintptr_t reg, uint32_t hash, uint32_t e) { return ecs::Index(ecs::Storage(reg, hash), e) >= 0; }
 
-bool Sprinting(uintptr_t actor) {
-    uintptr_t sad = Val<uintptr_t>(actor + 0x150);
-    if (!sad) return false;
-    uintptr_t b = Val<uintptr_t>(sad), e = Val<uintptr_t>(sad + 8);
-    if (!b || e <= b) return false;
-    uintptr_t item = Val<uintptr_t>(b);
-    if (!item) return false;
-    return (Val<int64_t>(item + 0x10) >> 3) & 1;
-}
-
 bool CursorShowing() {
     CURSORINFO ci{sizeof(ci)};
     return GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
@@ -565,23 +586,12 @@ bool CursorShowing() {
 
 bool KeyOk(int vk);
 
-struct MoveState {
-    uintptr_t player = 0;
-    bool speedHeld = false;
-    float speedNatural = 0, speedWritten = 0;
-    bool stepHeld = false;
-    float stepNatural = 0, stepWritten = 0;
-    bool jumpWas = false, wasGround = true, boosted = false;
-    float lastFx = 0, lastFz = 1;
-    int yawIdx = -1;
-    int yawHits[2] = {0, 0};
-    bool loggedCal = false, loggedScreen = false;
-};
-MoveState mv;
-
 void HoldFloat(uintptr_t p, bool want, float factor, float minimum, bool& held, float& natural, float& written) {
     float cur = 0;
-    if (!p || !Get(p, cur) || !std::isfinite(cur)) return;
+    if (!p || !Get(p, cur) || !std::isfinite(cur)) {
+        if (!p) held = false;
+        return;
+    }
     if (want) {
         if (!held || std::fabs(cur - written) > 1e-6f) natural = cur;
         float w = std::max(natural * factor, minimum);
@@ -595,145 +605,371 @@ void HoldFloat(uintptr_t p, bool want, float factor, float minimum, bool& held, 
     }
 }
 
-void Move(uintptr_t actor) {
-    uintptr_t reg = Val<uintptr_t>(actor + 0x10);
-    uint32_t pid = Val<uint32_t>(actor + 0x18);
-    if (!reg) return;
-    if (actor != mv.player) {
-        mv = MoveState();
-        mv.player = actor;
-    }
-    float k = speedMul.load() * (Sprinting(actor) ? sprintMul.load() : walkMul.load());
-    uintptr_t speedInst = AttrInstance(ecs::Storage(reg, kAttributes), pid, speedId);
-    HoldFloat(speedInst ? speedInst + 0x7c : 0, std::fabs(k - 1.0f) > 0.001f, k, 0.0f, mv.speedHeld, mv.speedNatural, mv.speedWritten);
-    HoldFloat(ecs::Of(ecs::Storage(reg, kStep), pid, 4), stepOn.load(), 0.0f, stepHeight.load() + 0.0625f, mv.stepHeld, mv.stepNatural,
-              mv.stepWritten);
-    moveHeld = mv.speedHeld || mv.stepHeld;
+constexpr uint32_t kNoEnt = 0xffffffffu;
+constexpr int kAbilityIdx[5] = {9, 10, 13, 17, 19};
 
-    bool fly = flyOn.load(), glide = glideOn.load(), air = airJumpOn.load(), high = highJumpOn.load(), jesus = jesusOn.load(),
-         inv = invMoveOn.load();
-    if (!fly && !glide && !air && !high && !jesus && !inv) {
-        mv.jumpWas = false;
-        return;
+struct Side {
+    uintptr_t reg = 0;
+    uint32_t ent = kNoEnt;
+    bool speedHeld = false, stepHeld = false, abHeld = false;
+    float speedNatural = 0, speedWritten = 0, stepNatural = 0, stepWritten = 0;
+    uint8_t abSaved[5][12] = {};
+    bool jumpWas = false, wasGround = true, logged = false;
+    float lastVy = 0;
+    uint32_t seenAirJumps = 0;
+};
+Side sides[2];
+std::mutex sideLock[2];
+
+void ResetSide(int si, uintptr_t reg) {
+    sides[si] = Side();
+    sides[si].reg = reg;
+    sides[si].seenAirJumps = airJumps.load();
+    heldSides.fetch_and(~(1 << si));
+}
+
+bool AnyMove() {
+    return flyOn.load() || noclipOn.load() || glideOn.load() || airJumpOn.load() || highJumpOn.load() || stepOn.load() || jesusOn.load() ||
+           noFallOn.load() || std::fabs(speedMul.load() * walkMul.load() - 1.0f) > 0.001f ||
+           std::fabs(speedMul.load() * sprintMul.load() - 1.0f) > 0.001f || heldSides.load() != 0;
+}
+
+struct Miss {
+    uintptr_t reg = 0;
+    uint64_t until = 0;
+};
+Miss misses[4];
+int missNext = 0;
+
+uint32_t FindServerPlayer(uintptr_t reg) {
+    Side& sd = sides[1];
+    uint64_t uid = clientUid.load();
+    if (!uid) return kNoEnt;
+    uintptr_t st = ecs::Storage(reg, kUid);
+    if (reg == sd.reg && sd.ent != kNoEnt) {
+        uint64_t v = 0;
+        uintptr_t p = ecs::Of(st, sd.ent, 8);
+        if (p && Get(p, v) && v == uid) return sd.ent;
+        sd.ent = kNoEnt;
     }
-    uintptr_t sv = ecs::Of(ecs::Storage(reg, kStateVector), pid, 36);
+    uint64_t now = Now();
+    for (const Miss& m : misses)
+        if (m.reg == reg && now < m.until) return kNoEnt;
+    uintptr_t pk0 = 0, pk1 = 0;
+    uint32_t found = kNoEnt;
+    if (st && Get(st + 0x20, pk0) && Get(st + 0x28, pk1) && pk1 > pk0) {
+        size_t n = std::min<size_t>((pk1 - pk0) / 4, 16384);
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t e = 0;
+            uint64_t v = 0;
+            if (!Get(pk0 + i * 4, e)) break;
+            if ((e & 0xfffc0000u) == 0xfffc0000u) continue;
+            uintptr_t p = ecs::Elem(st, (int64_t)i, 8);
+            if (p && Get(p, v) && v == uid) {
+                found = e;
+                break;
+            }
+        }
+    }
+    if (found == kNoEnt) {
+        misses[missNext] = {reg, now + 2000};
+        missNext = (missNext + 1) % 4;
+        return kNoEnt;
+    }
+    if (reg != sd.reg) ResetSide(1, reg);
+    sd.ent = found;
+    LOG("movement: your player on the world's own server found (%x)", found);
+    return found;
+}
+
+uintptr_t AbilitiesOf(const Side& sd) {
+    if (!sd.reg || sd.ent == kNoEnt) return 0;
+    return ecs::Of(ecs::Storage(sd.reg, kAbilities), sd.ent, 0x5b8);
+}
+
+void PutAbility(uintptr_t ab, int i, uint8_t type, float f, bool b, const uint8_t* saved) {
+    uint8_t e[12];
+    std::memcpy(e, saved, 12);
+    e[0] = type;
+    if (type == 3) std::memcpy(e + 4, &f, 4);
+    else e[4] = b ? 1 : 0;
+    mem::Write(ab + 0x2e8 + (uintptr_t)kAbilityIdx[i] * 12, e, sizeof(e));
+}
+
+void GiveBackAbilities(Side& sd) {
+    if (!sd.abHeld) return;
+    if (uintptr_t ab = AbilitiesOf(sd))
+        for (int i = 0; i < 5; ++i) mem::Write(ab + 0x2e8 + (uintptr_t)kAbilityIdx[i] * 12, sd.abSaved[i], 12);
+    sd.abHeld = false;
+}
+
+bool Abilities(Side& sd, bool fly, bool noclip) {
+    uintptr_t ab = AbilitiesOf(sd);
+    bool want = fly || noclip;
+    if (!ab) {
+        sd.abHeld = false;
+        return false;
+    }
+    if (!want) {
+        GiveBackAbilities(sd);
+        return true;
+    }
+    if (!sd.abHeld) {
+        for (int i = 0; i < 5; ++i)
+            if (!mem::Read(ab + 0x2e8 + (uintptr_t)kAbilityIdx[i] * 12, sd.abSaved[i], 12)) return false;
+        for (int i = 0; i < 5; ++i)
+            if (sd.abSaved[i][0] < 1 || sd.abSaved[i][0] > 3) return false;
+        sd.abHeld = true;
+    }
+    float fs = std::clamp(flySpeed.load(), 0.1f, 20.0f);
+    PutAbility(ab, 0, 2, 0, true, sd.abSaved[0]);
+    PutAbility(ab, 1, 2, 0, true, sd.abSaved[1]);
+    PutAbility(ab, 2, 3, 0.05f * fs, false, sd.abSaved[2]);
+    if (noclip) PutAbility(ab, 3, 2, 0, true, sd.abSaved[3]);
+    else mem::Write(ab + 0x2e8 + (uintptr_t)kAbilityIdx[3] * 12, sd.abSaved[3], 12);
+    PutAbility(ab, 4, 3, fs, false, sd.abSaved[4]);
+    return true;
+}
+
+void TickMove(uintptr_t reg) {
+    uintptr_t creg = clientReg.load();
+    if (!creg) return;
+    int si;
+    uint32_t e;
+    bool off = Now() < pauseUntil.load();
+    std::unique_lock<std::mutex> lk;
+    if (reg == creg) {
+        si = 0;
+        e = clientEnt.load();
+        lk = std::unique_lock<std::mutex>(sideLock[0]);
+        if (sides[0].reg != reg || sides[0].ent != e) ResetSide(0, reg);
+    } else {
+        si = 1;
+        lk = std::unique_lock<std::mutex>(sideLock[1]);
+        if (!ownWorld.load()) {
+            if (reg != sides[1].reg || sides[1].ent == kNoEnt || !(heldSides.load() & 2)) return;
+            off = true;
+            e = sides[1].ent;
+        } else {
+            e = FindServerPlayer(reg);
+            if (e == kNoEnt) return;
+        }
+    }
+    Side& sd = sides[si];
+    sd.ent = e;
+    uintptr_t sv = ecs::Of(ecs::Storage(reg, kStateVector), e, 36);
     float vel[3];
     if (!sv || !mem::Read(sv + 0x18, vel, sizeof(vel)) || !Finite(vel, 3)) return;
-    bool ground = Has(reg, kOnGround, pid);
-    bool water = Has(reg, kInWater, pid) || Has(reg, kWaterTravel, pid);
-    bool lava = Has(reg, kInLava, pid) || Has(reg, kLavaTravel, pid);
-    HWND fg = GetForegroundWindow();
-    DWORD fgPid = 0;
-    bool keys = fg && GetWindowThreadProcessId(fg, &fgPid) && fgPid == GetCurrentProcessId() && !(menuOpen.load() && menuFocused.load());
-    bool shown = CursorShowing();
-    bool control = keys && !shown;
-    bool screen = inv && keys && shown && Has(reg, kScreen, pid);
-    if (inv && screen && !mv.loggedScreen) {
-        mv.loggedScreen = true;
-        LOG("inventory move: container screen seen");
+    uint8_t mi[0x64] = {};
+    uintptr_t mip = ecs::Of(ecs::Storage(reg, kMoveInput), e, 0x64);
+    bool haveInput = mip && mem::Read(mip, mi, sizeof(mi));
+    uint32_t bits = 0;
+    uint16_t state = 0;
+    if (haveInput) {
+        std::memcpy(&bits, mi, 4);
+        std::memcpy(&state, mi + 0x60, 2);
     }
-    auto down = [&](int vk) { return (control || screen) && KeyOk(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    float f = (down(keyFwd) ? 1.0f : 0.0f) - (down(keyBack) ? 1.0f : 0.0f);
-    float s = (down(keyRight) ? 1.0f : 0.0f) - (down(keyLeft) ? 1.0f : 0.0f);
-    bool jump = down(keyJump), sneak = down(keySneak);
-    float rot[4] = {};
-    bool rotOk = false;
-    if (uintptr_t r = ecs::Of(ecs::Storage(reg, kRotation), pid, 16)) rotOk = mem::Read(r, rot, sizeof(rot)) && Finite(rot, 2);
-    float yd[2][2] = {};
-    for (int i = 0; i < 2; ++i) {
-        float a = rot[i] * 3.14159265f / 180.0f;
-        yd[i][0] = -std::sin(a);
-        yd[i][1] = std::cos(a);
+    bool jump = (bits & 0x20) || (state & 0x30);
+    bool sneak = (bits & 0x1) || (bits & 0x40000);
+    if (si == 0) {
+        pubJump = jump;
+        pubSneak = sneak;
+    } else {
+        jump = jump || pubJump.load();
+        sneak = sneak || pubSneak.load();
     }
-    float fx = mv.lastFx, fz = mv.lastFz;
-    bool camOk = false;
-    if (lastViewOk) {
-        float cx = -lastView[2], cz = -lastView[10];
-        float l = std::sqrt(cx * cx + cz * cz);
-        if (l > 0.3f) {
-            cx /= l;
-            cz /= l;
-            camOk = true;
-            fx = cx;
-            fz = cz;
-            if (rotOk && mv.yawIdx < 0) {
-                bool m0 = yd[0][0] * cx + yd[0][1] * cz > 0.97f, m1 = yd[1][0] * cx + yd[1][1] * cz > 0.97f;
-                if (m0 != m1) {
-                    int i = m0 ? 0 : 1;
-                    mv.yawHits[1 - i] = 0;
-                    if (++mv.yawHits[i] > 60) {
-                        mv.yawIdx = i;
-                        LOG("movement: turn angle found in slot %d", i);
+    bool ground = Has(reg, kOnGround, e);
+    bool water = Has(reg, kInWater, e) || Has(reg, kWaterTravel, e);
+    bool lava = Has(reg, kInLava, e) || Has(reg, kLavaTravel, e);
+    uint8_t flags = 0;
+    uintptr_t fp = ecs::Of(ecs::Storage(reg, kFlags), e, 24);
+    bool sprint = fp && Get(fp, flags) && (flags & 8);
+
+    float k = off ? 1.0f : speedMul.load() * (sprint ? sprintMul.load() : walkMul.load());
+    HoldFloat(ecs::Of(ecs::Storage(reg, kMoveSpeed), e, 4), std::fabs(k - 1.0f) > 0.001f, k, 0.0f, sd.speedHeld, sd.speedNatural, sd.speedWritten);
+    HoldFloat(ecs::Of(ecs::Storage(reg, kStep), e, 4), stepOn.load() && !off, 0.0f, stepHeight.load() + 0.0625f, sd.stepHeld, sd.stepNatural,
+              sd.stepWritten);
+    bool fly = flyOn.load() && !off, noclip = noclipOn.load() && !off;
+    bool abOk = Abilities(sd, fly, noclip);
+    if (sd.speedHeld || sd.stepHeld || sd.abHeld) heldSides.fetch_or(1 << si);
+    else heldSides.fetch_and(~(1 << si));
+    if (off) return;
+
+    if (ownWorld.load() && (noFallOn.load() || fly || noclip)) {
+        if (uintptr_t fd = ecs::Of(ecs::Storage(reg, kFall), e, 8)) {
+            float zero = 0;
+            mem::Write(fd, &zero, sizeof(zero));
+        }
+    }
+
+    if (!sd.logged) {
+        sd.logged = true;
+        LOG("movement: %s tick seen, input %d, ground %d, sprint %d, abilities %d", si ? "server" : "your", (int)haveInput, (int)ground, (int)sprint,
+            (int)(AbilitiesOf(sd) != 0));
+    }
+
+    float nv[3] = {vel[0], vel[1], vel[2]};
+    bool changed = false;
+    bool jumpEdge = jump && !sd.jumpWas;
+    if ((fly || noclip) && !abOk && si == 0) {
+        float sp = 0.4f * flySpeed.load();
+        float mx = 0, mz = 0, rot[4] = {};
+        std::memcpy(&mx, mi + 0x24, 4);
+        std::memcpy(&mz, mi + 0x28, 4);
+        if (!std::isfinite(mx) || !std::isfinite(mz)) mx = mz = 0;
+        uintptr_t rp = ecs::Of(ecs::Storage(reg, kRotation), e, 16);
+        float yaw = rp && mem::Read(rp, rot, sizeof(rot)) && Finite(rot, 2) ? rot[1] * 3.14159265f / 180.0f : 0.0f;
+        float sn = std::sin(yaw), cs = std::cos(yaw);
+        float len = std::sqrt(mx * mx + mz * mz);
+        if (len > 1.0f) {
+            mx /= len;
+            mz /= len;
+        }
+        nv[0] = (mx * cs - mz * sn) * sp;
+        nv[2] = (mz * cs + mx * sn) * sp;
+        nv[1] = (jump ? sp : 0.0f) - (sneak ? sp : 0.0f);
+        changed = true;
+    } else if (!fly && !noclip) {
+        if (jesusOn.load() && (water || lava) && !sneak && nv[1] < 0.1f) {
+            nv[1] = 0.1f;
+            changed = true;
+        }
+        if (glideOn.load() && !ground && !water && !lava && nv[1] < -0.08f) {
+            nv[1] = -0.08f;
+            changed = true;
+        }
+        if (airJumpOn.load()) {
+            if (si == 0) {
+                if (jumpEdge && !ground && !water && !lava) {
+                    nv[1] = 0.42f;
+                    changed = true;
+                    airJumps.fetch_add(1);
+                }
+            } else {
+                uint32_t n = airJumps.load();
+                if (n != sd.seenAirJumps) {
+                    sd.seenAirJumps = n;
+                    if (!ground && !water && !lava) {
+                        nv[1] = 0.42f;
+                        changed = true;
                     }
                 }
             }
         }
-    }
-    if (rotOk && mv.yawIdx >= 0) {
-        fx = yd[mv.yawIdx][0];
-        fz = yd[mv.yawIdx][1];
-    }
-    if (camOk || mv.yawIdx >= 0) {
-        mv.lastFx = fx;
-        mv.lastFz = fz;
-    }
-    if (!mv.loggedCal) {
-        mv.loggedCal = true;
-        LOG("movement: camera facing %.2f %.2f, rotation %.1f %.1f, on ground %d, speed id %u, step %s", fx, fz, rot[0], rot[1], (int)ground, speedId,
-            ecs::Of(ecs::Storage(reg, kStep), pid, 4) ? "found" : "missing");
-    }
-    float rx = -fz, rz = fx;
-    float dx = fx * f + rx * s, dz = fz * f + rz * s;
-    float dl = std::sqrt(dx * dx + dz * dz);
-    if (dl > 1e-4f) {
-        dx /= dl;
-        dz /= dl;
-    }
-    float nv[3] = {vel[0], vel[1], vel[2]};
-    bool changed = false;
-    bool jumpEdge = jump && !mv.jumpWas;
-    if (fly) {
-        float sp = 0.4f * flySpeed.load();
-        nv[0] = dx * sp;
-        nv[2] = dz * sp;
-        nv[1] = (jump ? sp : 0.0f) - (sneak ? sp : 0.0f);
-        changed = true;
-        if (uintptr_t fd = ecs::Of(ecs::Storage(reg, kFall), pid, 8)) {
-            float zero = 0;
-            mem::Write(fd, &zero, sizeof(zero));
-        }
-    } else {
-        if (screen && dl > 1e-4f) {
-            float sp = down(keySprint) ? 0.28f : 0.2158f;
-            nv[0] = dx * sp;
-            nv[2] = dz * sp;
-            if (jump && ground) nv[1] = 0.42f;
+        if (highJumpOn.load() && sd.wasGround && !ground && nv[1] > 0.2f && nv[1] < 0.75f && sd.lastVy <= 0.01f) {
+            float v0 = nv[1] / 0.98f + 0.08f;
+            float scaled = v0 * std::sqrt(std::max(1.0f, jumpMul.load()));
+            nv[1] = (scaled - 0.08f) * 0.98f;
             changed = true;
         }
-        if (jesus && (water || lava) && !sneak && nv[1] < 0.1f) {
-            nv[1] = 0.1f;
-            changed = true;
-        }
-        if (glide && !ground && !water && !lava && nv[1] < -0.08f) {
-            nv[1] = -0.08f;
-            changed = true;
-        }
-        if (air && jumpEdge && !ground && !water && !lava) {
-            nv[1] = 0.42f;
-            changed = true;
-        }
-        if (high && mv.wasGround && !ground && jump && !mv.boosted && nv[1] > 0.2f && nv[1] < 0.5f) {
-            nv[1] *= std::sqrt(std::max(1.0f, jumpMul.load()));
-            mv.boosted = true;
-            changed = true;
-        }
-        if (ground) mv.boosted = false;
     }
-    mv.jumpWas = jump;
-    mv.wasGround = ground;
+    sd.jumpWas = jump;
+    sd.wasGround = ground;
+    sd.lastVy = nv[1];
     if (changed && Finite(nv, 3)) mem::Write(sv + 0x18, nv, sizeof(nv));
 }
 
+void GiveBackSide(int si, bool alive) {
+    std::lock_guard<std::mutex> l(sideLock[si]);
+    Side& sd = sides[si];
+    if (alive && sd.reg && sd.ent != kNoEnt) {
+        GiveBackAbilities(sd);
+        bool no = false;
+        HoldFloat(ecs::Of(ecs::Storage(sd.reg, kStep), sd.ent, 4), no, 0.0f, 0.0f, sd.stepHeld, sd.stepNatural, sd.stepWritten);
+        HoldFloat(ecs::Of(ecs::Storage(sd.reg, kMoveSpeed), sd.ent, 4), no, 1.0f, 0.0f, sd.speedHeld, sd.speedNatural, sd.speedWritten);
+    }
+    sd.abHeld = sd.stepHeld = sd.speedHeld = false;
+    heldSides.fetch_and(~(1 << si));
+}
+
+void GiveBackAll(bool leaving) {
+    pauseUntil = Now() + 3000;
+    uint64_t now = Now();
+    bool rendering = now - prepAt.load() < 1000;
+    bool clientAlive = (leaving || rendering) && sides[0].reg == clientReg.load();
+    bool serverRunning = now - serverAt.load() < 300;
+    bool serverAlive = (leaving || rendering) && ownWorld.load();
+    GiveBackSide(0, clientAlive);
+    if (serverAlive && serverRunning && leaving) return;
+    GiveBackSide(1, serverAlive);
+}
+
+bool screenSeen = false;
+
+void InputTick(uintptr_t reg) {
+    if (reg != clientReg.load()) return;
+    uint32_t e = clientEnt.load();
+    uintptr_t mip = ecs::Of(ecs::Storage(reg, kMoveInput), e, 0x64);
+    if (!mip) return;
+    if (freecamOn.load()) {
+        uint8_t mi[0x64];
+        if (!mem::Read(mip, mi, sizeof(mi))) return;
+        uint32_t bits;
+        std::memcpy(&bits, mi, 4);
+        bits &= ~0x40021u;
+        std::memcpy(mi, &bits, 4);
+        std::memset(mi + 0x04, 0, 8);
+        std::memset(mi + 0x24, 0, 8);
+        uint16_t st;
+        std::memcpy(&st, mi + 0x60, 2);
+        st &= ~0x30;
+        std::memcpy(mi + 0x60, &st, 2);
+        mem::Write(mip, mi, sizeof(mi));
+        return;
+    }
+    if (!invMoveOn.load()) return;
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;
+    if (menuOpen.load() && menuFocused.load()) return;
+    if (!CursorShowing() || !Has(reg, kScreen, e)) return;
+    if (!screenSeen) {
+        screenSeen = true;
+        LOG("inventory move: container screen seen");
+    }
+    auto down = [](int vk) { return KeyOk(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    float f = (down(keyFwd) ? 1.0f : 0.0f) - (down(keyBack) ? 1.0f : 0.0f);
+    float s = (down(keyLeft) ? 1.0f : 0.0f) - (down(keyRight) ? 1.0f : 0.0f);
+    float l = std::sqrt(f * f + s * s);
+    if (l > 1.0f) {
+        f /= l;
+        s /= l;
+    }
+    if (down(keySneak)) {
+        f *= 0.3f;
+        s *= 0.3f;
+    }
+    float v[2] = {s, f};
+    mem::Write(mip + 0x24, v, sizeof(v));
+    if (down(keyJump)) {
+        uint32_t bits = 0;
+        if (Get(mip, bits)) {
+            bits |= 0x20;
+            mem::Write(mip, &bits, sizeof(bits));
+        }
+    }
+}
+
+using SysTickFn = void(__fastcall*)(void*, void*);
+SysTickFn oJumpTick = nullptr, oInputTick = nullptr;
+
+void __fastcall hkJumpTick(void* sys, void* ctx) {
+    HookGuard g;
+    if (active.load() && ctx && AnyMove()) {
+        uintptr_t owner = Val<uintptr_t>((uintptr_t)ctx);
+        if (owner) TickMove(owner + 0x30);
+    }
+    oJumpTick(sys, ctx);
+}
+
+void __fastcall hkInputTick(void* sys, void* ctx) {
+    HookGuard g;
+    oInputTick(sys, ctx);
+    if (active.load() && ctx && (invMoveOn.load() || freecamOn.load())) {
+        uintptr_t owner = Val<uintptr_t>((uintptr_t)ctx);
+        if (owner) InputTick(owner + 0x30);
+    }
+}
 
 namespace blocks {
 
@@ -1004,15 +1240,167 @@ void Scan(uintptr_t actor, float px, float py, float pz) {
 
 }
 
+uintptr_t timerCi = 0;
+float timerWritten = 0;
+std::atomic<float> serverTimerWritten{0};
+
+void ClientTimer(void* screen, void* lr) {
+    uintptr_t ci = Val<uintptr_t>((uintptr_t)screen + 0x198);
+    if (!ci || Val<uintptr_t>(ci) != base + kClientInstanceVtable || Val<uintptr_t>(ci + 0x1f0) != (uintptr_t)lr) return;
+    if (ci != timerCi) {
+        timerCi = ci;
+        timerWritten = 0;
+    }
+    float cur = 0;
+    if (!Get(ci + 0xf00, cur)) return;
+    bool on = timerOn.load() && ownWorld.load() && Now() >= pauseUntil.load();
+    float want = on ? 20.0f * std::clamp(timerSpeed.load(), 0.1f, 10.0f) : 20.0f;
+    if (cur == want || !(cur == 20.0f || (timerWritten != 0 && cur == timerWritten))) return;
+    mem::Write(ci + 0xf00, &want, sizeof(want));
+    timerWritten = on ? want : 0;
+}
+
+void TimerOff() {
+    if (!timerCi || !timerWritten) return;
+    float cur = 0, twenty = 20.0f;
+    if (Get(timerCi + 0xf00, cur) && cur == timerWritten) mem::Write(timerCi + 0xf00, &twenty, sizeof(twenty));
+    timerWritten = 0;
+}
+
+using AdvanceFn = void(__fastcall*)(void*, float, bool);
+AdvanceFn oAdvance = nullptr;
+
+void __fastcall hkAdvance(void* t, float step, bool b) {
+    HookGuard g;
+    if (t && (uintptr_t)_ReturnAddress() == base + kServerTimerReturn) {
+        float cur = 0;
+        if (Get((uintptr_t)t, cur)) {
+            bool on = active.load() && timerOn.load() && ownWorld.load() && Now() >= pauseUntil.load();
+            float want = on ? 20.0f * std::clamp(timerSpeed.load(), 0.1f, 10.0f) : 20.0f;
+            float was = serverTimerWritten.load();
+            if (cur != want && (cur == 20.0f || (was != 0 && cur == was))) {
+                mem::Write((uintptr_t)t, &want, sizeof(want));
+                serverTimerWritten = on ? want : 0.0f;
+            }
+        }
+    }
+    oAdvance(t, step, b);
+}
+
+namespace freecam {
+
+uint32_t camEnt = kNoEnt;
+uintptr_t camReg = 0;
+float lastCam[3] = {};
+bool lastOk = false;
+bool on = false;
+float pos[3] = {};
+uint64_t lastTick = 0;
+bool missLogged = false;
+
+uintptr_t Find(uintptr_t reg) {
+    uintptr_t st = ecs::Storage(reg, kCamera);
+    if (!st) return 0;
+    if (reg != camReg) {
+        camReg = reg;
+        camEnt = kNoEnt;
+    }
+    if (camEnt != kNoEnt)
+        if (uintptr_t cc = ecs::Of(st, camEnt, 0x128)) return cc;
+    camEnt = kNoEnt;
+    if (!lastOk) return 0;
+    uintptr_t pk0 = 0, pk1 = 0;
+    if (!Get(st + 0x20, pk0) || !Get(st + 0x28, pk1) || pk1 <= pk0) return 0;
+    size_t n = std::min<size_t>((pk1 - pk0) / 4, 256);
+    for (size_t i = 0; i < n; ++i) {
+        uint32_t e = 0;
+        if (!Get(pk0 + i * 4, e) || (e & 0xfffc0000u) == 0xfffc0000u) continue;
+        uintptr_t cc = ecs::Elem(st, (int64_t)i, 0x128);
+        float p[3];
+        if (!cc || !mem::Read(cc + 0x48, p, sizeof(p))) continue;
+        if (std::fabs(p[0] - lastCam[0]) < 0.001f && std::fabs(p[1] - lastCam[1]) < 0.001f && std::fabs(p[2] - lastCam[2]) < 0.001f) {
+            camEnt = e;
+            LOG("freecam: camera found (%x of %zu)", e, n);
+            return cc;
+        }
+    }
+    if (!missLogged) {
+        missLogged = true;
+        LOG("freecam: camera not found among %zu", n);
+    }
+    return 0;
+}
+
+void Steer(uintptr_t actor, float dt) {
+    uintptr_t reg = Val<uintptr_t>(actor + 0x10);
+    uint32_t e = Val<uint32_t>(actor + 0x18);
+    float rot[4] = {};
+    uintptr_t rp = ecs::Of(ecs::Storage(reg, kRotation), e, 16);
+    if (!rp || !mem::Read(rp, rot, sizeof(rot)) || !Finite(rot, 2)) return;
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;
+    if (menuOpen.load() && menuFocused.load()) return;
+    if (CursorShowing()) return;
+    auto down = [](int vk) { return KeyOk(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    float f = (down(keyFwd) ? 1.0f : 0.0f) - (down(keyBack) ? 1.0f : 0.0f);
+    float s = (down(keyLeft) ? 1.0f : 0.0f) - (down(keyRight) ? 1.0f : 0.0f);
+    float u = (down(keyJump) ? 1.0f : 0.0f) - (down(keySneak) ? 1.0f : 0.0f);
+    float pitch = rot[0] * 3.14159265f / 180.0f, yaw = rot[1] * 3.14159265f / 180.0f;
+    float fw[3] = {-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+    float lf[3] = {std::cos(yaw), 0.0f, std::sin(yaw)};
+    float sp = 10.0f * std::clamp(freecamSpeed.load(), 0.1f, 20.0f) * (down(keySprint) ? 2.0f : 1.0f) * dt;
+    for (int i = 0; i < 3; ++i) pos[i] += (fw[i] * f + lf[i] * s) * sp;
+    pos[1] += u * sp;
+}
+
+}
+
 void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
     HookGuard g;
     bool on = active.load();
     if (on && actor && hurtOn.load()) ClearHurt((uintptr_t)actor);
+    uintptr_t cc = 0;
+    float saved[3];
+    bool swapped = false;
+    if (on && actor && lr) {
+        uintptr_t reg = Val<uintptr_t>((uintptr_t)actor + 0x10);
+        uint32_t pe = Val<uint32_t>((uintptr_t)actor + 0x18);
+        clientReg = reg;
+        clientEnt = pe;
+        uint64_t uid = 0;
+        if (uintptr_t up = ecs::Of(ecs::Storage(reg, kUid), pe, 8)) Get(up, uid);
+        clientUid = uid;
+        ClientTimer(screen, lr);
+        uint64_t now = Now();
+        float dt = freecam::lastTick ? std::clamp((float)(now - freecam::lastTick) / 1000.0f, 0.0f, 0.1f) : 0.0f;
+        freecam::lastTick = now;
+        if (freecamOn.load()) {
+            cc = freecam::Find(reg);
+            if (cc && mem::Read(cc + 0x48, saved, sizeof(saved)) && Finite(saved, 3)) {
+                if (!freecam::on) {
+                    std::memcpy(freecam::pos, saved, sizeof(saved));
+                    freecam::on = true;
+                }
+                freecam::Steer((uintptr_t)actor, dt);
+                if (Finite(freecam::pos, 3)) swapped = mem::Write(cc + 0x48, freecam::pos, sizeof(freecam::pos));
+            }
+        } else {
+            freecam::on = false;
+        }
+    }
     oPrep(screen, ctx, lr, actor);
+    if (swapped) mem::Write(cc + 0x48, saved, sizeof(saved));
     if (!on || !actor || !lr) return;
     prepAt = Now();
+    if (uintptr_t lrp = Val<uintptr_t>((uintptr_t)lr + kLevelRendererPlayer); lrp && Val<uintptr_t>(lrp) == base + kLrpVtable) {
+        if (!swapped) freecam::lastOk = mem::Read(lrp + 0x654, freecam::lastCam, sizeof(freecam::lastCam)) && Finite(freecam::lastCam, 3);
+        if (noFogOn.load()) {
+            float fog[2] = {100000.0f, 200000.0f};
+            mem::Write(lrp + 0x43c, fog, sizeof(fog));
+        }
+    }
     Collect((uintptr_t)lr, (uintptr_t)actor);
-    Move((uintptr_t)actor);
     {
         float p[3];
         bool hp;
@@ -1065,7 +1453,7 @@ float __fastcall hkGamma(void* opts) {
 bool __fastcall hkHideHand(void* opts) {
     HookGuard g;
     bool v = oHideHand(opts);
-    if (active.load() && zoomNow.load() > 1.05f) return true;
+    if (active.load() && (zoomNow.load() > 1.05f || freecamOn.load())) return true;
     return v;
 }
 
@@ -1113,11 +1501,155 @@ void* __fastcall hkNetwork(void* a, void* b, void* c, void* d, void* e, void* f,
 void* __fastcall hkLeave(void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i, void* j, void* k, void* l) {
     HookGuard hg;
     leaveAt = Now();
+    GiveBackAll(true);
+    TimerOff();
     LOG("leaving the world");
     return oLeave(a, b, c, d, e, f, g, h, i, j, k, l);
 }
 
+bool Gameplay();
+
 float rawRestX = 0, rawRestY = 0;
+float feedRestX = 0, feedRestY = 0;
+bool feedLogged = false;
+
+using FeedFn = void(__fastcall*)(void*, char, char, short, short, short, short, int, bool);
+FeedFn oFeed = nullptr;
+
+void __fastcall hkFeed(void* self, char button, char data, short x, short y, short dx, short dy, int id, bool still) {
+    HookGuard g;
+    if (active.load()) {
+        if (!feedLogged && button == 0 && (dx || dy)) {
+            feedLogged = true;
+            LOG("mouse: game input seen");
+        }
+        if (menuOpen.load() && menuFocused.load() && !overlay::Failed()) {
+            if (button == 0) {
+                if (dx || dy) overlay::AddMouse((float)dx, (float)dy);
+                return;
+            }
+            if (button != 4 && data == 0) oFeed(self, button, 0, x, y, 0, 0, id, still);
+            return;
+        }
+        if (button == 4 && zoomOn.load() && zoomWheel.load() && Gameplay()) return;
+        float z = zoomNow.load();
+        if (button == 0 && z > 1.01f && (dx || dy)) {
+            float fx = dx / z + feedRestX, fy = dy / z + feedRestY;
+            short ix = (short)std::trunc(fx), iy = (short)std::trunc(fy);
+            feedRestX = fx - ix;
+            feedRestY = fy - iy;
+            dx = ix;
+            dy = iy;
+        }
+    }
+    oFeed(self, button, data, x, y, dx, dy, id, still);
+}
+
+namespace particles {
+
+struct Kind {
+    const char* label;
+    const char* words;
+};
+
+const Kind kKinds[] = {
+    {"Explosions", "explosion|explode|huge_explo"},
+    {"Potion effects", "spell|potion|mobspell|effect"},
+    {"Smoke", "smoke|campfire"},
+    {"Fire and flames", "flame|fire|candle|lava_particle|soul"},
+    {"Drips", "drip|falling_|dripstone"},
+    {"Rain, bubbles and splashes", "rain|splash|bubble|water|wake"},
+    {"Block bits and dust", "destroy|break|terrain|block|dust|crumble"},
+    {"Hits", "crit|damage|sweep|attack"},
+    {"Magic", "enchant|portal|end_rod|totem|witch|conduit|sculk|sonic|shriek|dragon|vibration|trial|ominous|vault"},
+    {"Hearts, notes and villagers", "heart|villager|happy|angry|note"},
+    {"Snow, ash and leaves", "snow|ash|spore|leaf|leaves|cherry|pollen|firefly|egg|blossom"},
+    {"Everything else", ""},
+};
+constexpr int kCount = (int)(sizeof(kKinds) / sizeof(kKinds[0]));
+
+std::mutex lock;
+std::unordered_map<uint64_t, int> cache;
+std::atomic<int> logged{0};
+
+bool NameOf(uintptr_t inf, char* out, size_t cap) {
+    uint8_t k = 0;
+    if (!Get(inf + 0x38, k)) return false;
+    uintptr_t str = 0;
+    size_t len = 0;
+    if (k == 1) {
+        if (!Get(inf + 0x18, str) || !str) return false;
+        len = cap - 1;
+    } else if (k == 0) {
+        uint64_t size = 0, capacity = 0;
+        if (!Get(inf + 0x28, size) || !Get(inf + 0x30, capacity) || size == 0 || size > 512) return false;
+        str = capacity >= 16 ? Val<uintptr_t>(inf + 0x18) : inf + 0x18;
+        if (!str) return false;
+        len = std::min<size_t>((size_t)size, cap - 1);
+    } else {
+        return false;
+    }
+    size_t n = 0;
+    for (; n < len; ++n) {
+        char c = 0;
+        if (!Get(str + n, c) || !c) break;
+        out[n] = c;
+    }
+    out[n] = 0;
+    return n > 0;
+}
+
+int Classify(const char* name) {
+    std::string s(name);
+    size_t colon = s.find(':');
+    if (colon != std::string::npos) s = s.substr(colon + 1);
+    for (int i = 0; i < kCount; ++i) {
+        std::string w = kKinds[i].words;
+        if (w.empty()) return i;
+        size_t a = 0;
+        while (a <= w.size()) {
+            size_t b = w.find('|', a);
+            if (b == std::string::npos) b = w.size();
+            if (b > a && s.find(w.substr(a, b - a)) != std::string::npos) return i;
+            a = b + 1;
+        }
+    }
+    return kCount - 1;
+}
+
+int KindOf(uintptr_t inf) {
+    uint64_t h = 0;
+    if (!Get(inf + 0x10, h)) return -1;
+    {
+        std::lock_guard<std::mutex> l(lock);
+        auto it = cache.find(h);
+        if (it != cache.end()) return it->second;
+    }
+    char name[160];
+    int kind = NameOf(inf, name, sizeof(name)) ? Classify(name) : -1;
+    if (kind >= 0 && logged.fetch_add(1) < 40) LOG("particles: %s -> %s", name, kKinds[kind].label);
+    std::lock_guard<std::mutex> l(lock);
+    if (cache.size() < 4096) cache[h] = kind;
+    return kind;
+}
+
+using CreateFn = uint64_t*(__fastcall*)(void*, uint64_t*, void**, void*, void*);
+CreateFn oCreate = nullptr;
+
+uint64_t* __fastcall hkCreate(void* eng, uint64_t* out, void** info, void* at, void* vars) {
+    HookGuard g;
+    if (active.load() && npOn.load() && info) {
+        uintptr_t inf = Val<uintptr_t>((uintptr_t)info);
+        int kind = inf ? KindOf(inf) : -1;
+        if (kind >= 0 && (npMask.load() & (1u << kind))) {
+            static void* none[2] = {nullptr, nullptr};
+            return oCreate(eng, out, none, at, vars);
+        }
+    }
+    return oCreate(eng, out, info, at, vars);
+}
+
+}
 
 UINT WINAPI hkRaw(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size, UINT header) {
     HookGuard g;
@@ -1336,6 +1868,15 @@ core::Feature* fXray = nullptr;
 core::Feature* fXrayRange = nullptr;
 core::Feature* fStorage = nullptr;
 core::Feature* fStorageRange = nullptr;
+core::Feature* fNoclip = nullptr;
+core::Feature* fNoFall = nullptr;
+core::Feature* fNoFog = nullptr;
+core::Feature* fTimer = nullptr;
+core::Feature* fTimerSpeed = nullptr;
+core::Feature* fParticles = nullptr;
+core::Feature* fFreecam = nullptr;
+core::Feature* fFreecamSpeed = nullptr;
+std::vector<core::Feature*> partPick;
 std::vector<core::Feature*> orePick, storePick;
 std::vector<core::Feature*> pickFeat;
 bool waitAway = false;
@@ -1513,6 +2054,19 @@ void Sync(core::Model& m) {
     storageOn = On(fStorage);
     storageRange = Value(fStorageRange, 64.0f);
     cartsOn = On(fStorage) && storePick.size() > 7 && storePick[7] && storePick[7]->on;
+    noclipOn = On(fNoclip);
+    noFallOn = On(fNoFall);
+    noFogOn = On(fNoFog);
+    timerOn = On(fTimer);
+    timerSpeed = Value(fTimerSpeed, 1.5f);
+    freecamOn = On(fFreecam);
+    freecamSpeed = Value(fFreecamSpeed, 1.0f);
+    npOn = On(fParticles);
+    uint32_t mask = 0;
+    for (size_t i = 0; i < partPick.size() && i < 32; ++i)
+        if (partPick[i] && partPick[i]->on) mask |= 1u << i;
+    npMask = mask;
+    ownWorld = world == World::Own;
     float wheel = wheelAcc.exchange(0.0f);
     if (wheel != 0.0f && fZoomAmount && zoomOn.load()) {
         float v = std::clamp(fZoomAmount->value + wheel * fZoomAmount->step, fZoomAmount->min, fZoomAmount->max);
@@ -1869,6 +2423,11 @@ bool Attach(std::string& why) {
     Hook(tFriend, (void*)&hkFriend, (void**)&oFriend);
     Hook(tNetwork, (void*)&hkNetwork, (void**)&oNetwork);
     Hook(tLeave, (void*)&hkLeave, (void**)&oLeave);
+    Hook(tJumpTick, (void*)&hkJumpTick, (void**)&oJumpTick);
+    Hook(tInputTick, (void*)&hkInputTick, (void**)&oInputTick);
+    Hook(tFeed, (void*)&hkFeed, (void**)&oFeed);
+    Hook(tAdvance, (void*)&hkAdvance, (void**)&oAdvance);
+    Hook(tEmitter, (void*)&particles::hkCreate, (void**)&particles::oCreate);
     bool raw = HookIat();
     LOG("mouse hook %s", raw ? "installed" : "not found");
     if (!targets[tPrep].hooked) {
@@ -1914,6 +2473,18 @@ void Wire(core::Model& m) {
     fXrayRange = get("xray_range");
     fStorage = get("storage_esp");
     fStorageRange = get("storage_range");
+    fNoclip = get("noclip");
+    fNoFall = get("nofall");
+    fNoFog = get("nofog");
+    fTimer = get("timer");
+    fTimerSpeed = get("timer_speed");
+    fParticles = get("noparticles");
+    fFreecam = get("freecam");
+    fFreecamSpeed = get("freecam_speed");
+    partPick.clear();
+    for (const char* id : {"np_explosions", "np_potions", "np_smoke", "np_fire", "np_drips", "np_rain", "np_blocks", "np_hits", "np_magic", "np_mood",
+                           "np_nature", "np_other"})
+        partPick.push_back(get(id));
     orePick.clear();
     for (const char* id : {"xray_coal", "xray_copper", "xray_iron", "xray_gold", "xray_redstone", "xray_lapis", "xray_diamond", "xray_emerald", "xray_quartz",
                            "xray_nether_gold", "xray_debris", "xray_other"})
@@ -1950,10 +2521,21 @@ void Wire(core::Model& m) {
     ready(fNametags, prep, changed);
     ready(fSprint, KeyOk(sprintKey) && KeyOk(forwardKey), "Your sprint or walk key is a mouse button, so AutoSprint can't press it");
     for (core::Feature* f : pickFeat) ready(f, prep, changed);
-    const char* noAttr = "The game's speed value was not found in this version";
     ready(fEspHealth, prep && healthId, "The game's health value was not found in this version");
-    for (core::Feature* f : {fSpeed, fSpeedAmount, fWalk, fSprintSpeed}) ready(f, prep && speedId, noAttr);
-    for (core::Feature* f : {fFly, fFlySpeed, fGlide, fAirJump, fHighJump, fJumpHeight, fStep, fStepHeight, fJesus, fInvMove}) ready(f, prep, changed);
+    bool tick = targets[tJumpTick].hooked;
+    const char* noTick = "The game's movement code changed, so this can't work in this version yet";
+    for (core::Feature* f : {fFly, fFlySpeed, fGlide, fAirJump, fHighJump, fJumpHeight, fStep, fStepHeight, fJesus, fNoclip, fNoFall}) ready(f, prep && tick, noTick);
+    for (core::Feature* f : {fSpeed, fSpeedAmount, fWalk, fSprintSpeed}) ready(f, prep && tick, noTick);
+    ready(fInvMove, prep && targets[tInputTick].hooked, noTick);
+    ready(fTimer, prep, changed);
+    ready(fTimerSpeed, prep, changed);
+    ready(fNoFog, prep, changed);
+    ready(fFreecam, prep && targets[tInputTick].hooked, changed);
+    ready(fFreecamSpeed, prep && targets[tInputTick].hooked, changed);
+    bool np = targets[tEmitter].hooked;
+    ready(fParticles, np, changed);
+    ready(get("noparticles_pick"), np, changed);
+    for (core::Feature* f : partPick) ready(f, np, changed);
     for (core::Feature* f : {fXray, fXrayRange, get("xray_pick"), fStorage, fStorageRange, get("storage_pick")}) ready(f, prep, changed);
     for (core::Feature* f : orePick) ready(f, prep, changed);
     for (core::Feature* f : storePick) ready(f, prep, changed);
@@ -1971,63 +2553,7 @@ void SetMenuState(bool open, bool focused) {
     menuFocused = focused;
 }
 
-bool cursorFreed = false;
-int shownBy = 0;
-bool hadClip = false;
-RECT savedClip{};
-std::atomic<bool> cursorOut{false};
-
-void FreeCursor(bool want) {
-    if (want == cursorFreed) return;
-    if (want) {
-        RECT screen{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0};
-        screen.right = screen.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        hadClip = GetClipCursor(&savedClip) && (savedClip.left > screen.left || savedClip.top > screen.top ||
-                                                savedClip.right < screen.right || savedClip.bottom < screen.bottom);
-        if (hadClip) ClipCursor(nullptr);
-        shownBy = 0;
-        for (int i = 0; i < 64; ++i) {
-            ++shownBy;
-            if (ShowCursor(TRUE) >= 0) break;
-        }
-        SetCursor(LoadCursor(nullptr, IDC_ARROW));
-        cursorFreed = true;
-    } else {
-        for (; shownBy > 0; --shownBy) ShowCursor(FALSE);
-        HWND fg = GetForegroundWindow();
-        DWORD pid = 0;
-        if (hadClip && fg && GetWindowThreadProcessId(fg, &pid) == GetCurrentThreadId()) {
-            RECT c{};
-            POINT tl{0, 0}, br{0, 0};
-            if (GetClientRect(fg, &c)) {
-                br.x = c.right;
-                br.y = c.bottom;
-                ClientToScreen(fg, &tl);
-                ClientToScreen(fg, &br);
-                if (savedClip.left < tl.x || savedClip.top < tl.y || savedClip.right > br.x || savedClip.bottom > br.y) {
-                    LONG w = savedClip.right - savedClip.left, h = savedClip.bottom - savedClip.top;
-                    savedClip.left = (tl.x + br.x) / 2 - w / 2;
-                    savedClip.top = (tl.y + br.y) / 2 - h / 2;
-                    savedClip.right = savedClip.left + w;
-                    savedClip.bottom = savedClip.top + h;
-                }
-                ClipCursor(&savedClip);
-            }
-        }
-        hadClip = false;
-        cursorFreed = false;
-    }
-    cursorOut = cursorFreed;
-}
-
 bool Filter(UINT msg, WPARAM w, LPARAM l) {
-    bool freeIt = active.load() && menuOpen.load() && menuFocused.load() && !overlay::Failed();
-    FreeCursor(freeIt);
-    if (cursorFreed && msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT) {
-        SetCursor(LoadCursor(nullptr, IDC_ARROW));
-        return true;
-    }
     if (!active.load()) return false;
     uint64_t now = Now();
     if (sprintHeld && now - sprintPulse > 150) SprintUp();
@@ -2079,16 +2605,17 @@ bool Shutdown() {
     sprintOn = false;
     healthOn = false;
     flyOn = glideOn = airJumpOn = highJumpOn = jesusOn = invMoveOn = stepOn = false;
+    noclipOn = noFallOn = noFogOn = npOn = freecamOn = false;
     xrayOn = storageOn = cartsOn = false;
     speedMul = walkMul = sprintMul = 1.0f;
     zoomNow = 1.0f;
-    if (moveHeld.load())
-        for (int i = 0; i < 50 && moveHeld.load() && Now() - prepAt.load() < 500; ++i) Sleep(10);
+    timerOn = false;
+    for (int i = 0; i < 50 && (heldSides.load() || serverTimerWritten.load() != 0) && Now() - prepAt.load() < 500; ++i) Sleep(10);
+    for (int i = 0; i < 20 && timerWritten != 0 && Now() - prepAt.load() < 500; ++i) Sleep(10);
     active = false;
-    if (cursorOut.load()) {
-        overlay::PostGame(WM_NULL, 0, 0);
-        for (int i = 0; i < 50 && cursorOut.load(); ++i) Sleep(10);
-    }
+    for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
+    GiveBackAll(false);
+    TimerOff();
     bool ok = UnhookIat();
     for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
     return ok;

@@ -148,7 +148,7 @@ std::atomic<float> rawDx{0}, rawDy{0};
 std::atomic<float> lookDx{0}, lookDy{0};
 std::atomic<bool> menuCapture{false};
 float vx = -1, vy = -1;
-bool rawSeen = false;
+std::atomic<bool> rawSeen{false};
 
 struct KeyMap {
     int vk;
@@ -1277,6 +1277,12 @@ uint64_t FrameCount() { return presents.load(); }
 void TakeLook(float& dx, float& dy) {
     dx = lookDx.exchange(0);
     dy = lookDy.exchange(0);
+}
+
+void AddMouse(float dx, float dy) {
+    rawDx.fetch_add(dx);
+    rawDy.fetch_add(dy);
+    rawSeen = true;
 }
 
 bool GameActive() { return hwnd && GetForegroundWindow() == hwnd && !menuCapture.load() && !WantsInput(); }

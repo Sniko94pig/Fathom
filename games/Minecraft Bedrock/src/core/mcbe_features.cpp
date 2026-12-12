@@ -30,7 +30,7 @@ const char* const kOwnWorld[] = {
     "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_items",
     "item_duper", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end",
     "goto_village", "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city",
-    "goto_trial_chambers", "goto_fortress", "goto_bastion", "goto_end_city"};
+    "goto_trial_chambers", "goto_fortress", "goto_bastion", "goto_end_city", "timer", "timer_speed", "nofall"};
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -144,7 +144,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "Jumping", "highjump", "HighJump", "Jump much higher");
     Slider(m, Movement, "Jumping", "jump_height", "Jump height", "", 1.0f, 10.0f, 2.0f, 0.5f, "%.1fx");
     Toggle(m, Movement, "Jumping", "step", "Step", "Walk straight up blocks without jumping");
-    Slider(m, Movement, "Jumping", "step_height", "Step height", "", 1.0f, 5.0f, 1.0f, 1.0f, "%.0f blocks");
+    Slider(m, Movement, "Jumping", "step_height", "Step height", "How many blocks high you can step up", 1.0f, 5.0f, 1.0f, 1.0f, "%.0f");
     Toggle(m, Movement, "Through things", "jesus", "Jesus", "Walk on water and lava");
     Toggle(m, Movement, "Through things", "phase", "Phase", "Slip through the wall in front of you");
     Toggle(m, Movement, "Through things", "noclip", "NoClip", "Walk and fly through every block");
@@ -185,7 +185,20 @@ void BuildFeatures(Model& m) {
     Toggle(m, Visuals, "World", "fullbright", "Fullbright", "Everything is fully lit, also caves and the night");
     Slider(m, Visuals, "World", "fullbright_amount", "Brightness", "", 10.0f, 100.0f, 100.0f, 5.0f, "%.0f%%");
     Toggle(m, Visuals, "World", "noparticles", "NoParticles", "Removes the particles you pick, like smoke, explosions and rain splashes");
-    Action(m, Visuals, "World", "noparticles_pick", "Particle list", "Pick which particles are removed", "Open", false);
+    Action(m, Visuals, "World", "noparticles_pick", "Particle list", "Pick which particles are removed", "Open", false).page = "pick_particles";
+    const char* const parts[][3] = {{"np_explosions", "Explosions", "TNT, creepers and fireballs"},
+                                    {"np_potions", "Potion effects", "Swirls from potions and effects"},
+                                    {"np_smoke", "Smoke", "Also campfire smoke"},
+                                    {"np_fire", "Fire and flames", "Torches, candles and soul fire"},
+                                    {"np_drips", "Drips", "Water and lava dripping from blocks"},
+                                    {"np_rain", "Rain, bubbles and splashes", "Rain drops, bubbles and water splashes"},
+                                    {"np_blocks", "Block bits and dust", "When blocks break or crumble"},
+                                    {"np_hits", "Hits", "Critical hits, damage and sweeps"},
+                                    {"np_magic", "Magic", "Enchanting, portals, totems and sculk"},
+                                    {"np_mood", "Hearts, notes and villagers", "Love hearts, note blocks and villager moods"},
+                                    {"np_nature", "Snow, ash and leaves", "Falling leaves, spores, snow and ash"},
+                                    {"np_other", "Everything else", "Particles that fit nowhere above"}};
+    for (const auto& pp : parts) Option(m, Hidden, "pick_particles", pp[0], pp[1], pp[2]);
     Toggle(m, Visuals, "World", "nofog", "NoFog", "No fog, also in water, lava and the Nether");
     Toggle(m, Visuals, "World", "chunkborders", "ChunkBorders", "Shows the edges of the chunk you are in");
     Toggle(m, Visuals, "Camera", "freecam", "Freecam", "Fly the camera around while your character stays where it is");
@@ -202,7 +215,7 @@ void BuildFeatures(Model& m) {
     Slider(m, World, "Breaking", "fastbreak_speed", "FastBreak speed", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
     Toggle(m, World, "Breaking", "instabreak", "InstaBreak", "Break any block with one hit");
     Toggle(m, World, "Breaking", "nuker", "Nuker", "Breaks every block around you");
-    Slider(m, World, "Breaking", "nuker_range", "Nuker range", "", 1.0f, 6.0f, 3.0f, 1.0f, "%.0f blocks");
+    Slider(m, World, "Breaking", "nuker_range", "Nuker range", "How many blocks around you are broken", 1.0f, 6.0f, 3.0f, 1.0f, "%.0f");
     Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Hit, break and place blocks from far away");
     Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break");
     Toggle(m, World, "Inventory", "cheststealer", "ChestStealer", "Takes everything out of a chest as soon as you open it");
@@ -220,7 +233,7 @@ void BuildFeatures(Model& m) {
     Action(m, Hidden, "set_worldedit|Copy and paste", "we_paste", "Paste", "Pastes the copy where you stand", "Apply", false);
     Action(m, Hidden, "set_worldedit|Copy and paste", "we_undo", "Undo", "Takes back the last WorldEdit change", "Apply", false);
     Toggle(m, Building, "Brush", "brush", "BrushTool", "Hold a block and right click: a ball of it is painted where you look");
-    Slider(m, Building, "Brush", "brush_size", "Brush size", "", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f blocks");
+    Slider(m, Building, "Brush", "brush_size", "Brush size", "How many blocks wide the ball is", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f");
     Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more. It shows as see-through ghost blocks where you look", "Open").page = "set_schematics";
     Slider(m, Hidden, "set_schematics|Ghost", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
     Slider(m, Hidden, "set_schematics|Ghost", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 64.0f, 0.0f, 1.0f, "%.0f");
@@ -255,11 +268,13 @@ void BuildFeatures(Model& m) {
                                  "esp", "esp_range", "esp_pick", "esp_health", "esp_distance", "tracers", "nametags", "autosprint",
                                  "walk_speed", "sprint_speed", "fly", "fly_speed", "glide", "speed", "speed_amount", "airjump",
                                  "highjump", "jump_height", "step", "step_height", "jesus", "inventory_move", "xray", "xray_pick",
-                                 "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "goto"};
+                                 "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "goto",
+                                 "timer", "timer_speed", "noclip", "nofall", "nofog", "freecam", "freecam_speed", "noparticles",
+                                 "noparticles_pick"};
     for (const char* id : ready)
         if (Feature* f = m.find(id)) f->building = false;
     for (Feature& f : m.features)
-        if (f.group == "pick_xray" || f.group == "pick_storage") f.building = false;
+        if (f.group == "pick_xray" || f.group == "pick_storage" || f.group == "pick_particles") f.building = false;
 
     m.pickTab = Hidden;
     for (Feature& f : m.features)

@@ -33,6 +33,7 @@ bool Failed();
 int VirtualKeyFor(int imguiKey);
 uint64_t FrameCount();
 void TakeLook(float& dx, float& dy);
+void AddMouse(float dx, float dy);
 bool GameActive();
 void ScreenSize(float& w, float& h);
 LRESULT CallGame(UINT msg, WPARAM w, LPARAM l);
