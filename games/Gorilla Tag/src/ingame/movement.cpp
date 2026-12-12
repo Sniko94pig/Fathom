@@ -880,7 +880,7 @@ mono::Object* Slab(const World& w, Vec3 pos, Vec3 up) {
 void PlatformTick(const Ctx& c, const World& w) {
     bool stickyOn = c.on("sticky_platforms");
     bool sideways = c.on("sideways_platforms");
-    bool on = !c.stopping && (c.on("platforms") || stickyOn) && w.ready;
+    bool on = !c.stopping && c.on("platforms") && w.ready;
     for (int i = 0; i < 2; ++i) {
         Platform& p = platforms[i];
         const gt::Hand& h = i == 0 ? w.left : w.right;
@@ -1380,7 +1380,7 @@ void Pull(const Ctx& c, const World& w, int i, Vec3 hand, Motion& m) {
 void StickTick(const Ctx& c, const World& w, const Touches& t, Motion& m) {
     bool wallOn = c.on("wall_climb"), treeOn = c.on("tree_climb");
     bool pullOn = wallOn && c.on("pull_to_wall");
-    climbPower = std::clamp(c.value("climb_strength", 1.0f), 0.5f, 2.0f);
+    climbPower = wallOn ? std::clamp(c.value("climb_strength", 1.0f), 0.5f, 2.0f) : 1.0f;
     bool frozen = w.player && frozenFlag.Get<uint8_t>(w.player) != 0;
     bool live = !c.stopping && w.ready && w.player && !fly.active && !frozen && (wallOn || treeOn) && CanStick() && !GameClimbing();
     int budget = 4;
@@ -1672,7 +1672,7 @@ float DisplayRate() {
 
 void GhostTick(const Ctx& c, const World& w) {
     mono::Object* p = w.player;
-    bool want = !c.stopping && c.on("ghost_hz") && w.ready && un::Alive(p) && historySize.ok() && history.ok() && historyIndex.ok();
+    bool want = !c.stopping && c.on("ghost_hz") && c.on("wall_climb") && w.ready && un::Alive(p) && historySize.ok() && history.ok() && historyIndex.ok();
     if (ghost.on && (!want || ghost.player.get() != p)) GhostRestore();
     if (!want) return;
     int cur = historySize.Get<int>(p, 0);

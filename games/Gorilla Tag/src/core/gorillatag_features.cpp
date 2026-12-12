@@ -82,6 +82,64 @@ Feature& OptionSlider(Model& m, const char* id, const char* label, const char* h
 
 }
 
+const std::vector<std::pair<std::string, std::string>>& MenuSections() {
+    static const std::vector<std::pair<std::string, std::string>> v = {
+        {"fly", "Fly"},
+        {"jetpack", "Fly"},
+        {"fly_steps", "Fly"},
+        {"platforms", "Platforms"},
+        {"wall_climb", "Climbing"},
+        {"tree_climb", "Climbing"},
+        {"no_slip", "Climbing"},
+        {"hz_changer", "Headset"},
+        {"player_speed", "Speed"},
+        {"legit_speed", "Speed"},
+        {"jump_power", "Speed"},
+        {"long_arms", "Speed"},
+        {"tag_aura", "Close range"},
+        {"reach", "Close range"},
+        {"reach_visual", "Close range"},
+        {"flick_tag", "Close range"},
+        {"tag_gun", "Long range"},
+        {"tp_tag_gun", "Long range"},
+        {"tag_all", "Long range"},
+        {"cosmetics", "Cosmetics"},
+        {"esp", "See players"},
+        {"tracers", "See players"},
+        {"skeleton", "See players"},
+        {"xray", "See players"},
+        {"gamemode", "See players"},
+        {"player_info", "See players"},
+        {"sor", "See players"},
+        {"rainbow_sky", "Your view"},
+        {"translucent", "Your view"},
+        {"no_render", "Your view"},
+    };
+    return v;
+}
+
+const std::vector<std::pair<std::string, std::string>>& MenuParents() {
+    static const std::vector<std::pair<std::string, std::string>> v = {
+        {"noclip", "fly"},
+        {"sticky_platforms", "platforms"},
+        {"sideways_platforms", "platforms"},
+        {"climb_strength", "wall_climb"},
+        {"pull_to_wall", "wall_climb"},
+        {"ghost_hz", "wall_climb"},
+        {"ghost_hz_rate", "wall_climb"},
+        {"hz_rate", "hz_changer"},
+        {"tag_aura_range", "tag_aura"},
+        {"reach_opacity", "reach_visual"},
+        {"flick_left", "flick_tag"},
+        {"flick_right", "flick_tag"},
+        {"flick_trigger", "flick_tag"},
+        {"flick_speed", "flick_tag"},
+        {"flick_range", "flick_tag"},
+        {"flick_aim", "flick_tag"},
+    };
+    return v;
+}
+
 void BuildFeatures(Model& m) {
     m.features.clear();
     m.features.reserve(96);
@@ -90,9 +148,9 @@ void BuildFeatures(Model& m) {
     m.tabLabels = {{Movement, "Movement", ICON_ZAP}, {Tagging, "Tag", ICON_CROSSHAIR}, {Visuals, "Visuals", ICON_EYE}, {Players, "Players", ICON_USERS}};
 
     Toggle(m, Movement, "fly", "Fly", "Hold B to fly where your right hand points");
-    Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
-    Toggle(m, Movement, "fly_steps", "Fly step sounds", "Others hear you walk and climb while you fly");
     Toggle(m, Movement, "noclip", "Noclip", "Fly goes through walls and floors");
+    Toggle(m, Movement, "jetpack", "Jetpack", "Hold a trigger to blast up and forward");
+    Toggle(m, Movement, "fly_steps", "Fly step sounds", "Others hear you walk while you fly or use Jetpack");
     Toggle(m, Movement, "platforms", "Platforms", "Hold grip for a red platform under that hand");
     Toggle(m, Movement, "sticky_platforms", "Sticky platforms", "Hold grip, push down on it to climb higher");
     Toggle(m, Movement, "sideways_platforms", "Sideways platforms", "Platforms turn with your palm, so they can be walls");
@@ -103,12 +161,12 @@ void BuildFeatures(Model& m) {
     Personal(Slider(m, Movement, "ghost_hz_rate", "Ghost Hz feel", "Lower climbs easier, like real low Hz", 24.0f, 72.0f, 30.0f, 1.0f, "%.0f Hz"));
     Toggle(m, Movement, "tree_climb", "Tree climb", "Hold grip, hands grab trees by themselves");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
-    Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
+    Toggle(m, Movement, "hz_changer", "Hz changer", "Runs your headset at the Hz you pick, like 90 or 120");
+    Personal(Slider(m, Movement, "hz_rate", "Hz", "Snaps to your headset's rates, like 72 or 120", 60.0f, 144.0f, 120.0f, 1.0f, "%.0f Hz"));
     Slider(m, Movement, "player_speed", "Player speed", "How fast you can go", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
     Toggle(m, Movement, "legit_speed", "Legit speed boost", "About the speed taggers get");
     Slider(m, Movement, "jump_power", "Jump power", "How far your arms push you", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
-    Toggle(m, Movement, "hz_changer", "Hz changer", "Runs your headset at the Hz you pick below");
-    Personal(Slider(m, Movement, "hz_rate", "Hz", "Snaps to your headset's rates, like 72 or 120", 60.0f, 144.0f, 120.0f, 1.0f, "%.0f Hz"));
+    Toggle(m, Movement, "long_arms", "Long arms", "Your arms reach further");
 
     Toggle(m, Tagging, "tag_aura", "Tag aura", "Tags players close to you by itself");
     Slider(m, Tagging, "tag_aura_range", "Tag aura range", "How close a player has to be, 3 m is the most", 0.5f, 3.0f, 1.2f, 0.1f, "%.1f m");
@@ -118,13 +176,13 @@ void BuildFeatures(Model& m) {
     Toggle(m, Tagging, "flick_tag", "Flick tag", "Flick your hand at a player to tag them");
     Personal(Toggle(m, Tagging, "flick_left", "Flick with left hand", "Swing your left hand to flick tag")).on = true;
     Personal(Toggle(m, Tagging, "flick_right", "Flick with right hand", "Swing your right hand to flick tag")).on = true;
+    Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks need that trigger held, Jetpack then needs both");
     Personal(Slider(m, Tagging, "flick_speed", "Flick speed", "How fast you swing your hand, lower is easier", 1.5f, 6.0f, 3.0f, 0.5f, "%.1f m/s"));
     Personal(Slider(m, Tagging, "flick_range", "Flick range", "How far away they can be, 3 m is the most", 0.5f, 3.0f, 2.0f, 0.1f, "%.1f m"));
     Personal(Slider(m, Tagging, "flick_aim", "Flick aim help", "How far off your swing can aim, wider is easier", 10.0f, 45.0f, 25.0f, 5.0f,
                     "%.0f\xC2\xB0"));
-    Toggle(m, Tagging, "flick_trigger", "Hold trigger to flick", "Flicks need that trigger held, Jetpack then needs both");
-    Toggle(m, Tagging, "tp_tag_gun", "Teleport tag gun", "Hold right grip to aim, trigger teleports and tags");
     Toggle(m, Tagging, "tag_gun", "Tag gun", "Hold right grip to aim, trigger tags them and brings you back");
+    Toggle(m, Tagging, "tp_tag_gun", "Teleport tag gun", "Hold right grip to aim, trigger teleports and tags");
     Toggle(m, Tagging, "tag_all", "Tag all", "Teleports next to each player and tags them");
 
     Input(m, Visuals, "cosmetics", "Cosmetic giver", "Wear any cosmetic or held item, only you see them", "Cosmetic name", "Wear");
@@ -133,10 +191,10 @@ void BuildFeatures(Model& m) {
     Toggle(m, Visuals, "esp", "ESP", "A box around every player, through walls");
     Toggle(m, Visuals, "tracers", "Tracers", "A line to every gorilla through walls, tagged red");
     Toggle(m, Visuals, "skeleton", "Skeleton ESP", "Each gorilla's body and arms, through walls");
-    Toggle(m, Visuals, "player_info", "Player info", "Name, user ID and more over each gorilla");
-    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, and red or green chams through walls");
-    Toggle(m, Visuals, "sor", "SOR", "Safe or not, meters to the nearest tagger");
     Toggle(m, Visuals, "xray", "X-ray vision", "See every gorilla through walls and the map");
+    Toggle(m, Visuals, "gamemode", "Gamemode", "The gamemode, and red or green chams through walls");
+    Toggle(m, Visuals, "player_info", "Player info", "Name, user ID and more over each gorilla");
+    Toggle(m, Visuals, "sor", "SOR", "Safe or not, meters to the nearest tagger");
     Toggle(m, Visuals, "rainbow_sky", "Rainbow sky", "Rainbow colors in the sky, only for you");
     Toggle(m, Visuals, "translucent", "Translucent", "Your gorilla is see-through, only for you");
     Toggle(m, Visuals, "no_render", "Disable 3D rendering", "Stops drawing the world, menu still shows");

@@ -26,6 +26,8 @@ struct Hooks {
     std::vector<std::string> prefs;
     std::vector<std::string> danger;
     std::vector<std::pair<std::string, std::string>> controls;
+    std::vector<std::pair<std::string, std::string>> sections;
+    std::vector<std::pair<std::string, std::string>> parents;
     std::string hideHint;
     bool keybinds = false;
 };

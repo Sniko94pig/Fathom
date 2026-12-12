@@ -57,6 +57,13 @@ const int kRows = 5;
 const int kSetRows = 6;
 const int kKeyRows = 9;
 const char* const kKeysPage = "keybinds";
+const float kRowH = 90.0f;
+const float kHeadH = 26.0f;
+const float kHeadGap = 8.0f;
+const float kGap = 10.0f;
+const float kIndent = 30.0f;
+const float kMoreW = 92.0f;
+const int kKidRows = 4;
 
 core::Model* model = nullptr;
 std::mutex* mlock = nullptr;
@@ -72,6 +79,8 @@ double unloadArmed = -100.0;
 std::string confirmId;
 std::string capture;
 int keyPage = 0;
+std::string openId;
+int openPage = 0;
 
 double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 ImGuiID repeatId = 0;
@@ -114,6 +123,30 @@ std::string Plain(const std::string& group) {
         if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = (char)(s[0] - 'a' + 'A');
     }
     return s;
+}
+
+const std::string& Lookup(const std::vector<std::pair<std::string, std::string>>& v, const std::string& id) {
+    static const std::string none;
+    for (const auto& p : v)
+        if (p.first == id) return p.second;
+    return none;
+}
+
+bool Shown(const Feature& f) { return !Listed(hooks.hidden, f.id) && !Listed(hooks.prefs, f.id); }
+
+Feature* Owner(const Feature& f) {
+    const std::string& id = Lookup(hooks.parents, f.id);
+    if (id.empty()) return nullptr;
+    Feature* p = model->find(id);
+    if (!p || p == &f || p->tab != f.tab || p->kind != Kind::Toggle || p->building || !Shown(*p)) return nullptr;
+    return p;
+}
+
+std::vector<Feature*> Kids(const Feature& f) {
+    std::vector<Feature*> out;
+    for (Feature& k : model->features)
+        if (Shown(k) && Owner(k) == &f) out.push_back(&k);
+    return out;
 }
 
 std::vector<Tab> Tabs() {
@@ -224,9 +257,10 @@ void TabStrip(ImDrawList* dl, const std::vector<Tab>& order) {
         x += w + gap;
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(i);
-        if (ImGui::InvisibleButton("tab", ImVec2(w, h)) && (tab != t || !page.empty() || !confirmId.empty())) {
+        if (ImGui::InvisibleButton("tab", ImVec2(w, h)) && (tab != t || !page.empty() || !confirmId.empty() || !openId.empty())) {
             tab = t;
             page.clear();
+            openId.clear();
             confirmId.clear();
             capture.clear();
             pageNo = 0;
@@ -491,27 +525,148 @@ std::vector<Slot> Slots(int rows = kRows) {
     return out;
 }
 
-int Pages(int items) { return std::max(1, (items + kCols * kRows - 1) / (kCols * kRows)); }
+struct Item {
+    Feature* f = nullptr;
+    const std::string* head = nullptr;
+    float y = 0.0f;
+};
+
+using Sheet = std::vector<Item>;
+
+std::vector<Sheet> Sheets(Tab t) {
+    std::vector<std::pair<const std::string*, std::vector<Feature*>>> blocks;
+    for (Feature& f : model->features) {
+        if (f.tab != t || !Shown(f) || Owner(f)) continue;
+        const std::string* s = &Lookup(hooks.sections, f.id);
+        if (blocks.empty() || *blocks.back().first != *s) blocks.push_back({s, {}});
+        blocks.back().second.push_back(&f);
+    }
+    std::vector<Sheet> out(1);
+    float room = kH - kFoot - kM - kGridTop - 8.0f, used = 0.0f;
+    for (const auto& b : blocks) {
+        float head = b.first->empty() ? 0.0f : kHeadH + kHeadGap;
+        float n = (float)b.second.size();
+        float whole = head + n * kRowH + (n - 1.0f) * kGap;
+        if (used > 0.0f && used + kGap + whole > room && whole <= room && used >= room * 0.5f) {
+            out.emplace_back();
+            used = 0.0f;
+        }
+        bool headed = false;
+        for (Feature* f : b.second) {
+            float need = (headed ? 0.0f : head) + kRowH;
+            if (used > 0.0f && used + kGap + need > room) {
+                out.emplace_back();
+                used = 0.0f;
+                headed = false;
+            }
+            float y = used > 0.0f ? used + kGap : 0.0f;
+            if (!headed && head > 0.0f) {
+                out.back().push_back({nullptr, b.first, y});
+                y += head;
+            }
+            headed = true;
+            out.back().push_back({f, nullptr, y});
+            used = y + kRowH;
+        }
+    }
+    if (out.size() > 1 && out.back().empty()) out.pop_back();
+    return out;
+}
+
+void SectionHead(ImDrawList* dl, float y, const std::string& text) {
+    float x0 = S(kPad), x1 = S(kW - kPad), cy = std::floor(y + S(kHeadH) * 0.5f);
+    ui::Diamond(dl, ImVec2(x0 + S(8), cy), S(4), Accent());
+    ImVec2 ts = ui::MeasureUpper(T().semibold, 13, text.c_str());
+    ui::Upper(dl, T().semibold, 13, ImVec2(x0 + S(22), cy - std::floor(ts.y * 0.5f)), White(0.75f), text.c_str());
+    float lx = x0 + S(22) + ts.x + S(14);
+    if (lx < x1) dl->AddRectFilled(ImVec2(lx, cy), ImVec2(x1, cy + std::max(1.0f, S(1))), White(0.10f));
+}
+
+bool MoreButton(const Feature& f, ImVec2 a, ImVec2 b, bool open) {
+    std::string id = "more_" + f.id;
+    Cell c = CellFrame(id.c_str(), a, b, true, open, false, true);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cx = std::floor((a.x + b.x) * 0.5f), cy = std::floor((a.y + b.y) * 0.5f);
+    ImU32 col = open ? White() : White(0.62f + 0.38f * c.hv);
+    const char* word = open ? "Close" : "Settings";
+    ImVec2 ws = ui::MeasureUpper(T().semibold, 10.5f, word);
+    bool label = ws.x <= b.x - a.x - S(30);
+    Icon(dl, ImVec2(cx, label ? cy - S(9) : cy), S(19), col, open ? ICON_X : ICON_SLIDERS_HORIZONTAL);
+    if (label) ui::Upper(dl, T().semibold, 10.5f, ImVec2(std::floor(cx - ws.x * 0.5f), cy + S(8)), col, word);
+    return c.pressed;
+}
+
+void ListCell(Feature& f, ImVec2 a, ImVec2 b, bool open) {
+    if (f.kind != Kind::Toggle || f.building || Kids(f).empty()) {
+        FeatureCell(f, a, b);
+        return;
+    }
+    float sw = S(kMoreW), gap = S(8);
+    ToggleCell(f, a, ImVec2(b.x - sw - gap, b.y));
+    if (!MoreButton(f, ImVec2(b.x - sw, a.y), b, open)) return;
+    if (open) {
+        openId.clear();
+    } else {
+        openId = f.id;
+        openPage = 0;
+        capture.clear();
+    }
+}
 
 void FeatureGrid(Tab t) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    std::vector<Feature*> list;
-    for (Feature& f : model->features)
-        if (f.tab == t && !Listed(hooks.hidden, f.id) && !Listed(hooks.prefs, f.id)) list.push_back(&f);
-    if (list.empty()) {
+    std::vector<Sheet> sheets = Sheets(t);
+    if (sheets.front().empty()) {
         Empty(P(kPad, kGridTop), P(kW - kPad, kH - kFoot), ICON_INFO, "Nothing here yet");
         return;
     }
-    int per = kCols * kRows;
-    int pages = Pages((int)list.size());
+    int pages = (int)sheets.size();
     pageNo = std::clamp(pageNo, 0, pages - 1);
-    size_t first = (size_t)pageNo * per;
-    InfoLine(dl, Plain(list[first]->group), pages, nullptr);
-    std::vector<Slot> slots = Slots();
-    for (size_t i = first; i < list.size() && i < first + per; ++i) {
-        const Slot& s = slots[i - first];
-        FeatureCell(*list[i], s.a, s.b);
+    const Sheet& sheet = sheets[pageNo];
+    std::string warn;
+    for (const Item& it : sheet)
+        if (it.f) {
+            warn = Plain(it.f->group);
+            break;
+        }
+    InfoLine(dl, warn, pages, nullptr);
+    float x0 = S(kPad), x1 = S(kW - kPad), top = S(kGridTop), rh = std::floor(S(kRowH));
+    for (const Item& it : sheet) {
+        float y = std::floor(top + S(it.y));
+        if (it.head) SectionHead(dl, y, *it.head);
+        else ListCell(*it.f, ImVec2(x0, y), ImVec2(x1, y + rh), false);
     }
+}
+
+int OpenPages(const Feature& p) { return std::max(1, ((int)Kids(p).size() + kKidRows - 1) / kKidRows); }
+
+void OpenView(Feature& p) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    std::vector<Feature*> kids = Kids(p);
+    int pages = std::max(1, ((int)kids.size() + kKidRows - 1) / kKidRows);
+    openPage = std::clamp(openPage, 0, pages - 1);
+    InfoLine(dl, Plain(p.group), pages, nullptr, openPage);
+    float x0 = S(kPad), x1 = S(kW - kPad), y = S(kGridTop), rh = std::floor(S(kRowH)), gap = S(kGap);
+    ListCell(p, ImVec2(x0, y), ImVec2(x1, y + rh), true);
+    if (openId.empty()) return;
+    float ix = x0 + S(kIndent), gx = x0 + S(12), th = std::max(1.0f, S(1.5f));
+    float lineTop = y + rh + S(3), lastMid = lineTop;
+    y = std::floor(y + rh + gap);
+    bool dim = !p.on;
+    if (dim) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+    size_t first = (size_t)openPage * kKidRows;
+    for (size_t i = first; i < kids.size() && i < first + kKidRows; ++i) {
+        float mid = std::floor(y + rh * 0.5f);
+        dl->AddRectFilled(ImVec2(gx, mid - th * 0.5f), ImVec2(ix + S(6), mid + th * 0.5f), White(0.16f));
+        FeatureCell(*kids[i], ImVec2(ix, y), ImVec2(x1, y + rh));
+        lastMid = mid;
+        y = std::floor(y + rh + gap);
+    }
+    dl->AddRectFilled(ImVec2(gx - th * 0.5f, lineTop), ImVec2(gx + th * 0.5f, lastMid + th * 0.5f), White(0.16f));
+    if (!dim) return;
+    ImGui::PopStyleVar();
+    std::string note = (kids.size() == 1 ? "This works while " : "These work while ") + p.label + " is on";
+    if (y + S(18) <= S(kH - kFoot - kM - 6)) ui::TextFit(dl, T().medium, 12.5f, ImVec2(ix + S(6), y - S(2)), x1 - ix - S(6), White(0.5f), note.c_str());
 }
 
 std::vector<Feature*> PrefList() {
@@ -682,10 +837,7 @@ void ConfirmView(Feature& f) {
 
 int TabPages() {
     if (tab == Tab::Settings) return SettingsPages();
-    int n = 0;
-    for (const Feature& f : model->features)
-        if (f.tab == tab && !Listed(hooks.hidden, f.id) && !Listed(hooks.prefs, f.id)) ++n;
-    return Pages(n);
+    return (int)Sheets(tab).size();
 }
 
 bool FootButton(const char* id, ImVec2 a, ImVec2 b, const char* label, const char* icon, bool right, bool primary, bool enabled) {
@@ -723,8 +875,10 @@ void Footer(ImDrawList* dl) {
     bool asking = !confirmId.empty();
     bool keys = !asking && page == kKeysPage;
     bool sub = asking || !page.empty();
-    int pages = keys ? KeyPages() : sub ? 1 : TabPages();
-    if (FootButton("prev", la, lb, "Back", VRI_CHEVRON_LEFT, false, false, sub || pageNo > 0)) {
+    Feature* op = sub || openId.empty() ? nullptr : model->find(openId);
+    bool open = op != nullptr;
+    int pages = keys ? KeyPages() : sub ? 1 : open ? OpenPages(*op) : TabPages();
+    if (FootButton("prev", la, lb, "Back", VRI_CHEVRON_LEFT, false, false, sub || open || pageNo > 0)) {
         if (asking) {
             confirmId.clear();
         } else if (keys && keyPage > 0) {
@@ -733,15 +887,20 @@ void Footer(ImDrawList* dl) {
         } else if (sub) {
             page.clear();
             capture.clear();
+        } else if (open) {
+            if (openPage > 0) --openPage;
+            else openId.clear();
         } else {
             --pageNo;
         }
     }
-    bool more = keys ? keyPage < pages - 1 : !sub && pageNo < pages - 1;
+    bool more = keys ? keyPage < pages - 1 : open ? openPage < pages - 1 : !sub && pageNo < pages - 1;
     if (FootButton("next", ra, rb, "Next", ICON_CHEVRON_RIGHT, true, true, more)) {
         if (keys) {
             ++keyPage;
             capture.clear();
+        } else if (open) {
+            ++openPage;
         } else {
             ++pageNo;
         }
@@ -769,7 +928,11 @@ void Content(ImDrawList* dl) {
     TabStrip(dl, order);
     Feature* asked = confirmId.empty() ? nullptr : model->find(confirmId);
     if (!asked) confirmId.clear();
+    Feature* opened = openId.empty() ? nullptr : model->find(openId);
+    if (opened && (opened->tab != tab || !Shown(*opened) || Owner(*opened) || Kids(*opened).empty())) opened = nullptr;
+    if (!opened) openId.clear();
     int key = (int)tab * 100 + pageNo;
+    if (opened) key = 300000 + (int)(opened - model->features.data()) * 10 + openPage;
     if (!page.empty()) {
         key = 100000;
         for (size_t i = 0; i < hooks.pages.size(); ++i)
@@ -796,6 +959,8 @@ void Content(ImDrawList* dl) {
         bool keys = page == kKeysPage;
         InfoLine(dl, std::string(), keys ? KeyPages() : 1, pg->title.c_str(), keys ? keyPage : 0);
         pg->draw(P(kPad, kGridTop + (1.0f - fade) * 10), P(kW - kPad, kH - kFoot - kM - 6));
+    } else if (opened) {
+        OpenView(*opened);
     } else if (tab == Tab::Settings) {
         SettingsGrid();
     } else {
@@ -839,6 +1004,8 @@ void Reset() {
     confirmId.clear();
     capture.clear();
     keyPage = 0;
+    openId.clear();
+    openPage = 0;
 }
 
 std::string& KeyCapture() { return capture; }
@@ -847,6 +1014,7 @@ bool HasPage(const std::string& id) { return FindPage(id) != nullptr; }
 
 void ShowPage(const std::string& id) {
     page = id;
+    openId.clear();
     confirmId.clear();
     capture.clear();
 }

@@ -1,4 +1,5 @@
 #include "ingame/game.h"
+#include "core/gorillatag_features.h"
 #include "ingame/cheats.h"
 #include "ingame/groups.h"
 #include "ingame/gt.h"
@@ -1167,6 +1168,8 @@ void Wire(core::Model& m, std::mutex& lock, ui::Menu* mn) {
     h.prefs.assign(std::begin(kPrefs), std::end(kPrefs));
     h.danger = {"leave_server"};
     h.controls = controls;
+    h.sections = gorillatag::MenuSections();
+    h.parents = gorillatag::MenuParents();
     h.hideHint = "Press Y on the left controller to hide";
     vrui::Setup(&m, &lock, mn, std::move(h));
 }
