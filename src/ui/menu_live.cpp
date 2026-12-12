@@ -348,7 +348,7 @@ void Menu::LiveExtras(unsigned long long now) {
         bool has[] = {(bool)m.spawn,         (bool)m.spawnWorld,  (bool)m.spawnCreature, (bool)m.addAllResources, (bool)m.duplicateHeld,
                       (bool)m.giveLoadout,   (bool)m.teleport,    (bool)m.undoTeleport,  (bool)m.mapScan,         (bool)m.setAdaptation,
                       (bool)m.sheetPixels,   (bool)m.saveBase,    (bool)m.previewBase,   (bool)m.placeBase,       (bool)m.deleteBase,
-                      (bool)m.confirmGhost,  (bool)m.cancelGhost, (bool)m.progressAction};
+                      (bool)m.confirmGhost,  (bool)m.cancelGhost, (bool)m.progressAction, (bool)m.buyItem,         (bool)m.buyAll};
         Hash h;
         HashItems(h, m.items, m.categories);
         HashItems(h, m.worldItems, m.worldCategories);
@@ -670,6 +670,41 @@ void Menu::RemoteCommand(const std::string& line) {
             };
             if (PageExists(m, "add_items")) GuardedSpawn(run);
             else run();
+        }
+    } else if (op == "buy") {
+        std::string id = text("id");
+        const core::Item* it = nullptr;
+        for (const core::Item& x : m.items)
+            if (x.id == id) {
+                it = &x;
+                break;
+            }
+        if (!it || !m.buyItem) {
+            Notify("That can't be bought right now", ICON_LOCK);
+        } else if (!m.cheatsAllowed()) {
+            Notify("Cheats are off: you are not the host", ICON_USERS);
+        } else {
+            int cap = m.itemMax > 0 ? std::min(999, m.itemMax) : 999;
+            int n = (int)std::clamp<long long>(whole("n", 1), 1, cap);
+            core::Item copy = *it;
+            std::string msg = "Bought " + std::to_string(n) + " x " + copy.name;
+            bool note = m.itemNote;
+            GuardedSpawn([this, copy, n, msg, note] {
+                if (m.buyItem) m.buyItem(copy, n);
+                if (note) Notify(msg, ICON_COOKIE);
+            });
+        }
+    } else if (op == "buyall") {
+        if (!m.buyAll) {
+            Notify("Buy all is not available", ICON_LOCK);
+        } else if (!m.cheatsAllowed()) {
+            Notify("Cheats are off: you are not the host", ICON_USERS);
+        } else {
+            int cap = m.itemMax > 0 ? std::min(999, m.itemMax) : 999;
+            int n = (int)std::clamp<long long>(whole("n", 1), 1, cap);
+            GuardedSpawn([this, n] {
+                if (m.buyAll) m.buyAll(n);
+            });
         }
     } else if (op == "loadout") {
         std::vector<std::pair<std::string, int>> list;

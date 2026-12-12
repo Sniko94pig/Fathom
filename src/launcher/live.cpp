@@ -256,6 +256,8 @@ void Game::DropPages() {
     m.spawn = nullptr;
     m.spawnWorld = nullptr;
     m.spawnCreature = nullptr;
+    m.buyItem = nullptr;
+    m.buyAll = nullptr;
     m.addAllResources = nullptr;
     m.duplicateHeld = nullptr;
     m.giveLoadout = nullptr;
@@ -373,10 +375,10 @@ void Game::Catalog(const json& c) {
     strings("wc", m.worldCategories);
     items("ci", m.creatureItems);
     strings("cc", m.creatureCategories);
-    bool has[18] = {};
+    bool has[20] = {};
     auto hs = c.find("has");
     if (hs != c.end() && hs->is_array())
-        for (size_t i = 0; i < 18 && i < hs->size(); ++i) has[i] = (*hs)[i].is_boolean() && (*hs)[i].get<bool>();
+        for (size_t i = 0; i < 20 && i < hs->size(); ++i) has[i] = (*hs)[i].is_boolean() && (*hs)[i].get<bool>();
     m.itemMax = (int)std::clamp<long long>(Whole(c, "max", 0), 0, 999);
     m.itemIds = Flag(c, "ids", true);
     m.duplicateButton = Flag(c, "dup", true);
@@ -439,6 +441,11 @@ void Game::Catalog(const json& c) {
         Send(std::move(c));
     })
                                : nullptr;
+    m.buyItem = has[18] ? std::function<void(const core::Item&, int)>([this](const core::Item& it, int n) {
+        Send({{"op", "buy"}, {"id", it.id}, {"n", n}});
+    })
+                        : nullptr;
+    m.buyAll = has[19] ? std::function<void(int)>([this](int n) { Send({{"op", "buyall"}, {"n", n}}); }) : nullptr;
 
     m.places.clear();
     auto pl = c.find("pl");
