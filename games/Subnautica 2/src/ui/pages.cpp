@@ -450,6 +450,8 @@ void Menu::SubPage() {
         MapView(b, W, H);
     } else if (m.pickTab != core::Tab::Count && page.rfind("pick_", 0) == 0) {
         PickView(b, W, H);
+    } else if (m.pickTab != core::Tab::Count && page.rfind("set_", 0) == 0) {
+        SetView(b, W, H);
     }
     ImGui::PopStyleVar();
     ImGui::SetCursorScreenPos(o);
@@ -503,6 +505,8 @@ void Menu::PickView(ImVec2 b, float W, float H) {
     std::snprintf(count, sizeof(count), "%d of %d picked", shown, (int)all.size());
     float countW = Measure(T().regular, 11.5f, count).x;
 
+    bool chips = cats.size() >= 2 && cats.size() < all.size();
+    if (!chips) pickCat = "All";
     float cx = b.x, cy = b.y + S(48);
     auto chip = [&](const std::string& name) {
         float cw = ChipWidth(name.c_str());
@@ -513,8 +517,10 @@ void Menu::PickView(ImVec2 b, float W, float H) {
         if (Chip(("pc_" + name).c_str(), name.c_str(), ImVec2(cx, cy), pickCat == name)) pickCat = name;
         cx += cw + S(8);
     };
-    chip("All");
-    for (const std::string& c : cats) chip(c);
+    if (chips) {
+        chip("All");
+        for (const std::string& c : cats) chip(c);
+    }
 
     ImVec2 lp(b.x, cy + S(40));
     ImVec2 ls(W, b.y + H - lp.y);
@@ -550,6 +556,39 @@ void Menu::PickView(ImVec2 b, float W, float H) {
             ImGui::Dummy(ImVec2(1, 0));
         }
     }
+    ImGui::EndChild();
+}
+
+void Menu::SetView(ImVec2 b, float W, float H) {
+    std::vector<std::pair<std::string, std::vector<Feature*>>> groups;
+    std::string prefix = page + "|";
+    for (Feature& f : m.features) {
+        if (f.tab != m.pickTab) continue;
+        std::string card;
+        if (f.group == page) card = "";
+        else if (f.group.rfind(prefix, 0) == 0) card = f.group.substr(prefix.size());
+        else continue;
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.first == card; });
+        if (it == groups.end()) {
+            groups.push_back({card, {}});
+            it = groups.end() - 1;
+        }
+        it->second.push_back(&f);
+    }
+    ImGui::SetCursorScreenPos(b);
+    ImGui::BeginChild("setpage", ImVec2(W, H), 0, ImGuiWindowFlags_NoBackground);
+    Masonry ms = BeginMasonry();
+    for (auto& g : groups) {
+        float h = (g.first.empty() ? S(8) : S(38)) + S(8);
+        for (Feature* f : g.second) h += FeatureRowHeight(*f);
+        ImVec2 pos = ms.Place(h);
+        float y = CardBegin(pos, ms.colW, h, g.first.empty() ? nullptr : g.first.c_str());
+        for (Feature* f : g.second) {
+            FeatureRow(*f, ImVec2(pos.x + S(8), y), ms.colW - S(16));
+            y += FeatureRowHeight(*f);
+        }
+    }
+    ms.End();
     ImGui::EndChild();
 }
 

@@ -133,6 +133,7 @@ private:
     void SubPage();
     void LoadoutView(ImVec2 b, float W, float H);
     void PickView(ImVec2 b, float W, float H);
+    void SetView(ImVec2 b, float W, float H);
     void GuardedSpawn(std::function<void()> fn);
     void MapView(ImVec2 b, float W, float H);
     void SheetView(ImVec2 b, float W, float H);

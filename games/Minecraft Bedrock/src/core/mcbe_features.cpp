@@ -21,6 +21,7 @@ const Tab Visuals = Tab::Crafting;
 const Tab World = Tab::World;
 const Tab Building = Tab::BaseHub;
 const Tab Spawner = Tab::Spawner;
+const Tab Hidden = Tab::Legit;
 
 const char* const kOwnWorld[] = {
     "nuker", "nuker_range", "infinite_reach", "worldedit", "we_corner1",
@@ -157,20 +158,28 @@ void BuildFeatures(Model& m) {
     Option(m, Visuals, "ESP", "esp_health", "Health bars", "A bar next to each box that shows how much health is left");
     Option(m, Visuals, "ESP", "esp_distance", "Distance", "How far away each one is, under the box");
     Toggle(m, Visuals, "Players", "tracers", "Tracers", "Draws a line from you to every player and mob ESP shows");
-    Toggle(m, Visuals, "Players", "nametags", "Nametags", "Big name tags over players with their health and what they hold, also through walls");
+    Toggle(m, Visuals, "Players", "nametags", "Nametags", "Big name tags over players with their distance and health, also through walls");
     Toggle(m, Visuals, "Storage ESP", "storage_esp", "StorageESP", "Shows chests and other storage through walls");
     Slider(m, Visuals, "Storage ESP", "storage_range", "Storage ESP range", "", 16.0f, 256.0f, 64.0f, 8.0f, "%.0f blocks");
-    Option(m, Visuals, "Storage ESP", "storage_chests", "Chests", "Chests and trapped chests");
-    Option(m, Visuals, "Storage ESP", "storage_ender", "Ender chests", "");
-    Option(m, Visuals, "Storage ESP", "storage_barrels", "Barrels", "");
-    Option(m, Visuals, "Storage ESP", "storage_shulkers", "Shulker boxes", "Every color");
-    Option(m, Visuals, "Storage ESP", "storage_furnaces", "Furnaces", "Furnaces, smokers and blast furnaces");
-    Option(m, Visuals, "Storage ESP", "storage_hoppers", "Hoppers, droppers and dispensers", "");
-    Option(m, Visuals, "Storage ESP", "storage_brewing", "Brewing stands", "");
-    Option(m, Visuals, "Storage ESP", "storage_minecarts", "Minecarts with a chest or hopper", "");
-    Option(m, Visuals, "Storage ESP", "storage_spawners", "Mob spawners", "");
+    Action(m, Visuals, "Storage ESP", "storage_pick", "Storage list", "Pick which kinds of storage StorageESP shows", "Open", false).page = "pick_storage";
+    Option(m, Hidden, "pick_storage", "storage_chests", "Chests", "Orange box, trapped chests red");
+    Option(m, Hidden, "pick_storage", "storage_ender", "Ender chests", "Purple box");
+    Option(m, Hidden, "pick_storage", "storage_barrels", "Barrels", "Brown box");
+    Option(m, Hidden, "pick_storage", "storage_shulkers", "Shulker boxes", "Pink box, every color of shulker");
+    Option(m, Hidden, "pick_storage", "storage_furnaces", "Furnaces", "Gray box, also smokers and blast furnaces");
+    Option(m, Hidden, "pick_storage", "storage_hoppers", "Hoppers, droppers and dispensers", "Dark gray box");
+    Option(m, Hidden, "pick_storage", "storage_brewing", "Brewing stands", "Yellow box");
+    Option(m, Hidden, "pick_storage", "storage_minecarts", "Minecarts with a chest or hopper", "Light orange box");
+    Option(m, Hidden, "pick_storage", "storage_spawners", "Mob spawners", "Cyan box");
     Toggle(m, Visuals, "World", "xray", "XRay", "See ores through stone and dirt");
-    Action(m, Visuals, "World", "xray_pick", "XRay ores", "Choose which ores XRay shows", "Open", false);
+    Action(m, Visuals, "World", "xray_pick", "XRay ores", "Choose which ores XRay shows", "Open", false).page = "pick_xray";
+    const char* const ores[][3] = {{"xray_coal", "Coal", "Overworld"},          {"xray_copper", "Copper", "Overworld"},
+                                   {"xray_iron", "Iron", "Overworld"},          {"xray_gold", "Gold", "Overworld"},
+                                   {"xray_redstone", "Redstone", "Overworld"},  {"xray_lapis", "Lapis lazuli", "Overworld"},
+                                   {"xray_diamond", "Diamond", "Overworld"},    {"xray_emerald", "Emerald", "Overworld"},
+                                   {"xray_quartz", "Nether quartz", "Nether"},  {"xray_nether_gold", "Nether gold", "Nether"},
+                                   {"xray_debris", "Ancient debris", "Nether"}, {"xray_other", "Other ores", "Other"}};
+    for (const auto& o : ores) Option(m, Hidden, "pick_xray", o[0], o[1], o[2]);
     Slider(m, Visuals, "World", "xray_opacity", "See-through blocks", "How much you still see of the stone and dirt around the ores", 0.0f, 100.0f, 20.0f, 5.0f, "%.0f%%");
     Slider(m, Visuals, "World", "xray_range", "XRay range", "", 8.0f, 64.0f, 32.0f, 4.0f, "%.0f blocks");
     Toggle(m, Visuals, "World", "fullbright", "Fullbright", "Everything is fully lit, also caves and the night");
@@ -201,22 +210,23 @@ void BuildFeatures(Model& m) {
     Input(m, World, "Chat", "chat_message", "Message", "What Chat spammer sends", {"Message"}, "Set");
     Slider(m, World, "Chat", "chat_delay", "Time between messages", "", 3.0f, 60.0f, 5.0f, 1.0f, "%.0f s");
 
-    Toggle(m, Building, "WorldEdit", "worldedit", "WorldEdit", "Shows the box between your two corners. The buttons below change everything in it");
-    Action(m, Building, "WorldEdit", "we_corner1", "Corner 1", "Sets the first corner to the block you look at", "Set", false);
-    Action(m, Building, "WorldEdit", "we_corner2", "Corner 2", "Sets the second corner to the block you look at", "Set", false);
-    Input(m, Building, "WorldEdit", "we_fill", "Fill", "Fills the box with one block, like stone. Type air to clear it", {"Block"}, "Fill");
-    Input(m, Building, "WorldEdit", "we_replace", "Replace", "Swaps one block for another in the box", {"Replace", "With"}, "Replace");
-    Action(m, Building, "WorldEdit", "we_copy", "Copy", "Copies everything in the box", "Apply", false);
-    Action(m, Building, "WorldEdit", "we_paste", "Paste", "Pastes the copy where you stand", "Apply", false);
-    Action(m, Building, "WorldEdit", "we_undo", "Undo", "Takes back the last WorldEdit change", "Apply", false);
+    Toggle(m, Building, "WorldEdit", "worldedit", "WorldEdit", "Shows the box between your two corners");
+    Action(m, Building, "WorldEdit", "we_tools", "WorldEdit tools", "Corners, Fill, Replace, Copy, Paste and Undo", "Open", false).page = "set_worldedit";
+    Action(m, Hidden, "set_worldedit|Corners", "we_corner1", "Corner 1", "Sets the first corner to the block you look at", "Set", false);
+    Action(m, Hidden, "set_worldedit|Corners", "we_corner2", "Corner 2", "Sets the second corner to the block you look at", "Set", false);
+    Input(m, Hidden, "set_worldedit|Change the box", "we_fill", "Fill", "Fills the box with one block, like stone. Type air to clear it", {"Block"}, "Fill");
+    Input(m, Hidden, "set_worldedit|Change the box", "we_replace", "Replace", "Swaps one block for another in the box", {"Replace", "With"}, "Replace");
+    Action(m, Hidden, "set_worldedit|Copy and paste", "we_copy", "Copy", "Copies everything in the box", "Apply", false);
+    Action(m, Hidden, "set_worldedit|Copy and paste", "we_paste", "Paste", "Pastes the copy where you stand", "Apply", false);
+    Action(m, Hidden, "set_worldedit|Copy and paste", "we_undo", "Undo", "Takes back the last WorldEdit change", "Apply", false);
     Toggle(m, Building, "Brush", "brush", "BrushTool", "Hold a block and right click: a ball of it is painted where you look");
     Slider(m, Building, "Brush", "brush_size", "Brush size", "", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f blocks");
-    Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more. It shows as see-through ghost blocks where you look", "Open");
-    Slider(m, Building, "Schematics", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
-    Slider(m, Building, "Schematics", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 64.0f, 0.0f, 1.0f, "%.0f");
-    Action(m, Building, "Schematics", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Apply", false);
-    Action(m, Building, "Schematics", "schematic_paste", "Paste instantly", "Builds the whole build at once", "Apply", false);
-    Action(m, Building, "Schematics", "schematic_clear", "Remove ghost", "Hides the ghost blocks", "Apply", false);
+    Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more. It shows as see-through ghost blocks where you look", "Open").page = "set_schematics";
+    Slider(m, Hidden, "set_schematics|Ghost", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
+    Slider(m, Hidden, "set_schematics|Ghost", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 64.0f, 0.0f, 1.0f, "%.0f");
+    Action(m, Hidden, "set_schematics|Place it", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Apply", false);
+    Action(m, Hidden, "set_schematics|Place it", "schematic_paste", "Paste instantly", "Builds the whole build at once", "Apply", false);
+    Action(m, Hidden, "set_schematics|Place it", "schematic_clear", "Remove ghost", "Hides the ghost blocks", "Apply", false);
 
     Action(m, Spawner, "Gamemode", "gamemode_survival", "Survival", "Switch gamemode without turning on cheats, so achievements stay on", "Apply");
     Action(m, Spawner, "Gamemode", "gamemode_creative", "Creative", "", "Apply", false);
@@ -227,25 +237,33 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Items", "item_duper", "ItemDuper", "Copies the stack you hold into a free slot in your inventory", "Apply");
     Action(m, Spawner, "Mobs", "spawn_mobs", "Spawn mobs", "Spawn any mob in front of you", "Open");
     Toggle(m, Spawner, "Teleport", "teleport_click", "Teleport click", "Press the middle mouse button to teleport to the block you look at");
-    Action(m, Spawner, "Go to", "goto_overworld", "Overworld", "Takes you there with one click", "Go");
-    Action(m, Spawner, "Go to", "goto_nether", "Nether", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_end", "The End", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_village", "Nearest village", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_mansion", "Nearest woodland mansion", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_stronghold", "Nearest stronghold", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_monument", "Nearest ocean monument", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_ancient_city", "Nearest ancient city", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_trial_chambers", "Nearest trial chambers", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_fortress", "Nearest Nether fortress", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_bastion", "Nearest bastion", "", "Go", false);
-    Action(m, Spawner, "Go to", "goto_end_city", "Nearest End city", "", "Go", false);
+    Action(m, Spawner, "Go to", "goto", "Go to", "One click takes you to another dimension or the nearest village, stronghold and more", "Open", false).page = "set_goto";
+    Action(m, Hidden, "set_goto|Dimensions", "goto_overworld", "Overworld", "Takes you there with one click", "Go");
+    Action(m, Hidden, "set_goto|Dimensions", "goto_nether", "Nether", "", "Go", false);
+    Action(m, Hidden, "set_goto|Dimensions", "goto_end", "The End", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_village", "Nearest village", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_mansion", "Nearest woodland mansion", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_stronghold", "Nearest stronghold", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_monument", "Nearest ocean monument", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_ancient_city", "Nearest ancient city", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_trial_chambers", "Nearest trial chambers", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_fortress", "Nearest Nether fortress", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_bastion", "Nearest bastion", "", "Go", false);
+    Action(m, Hidden, "set_goto|Nearest place", "goto_end_city", "Nearest End city", "", "Go", false);
 
     const char* const ready[] = {"fullbright", "fullbright_amount", "zoom", "zoom_amount", "zoom_wheel", "nohurtcam", "chunkborders",
-                                 "esp", "esp_range", "esp_pick", "esp_distance", "tracers", "nametags", "autosprint"};
+                                 "esp", "esp_range", "esp_pick", "esp_health", "esp_distance", "tracers", "nametags", "autosprint",
+                                 "walk_speed", "sprint_speed", "fly", "fly_speed", "glide", "speed", "speed_amount", "airjump",
+                                 "highjump", "jump_height", "step", "step_height", "jesus", "inventory_move", "xray", "xray_pick",
+                                 "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "goto"};
     for (const char* id : ready)
         if (Feature* f = m.find(id)) f->building = false;
+    for (Feature& f : m.features)
+        if (f.group == "pick_xray" || f.group == "pick_storage") f.building = false;
 
-    m.pickTab = Tab::Legit;
+    m.pickTab = Hidden;
+    for (Feature& f : m.features)
+        if (f.tab == Hidden) f.available = true;
     for (const mobs::Pick& p : mobs::kPicks) {
         std::string first = p.ids;
         first = first.substr(0, first.find('|'));

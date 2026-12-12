@@ -29,6 +29,7 @@ void SetMapLevels(std::vector<std::vector<uint8_t>>&& levels, int width, int hei
 void SetDetail(std::vector<uint8_t>&& rgba, int width, int height, uint64_t tag);
 bool Stop();
 bool Running();
+bool Failed();
 int VirtualKeyFor(int imguiKey);
 uint64_t FrameCount();
 void TakeLook(float& dx, float& dy);

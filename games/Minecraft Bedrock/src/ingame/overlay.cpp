@@ -205,7 +205,7 @@ bool WantsKeyboard() { return cbs.wantsKeyboard && cbs.wantsKeyboard(); }
 LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     Guard guard;
     if (stopping) return CallWindowProcW(oWndProc, h, msg, w, l);
-    if (!failed && cbs.filter && cbs.filter(msg, w, l)) return 0;
+    if (cbs.filter && cbs.filter(msg, w, l) && !failed) return 0;
     bool want = !stopping && !failed && WantsInput();
     menuCapture = want;
     bool keys = want && WantsKeyboard();
@@ -1234,6 +1234,8 @@ bool Stop() {
 }
 
 bool Running() { return running; }
+
+bool Failed() { return failed.load(); }
 
 void SetMapImage(std::vector<uint8_t>&& rgba, int width, int height) {
     std::vector<std::vector<uint8_t>> levels;

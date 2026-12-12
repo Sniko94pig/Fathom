@@ -71,7 +71,30 @@ Target targets[tCount] = {
     {"name tag", 0x1bd37b0, "564883ec20488b81500100004885c0744a8b5008488b0829ca81e2f8ff070048"},
 };
 
+constexpr uint32_t Fnv(const char* t) {
+    uint32_t h = 2166136261u;
+    while (*t) {
+        h ^= (uint8_t)*t++;
+        h *= 16777619u;
+    }
+    return h;
+}
+
 constexpr uint32_t kStateVector = 0x1b5d5238;
+constexpr uint32_t kAttributes = Fnv("AttributesComponent");
+constexpr uint32_t kOnGround = Fnv("OnGroundFlagComponent");
+constexpr uint32_t kFall = Fnv("FallDistanceComponent");
+constexpr uint32_t kStep = Fnv("MaxAutoStepComponent");
+constexpr uint32_t kInWater = Fnv("WasInWaterFlagComponent");
+constexpr uint32_t kInLava = Fnv("WasInLavaFlagComponent");
+constexpr uint32_t kWaterTravel = Fnv("WaterTravelFlagComponent");
+constexpr uint32_t kLavaTravel = Fnv("LavaTravelFlagComponent");
+constexpr uint32_t kScreen = Fnv("ContainerScreenContextComponent");
+constexpr uint32_t kRotation = Fnv("ActorRotationComponent");
+constexpr uint32_t kHealthAttr = 0x13a0d650;
+constexpr uint32_t kSpeedAttr = 0x13a0d5a0;
+static_assert(Fnv("StateVectorComponent") == kStateVector);
+static_assert(kAttributes == 0xfd3b0613u);
 constexpr uint32_t kOwner = 0x85b93800;
 constexpr uint32_t kAabb = 0xbac1b3cf;
 constexpr uint32_t kIdentifier = 0xdeb6534f;
@@ -105,6 +128,16 @@ std::atomic<float> wheelAcc{0.0f};
 std::atomic<bool> hurtOn{false};
 std::atomic<bool> sprintOn{false};
 std::atomic<bool> wantEnts{false};
+std::atomic<bool> healthOn{false};
+std::atomic<bool> flyOn{false}, glideOn{false}, airJumpOn{false}, highJumpOn{false}, stepOn{false}, jesusOn{false}, invMoveOn{false};
+std::atomic<float> flySpeed{1.0f}, speedMul{1.0f}, walkMul{1.0f}, sprintMul{1.0f}, jumpMul{2.0f}, stepHeight{1.0f};
+std::atomic<bool> moveHeld{false};
+std::atomic<bool> xrayOn{false}, storageOn{false}, cartsOn{false};
+std::atomic<float> xrayRange{32.0f}, storageRange{64.0f};
+int keyFwd = 'W', keyBack = 'S', keyLeft = 'A', keyRight = 'D', keyJump = VK_SPACE, keySneak = VK_SHIFT, keySprint = VK_CONTROL;
+float lastView[16] = {};
+bool lastViewOk = false;
+uint32_t healthId = 0, speedId = 0;
 std::atomic<bool> menuOpen{false};
 std::atomic<bool> menuFocused{false};
 
@@ -200,6 +233,7 @@ uintptr_t Of(uintptr_t st, uint32_t e, size_t size) { return Elem(st, Index(st, 
 struct Ent {
     float x = 0, y = 0, z = 0;
     float b[6] = {};
+    float hp = 0, hpMax = 0;
     bool box = false;
     int pick = -1;
     std::string name;
@@ -214,6 +248,7 @@ struct Snap {
     float vp[16] = {};
     bool vpOk = false;
     std::vector<Ent> ents;
+    std::vector<Ent> carts;
     uint64_t at = 0;
 };
 
@@ -336,6 +371,8 @@ bool Matrices(uintptr_t lr, float vp[16]) {
         }
         return false;
     }
+    std::memcpy(lastView, v, sizeof(lastView));
+    lastViewOk = true;
     float pv[16];
     Mul(p, v, pv);
     Mul(pv, w, vp);
@@ -355,6 +392,37 @@ std::string Identifier(uintptr_t adi) {
         if (s.find(':') != std::string::npos && s.find('<') == std::string::npos) return s;
     }
     return {};
+}
+
+uint32_t AttrId(uint32_t rva) {
+    uint32_t id = 0;
+    if (!Get(base + rva + 4, id) || id == 0 || id > 4096) return 0;
+    return id;
+}
+
+uintptr_t AttrInstance(uintptr_t attrSt, uint32_t e, uint32_t id) {
+    if (!attrSt || !id) return 0;
+    uintptr_t map = ecs::Of(attrSt, e, 80);
+    if (!map) return 0;
+    uintptr_t k0 = 0, k1 = 0, v0 = 0;
+    if (!Get(map, k0) || !Get(map + 8, k1) || !Get(map + 0x18, v0) || !k0 || !v0 || k1 < k0) return 0;
+    size_t n = (k1 - k0) / 4;
+    if (n == 0 || n > 128) return 0;
+    uint32_t keys[128];
+    if (!mem::Read(k0, keys, n * 4)) return 0;
+    for (size_t i = 0; i < n; ++i)
+        if (keys[i] == id) return v0 + i * 0x88;
+    return 0;
+}
+
+bool Health(uintptr_t attrSt, uint32_t e, float& cur, float& max) {
+    uintptr_t inst = AttrInstance(attrSt, e, healthId);
+    float v[2];
+    if (!inst || !mem::Read(inst + 0x78, v, sizeof(v)) || !Finite(v, 2)) return false;
+    if (v[0] <= 0 || v[0] > 100000 || v[1] < 0 || v[1] > v[0] * 1.01f + 1) return false;
+    max = v[0];
+    cur = v[1];
+    return true;
 }
 
 int PickFor(const std::string& full) {
@@ -377,6 +445,7 @@ void Collect(uintptr_t lr, uintptr_t actor) {
     work.pid = pid;
     work.hasPos = false;
     work.ents.clear();
+    work.carts.clear();
     work.at = Now();
     work.vpOk = Matrices(lr, work.vp);
     uintptr_t sv = reg ? ecs::Storage(reg, kStateVector) : 0;
@@ -395,10 +464,12 @@ void Collect(uintptr_t lr, uintptr_t actor) {
             }
         }
     }
-    if (sv && work.hasPos && wantEnts.load()) {
+    bool carts = cartsOn.load();
+    if (sv && work.hasPos && (wantEnts.load() || carts)) {
         uintptr_t adiSt = ecs::Storage(reg, kIdentifier);
         uintptr_t boxSt = ecs::Storage(reg, kAabb);
         uintptr_t ownSt = ecs::Storage(reg, kOwner);
+        uintptr_t attrSt = healthOn.load() ? ecs::Storage(reg, kAttributes) : 0;
         uintptr_t pk0 = 0, pk1 = 0;
         if (adiSt && Get(sv + 0x20, pk0) && Get(sv + 0x28, pk1) && pk1 > pk0) {
             size_t n = std::min<size_t>((pk1 - pk0) / 4, 8192);
@@ -417,6 +488,18 @@ void Collect(uintptr_t lr, uintptr_t actor) {
                     if (!adi) continue;
                     std::string full = Identifier(adi);
                     if (full.empty()) continue;
+                    if (carts && (full == "minecraft:chest_minecart" || full == "minecraft:hopper_minecart") && work.carts.size() < 512) {
+                        Ent c;
+                        c.x = pos[0];
+                        c.y = pos[1];
+                        c.z = pos[2];
+                        if (uintptr_t bx = ecs::Of(boxSt, e, 32))
+                            c.box = mem::Read(bx, c.b, sizeof(c.b)) && Finite(c.b, 6) && c.b[3] >= c.b[0] && c.b[4] >= c.b[1] && c.b[5] >= c.b[2] &&
+                                    c.b[3] - c.b[0] < 4 && c.b[4] - c.b[1] < 4;
+                        work.carts.push_back(c);
+                        continue;
+                    }
+                    if (!wantEnts.load()) continue;
                     int pick = PickFor(full);
                     if (pick < 0) continue;
                     Ent ent;
@@ -429,6 +512,7 @@ void Collect(uintptr_t lr, uintptr_t actor) {
                             ent.b[5] >= ent.b[2] && ent.b[3] - ent.b[0] < 40 && ent.b[4] - ent.b[1] < 40)
                             ent.box = true;
                     }
+                    if (attrSt) Health(attrSt, e, ent.hp, ent.hpMax);
                     if (uintptr_t own = ecs::Of(ownSt, e, 8)) {
                         uintptr_t a = Val<uintptr_t>(own);
                         if (a) ent.name = NameTag(a);
@@ -462,6 +546,464 @@ void ClearHurt(uintptr_t actor) {
     }
 }
 
+bool Has(uintptr_t reg, uint32_t hash, uint32_t e) { return ecs::Index(ecs::Storage(reg, hash), e) >= 0; }
+
+bool Sprinting(uintptr_t actor) {
+    uintptr_t sad = Val<uintptr_t>(actor + 0x150);
+    if (!sad) return false;
+    uintptr_t b = Val<uintptr_t>(sad), e = Val<uintptr_t>(sad + 8);
+    if (!b || e <= b) return false;
+    uintptr_t item = Val<uintptr_t>(b);
+    if (!item) return false;
+    return (Val<int64_t>(item + 0x10) >> 3) & 1;
+}
+
+bool CursorShowing() {
+    CURSORINFO ci{sizeof(ci)};
+    return GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
+}
+
+bool KeyOk(int vk);
+
+struct MoveState {
+    uintptr_t player = 0;
+    bool speedHeld = false;
+    float speedNatural = 0, speedWritten = 0;
+    bool stepHeld = false;
+    float stepNatural = 0, stepWritten = 0;
+    bool jumpWas = false, wasGround = true, boosted = false;
+    float lastFx = 0, lastFz = 1;
+    int yawIdx = -1;
+    int yawHits[2] = {0, 0};
+    bool loggedCal = false, loggedScreen = false;
+};
+MoveState mv;
+
+void HoldFloat(uintptr_t p, bool want, float factor, float minimum, bool& held, float& natural, float& written) {
+    float cur = 0;
+    if (!p || !Get(p, cur) || !std::isfinite(cur)) return;
+    if (want) {
+        if (!held || std::fabs(cur - written) > 1e-6f) natural = cur;
+        float w = std::max(natural * factor, minimum);
+        if (!std::isfinite(w)) return;
+        if (cur != w) mem::Write(p, &w, sizeof(w));
+        written = w;
+        held = true;
+    } else if (held) {
+        if (std::fabs(cur - written) <= 1e-6f) mem::Write(p, &natural, sizeof(natural));
+        held = false;
+    }
+}
+
+void Move(uintptr_t actor) {
+    uintptr_t reg = Val<uintptr_t>(actor + 0x10);
+    uint32_t pid = Val<uint32_t>(actor + 0x18);
+    if (!reg) return;
+    if (actor != mv.player) {
+        mv = MoveState();
+        mv.player = actor;
+    }
+    float k = speedMul.load() * (Sprinting(actor) ? sprintMul.load() : walkMul.load());
+    uintptr_t speedInst = AttrInstance(ecs::Storage(reg, kAttributes), pid, speedId);
+    HoldFloat(speedInst ? speedInst + 0x7c : 0, std::fabs(k - 1.0f) > 0.001f, k, 0.0f, mv.speedHeld, mv.speedNatural, mv.speedWritten);
+    HoldFloat(ecs::Of(ecs::Storage(reg, kStep), pid, 4), stepOn.load(), 0.0f, stepHeight.load() + 0.0625f, mv.stepHeld, mv.stepNatural,
+              mv.stepWritten);
+    moveHeld = mv.speedHeld || mv.stepHeld;
+
+    bool fly = flyOn.load(), glide = glideOn.load(), air = airJumpOn.load(), high = highJumpOn.load(), jesus = jesusOn.load(),
+         inv = invMoveOn.load();
+    if (!fly && !glide && !air && !high && !jesus && !inv) {
+        mv.jumpWas = false;
+        return;
+    }
+    uintptr_t sv = ecs::Of(ecs::Storage(reg, kStateVector), pid, 36);
+    float vel[3];
+    if (!sv || !mem::Read(sv + 0x18, vel, sizeof(vel)) || !Finite(vel, 3)) return;
+    bool ground = Has(reg, kOnGround, pid);
+    bool water = Has(reg, kInWater, pid) || Has(reg, kWaterTravel, pid);
+    bool lava = Has(reg, kInLava, pid) || Has(reg, kLavaTravel, pid);
+    HWND fg = GetForegroundWindow();
+    DWORD fgPid = 0;
+    bool keys = fg && GetWindowThreadProcessId(fg, &fgPid) && fgPid == GetCurrentProcessId() && !(menuOpen.load() && menuFocused.load());
+    bool shown = CursorShowing();
+    bool control = keys && !shown;
+    bool screen = inv && keys && shown && Has(reg, kScreen, pid);
+    if (inv && screen && !mv.loggedScreen) {
+        mv.loggedScreen = true;
+        LOG("inventory move: container screen seen");
+    }
+    auto down = [&](int vk) { return (control || screen) && KeyOk(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    float f = (down(keyFwd) ? 1.0f : 0.0f) - (down(keyBack) ? 1.0f : 0.0f);
+    float s = (down(keyRight) ? 1.0f : 0.0f) - (down(keyLeft) ? 1.0f : 0.0f);
+    bool jump = down(keyJump), sneak = down(keySneak);
+    float rot[4] = {};
+    bool rotOk = false;
+    if (uintptr_t r = ecs::Of(ecs::Storage(reg, kRotation), pid, 16)) rotOk = mem::Read(r, rot, sizeof(rot)) && Finite(rot, 2);
+    float yd[2][2] = {};
+    for (int i = 0; i < 2; ++i) {
+        float a = rot[i] * 3.14159265f / 180.0f;
+        yd[i][0] = -std::sin(a);
+        yd[i][1] = std::cos(a);
+    }
+    float fx = mv.lastFx, fz = mv.lastFz;
+    bool camOk = false;
+    if (lastViewOk) {
+        float cx = -lastView[2], cz = -lastView[10];
+        float l = std::sqrt(cx * cx + cz * cz);
+        if (l > 0.3f) {
+            cx /= l;
+            cz /= l;
+            camOk = true;
+            fx = cx;
+            fz = cz;
+            if (rotOk && mv.yawIdx < 0) {
+                bool m0 = yd[0][0] * cx + yd[0][1] * cz > 0.97f, m1 = yd[1][0] * cx + yd[1][1] * cz > 0.97f;
+                if (m0 != m1) {
+                    int i = m0 ? 0 : 1;
+                    mv.yawHits[1 - i] = 0;
+                    if (++mv.yawHits[i] > 60) {
+                        mv.yawIdx = i;
+                        LOG("movement: turn angle found in slot %d", i);
+                    }
+                }
+            }
+        }
+    }
+    if (rotOk && mv.yawIdx >= 0) {
+        fx = yd[mv.yawIdx][0];
+        fz = yd[mv.yawIdx][1];
+    }
+    if (camOk || mv.yawIdx >= 0) {
+        mv.lastFx = fx;
+        mv.lastFz = fz;
+    }
+    if (!mv.loggedCal) {
+        mv.loggedCal = true;
+        LOG("movement: camera facing %.2f %.2f, rotation %.1f %.1f, on ground %d, speed id %u, step %s", fx, fz, rot[0], rot[1], (int)ground, speedId,
+            ecs::Of(ecs::Storage(reg, kStep), pid, 4) ? "found" : "missing");
+    }
+    float rx = -fz, rz = fx;
+    float dx = fx * f + rx * s, dz = fz * f + rz * s;
+    float dl = std::sqrt(dx * dx + dz * dz);
+    if (dl > 1e-4f) {
+        dx /= dl;
+        dz /= dl;
+    }
+    float nv[3] = {vel[0], vel[1], vel[2]};
+    bool changed = false;
+    bool jumpEdge = jump && !mv.jumpWas;
+    if (fly) {
+        float sp = 0.4f * flySpeed.load();
+        nv[0] = dx * sp;
+        nv[2] = dz * sp;
+        nv[1] = (jump ? sp : 0.0f) - (sneak ? sp : 0.0f);
+        changed = true;
+        if (uintptr_t fd = ecs::Of(ecs::Storage(reg, kFall), pid, 8)) {
+            float zero = 0;
+            mem::Write(fd, &zero, sizeof(zero));
+        }
+    } else {
+        if (screen && dl > 1e-4f) {
+            float sp = down(keySprint) ? 0.28f : 0.2158f;
+            nv[0] = dx * sp;
+            nv[2] = dz * sp;
+            if (jump && ground) nv[1] = 0.42f;
+            changed = true;
+        }
+        if (jesus && (water || lava) && !sneak && nv[1] < 0.1f) {
+            nv[1] = 0.1f;
+            changed = true;
+        }
+        if (glide && !ground && !water && !lava && nv[1] < -0.08f) {
+            nv[1] = -0.08f;
+            changed = true;
+        }
+        if (air && jumpEdge && !ground && !water && !lava) {
+            nv[1] = 0.42f;
+            changed = true;
+        }
+        if (high && mv.wasGround && !ground && jump && !mv.boosted && nv[1] > 0.2f && nv[1] < 0.5f) {
+            nv[1] *= std::sqrt(std::max(1.0f, jumpMul.load()));
+            mv.boosted = true;
+            changed = true;
+        }
+        if (ground) mv.boosted = false;
+    }
+    mv.jumpWas = jump;
+    mv.wasGround = ground;
+    if (changed && Finite(nv, 3)) mem::Write(sv + 0x18, nv, sizeof(nv));
+}
+
+
+namespace blocks {
+
+constexpr int kOres = 12;
+constexpr int kStore = 32;
+constexpr int kTrapped = kStore + 9;
+
+struct Hit {
+    int x, y, z;
+    int kind;
+};
+
+using GetBlockFn = uintptr_t(__fastcall*)(uintptr_t, const int*);
+using GetChunkFn = uintptr_t(__fastcall*)(uintptr_t, const int*);
+using StorageFn = uintptr_t(__fastcall*)(uintptr_t, uint64_t);
+
+bool InImage(uintptr_t f) { return f > base && f < base + imageSize; }
+
+uintptr_t CallBlock(uintptr_t fn, uintptr_t bs, const int* pos) {
+    __try {
+        return ((GetBlockFn)fn)(bs, pos);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+uintptr_t CallChunk(uintptr_t fn, uintptr_t bs, const int* pos) {
+    __try {
+        return ((GetChunkFn)fn)(bs, pos);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+uintptr_t CallStorage(uintptr_t fn, uintptr_t st, uint64_t index) {
+    __try {
+        return ((StorageFn)fn)(st, index);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+std::string Name(uintptr_t block) {
+    uintptr_t legacy = Val<uintptr_t>(block + 0x68);
+    if (!legacy) return {};
+    uint8_t kind = 0xff;
+    if (!Get(legacy + 0x110, kind)) return {};
+    if (kind == 0) return mem::Str(legacy + 0xf0, 96);
+    if (kind != 1) return {};
+    uintptr_t p = Val<uintptr_t>(legacy + 0xf0);
+    char buf[97] = {};
+    if (!p || !mem::Read(p, buf, 96)) {
+        for (int i = 0; i < 96 && p; ++i)
+            if (!Get(p + i, buf[i]) || !buf[i]) break;
+    }
+    return std::string(buf, strnlen(buf, 96));
+}
+
+int Classify(const std::string& full) {
+    if (full.rfind("minecraft:", 0) != 0) return full.size() > 4 && full.compare(full.size() - 4, 4, "_ore") == 0 ? 11 : -1;
+    std::string n = full.substr(10);
+    auto ore = [&](const char* a) { return n == a || n == std::string("deepslate_") + a; };
+    if (ore("coal_ore")) return 0;
+    if (ore("copper_ore")) return 1;
+    if (ore("iron_ore")) return 2;
+    if (ore("gold_ore")) return 3;
+    if (ore("redstone_ore") || n == "lit_redstone_ore" || n == "lit_deepslate_redstone_ore") return 4;
+    if (ore("lapis_ore")) return 5;
+    if (ore("diamond_ore")) return 6;
+    if (ore("emerald_ore")) return 7;
+    if (n == "quartz_ore") return 8;
+    if (n == "nether_gold_ore") return 9;
+    if (n == "ancient_debris") return 10;
+    if (n.size() > 4 && n.compare(n.size() - 4, 4, "_ore") == 0) return 11;
+    if (n == "trapped_chest") return kTrapped;
+    if (n == "ender_chest") return kStore + 1;
+    if (n == "chest" || n.find("copper_chest") != std::string::npos) return kStore;
+    if (n == "barrel") return kStore + 2;
+    if (n.find("shulker_box") != std::string::npos) return kStore + 3;
+    if (n == "furnace" || n == "lit_furnace" || n == "smoker" || n == "lit_smoker" || n == "blast_furnace" || n == "lit_blast_furnace") return kStore + 4;
+    if (n == "hopper" || n == "dropper" || n == "dispenser") return kStore + 5;
+    if (n == "brewing_stand") return kStore + 6;
+    if (n == "mob_spawner" || n == "trial_spawner") return kStore + 8;
+    return -1;
+}
+
+struct Chunk {
+    std::vector<Hit> hits;
+    bool ores = false;
+};
+
+uintptr_t lastBs = 0;
+std::unordered_map<uintptr_t, int8_t> kindOf;
+std::unordered_map<int64_t, Chunk> chunks;
+std::vector<std::pair<int, int>> order;
+size_t cursor = 0;
+int centerX = INT32_MIN, centerZ = INT32_MIN;
+bool dirty = false, logged = false, loggedFail = false;
+std::mutex lock;
+std::vector<Hit> shown;
+
+int64_t Key(int cx, int cz) { return ((int64_t)cx << 32) ^ (uint32_t)cz; }
+
+int KindOf(uintptr_t block) {
+    if (!block) return -1;
+    auto it = kindOf.find(block);
+    if (it != kindOf.end()) return it->second;
+    if (kindOf.size() > 50000) kindOf.clear();
+    int k = Classify(Name(block));
+    kindOf[block] = (int8_t)k;
+    return k;
+}
+
+void Reset() {
+    chunks.clear();
+    kindOf.clear();
+    cursor = 0;
+    centerX = centerZ = INT32_MIN;
+    dirty = true;
+}
+
+void Publish() {
+    std::vector<Hit> all;
+    for (auto& [k, c] : chunks) all.insert(all.end(), c.hits.begin(), c.hits.end());
+    std::lock_guard<std::mutex> g(lock);
+    shown.swap(all);
+}
+
+void Clear() {
+    if (chunks.empty() && !dirty) return;
+    chunks.clear();
+    dirty = false;
+    std::lock_guard<std::mutex> g(lock);
+    shown.clear();
+}
+
+void ScanOres(uintptr_t chunk, int cx, int cz, int minY, int y0, int y1, std::vector<Hit>& out) {
+    uintptr_t s0 = 0, s1 = 0;
+    if (!Get(chunk + 0x228, s0) || !Get(chunk + 0x230, s1) || s1 <= s0) return;
+    size_t subs = (s1 - s0) / 0x68;
+    if (subs > 64) return;
+    int first = std::max(0, (y0 - minY) >> 4), last = std::min((int)subs - 1, (y1 - minY) >> 4);
+    uintptr_t lastBlock = 0;
+    int lastKind = -1;
+    for (int si = first; si <= last; ++si) {
+        uintptr_t st = Val<uintptr_t>(s0 + (size_t)si * 0x68 + 0x30);
+        if (!st) continue;
+        uintptr_t vt = Val<uintptr_t>(st);
+        uintptr_t fn = vt ? Val<uintptr_t>(vt + 0x18) : 0;
+        if (!InImage(fn)) continue;
+        int baseY = minY + si * 16;
+        for (int idx = 0; idx < 4096; ++idx) {
+            int y = baseY + (idx & 15);
+            if (y < y0 || y > y1) continue;
+            uintptr_t b = CallStorage(fn, st, (uint64_t)idx);
+            int k;
+            if (b == lastBlock) k = lastKind;
+            else {
+                k = KindOf(b);
+                lastBlock = b;
+                lastKind = k;
+            }
+            if (k < 0 || k >= kOres) continue;
+            if (out.size() >= 4096) return;
+            out.push_back({cx * 16 + ((idx >> 8) & 15), y, cz * 16 + ((idx >> 4) & 15), k});
+        }
+    }
+}
+
+void ScanStorage(uintptr_t chunk, uintptr_t bs, uintptr_t getBlock, int cx, int cz, int minY, std::vector<Hit>& out) {
+    uintptr_t head = 0;
+    uint64_t count = 0;
+    if (!Get(chunk + 0x14c8, head) || !Get(chunk + 0x14d0, count) || !head || count > 65536) return;
+    uintptr_t n = Val<uintptr_t>(head);
+    for (int guard = 0; n && n != head && guard < 4096; ++guard) {
+        uint8_t xz[2] = {};
+        int16_t ry = 0;
+        if (!mem::Read(n + 0x10, xz, 2) || !Get(n + 0x12, ry)) break;
+        int pos[3] = {cx * 16 + (xz[0] & 15), minY + ry, cz * 16 + (xz[1] & 15)};
+        int k = KindOf(CallBlock(getBlock, bs, pos));
+        if (k >= kStore && out.size() < 4096) out.push_back({pos[0], pos[1], pos[2], k});
+        n = Val<uintptr_t>(n);
+    }
+}
+
+void Scan(uintptr_t actor, float px, float py, float pz) {
+    bool ores = xrayOn.load(), store = storageOn.load();
+    if (!ores && !store) {
+        Clear();
+        return;
+    }
+    uintptr_t dim = Val<uintptr_t>(actor + 0x1f0), ctrl = Val<uintptr_t>(actor + 0x1f8);
+    if (!dim || !ctrl || Val<int32_t>(ctrl + 8) <= 0) return;
+    uintptr_t dvt = Val<uintptr_t>(dim);
+    uintptr_t bsFn = dvt ? Val<uintptr_t>(dvt + 0x68) : 0;
+    if (!InImage(bsFn)) return;
+    uintptr_t bs = CallChunk(bsFn, dim, nullptr);
+    uintptr_t vt = bs ? Val<uintptr_t>(bs) : 0;
+    uintptr_t getBlock = vt ? Val<uintptr_t>(vt + 0x10) : 0, getChunk = vt ? Val<uintptr_t>(vt + 0x150) : 0;
+    if (!InImage(getBlock) || !InImage(getChunk)) {
+        if (!loggedFail) {
+            loggedFail = true;
+            LOG("blocks: world blocks could not be read (%p)", (void*)(vt ? vt - base : 0));
+        }
+        return;
+    }
+    if (bs != lastBs) {
+        lastBs = bs;
+        Reset();
+    }
+    int16_t hy[2] = {};
+    if (!mem::Read(bs + 0x38, hy, sizeof(hy))) return;
+    int maxY = hy[0], minY = hy[1];
+    if (maxY <= minY || maxY - minY > 4096) return;
+    float xr = xrayRange.load(), sr = storageRange.load();
+    int rx = ores ? (int)std::ceil(xr / 16.0f) : -1, rs = store ? (int)std::ceil(sr / 16.0f) : -1;
+    int r = std::max(rx, rs);
+    int cx = (int)std::floor(px / 16.0f), cz = (int)std::floor(pz / 16.0f);
+    if ((int)order.size() != (2 * r + 1) * (2 * r + 1)) {
+        order.clear();
+        for (int dx = -r; dx <= r; ++dx)
+            for (int dz = -r; dz <= r; ++dz) order.push_back({dx, dz});
+        std::sort(order.begin(), order.end(), [](auto a, auto b) { return a.first * a.first + a.second * a.second < b.first * b.first + b.second * b.second; });
+        cursor = 0;
+    }
+    if (cx != centerX || cz != centerZ) {
+        centerX = cx;
+        centerZ = cz;
+        for (auto it = chunks.begin(); it != chunks.end();) {
+            int kx = (int)(it->first >> 32), kz = (int)(int32_t)(it->first & 0xffffffff);
+            if (std::abs(kx - cx) > r + 1 || std::abs(kz - cz) > r + 1) {
+                it = chunks.erase(it);
+                dirty = true;
+            } else
+                ++it;
+        }
+    }
+    int y0 = std::max(minY, (int)std::floor(py - xr)), y1 = std::min(maxY - 1, (int)std::floor(py + xr));
+    int budget = 32;
+    for (int step = 0; step < (int)order.size() && budget > 0; ++step) {
+        auto [dx, dz] = order[cursor];
+        cursor = (cursor + 1) % order.size();
+        int ax = cx + dx, az = cz + dz;
+        bool wantOres = ores && std::max(std::abs(dx), std::abs(dz)) <= rx;
+        bool wantStore = store && std::max(std::abs(dx), std::abs(dz)) <= rs;
+        if (!wantOres && !wantStore) continue;
+        int cpos[2] = {ax, az};
+        uintptr_t chunk = CallChunk(getChunk, bs, cpos);
+        Chunk c;
+        if (chunk) {
+            if (wantOres) ScanOres(chunk, ax, az, minY, y0, y1, c.hits);
+            if (wantStore) ScanStorage(chunk, bs, getBlock, ax, az, minY, c.hits);
+        }
+        c.ores = wantOres;
+        chunks[Key(ax, az)] = std::move(c);
+        dirty = true;
+        budget -= wantOres ? 32 : 1;
+    }
+    if (!logged) {
+        logged = true;
+        LOG("blocks: reading world blocks, height %d to %d, %zu kinds seen", minY, maxY, kindOf.size());
+    }
+    if (dirty) {
+        dirty = false;
+        Publish();
+    }
+}
+
+}
+
 void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
     HookGuard g;
     bool on = active.load();
@@ -470,6 +1012,19 @@ void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
     if (!on || !actor || !lr) return;
     prepAt = Now();
     Collect((uintptr_t)lr, (uintptr_t)actor);
+    Move((uintptr_t)actor);
+    {
+        float p[3];
+        bool hp;
+        {
+            std::lock_guard<std::mutex> l(snapLock);
+            p[0] = snap.px;
+            p[1] = snap.py;
+            p[2] = snap.pz;
+            hp = snap.hasPos;
+        }
+        if (hp) blocks::Scan((uintptr_t)actor, p[0], p[1], p[2]);
+    }
     uint64_t now = Now();
     if (now - lastDiag > 60000) {
         lastDiag = now;
@@ -681,6 +1236,8 @@ void ReadKeys() {
         }
     }
     int sprint0 = 17, sprint1 = 17, fwd0 = 'W', fwd1 = 'W';
+    int k0[5] = {'S', 'A', 'D', VK_SPACE, VK_SHIFT}, k1[5] = {'S', 'A', 'D', VK_SPACE, VK_SHIFT};
+    const char* const names[5] = {"back", "left", "right", "jump", "sneak"};
     bool full = false;
     if (!best.empty()) {
         std::ifstream in(best);
@@ -695,11 +1252,25 @@ void ReadKeys() {
             else if (k == "keyboard_type_1_key.sprint") sprint1 = v;
             else if (k == "keyboard_type_0_key.forward") fwd0 = v;
             else if (k == "keyboard_type_1_key.forward") fwd1 = v;
+            else
+                for (int i = 0; i < 5; ++i) {
+                    if (k == std::string("keyboard_type_0_key.") + names[i]) k0[i] = v;
+                    else if (k == std::string("keyboard_type_1_key.") + names[i]) k1[i] = v;
+                }
         }
     }
     sprintKey = full ? sprint1 : sprint0;
     forwardKey = full ? fwd1 : fwd0;
-    LOG("keys: sprint %d, forward %d", sprintKey, forwardKey);
+    const int* k = full ? k1 : k0;
+    keyFwd = forwardKey;
+    keySprint = sprintKey;
+    keyBack = k[0];
+    keyLeft = k[1];
+    keyRight = k[2];
+    keyJump = k[3];
+    keySneak = k[4];
+    LOG("keys: sprint %d, forward %d, back %d, left %d, right %d, jump %d, sneak %d", sprintKey, forwardKey, keyBack, keyLeft, keyRight, keyJump,
+        keySneak);
 }
 
 bool KeyOk(int vk) { return vk > 0 && vk < 256; }
@@ -746,6 +1317,26 @@ core::Feature* fEspDistance = nullptr;
 core::Feature* fTracers = nullptr;
 core::Feature* fNametags = nullptr;
 core::Feature* fSprint = nullptr;
+core::Feature* fEspHealth = nullptr;
+core::Feature* fFly = nullptr;
+core::Feature* fFlySpeed = nullptr;
+core::Feature* fGlide = nullptr;
+core::Feature* fSpeed = nullptr;
+core::Feature* fSpeedAmount = nullptr;
+core::Feature* fWalk = nullptr;
+core::Feature* fSprintSpeed = nullptr;
+core::Feature* fAirJump = nullptr;
+core::Feature* fHighJump = nullptr;
+core::Feature* fJumpHeight = nullptr;
+core::Feature* fStep = nullptr;
+core::Feature* fStepHeight = nullptr;
+core::Feature* fJesus = nullptr;
+core::Feature* fInvMove = nullptr;
+core::Feature* fXray = nullptr;
+core::Feature* fXrayRange = nullptr;
+core::Feature* fStorage = nullptr;
+core::Feature* fStorageRange = nullptr;
+std::vector<core::Feature*> orePick, storePick;
 std::vector<core::Feature*> pickFeat;
 bool waitAway = false;
 
@@ -761,8 +1352,16 @@ const char* WorldName(World w) {
     }
 }
 
+std::vector<std::pair<std::string, float>> rememberedValues;
+
 void Remember(core::Model& m) {
     for (core::Feature& f : m.features) {
+        if (f.kind == core::Kind::Slider && f.counts && f.value != f.def) {
+            if (std::none_of(rememberedValues.begin(), rememberedValues.end(), [&](const auto& r) { return r.first == f.id; }))
+                rememberedValues.push_back({f.id, f.value});
+            core::SetValue(m, f, f.def);
+            continue;
+        }
         if (f.kind != core::Kind::Toggle || !f.counts || !f.on) continue;
         if (std::find(remembered.begin(), remembered.end(), f.id) == remembered.end()) remembered.push_back(f.id);
         f.on = false;
@@ -779,6 +1378,12 @@ void Restore(core::Model& m) {
             if (!was && f->on) ++n;
         }
     remembered.clear();
+    for (const auto& [id, v] : rememberedValues)
+        if (core::Feature* f = m.find(id)) {
+            if (f->value != v) ++n;
+            core::SetValue(m, *f, v);
+        }
+    rememberedValues.clear();
     if (n) Note(std::to_string(n) + (n == 1 ? " module is back on" : " modules are back on"));
 }
 
@@ -889,6 +1494,25 @@ void Sync(core::Model& m) {
     hurtOn = On(fHurt);
     sprintOn = On(fSprint);
     wantEnts = On(fEsp) || On(fTracers) || On(fNametags);
+    healthOn = (On(fEsp) && fEspHealth && fEspHealth->on) || On(fNametags);
+    flyOn = On(fFly);
+    flySpeed = Value(fFlySpeed, 1.0f);
+    glideOn = On(fGlide);
+    speedMul = On(fSpeed) ? Value(fSpeedAmount, 1.5f) : 1.0f;
+    walkMul = Value(fWalk, 1.0f);
+    sprintMul = Value(fSprintSpeed, 1.0f);
+    airJumpOn = On(fAirJump);
+    highJumpOn = On(fHighJump);
+    jumpMul = Value(fJumpHeight, 2.0f);
+    stepOn = On(fStep);
+    stepHeight = Value(fStepHeight, 1.0f);
+    jesusOn = On(fJesus);
+    invMoveOn = On(fInvMove);
+    xrayOn = On(fXray);
+    xrayRange = Value(fXrayRange, 32.0f);
+    storageOn = On(fStorage);
+    storageRange = Value(fStorageRange, 64.0f);
+    cartsOn = On(fStorage) && storePick.size() > 7 && storePick[7] && storePick[7]->on;
     float wheel = wheelAcc.exchange(0.0f);
     if (wheel != 0.0f && fZoomAmount && zoomOn.load()) {
         float v = std::clamp(fZoomAmount->value + wheel * fZoomAmount->step, fZoomAmount->min, fZoomAmount->max);
@@ -1008,9 +1632,73 @@ bool Rect(const View& v, const Ent& e, ImVec2& lo, ImVec2& hi) {
     return hi.x - lo.x < v.w * 2 && hi.y - lo.y < v.h * 2;
 }
 
+ImU32 BlockColor(int kind, int alpha) {
+    static const int ore[blocks::kOres][3] = {{60, 60, 60},    {225, 130, 80}, {225, 195, 165}, {255, 215, 40},  {255, 40, 40},   {50, 90, 230},
+                                              {80, 235, 235}, {40, 225, 90},  {245, 240, 230}, {255, 185, 40},  {150, 95, 70},   {235, 80, 235}};
+    static const int box[10][3] = {{255, 150, 40}, {170, 70, 255}, {150, 100, 55}, {255, 120, 200}, {150, 150, 150},
+                                   {90, 90, 95},   {245, 225, 60}, {255, 190, 120}, {60, 220, 235}, {235, 50, 50}};
+    const int* c = kind < blocks::kOres ? ore[std::clamp(kind, 0, blocks::kOres - 1)] : box[std::clamp(kind - blocks::kStore, 0, 9)];
+    return IM_COL32(c[0], c[1], c[2], alpha);
+}
+
+void Cube(ImDrawList* dl, const View& v, const float lo[3], const float hi[3], ImU32 col, float thick) {
+    static const int e[12][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7}, {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    float p[8][3];
+    for (int i = 0; i < 8; ++i) {
+        p[i][0] = (i & 1) ? hi[0] : lo[0];
+        p[i][1] = (i & 4) ? hi[1] : lo[1];
+        p[i][2] = (i & 2) ? hi[2] : lo[2];
+    }
+    for (const auto& ed : e) {
+        ImVec2 a, b;
+        if (Segment(v, p[ed[0]], p[ed[1]], a, b)) dl->AddLine(a, b, col, thick);
+    }
+}
+
+void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool store) {
+    std::vector<blocks::Hit> hits;
+    {
+        std::lock_guard<std::mutex> g(blocks::lock);
+        hits = blocks::shown;
+    }
+    float xr = Value(fXrayRange, 32.0f), sr = Value(fStorageRange, 64.0f);
+    int drawn = 0;
+    for (const blocks::Hit& h : hits) {
+        float cx = h.x + 0.5f - s.px, cy = h.y + 0.5f - s.py, cz = h.z + 0.5f - s.pz;
+        float d2 = cx * cx + cy * cy + cz * cz;
+        bool ore = h.kind < blocks::kOres;
+        if (ore) {
+            if (!ores || d2 > xr * xr || h.kind >= (int)orePick.size() || !orePick[h.kind] || !orePick[h.kind]->on) continue;
+        } else {
+            int k = h.kind == blocks::kTrapped ? 0 : h.kind - blocks::kStore;
+            if (!store || d2 > sr * sr || k < 0 || k >= (int)storePick.size() || !storePick[k] || !storePick[k]->on) continue;
+        }
+        if (++drawn > 3000) break;
+        float lo[3] = {(float)h.x, (float)h.y, (float)h.z}, hi[3] = {h.x + 1.0f, h.y + 1.0f, h.z + 1.0f};
+        if (!ore) {
+            lo[0] += 0.0625f;
+            lo[2] += 0.0625f;
+            hi[0] -= 0.0625f;
+            hi[2] -= 0.0625f;
+        }
+        Cube(dl, v, lo, hi, BlockColor(h.kind, ore ? 220 : 240), ore ? 1.4f : 1.8f);
+    }
+    if (store && storePick.size() > 7 && storePick[7] && storePick[7]->on)
+        for (const Ent& c : s.carts) {
+            float dx = c.x - s.px, dy = c.y - s.py, dz = c.z - s.pz;
+            if (dx * dx + dy * dy + dz * dz > sr * sr) continue;
+            float lo[3] = {c.x - 0.49f, c.y, c.z - 0.49f}, hi[3] = {c.x + 0.49f, c.y + 0.7f, c.z + 0.49f};
+            if (c.box) {
+                lo[0] = c.b[0], lo[1] = c.b[1], lo[2] = c.b[2];
+                hi[0] = c.b[3], hi[1] = c.b[4], hi[2] = c.b[5];
+            }
+            Cube(dl, v, lo, hi, BlockColor(blocks::kStore + 7, 240), 1.8f);
+        }
+}
+
 void DrawWorld(core::Model& m) {
-    bool esp = On(fEsp), tracers = On(fTracers), tags = On(fNametags), chunks = On(fChunks);
-    if (!esp && !tracers && !tags && !chunks) return;
+    bool esp = On(fEsp), tracers = On(fTracers), tags = On(fNametags), chunks = On(fChunks), ores = On(fXray), store = On(fStorage);
+    if (!esp && !tracers && !tags && !chunks && !ores && !store) return;
     if (world == World::None) return;
     Snap s;
     {
@@ -1021,6 +1709,7 @@ void DrawWorld(core::Model& m) {
         s.pz = snap.pz;
         std::memcpy(s.vp, snap.vp, sizeof(s.vp));
         if (esp || tracers || tags) s.ents = snap.ents;
+        if (store) s.carts = snap.carts;
     }
     ImGuiIO& io = ImGui::GetIO();
     View v;
@@ -1029,9 +1718,11 @@ void DrawWorld(core::Model& m) {
     v.h = io.DisplaySize.y;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     if (chunks) DrawChunks(dl, v, s);
+    if (ores || store) DrawBlocks(dl, v, s, ores, store);
     if (!esp && !tracers && !tags) return;
     float range = Value(fEspRange, 128.0f);
     bool dist = fEspDistance && fEspDistance->on;
+    bool bars = esp && fEspHealth && fEspHealth->on && fEspHealth->available;
     for (const Ent& e : s.ents) {
         if (e.pick < 0 || e.pick >= (int)pickFeat.size()) continue;
         core::Feature* pf = pickFeat[e.pick];
@@ -1053,6 +1744,13 @@ void DrawWorld(core::Model& m) {
         if (esp) {
             dl->AddRect(ImVec2(lo.x - 1, lo.y - 1), ImVec2(hi.x + 1, hi.y + 1), IM_COL32(0, 0, 0, 170), 0.0f, 3.0f);
             dl->AddRect(lo, hi, col, 0.0f, 1.6f);
+            if (bars && e.hpMax > 0) {
+                float t = std::clamp(e.hp / e.hpMax, 0.0f, 1.0f);
+                float x = lo.x - 6.0f;
+                dl->AddRectFilled(ImVec2(x - 2.0f, lo.y - 1.0f), ImVec2(x + 2.0f, hi.y + 1.0f), IM_COL32(0, 0, 0, 170));
+                ImU32 hc = IM_COL32((int)(255 * (1.0f - t)), (int)(80 + 175 * t), 60, 255);
+                dl->AddRectFilled(ImVec2(x - 1.0f, hi.y - (hi.y - lo.y) * t), ImVec2(x + 1.0f, hi.y), hc);
+            }
             if (!e.name.empty() && !(player && tags)) Label(dl, ImVec2((lo.x + hi.x) * 0.5f, lo.y - 3), e.name, IM_COL32(255, 255, 255, 235), 14.0f, false);
             if (dist) {
                 char buf[32];
@@ -1067,6 +1765,10 @@ void DrawWorld(core::Model& m) {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "  %.0fm", d);
             text += buf;
+            if (e.hpMax > 0) {
+                std::snprintf(buf, sizeof(buf), "  %.0f/%.0f", std::ceil(e.hp), e.hpMax);
+                text += buf;
+            }
             float top = e.box ? e.b[4] + 0.35f : e.y + 0.6f;
             ImVec2 at;
             if (W2S(v, e.x, top, e.z, at)) Label(dl, at, text, IM_COL32(255, 255, 255, 245), 17.0f, true);
@@ -1152,6 +1854,9 @@ bool Attach(std::string& why) {
         }
     }
     for (const char* n : mobs::kNotMobs) notMobs.push_back(n);
+    healthId = AttrId(kHealthAttr);
+    speedId = AttrId(kSpeedAttr);
+    LOG("values: health %u, speed %u", healthId, speedId);
     ReadKeys();
     Hook(tPrep, (void*)&hkPrep, (void**)&oPrep);
     Hook(tFov, (void*)&hkFov, (void**)&oFov);
@@ -1190,6 +1895,33 @@ void Wire(core::Model& m) {
     fTracers = get("tracers");
     fNametags = get("nametags");
     fSprint = get("autosprint");
+    fEspHealth = get("esp_health");
+    fFly = get("fly");
+    fFlySpeed = get("fly_speed");
+    fGlide = get("glide");
+    fSpeed = get("speed");
+    fSpeedAmount = get("speed_amount");
+    fWalk = get("walk_speed");
+    fSprintSpeed = get("sprint_speed");
+    fAirJump = get("airjump");
+    fHighJump = get("highjump");
+    fJumpHeight = get("jump_height");
+    fStep = get("step");
+    fStepHeight = get("step_height");
+    fJesus = get("jesus");
+    fInvMove = get("inventory_move");
+    fXray = get("xray");
+    fXrayRange = get("xray_range");
+    fStorage = get("storage_esp");
+    fStorageRange = get("storage_range");
+    orePick.clear();
+    for (const char* id : {"xray_coal", "xray_copper", "xray_iron", "xray_gold", "xray_redstone", "xray_lapis", "xray_diamond", "xray_emerald", "xray_quartz",
+                           "xray_nether_gold", "xray_debris", "xray_other"})
+        orePick.push_back(get(id));
+    storePick.clear();
+    for (const char* id : {"storage_chests", "storage_ender", "storage_barrels", "storage_shulkers", "storage_furnaces", "storage_hoppers", "storage_brewing",
+                           "storage_minecarts", "storage_spawners"})
+        storePick.push_back(get(id));
     pickFeat.clear();
     for (const mobs::Pick& p : mobs::kPicks) {
         std::string id = std::string("esp_m_") + (*p.ids ? std::string(p.ids).substr(0, std::string(p.ids).find('|')) : std::string("other"));
@@ -1218,6 +1950,14 @@ void Wire(core::Model& m) {
     ready(fNametags, prep, changed);
     ready(fSprint, KeyOk(sprintKey) && KeyOk(forwardKey), "Your sprint or walk key is a mouse button, so AutoSprint can't press it");
     for (core::Feature* f : pickFeat) ready(f, prep, changed);
+    const char* noAttr = "The game's speed value was not found in this version";
+    ready(fEspHealth, prep && healthId, "The game's health value was not found in this version");
+    for (core::Feature* f : {fSpeed, fSpeedAmount, fWalk, fSprintSpeed}) ready(f, prep && speedId, noAttr);
+    for (core::Feature* f : {fFly, fFlySpeed, fGlide, fAirJump, fHighJump, fJumpHeight, fStep, fStepHeight, fJesus, fInvMove}) ready(f, prep, changed);
+    for (core::Feature* f : {fXray, fXrayRange, get("xray_pick"), fStorage, fStorageRange, get("storage_pick")}) ready(f, prep, changed);
+    for (core::Feature* f : orePick) ready(f, prep, changed);
+    for (core::Feature* f : storePick) ready(f, prep, changed);
+    for (const char* id : {"we_tools", "schematics", "goto"}) ready(get(id), true, changed);
 }
 
 void Frame(core::Model& m, ui::Menu& menu) {
@@ -1231,7 +1971,63 @@ void SetMenuState(bool open, bool focused) {
     menuFocused = focused;
 }
 
+bool cursorFreed = false;
+int shownBy = 0;
+bool hadClip = false;
+RECT savedClip{};
+std::atomic<bool> cursorOut{false};
+
+void FreeCursor(bool want) {
+    if (want == cursorFreed) return;
+    if (want) {
+        RECT screen{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0};
+        screen.right = screen.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        hadClip = GetClipCursor(&savedClip) && (savedClip.left > screen.left || savedClip.top > screen.top ||
+                                                savedClip.right < screen.right || savedClip.bottom < screen.bottom);
+        if (hadClip) ClipCursor(nullptr);
+        shownBy = 0;
+        for (int i = 0; i < 64; ++i) {
+            ++shownBy;
+            if (ShowCursor(TRUE) >= 0) break;
+        }
+        SetCursor(LoadCursor(nullptr, IDC_ARROW));
+        cursorFreed = true;
+    } else {
+        for (; shownBy > 0; --shownBy) ShowCursor(FALSE);
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (hadClip && fg && GetWindowThreadProcessId(fg, &pid) == GetCurrentThreadId()) {
+            RECT c{};
+            POINT tl{0, 0}, br{0, 0};
+            if (GetClientRect(fg, &c)) {
+                br.x = c.right;
+                br.y = c.bottom;
+                ClientToScreen(fg, &tl);
+                ClientToScreen(fg, &br);
+                if (savedClip.left < tl.x || savedClip.top < tl.y || savedClip.right > br.x || savedClip.bottom > br.y) {
+                    LONG w = savedClip.right - savedClip.left, h = savedClip.bottom - savedClip.top;
+                    savedClip.left = (tl.x + br.x) / 2 - w / 2;
+                    savedClip.top = (tl.y + br.y) / 2 - h / 2;
+                    savedClip.right = savedClip.left + w;
+                    savedClip.bottom = savedClip.top + h;
+                }
+                ClipCursor(&savedClip);
+            }
+        }
+        hadClip = false;
+        cursorFreed = false;
+    }
+    cursorOut = cursorFreed;
+}
+
 bool Filter(UINT msg, WPARAM w, LPARAM l) {
+    bool freeIt = active.load() && menuOpen.load() && menuFocused.load() && !overlay::Failed();
+    FreeCursor(freeIt);
+    if (cursorFreed && msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT) {
+        SetCursor(LoadCursor(nullptr, IDC_ARROW));
+        return true;
+    }
     if (!active.load()) return false;
     uint64_t now = Now();
     if (sprintHeld && now - sprintPulse > 150) SprintUp();
@@ -1281,8 +2077,18 @@ bool Shutdown() {
     zoomOn = false;
     hurtOn = false;
     sprintOn = false;
+    healthOn = false;
+    flyOn = glideOn = airJumpOn = highJumpOn = jesusOn = invMoveOn = stepOn = false;
+    xrayOn = storageOn = cartsOn = false;
+    speedMul = walkMul = sprintMul = 1.0f;
     zoomNow = 1.0f;
+    if (moveHeld.load())
+        for (int i = 0; i < 50 && moveHeld.load() && Now() - prepAt.load() < 500; ++i) Sleep(10);
     active = false;
+    if (cursorOut.load()) {
+        overlay::PostGame(WM_NULL, 0, 0);
+        for (int i = 0; i < 50 && cursorOut.load(); ++i) Sleep(10);
+    }
     bool ok = UnhookIat();
     for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
     return ok;
