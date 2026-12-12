@@ -67,6 +67,7 @@ private:
         std::vector<core::SheetKind> sheetKinds;
         std::vector<core::SheetSpot> sheetSpots;
         std::vector<core::Adaptation> adaptations;
+        std::vector<core::ListPage> lists;
         std::vector<core::BaseInfo> localBases;
         std::vector<core::ProgressStat> progressStats;
         std::vector<core::ProgressEntry> progress[4];
@@ -78,6 +79,7 @@ private:
 
     void Queue(core::Feature& f, const char* op, uint64_t now);
     bool Asks(const core::Feature& f) const;
+    bool AsksId(const std::string& key) const;
     long long Send(nlohmann::json c);
     void Mirror(uint64_t now);
     void Pages(const nlohmann::json& j, uint64_t now);

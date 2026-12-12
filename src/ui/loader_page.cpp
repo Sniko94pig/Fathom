@@ -63,6 +63,33 @@ void Menu::LoaderPage() {
         ToggleRow("ingame", ImVec2(p.x + S(8), y), w - S(16), "Menu in the game",
                   "Right Shift, or your menu key, opens it in the game", &s.inGameMenu, true);
     }
+    if (showGameTabs && !m.settingsCard.empty()) {
+        std::vector<core::Feature*> rows;
+        for (core::Feature& f : m.features)
+            if (f.tab == core::Tab::Settings && (f.kind == core::Kind::Toggle || f.kind == core::Kind::Slider)) rows.push_back(&f);
+        if (!rows.empty()) {
+            float h = S(38) + S(8);
+            for (const core::Feature* f : rows) h += f->kind == core::Kind::Slider ? S(60) : f->hint.empty() ? S(40) : S(52);
+            ImVec2 p = ms.Place(h);
+            float y = CardBegin(p, w, h, m.settingsCard.c_str());
+            for (core::Feature* f : rows) {
+                const char* tip = f->available ? nullptr : f->missing.c_str();
+                if (f->kind == core::Kind::Toggle) {
+                    bool v = f->on;
+                    if (ToggleRow(f->id.c_str(), ImVec2(p.x + S(8), y), w - S(16), f->label.c_str(), f->hint.c_str(), &v, f->available, tip,
+                                  !f->available))
+                        Toggle(*f, v);
+                    y += f->hint.empty() ? S(40) : S(52);
+                } else {
+                    float v = f->value;
+                    if (SliderRow(f->id.c_str(), ImVec2(p.x + S(8), y), w - S(16), f->label.c_str(), &v, f->min, f->max, f->def, f->step,
+                                  f->fmt.c_str(), 1.0f, f->available))
+                        core::SetValue(m, *f, v);
+                    y += S(60);
+                }
+            }
+        }
+    }
     {
         float h = S(38) + S(60) + S(56) + S(8);
         ImVec2 p = ms.Place(h);

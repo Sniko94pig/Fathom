@@ -157,13 +157,15 @@ void Game::AskFirst(const std::string& toggle, std::vector<std::string> ids) {
     askIds = std::move(ids);
 }
 
-bool Game::Asks(const core::Feature& f) const {
+bool Game::Asks(const core::Feature& f) const { return AsksId(f.id); }
+
+bool Game::AsksId(const std::string& key) const {
     if (askToggle.empty() || m.inGameMenu) return false;
     const core::Feature* t = m.find(askToggle);
     if (!t || !t->on) return false;
     for (const std::string& id : askIds) {
         if (id.empty()) continue;
-        if (id.back() == '*' ? f.id.compare(0, id.size() - 1, id, 0, id.size() - 1) == 0 : f.id == id) return true;
+        if (id.back() == '*' ? key.compare(0, id.size() - 1, id, 0, id.size() - 1) == 0 : key == id) return true;
     }
     return false;
 }
@@ -241,6 +243,7 @@ void Game::DropPages() {
         m.sheetKinds = std::move(orig.sheetKinds);
         m.sheetSpots = std::move(orig.sheetSpots);
         m.adaptations = std::move(orig.adaptations);
+        m.lists = std::move(orig.lists);
         m.localBases = std::move(orig.localBases);
         m.progressStats = std::move(orig.progressStats);
         for (int k = 0; k < 4; ++k) m.progress[k] = std::move(orig.progress[k]);
@@ -333,6 +336,7 @@ void Game::Save() {
     orig.sheetKinds = m.sheetKinds;
     orig.sheetSpots = m.sheetSpots;
     orig.adaptations = m.adaptations;
+    orig.lists = m.lists;
     orig.localBases = m.localBases;
     orig.progressStats = m.progressStats;
     for (int k = 0; k < 4; ++k) orig.progress[k] = m.progress[k];
@@ -346,11 +350,10 @@ void Game::Save() {
 }
 
 void Game::Catalog(const json& c) {
-    auto items = [&](const char* key, std::vector<core::Item>& out) {
+    auto fill = [&](const json& arr, std::vector<core::Item>& out) {
         out.clear();
-        auto it = c.find(key);
-        if (it == c.end() || !it->is_array()) return;
-        for (const json& e : *it) {
+        if (!arr.is_array()) return;
+        for (const json& e : arr) {
             if (out.size() >= kListMax) break;
             if (!e.is_array() || e.size() < 4 || !e[0].is_string() || !e[1].is_string() || !e[2].is_string()) continue;
             core::Item x;
@@ -362,12 +365,21 @@ void Game::Catalog(const json& c) {
             if (!x.id.empty()) out.push_back(std::move(x));
         }
     };
-    auto strings = [&](const char* key, std::vector<std::string>& out) {
-        out.clear();
+    auto items = [&](const char* key, std::vector<core::Item>& out) {
         auto it = c.find(key);
-        if (it == c.end() || !it->is_array()) return;
-        for (const json& e : *it)
+        if (it == c.end()) out.clear();
+        else fill(*it, out);
+    };
+    auto words = [&](const json& arr, std::vector<std::string>& out) {
+        out.clear();
+        if (!arr.is_array()) return;
+        for (const json& e : arr)
             if (e.is_string() && out.size() < 256) out.push_back(Str(e, 256));
+    };
+    auto strings = [&](const char* key, std::vector<std::string>& out) {
+        auto it = c.find(key);
+        if (it == c.end()) out.clear();
+        else words(*it, out);
     };
     items("it", m.items);
     strings("ic", m.categories);
@@ -541,6 +553,37 @@ void Game::Catalog(const json& c) {
             for (const core::Adaptation& o : old)
                 if (o.id == a.id) a.on = o.on;
             m.adaptations.push_back(std::move(a));
+        }
+    m.lists.clear();
+    auto ls = c.find("ls");
+    if (ls != c.end() && ls->is_array())
+        for (const json& e : *ls) {
+            if (m.lists.size() >= 32) break;
+            if (!e.is_array() || e.size() < 9 || !e[0].is_string()) continue;
+            core::ListPage lp;
+            lp.page = Str(e[0], 128);
+            if (lp.page.empty()) continue;
+            lp.action = Str(e[1], 64);
+            if (lp.action.empty()) lp.action = "Go";
+            lp.icon = Glyph(e[2]);
+            lp.rowIcon = Glyph(e[3]);
+            lp.empty = Str(e[4], 256);
+            lp.maxAmount = (int)std::clamp<long long>(e[5].is_number_integer() ? e[5].get<long long>() : 1, 1, 999);
+            lp.guarded = e[6].is_boolean() && e[6].get<bool>();
+            fill(e[7], lp.items);
+            words(e[8], lp.categories);
+            std::string page = lp.page, action = lp.action;
+            lp.run = [this, page, action](const core::Item& it, int n) {
+                json cmd = {{"op", "list"}, {"page", page}, {"id", it.id}, {"n", n}};
+                if (own && AsksId(page)) {
+                    own->Ask(action + " " + it.name + "?", it.desc, action, [this, cmd] {
+                        if (linked) Send(cmd);
+                    });
+                    return;
+                }
+                Send(std::move(cmd));
+            };
+            m.lists.push_back(std::move(lp));
         }
     dir = Str(c, "dir", 1024);
     auto ic = c.find("icons");

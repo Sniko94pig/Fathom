@@ -456,7 +456,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     launcher::live::Game gtLive(gtModel, gameinject::kGorillaTag.exe);
     launcher::live::Game totfLive(totfModel, gameinject::kThrillOfTheFight.exe, gameinject::kThrillOfTheFight.exe2);
     launcher::live::Game s1Live(s1Model, gameinject::kScheduleI.exe);
-    s1Live.AskFirst("ask_first", { "base_*", "remove_spawned", "tp_customer" });
+    s1Live.AskFirst("ask_first", { "base_*", "remove_spawned", "tp_deal", "list_builds", "list_customers" });
     launcher::live::Game ccLive(ccModel, gameinject::kCookieClicker.exe);
     launcher::live::Game beLive(beModel, gameinject::kMinecraftBedrock.exe);
 

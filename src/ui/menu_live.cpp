@@ -406,6 +406,17 @@ void Menu::LiveExtras(unsigned long long now) {
             h.Str(a.name);
             h.Str(a.hint);
         }
+        h.Int((long long)m.lists.size());
+        for (const core::ListPage& lp : m.lists) {
+            h.Str(lp.page);
+            h.Str(lp.action);
+            h.Str(lp.empty);
+            h.Text(lp.icon);
+            h.Text(lp.rowIcon);
+            h.Int(lp.maxAmount);
+            h.Int(lp.guarded ? 1 : 0);
+            HashItems(h, lp.items, lp.categories);
+        }
         if (h.v != L.catHash || !L.catGen) {
             size_t cut = m.settingsPath.find_last_of("\\/");
             json c = {{"v", 1},
@@ -455,6 +466,11 @@ void Menu::LiveExtras(unsigned long long now) {
             json ad = json::array();
             for (const core::Adaptation& a : m.adaptations) ad.push_back(json::array({a.id, a.name, a.hint}));
             c["ad"] = ad;
+            json ls = json::array();
+            for (const core::ListPage& lp : m.lists)
+                ls.push_back(json::array({lp.page, lp.action, lp.icon ? lp.icon : "", lp.rowIcon ? lp.rowIcon : "", lp.empty, lp.maxAmount,
+                                          lp.guarded, Items(lp.items), lp.categories}));
+            c["ls"] = ls;
             std::string text = c.dump(-1, ' ', false, json::error_handler_t::replace);
             uint32_t gen = NextGen();
             if (L.blobs.Put('c', gen, text.data(), text.size())) {
@@ -861,6 +877,43 @@ void Menu::RemoteCommand(const std::string& line) {
                 m.setAdaptation((int)i, on);
                 Notify(a.name + (on ? " added" : " removed"), on ? ICON_CHECK : ICON_X);
             }
+        }
+    } else if (op == "list") {
+        std::string pg = text("page"), id = text("id");
+        const core::ListPage* lp = nullptr;
+        for (const core::ListPage& x : m.lists)
+            if (x.page == pg) {
+                lp = &x;
+                break;
+            }
+        const core::Item* it = nullptr;
+        if (lp)
+            for (const core::Item& x : lp->items)
+                if (x.id == id) {
+                    it = &x;
+                    break;
+                }
+        const Feature* row = nullptr;
+        for (const Feature& x : m.features)
+            if (x.page == pg) {
+                row = &x;
+                break;
+            }
+        if (!lp || !it || !lp->run) {
+            Notify("That can't be done right now", ICON_INFO);
+        } else if (row && !row->available) {
+            Notify(row->missing.empty() ? std::string("Not available right now") : row->missing, ICON_LOCK);
+        } else if (!m.cheatsAllowed()) {
+            Notify("Cheats are off: you are not the host", ICON_USERS);
+        } else {
+            int n = (int)std::clamp<long long>(whole("n", 1), 1, std::clamp(lp->maxAmount, 1, 999));
+            auto fn = lp->run;
+            core::Item copy = *it;
+            auto run = [fn, copy, n] {
+                if (fn) fn(copy, n);
+            };
+            if (lp->guarded) GuardedSpawn(run);
+            else run();
         }
     } else {
         page = false;
