@@ -1,4 +1,5 @@
 #include "core/mcbe_features.h"
+#include "core/mcbe_mobs.h"
 #include "imgui.h"
 #include "ui/icons.h"
 #include <algorithm>
@@ -97,7 +98,7 @@ bool OwnWorldOnly(const std::string& id) {
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(128);
+    m.features.reserve(256);
     m.tabs = {Combat, Movement, Visuals, World, Building, Spawner, Tab::Settings};
     m.plainTabs = {Building, Spawner};
     m.tabLabels = {{Combat, "Combat", ICON_CROSSHAIR},
@@ -133,8 +134,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "Flying", "glide", "Glide", "Fall slowly, like with a parachute");
     Toggle(m, Movement, "Speed", "speed", "Speed", "Move much faster on the ground and in the air");
     Slider(m, Movement, "Speed", "speed_amount", "Speed amount", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
-    Slider(m, Movement, "Speed", "walk_speed", "Walk speed", "How fast you walk", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx", true);
-    Slider(m, Movement, "Speed", "sprint_speed", "Sprint speed", "How fast you sprint", 1.0f, 5.0f, 1.0f, 0.1f, "%.1fx", true);
+    Slider(m, Movement, "Speed", "walk_speed", "Walk speed", "How fast you walk", 1.0f, 10.0f, 1.0f, 0.1f, "%.1fx", true);
+    Slider(m, Movement, "Speed", "sprint_speed", "Sprint speed", "How fast you sprint", 1.0f, 10.0f, 1.0f, 0.1f, "%.1fx", true);
     Toggle(m, Movement, "Speed", "autosprint", "AutoSprint", "Always sprint when you walk forward");
     Toggle(m, Movement, "Speed", "timer", "Timer", "Speeds up your game, so everything you do goes faster");
     Slider(m, Movement, "Speed", "timer_speed", "Timer speed", "", 0.5f, 5.0f, 1.5f, 0.1f, "%.1fx");
@@ -152,16 +153,9 @@ void BuildFeatures(Model& m) {
 
     Toggle(m, Visuals, "ESP", "esp", "ESP", "Shows players and mobs through walls with a box around them");
     Slider(m, Visuals, "ESP", "esp_range", "ESP range", "", 16.0f, 256.0f, 128.0f, 8.0f, "%.0f blocks");
-    Option(m, Visuals, "ESP", "esp_players", "Show players", "Other players, with their name");
-    Option(m, Visuals, "ESP", "esp_monsters", "Show hostile mobs", "Zombies, skeletons, creepers, spiders, endermen and the like");
-    Option(m, Visuals, "ESP", "esp_animals", "Show animals", "Cows, pigs, sheep, horses, wolves and other friendly mobs");
-    Option(m, Visuals, "ESP", "esp_villagers", "Show villagers", "Villagers, wandering traders and iron golems");
-    Option(m, Visuals, "ESP", "esp_water", "Show water mobs", "Fish, squid, dolphins, guardians and drowned");
-    Option(m, Visuals, "ESP", "esp_bosses", "Show bosses", "The Ender Dragon, the Wither, the Warden and elder guardians");
-    Option(m, Visuals, "ESP", "esp_items", "Show dropped items", "Items lying on the ground").on = false;
+    Action(m, Visuals, "ESP", "esp_pick", "ESP list", "Pick exactly which players, mobs and items ESP shows", "Open", false).page = "pick_esp";
     Option(m, Visuals, "ESP", "esp_health", "Health bars", "A bar next to each box that shows how much health is left");
     Option(m, Visuals, "ESP", "esp_distance", "Distance", "How far away each one is, under the box");
-    Action(m, Visuals, "ESP", "esp_pick", "Pick mobs", "Choose exactly which mobs ESP shows, one by one", "Open", false);
     Toggle(m, Visuals, "Players", "tracers", "Tracers", "Draws a line from you to every player and mob ESP shows");
     Toggle(m, Visuals, "Players", "nametags", "Nametags", "Big name tags over players with their health and what they hold, also through walls");
     Toggle(m, Visuals, "Storage ESP", "storage_esp", "StorageESP", "Shows chests and other storage through walls");
@@ -177,13 +171,19 @@ void BuildFeatures(Model& m) {
     Option(m, Visuals, "Storage ESP", "storage_spawners", "Mob spawners", "");
     Toggle(m, Visuals, "World", "xray", "XRay", "See ores through stone and dirt");
     Action(m, Visuals, "World", "xray_pick", "XRay ores", "Choose which ores XRay shows", "Open", false);
+    Slider(m, Visuals, "World", "xray_opacity", "See-through blocks", "How much you still see of the stone and dirt around the ores", 0.0f, 100.0f, 20.0f, 5.0f, "%.0f%%");
+    Slider(m, Visuals, "World", "xray_range", "XRay range", "", 8.0f, 64.0f, 32.0f, 4.0f, "%.0f blocks");
     Toggle(m, Visuals, "World", "fullbright", "Fullbright", "Everything is fully lit, also caves and the night");
+    Slider(m, Visuals, "World", "fullbright_amount", "Brightness", "", 10.0f, 100.0f, 100.0f, 5.0f, "%.0f%%");
+    Toggle(m, Visuals, "World", "noparticles", "NoParticles", "Removes the particles you pick, like smoke, explosions and rain splashes");
+    Action(m, Visuals, "World", "noparticles_pick", "Particle list", "Pick which particles are removed", "Open", false);
     Toggle(m, Visuals, "World", "nofog", "NoFog", "No fog, also in water, lava and the Nether");
     Toggle(m, Visuals, "World", "chunkborders", "ChunkBorders", "Shows the edges of the chunk you are in");
     Toggle(m, Visuals, "Camera", "freecam", "Freecam", "Fly the camera around while your character stays where it is");
     Slider(m, Visuals, "Camera", "freecam_speed", "Freecam speed", "", 0.5f, 10.0f, 1.0f, 0.1f, "%.1fx");
     Toggle(m, Visuals, "Camera", "zoom", "Zoom", "Zooms the view in, like a spyglass");
     Slider(m, Visuals, "Camera", "zoom_amount", "Zoom amount", "", 2.0f, 10.0f, 4.0f, 0.5f, "%.1fx");
+    Option(m, Visuals, "Camera", "zoom_wheel", "Mouse wheel zooms", "While Zoom is on, the mouse wheel changes the zoom instead of your hotbar slot");
     Toggle(m, Visuals, "Camera", "nohurtcam", "NoHurtCam", "The screen doesn't shake when you get hurt");
 
     Toggle(m, World, "Placing", "scaffold", "Scaffold", "Puts blocks under your feet as you walk, so you never fall");
@@ -239,6 +239,27 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Go to", "goto_fortress", "Nearest Nether fortress", "", "Go", false);
     Action(m, Spawner, "Go to", "goto_bastion", "Nearest bastion", "", "Go", false);
     Action(m, Spawner, "Go to", "goto_end_city", "Nearest End city", "", "Go", false);
+
+    const char* const ready[] = {"fullbright", "fullbright_amount", "zoom", "zoom_amount", "zoom_wheel", "nohurtcam", "chunkborders",
+                                 "esp", "esp_range", "esp_pick", "esp_distance", "tracers", "nametags", "autosprint"};
+    for (const char* id : ready)
+        if (Feature* f = m.find(id)) f->building = false;
+
+    m.pickTab = Tab::Legit;
+    for (const mobs::Pick& p : mobs::kPicks) {
+        std::string first = p.ids;
+        first = first.substr(0, first.find('|'));
+        Feature f;
+        f.tab = Tab::Legit;
+        f.group = "pick_esp";
+        f.id = "esp_m_" + (first.empty() ? std::string("other") : first);
+        f.label = p.name;
+        f.hint = mobs::GroupName(p.group);
+        f.counts = false;
+        f.on = p.group != mobs::Items;
+        f.available = true;
+        m.features.push_back(std::move(f));
+    }
 
     const std::pair<const char*, const char*> pages[] = {{"add_items", "add_items"}, {"spawn_items", "spawner"}, {"spawn_mobs", "creature_spawner"}};
     for (const auto& [id, page] : pages)
