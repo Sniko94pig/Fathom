@@ -85,6 +85,10 @@ private:
         const char* allLabel = nullptr;
         const char* allIcon = nullptr;
         std::function<void(int)> all;
+        const char* rowIcon = nullptr;
+        const char* emptyText = nullptr;
+        const char* searchHint = "Search items";
+        const char* blocked = nullptr;
     };
 
     struct LiveHost;
@@ -193,6 +197,7 @@ private:
     bool sheetHidden[8] = {};
     bool showHidden = false;
     std::string browserKey;
+    std::string selectedId;
     bool sessionBackup = false;
     int loadoutSub = 0;
     int mapListSub = 0;

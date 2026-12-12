@@ -86,6 +86,12 @@ const char* CategoryIcon(const std::string& c) {
     return ICON_PACKAGE;
 }
 
+const core::ListPage* FindList(const core::Model& m, const std::string& page) {
+    for (const core::ListPage& lp : m.lists)
+        if (lp.page == page) return &lp;
+    return nullptr;
+}
+
 const char* MarkerIcon(MarkerType t) {
     switch (t) {
     case MarkerType::Vehicle: return ICON_SHIP;
@@ -183,7 +189,7 @@ void Menu::GuardedSpawn(std::function<void()> fn) {
 
 void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    bool allowed = m.cheatsAllowed();
+    bool allowed = m.cheatsAllowed() && !sp.blocked;
     float rw = S(248), gap = S(16), lw = W - rw - gap;
     if (browserKey != sp.key) {
         browserKey = sp.key;
@@ -196,6 +202,16 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
     static const std::vector<std::string> noCats;
     const std::vector<core::Item>& items = sp.items ? *sp.items : none;
     const std::vector<std::string>& cats = sp.categories ? *sp.categories : noCats;
+    if (selected >= 0 && (selected >= (int)items.size() || items[selected].id != selectedId)) {
+        int found = -1;
+        for (int i = 0; i < (int)items.size(); ++i)
+            if (items[i].id == selectedId) {
+                found = i;
+                break;
+            }
+        selected = found;
+    }
+    bool counted = sp.maxAmount > 1;
     auto act = [&](const core::Item& it, int n) {
         auto fn = sp.action;
         core::Item copy = it;
@@ -211,7 +227,7 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
         else run();
     };
 
-    if (Input("search", &search, "Search items", b, lw, ICON_SEARCH)) selected = -1;
+    if (Input("search", &search, sp.searchHint, b, lw, ICON_SEARCH)) selected = -1;
 
     float cx = b.x, cy = b.y + S(48);
     auto chip = [&](const std::string& name) {
@@ -257,8 +273,9 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
     ImVec2 ls(lw, b.y + H - lp.y);
     Panel(dl, lp, ls);
     if (rows.empty()) {
-        Empty(dl, lp, ls, ICON_PACKAGE,
-              !items.empty()          ? "No items match"
+        Empty(dl, lp, ls, sp.rowIcon ? sp.rowIcon : ICON_PACKAGE,
+              !items.empty()          ? (sp.emptyText ? "Nothing matches" : "No items match")
+              : sp.emptyText          ? sp.emptyText
               : embedded && !remote ? "Start the game and press Inject to see the items here"
                                     : "The item list loads once you are in a save");
     } else {
@@ -274,10 +291,13 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
                 const core::Item& it = items[idx];
                 ImVec2 rp = ImGui::GetCursorScreenPos();
                 ImGui::PushID(idx);
-                if (ImGui::InvisibleButton("i", ImVec2(rwid, rh))) selected = idx;
+                if (ImGui::InvisibleButton("i", ImVec2(rwid, rh))) {
+                    selected = idx;
+                    selectedId = it.id;
+                }
                 bool hov = ImGui::IsItemHovered();
                 if (hov && !it.desc.empty()) Tip(it.desc.c_str());
-                if (hov && ImGui::IsMouseDoubleClicked(0) && sp.action && allowed) act(it, amount);
+                if (hov && ImGui::IsMouseDoubleClicked(0) && sp.action && allowed) act(it, counted ? amount : 1);
                 float hv = Ease(ImGui::GetID("h"), hov ? 1.0f : 0.0f, 18.0f);
                 float sv = Ease(ImGui::GetID("s"), selected == idx ? 1.0f : 0.0f, 18.0f);
                 ImGui::PopID();
@@ -293,7 +313,7 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
                                  ImVec2(u[0], u[1]), ImVec2(u[2], u[3]));
                 } else {
                     cl->AddRectFilled(ImVec2(rp.x + S(9), rp.y + S(4)), ImVec2(rp.x + S(35), rp.y + S(30)), Accent(0.10f));
-                    Icon(cl, ImVec2(rp.x + S(22), rp.y + S(17)), S(14), Accent(0.85f), CategoryIcon(it.category));
+                    Icon(cl, ImVec2(rp.x + S(22), rp.y + S(17)), S(14), Accent(0.85f), sp.rowIcon ? sp.rowIcon : CategoryIcon(it.category));
                 }
                 TextFit(cl, T().medium, 13, ImVec2(tx, rp.y + S(9)), rwid - cs.x - S(48) - (tx - rp.x - S(12)),
                         Mix(ImVec4(1, 1, 1, 0.9f), T().accent, sv), it.name.c_str());
@@ -324,29 +344,38 @@ void Menu::Browser(ImVec2 b, float W, float H, const BrowserSpec& sp) {
     TextFit(dl, T().regular, 11.5f, ImVec2(x, y), iw, White(0.4f), sel ? (m.itemIds ? sel->id.c_str() : sel->category.c_str()) : "Pick an item from the list");
     y += S(32);
 
-    Label(dl, ImVec2(x, y), "AMOUNT");
-    y += S(22);
-    int stepAmt = ImGui::GetIO().KeyShift ? 10 : 1;
-    if (IconButton("minus", ICON_MINUS, ImVec2(x, y), S(36))) amount -= stepAmt;
-    if (IconButton("plus", ICON_PLUS, ImVec2(x + iw - S(36), y), S(36))) amount += stepAmt;
-    int maxAmount = m.itemMax > 0 && std::string(sp.key) != "loadout" ? std::min(sp.maxAmount, m.itemMax) : sp.maxAmount;
-    amount = std::clamp(amount, 1, std::max(1, maxAmount));
-    dl->AddRectFilled(ImVec2(x + S(44), y), ImVec2(x + iw - S(44), y + S(36)), White(0.05f));
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%d", amount);
-    ImVec2 ts = Measure(T().semibold, 14, buf);
-    Text(dl, T().semibold, 14, ImVec2(x + (iw - ts.x) * 0.5f, y + (S(36) - ts.y) * 0.5f), White(0.95f), buf);
-    y += S(44);
-    static const int quick[] = {1, 5, 10, 50};
-    float qw = (iw - S(8) * 3) / 4.0f;
-    for (int i = 0; i < 4; ++i) {
-        std::snprintf(buf, sizeof(buf), "%d", quick[i]);
-        if (Chip(buf, buf, ImVec2(x + i * (qw + S(8)), y), amount == quick[i], qw)) amount = quick[i];
+    if (counted) {
+        Label(dl, ImVec2(x, y), "AMOUNT");
+        y += S(22);
+        int stepAmt = ImGui::GetIO().KeyShift ? 10 : 1;
+        if (IconButton("minus", ICON_MINUS, ImVec2(x, y), S(36))) amount -= stepAmt;
+        if (IconButton("plus", ICON_PLUS, ImVec2(x + iw - S(36), y), S(36))) amount += stepAmt;
+        int maxAmount = m.itemMax > 0 && std::string(sp.key) != "loadout" ? std::min(sp.maxAmount, m.itemMax) : sp.maxAmount;
+        amount = std::clamp(amount, 1, std::max(1, maxAmount));
+        dl->AddRectFilled(ImVec2(x + S(44), y), ImVec2(x + iw - S(44), y + S(36)), White(0.05f));
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%d", amount);
+        ImVec2 ts = Measure(T().semibold, 14, buf);
+        Text(dl, T().semibold, 14, ImVec2(x + (iw - ts.x) * 0.5f, y + (S(36) - ts.y) * 0.5f), White(0.95f), buf);
+        y += S(44);
+        static const int quick[] = {1, 5, 10, 50};
+        float qw = (iw - S(8) * 3) / 4.0f;
+        for (int i = 0; i < 4; ++i) {
+            std::snprintf(buf, sizeof(buf), "%d", quick[i]);
+            if (Chip(buf, buf, ImVec2(x + i * (qw + S(8)), y), amount == quick[i], qw)) amount = quick[i];
+        }
+        y += S(44);
+    } else if (sel && !sel->desc.empty()) {
+        ImGui::PushFont(T().regular, S(12.5f));
+        float dh = ImGui::CalcTextSize(sel->desc.c_str(), nullptr, false, iw).y;
+        ImGui::PopFont();
+        Text(dl, T().regular, 12.5f, ImVec2(x, y), White(0.62f), sel->desc.c_str(), iw);
+        y += dh + S(16);
     }
-    y += S(44);
     if (Button("spawn", sp.actionLabel, ImVec2(x, y), ImVec2(iw, S(40)), Btn::Primary, sp.actionIcon ? sp.actionIcon : ICON_PACKAGE,
                sel && sp.action && allowed))
-        act(*sel, amount);
+        act(*sel, counted ? amount : 1);
+    if (sp.blocked) Text(dl, T().regular, 11.5f, ImVec2(x, y + S(52)), White(0.45f), sp.blocked, iw);
 
     bool dupe = sp.duplicate && m.duplicateButton;
     bool every = sp.all && sp.allLabel;
@@ -441,9 +470,27 @@ void Menu::SubPage() {
         sp.categories = &m.creatureCategories;
         sp.key = "creatures";
         sp.maxAmount = 20;
-        sp.actionIcon = ICON_WAVES;
+        sp.actionIcon = m.peopleIcon ? m.peopleIcon : ICON_WAVES;
         sp.action = m.spawnCreature;
         Browser(b, W, H, sp);
+    } else if (const core::ListPage* lp = FindList(m, page)) {
+        sp.items = &lp->items;
+        sp.categories = &lp->categories;
+        sp.key = lp->page.c_str();
+        sp.actionLabel = lp->action.c_str();
+        sp.actionIcon = lp->icon;
+        sp.doneVerb = lp->action.c_str();
+        sp.maxAmount = lp->maxAmount;
+        sp.action = lp->run;
+        sp.guarded = lp->guarded;
+        sp.rowIcon = lp->rowIcon;
+        sp.emptyText = lp->empty.c_str();
+        sp.searchHint = "Search";
+        if (!f->available) sp.blocked = f->missing.empty() ? "Not available right now" : f->missing.c_str();
+        Browser(b, W, H, sp);
+    } else if (page.rfind("list_", 0) == 0) {
+        TextFit(dl, T().regular, 13, ImVec2(b.x, b.y + S(8)), W, White(0.55f),
+                remote ? "Open this in the menu in the game" : "Not available right now");
     } else if (page == "instant_loadout") {
         LoadoutView(b, W, H);
     } else if (page == "map") {

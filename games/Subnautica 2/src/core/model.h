@@ -45,6 +45,17 @@ struct Item {
     std::string desc;
 };
 
+struct ListPage {
+    std::string page, action = "Go", empty = "Nothing here yet";
+    const char* icon = nullptr;
+    const char* rowIcon = nullptr;
+    int maxAmount = 1;
+    bool guarded = false;
+    std::vector<Item> items;
+    std::vector<std::string> categories;
+    std::function<void(const Item&, int)> run;
+};
+
 struct MapWords {
     std::array<std::string, 4> chips;
     std::string empty = "The map fills in as you explore";
@@ -176,6 +187,8 @@ struct Model {
     bool inWorld = false;
     std::string warning;
     Tab pickTab = Tab::Count;
+    std::vector<ListPage> lists;
+    const char* peopleIcon = nullptr;
 
     std::vector<Item> items;
     std::vector<std::string> categories{"Resources", "Food", "Healing", "Tools", "Equipment", "Creatures", "Plants", "Other"};
