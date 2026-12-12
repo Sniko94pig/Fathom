@@ -26,6 +26,7 @@
 #include "core/gorillatag_features.h"
 #include "core/thrillofthefight_features.h"
 #include "core/schedule1_features.h"
+#include "core/mcbe_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
 #include "ui/ui.h"
@@ -1168,12 +1169,11 @@ int main(int argc, char** argv) {
              u.status = "Being built";
              u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
-        {"100-launcher-mcbe-building", [&](core::Model& m, ui::Menu& u) {
+        {"100-launcher-mcbe", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
              m = core::Model();
-             for (const launcher::SoonMenu& s : launcher::SoonMenus())
-                 if (std::strcmp(s.id, "minecraftbedrock") == 0) s.build(m);
+             mcbe::BuildFeatures(m);
              home.game = launcher::FindGame("minecraftbedrock");
              u.embedded = true;
              u.backName = "All games";
@@ -1183,7 +1183,7 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::Survival;
-             u.status = "Being built";
+             u.status = "Game not running";
              u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
         {"88-launcher-schedule1-home", [&](core::Model& m, ui::Menu& u) {

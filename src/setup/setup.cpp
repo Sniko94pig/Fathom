@@ -37,7 +37,7 @@ const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
 const wchar_t* kSetup = L"FathomSetup.exe";
 const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.exe", L"SonsOfTheForest.exe", L"ULTRAKILL.exe", L"GeometryDash.exe", L"Borderlands3.exe",
                               L"GTA5_Enhanced.exe", L"Cyberpunk2077.exe", L"FiveNightsatFreddys.exe", L"Gorilla Tag.exe", L"totf_oculus.exe",
-                              L"The Thrill of the Fight.exe", L"Schedule I.exe", L"Cookie Clicker.exe"};
+                              L"The Thrill of the Fight.exe", L"Schedule I.exe", L"Cookie Clicker.exe", L"Minecraft.Windows.exe"};
 const wchar_t* kSteamMenus[] = {L"Subnautica2/Subnautica2/Binaries/Win64", L"Subnautica", L"Sons Of The Forest", L"ULTRAKILL", L"Geometry Dash",
                                 L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64", L"Cookie Clicker"};
 const wchar_t* kMenuList = L"menu-folders.txt";
@@ -196,7 +196,10 @@ std::vector<fs::path> MenuFolders(const fs::path& dir) {
     if (!local.empty())
         for (const wchar_t* m : kLocalMenus) add(fs::path(local) / L"Fathom" / m);
     std::wstring roaming = Known(FOLDERID_RoamingAppData);
-    if (!roaming.empty()) add(fs::path(roaming) / L".minecraft" / L"fathom");
+    if (!roaming.empty()) {
+        add(fs::path(roaming) / L".minecraft" / L"fathom");
+        add(fs::path(roaming) / L"Minecraft Bedrock" / L"fathom");
+    }
     std::ifstream list(dir / kMenuList, std::ios::binary);
     std::string line;
     while (std::getline(list, line)) {
@@ -222,7 +225,7 @@ bool FathomFolder(const fs::path& dir) {
 
 bool KeepInMenu(const fs::path& p) {
     std::wstring n = p.filename().wstring();
-    for (const wchar_t* k : {L"save_backup", L"save-backups", L"macros"})
+    for (const wchar_t* k : {L"save_backup", L"save-backups", L"world-backups", L"macros"})
         if (_wcsicmp(n.c_str(), k) == 0) {
             std::error_code ec;
             return !(fs::is_directory(p, ec) && fs::is_empty(p, ec));

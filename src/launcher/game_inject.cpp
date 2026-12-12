@@ -599,6 +599,17 @@ fs::path GorillaTagMenu() {
 
 fs::path GorillaTagSaves(const inject::Paths&) { return {}; }
 
+fs::path MinecraftBedrockMenu() {
+    PWSTR roaming = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)) && roaming)
+        out = fs::path(roaming) / L"Minecraft Bedrock" / L"fathom";
+    CoTaskMemFree(roaming);
+    return out;
+}
+
+fs::path MinecraftBedrockSaves(const inject::Paths&) { return {}; }
+
 bool ExportRegistryKey(HKEY root, const wchar_t* rootName, const wchar_t* sub, const fs::path& file) {
     HKEY k = nullptr;
     if (RegOpenKeyExW(root, sub, 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
@@ -748,6 +759,8 @@ const Spec kScheduleI{L"Schedule I.exe", L"Schedule I", L"fathom_schedule1.dll",
                       nullptr, nullptr, ScheduleIMenu};
 const Spec kCookieClicker{L"Cookie Clicker.exe", L"Cookie Clicker", L"fathom_cookieclicker.dll", L"fathom_cookieclicker.run.dll", "Cookie Clicker", 1454400,
                           L"CookieClicker", CookieClickerSaves};
+const Spec kMinecraftBedrock{L"Minecraft.Windows.exe", L"Minecraft for Windows", L"fathom_mcbe.dll", L"fathom_mcbe.run.dll", "Minecraft: Bedrock Edition", 0,
+                             L"MinecraftBedrock", MinecraftBedrockSaves, nullptr, nullptr, MinecraftBedrockMenu};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -807,6 +820,8 @@ bool HookReady(const inject::Paths& p, DWORD pid) {
     return !exe.empty() && fs::exists(fs::path(exe).parent_path() / L"ScriptHookV.dll", ec);
 }
 
+static std::string Store(const Spec& s) { return s.appId > 0 ? "Steam" : "the Xbox app"; }
+
 std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::string& openKey, int* why) {
     ok = false;
     if (why) *why = 0;
@@ -855,7 +870,7 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
     if (!proc) return "No access to the game process";
     if (Is64Bit(proc) == s.x86) {
         CloseHandle(proc);
-        return s.x86 ? "This is not " + std::string(s.name) + ". Start the game from Steam" : "Start the 64-bit " + std::string(s.name) + " from Steam";
+        return s.x86 ? "This is not " + std::string(s.name) + ". Start the game from " + Store(s) : "Start the 64-bit " + std::string(s.name) + " from " + Store(s);
     }
     void* loadLib = (void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
     if (s.x86) {
@@ -889,7 +904,7 @@ std::string Inject(const Spec& s, const inject::Paths& p, bool& ok, const std::s
                 if (why) *why = 5;
                 result = kScriptHookText;
             } else if (code == 4) {
-                result = "This is not " + std::string(s.name) + ". Start the game from Steam";
+                result = "This is not " + std::string(s.name) + ". Start the game from " + Store(s);
             } else if (code == 6) {
                 result = "This " + std::string(s.name) + " version is newer than this Fathom. Wait for a Fathom update.";
             } else if (code == 7) {
