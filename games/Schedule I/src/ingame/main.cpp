@@ -213,16 +213,13 @@ DWORD WINAPI MainThread(void*) {
         menu->SyncFromModel();
         menu->open = false;
         s1game::SetAsker([](const std::string& title, const std::string& body, const std::string& yes, std::function<void()> fn) {
-            if (!menu) return;
-            if (!menu->InGameAllowed()) {
-                if (fn) fn();
-                return;
-            }
+            if (!menu || !menu->InGameAllowed()) return false;
             if (!menu->open) {
                 menu->open = true;
                 menu->focused = true;
             }
             menu->Ask(title, body, yes, std::move(fn));
+            return true;
         });
     }
 

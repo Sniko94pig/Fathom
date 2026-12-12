@@ -1,5 +1,7 @@
 #include "ingame/cheats.h"
+#include <cctype>
 #include <cmath>
+#include <string>
 #include <unordered_map>
 
 namespace schedule1 {
@@ -14,15 +16,15 @@ using un::Vec3;
 
 struct Refs {
     Class *npc = nullptr, *manager = nullptr, *police = nullptr, *goon = nullptr, *cartelDealer = nullptr, *dealer = nullptr,
-          *employee = nullptr, *supplier = nullptr, *customer = nullptr, *health = nullptr, *avatar = nullptr;
-    Fld registry, nHealth, nAvatar, nScale, nBuilding, hDead, hKnocked, hCur, hMax, aSpine, cAwaiting, cContract;
-    Method *first = nullptr, *last = nullptr;
+          *employee = nullptr, *supplier = nullptr, *customer = nullptr, *health = nullptr, *avatar = nullptr, *anim = nullptr;
+    Fld registry, nHealth, nAvatar, nScale, nBuilding, hDead, hKnocked, hCur, hMax, aSpine, aAnim, aSeat, gSpawned, cAwaiting, cContract;
+    Method *first = nullptr, *last = nullptr, *getId = nullptr, *hasData = nullptr, *mugshot = nullptr;
 } R;
 
 struct Info {
     NpcKind kind = NpcKind::Other;
     uint32_t cust = 0;
-    std::string name;
+    std::string name, key;
 };
 
 int state = 0;
@@ -43,6 +45,7 @@ bool Resolve() {
     R.customer = il2::FindClass(a, "ScheduleOne.Economy", "Customer");
     R.health = il2::FindClass(a, "ScheduleOne.NPCs", "NPCHealth");
     R.avatar = il2::FindClass(a, "ScheduleOne.AvatarFramework", "Avatar");
+    R.anim = il2::FindClass(a, "ScheduleOne.AvatarFramework.Animation", "AvatarAnimation");
     if (!R.npc || !R.manager) return false;
     R.registry = un::F(R.manager, "NPCRegistry");
     R.nHealth = un::F(R.npc, "<Health>k__BackingField");
@@ -54,16 +57,33 @@ bool Resolve() {
     R.hCur = un::F(R.health, "_currentHealth");
     R.hMax = un::F(R.health, "<MaxHealth>k__BackingField");
     R.aSpine = un::F(R.avatar, "MiddleSpine");
+    R.aAnim = un::F(R.avatar, "Animation");
+    R.aSeat = un::F(R.anim, "<CurrentSeat>k__BackingField");
+    R.gSpawned = un::F(R.goon, "<IsGoonSpawned>k__BackingField");
     R.cAwaiting = un::F(R.customer, "<IsAwaitingDelivery>k__BackingField");
     R.cContract = un::F(R.customer, "<CurrentContract>k__BackingField");
     R.first = un::M(R.npc, "get_FirstName", 0);
     R.last = un::M(R.npc, "get_LastName", 0);
+    R.getId = un::M(R.npc, "get_ID", 0);
+    R.hasData = un::M(R.npc, "get_HasNPCData", 0);
+    R.mugshot = un::M(R.npc, "get_MugshotSprite", 0);
     return R.registry && R.registry.isStatic;
 }
 
 std::string Str(Method* m, Object* o) {
     Object* s = m ? un::Call(m, o) : nullptr;
     return s ? il2::Str(s) : std::string();
+}
+
+bool HasData(Object* npc) { return R.hasData && un::CallBool(R.hasData, npc); }
+
+std::string KeyOf(Object* npc) {
+    if (!R.getId || !HasData(npc)) return {};
+    std::string id = Str(R.getId, npc);
+    if (id.empty() || id.size() > 60) return {};
+    std::string out = "npc_";
+    for (char ch : id) out += std::isalnum((unsigned char)ch) || ch == '-' ? (char)std::tolower((unsigned char)ch) : '_';
+    return out;
 }
 
 Info& InfoOf(Object* npc) {
@@ -88,6 +108,7 @@ Info& InfoOf(Object* npc) {
     std::string f = Str(R.first, npc), l = Str(R.last, npc);
     in.name = l.empty() ? f : f.empty() ? l : f + " " + l;
     if (in.name.empty()) in.name = "Someone";
+    in.key = KeyOf(npc);
     return infos.emplace(id, in).first->second;
 }
 
@@ -107,14 +128,47 @@ NpcKind KindOf(Object* npc) { return npc && NpcsReady() ? InfoOf(npc).kind : Npc
 
 std::string NpcName(Object* npc) { return npc && NpcsReady() ? InfoOf(npc).name : std::string(); }
 
+std::string NpcKey(Object* npc) { return npc && un::Alive(npc) && NpcsReady() ? InfoOf(npc).key : std::string(); }
+
+Object* NpcFace(Object* npc) {
+    if (!npc || !un::Alive(npc) || !NpcsReady() || !R.mugshot || !HasData(npc)) return nullptr;
+    Object* s = un::Call(R.mugshot, npc);
+    return s && un::Alive(s) ? s : nullptr;
+}
+
 bool NpcUp(Object* npc) {
     if (!npc || !un::Alive(npc) || !NpcsReady()) return false;
     if (un::Ref(npc, R.nBuilding)) return false;
     Object* go = un::GameObjectOf(npc);
     if (!go || (un::E.goActiveInHierarchy && !un::CallBool(un::E.goActiveInHierarchy, go))) return false;
+    Vec3 p = un::Position(npc);
+    if (!std::isfinite(p.y) || p.y < -50.0f) return false;
+    Object* av = un::Ref(npc, R.nAvatar);
+    if (av && un::Alive(av) && un::E.goActiveInHierarchy) {
+        Object* body = un::GameObjectOf(av);
+        if (body && !un::CallBool(un::E.goActiveInHierarchy, body)) return false;
+    }
+    if (R.gSpawned && !R.gSpawned.isStatic && Is(il2::ClassOf(npc), R.goon) && !un::Val<bool>(npc, R.gSpawned, true)) return false;
     Object* hp = un::Ref(npc, R.nHealth);
     if (hp && (un::Val<bool>(hp, R.hDead, false) || un::Val<bool>(hp, R.hKnocked, false))) return false;
     return true;
+}
+
+bool NpcBody(Object* npc, Vec3& feet, float& height) {
+    if (!npc || !NpcsReady()) return false;
+    height = NpcHeight(npc);
+    Object* av = un::Ref(npc, R.nAvatar);
+    Object* anim = av && un::Alive(av) ? un::Ref(av, R.aAnim) : nullptr;
+    if (anim && un::Alive(anim)) {
+        Vec3 p = un::Position(anim);
+        if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+            if (un::Ref(anim, R.aSeat)) height *= 0.9f;
+            feet = p;
+            return true;
+        }
+    }
+    feet = un::Position(npc);
+    return std::isfinite(feet.x) && std::isfinite(feet.y) && std::isfinite(feet.z);
 }
 
 float NpcHeight(Object* npc) {

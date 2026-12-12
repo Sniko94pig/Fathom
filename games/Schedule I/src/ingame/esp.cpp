@@ -53,7 +53,7 @@ struct View {
 
 struct Refs {
     Class *car = nullptr, *manager = nullptr;
-    Fld mAll;
+    Fld mAll, carVisible, carModel;
     Method *carName = nullptr, *dims = nullptr, *owned = nullptr, *w2c = nullptr, *proj = nullptr;
 } R;
 
@@ -155,6 +155,9 @@ void Scan(const Ctx& c, Vec3 eye, float range) {
     if (!mgr) return;
     for (Object* car : il2::ListItems(un::Ref(mgr, R.mAll))) {
         if (!un::Alive(car)) continue;
+        if (R.carVisible && !R.carVisible.isStatic && !un::Val<bool>(car, R.carVisible, true)) continue;
+        Object* body = R.carModel && !R.carModel.isStatic ? un::Ref(car, R.carModel) : nullptr;
+        if (body && un::Alive(body) && un::E.goActiveInHierarchy && !un::CallBool(un::E.goActiveInHierarchy, body)) continue;
         Vec3 p = un::Position(car);
         if (!Finite(p) || un::Dist(p, eye) > range + 20.0f) continue;
         Track t;
@@ -185,6 +188,8 @@ bool Resolve(std::string& err) {
     R.car = un::C("Assembly-CSharp", "ScheduleOne.Vehicles", "LandVehicle");
     R.manager = un::C("Assembly-CSharp", "ScheduleOne.Vehicles", "VehicleManager");
     R.mAll = un::F(R.manager, "AllVehicles");
+    R.carVisible = un::F(R.car, "<IsVisible>k__BackingField");
+    R.carModel = un::F(R.car, "vehicleModel");
     R.carName = un::M(R.car, "get_VehicleName", 0);
     R.dims = un::M(R.car, "get_BoundingBoxDimensions", 0);
     R.owned = un::M(R.car, "get_IsPlayerOwned", 0);
@@ -219,14 +224,15 @@ void Tick(const Ctx& c) {
         Object* o = il2::Pinned(t.h);
         if (!o || !un::Alive(o)) continue;
         Dot d;
-        d.pos = un::Position(o);
+        d.height = t.height;
+        if (t.car) d.pos = un::Position(o);
+        else if (!NpcBody(o, d.pos, d.height)) continue;
         if (!Finite(d.pos)) continue;
         d.dist = un::Dist(d.pos, eye);
         if (d.dist > range) continue;
         d.kind = t.kind;
         d.car = t.car;
         d.name = t.name;
-        d.height = t.height;
         d.health = t.health;
         if (t.car) {
             d.w = t.w;

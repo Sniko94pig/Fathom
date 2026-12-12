@@ -7,7 +7,7 @@
 
 namespace s1game {
 
-using Asker = std::function<void(const std::string&, const std::string&, const std::string&, std::function<void()>)>;
+using Asker = std::function<bool(const std::string&, const std::string&, const std::string&, std::function<void()>)>;
 
 bool Prepare(std::string& err);
 void Wire(core::Model& model, std::mutex& lock);

@@ -1,6 +1,7 @@
 #include "ingame/basekit.h"
 #include "ingame/cheats.h"
 #include "ingame/log.h"
+#include "ui/icons.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -137,6 +138,30 @@ const KindSpec kKindSpecs[kKinds] = {
     {"base_pack", "Packaging hub"},     {"base_dry", "Drying room"},        {"base_storage", "Storage room"},
     {"base_mixed", "All-in-one"},       {"base_starter", "Starter setup"},  {"base_homes", "Worker homes"},
     {"base_lounge", "Lounge"},
+};
+
+const char* kBuildsPage = "list_builds";
+const char* kBuildCats[] = {"Setups", "Farms", "Labs", "Rooms", "Your builds"};
+
+struct KindInfo {
+    int cat;
+    const char* desc;
+};
+
+const KindInfo kKindInfo[kKinds] = {
+    {0, "The best setup for the property you stand in, with workers and supplies"},
+    {1, "Pots under grow lights, packaging and shelves, with botanists and a handler"},
+    {1, "Coca plants, a cauldron, a lab oven and packaging, with botanists, a chemist and a handler"},
+    {2, "Chemistry stations, lab ovens and packaging, with chemists and a handler"},
+    {1, "A spawn station, mushroom beds and packaging, with botanists and a handler"},
+    {2, "Mixing stations, a shelf of mixers and packaging, with chemists and a handler"},
+    {2, "Packaging stations, a brick press and shelves, with handlers"},
+    {2, "Drying racks and a shelf to raise your product's quality, with botanists"},
+    {3, "Closets, shelves and a safe along the walls"},
+    {0, "Weed, meth, mixing and packaging together, with every kind of worker"},
+    {0, "Grow tents, a packaging station and a small shelf. Fits small places like the RV"},
+    {3, "Lockers for every worker who needs a home and every free worker spot, with a week of wages"},
+    {3, "A rug, TV, table, jukebox, lamps and a clock to make the place nice"},
 };
 
 const char* const kWeedSeeds[] = {"granddaddypurpleseed", "greencrackseed", "sourdieselseed", "ogkushseed"};
@@ -3150,7 +3175,59 @@ bool Resolve(std::string& err) {
     return true;
 }
 
+std::vector<core::Item> buildsShown, buildsWaiting;
+bool buildsPending = false;
+double nextBuilds = 0;
+
+std::vector<core::Item> ReadyItems() {
+    std::vector<core::Item> out;
+    for (int cat = 0; cat < 4; ++cat)
+        for (int k = 0; k < kKinds; ++k) {
+            if (kKindInfo[k].cat != cat) continue;
+            core::Item it;
+            it.id = kKindSpecs[k].id;
+            it.name = kKindSpecs[k].label;
+            it.category = kBuildCats[cat];
+            it.desc = kKindInfo[k].desc;
+            out.push_back(it);
+        }
+    return out;
+}
+
+void PublishBuilds(const Ctx& c) {
+    if (!A.build) return;
+    static const std::vector<std::string> cats(std::begin(kBuildCats), std::end(kBuildCats));
+    if (buildsPending) {
+        if (!PublishList(kBuildsPage, buildsWaiting, cats)) return;
+        buildsShown = std::move(buildsWaiting);
+        buildsWaiting.clear();
+        buildsPending = false;
+        return;
+    }
+    if (!c.s.menuOpen || c.now < nextBuilds) return;
+    nextBuilds = c.now + 2.0;
+    std::vector<core::Item> items = ReadyItems();
+    for (const SavedBuild& s : SavedBuilds()) {
+        core::Item it;
+        it.id = "saved:" + s.key;
+        it.name = s.name;
+        it.category = kBuildCats[4];
+        it.desc = "Your build for " + (s.where.empty() ? std::string("a property") : s.where) + ", " + Count(s.items, "item", "items");
+        if (s.workers > 0) it.desc += ", " + Count(s.workers, "worker", "workers");
+        if (!s.made.empty()) it.desc += ". Saved " + s.made;
+        items.push_back(it);
+    }
+    if (SameRows(items, buildsShown)) return;
+    if (PublishList(kBuildsPage, items, cats)) {
+        buildsShown = std::move(items);
+    } else {
+        buildsWaiting = std::move(items);
+        buildsPending = true;
+    }
+}
+
 void Tick(const Ctx& c) {
+    if (!c.stopping) PublishBuilds(c);
     if (!c.inWorld || !c.player || c.stopping) return;
     if (job) {
         try {
@@ -3240,9 +3317,52 @@ void Arm(core::Model& m, const char* id, const char* key, const char* title, con
     };
 }
 
-void Wire(core::Model& m, std::mutex&) {
+void RunKind(int k) {
+    if (!InWorldNow()) {
+        Note("Load a save first");
+        return;
+    }
+    auto inside = std::make_shared<bool>(true);
+    auto queued = std::make_shared<bool>(false);
+    auto run = [k, inside, queued] {
+        bool late = !*inside;
+        *queued = Queue("base_setup", [k](const Ctx& c) { StartBuild(k, c); });
+        if (!*queued && late) Note("Too much at once, try again in a moment");
+    };
+    Asked how = AskSaved(std::string("Build ") + kKindSpecs[k].label + "?", GuestNow() ? kBuildGuest : kBuildHost, "Build", run);
+    *inside = false;
+    if (how == Asked::Later) Note("The build starts after the save backup");
+    else if (how == Asked::Failed) Note("Backup failed, nothing was changed");
+    else if (how == Asked::Done && !*queued) Note("Too much at once, try again in a moment");
+}
+
+void RunBuild(const core::Item& it) {
+    if (it.id.rfind("saved:", 0) == 0) {
+        BuildSaved(it.id.substr(6), it.name);
+        return;
+    }
     for (int k = 0; k < kKinds; ++k)
-        Arm(m, kKindSpecs[k].id, "base_setup", "Instant base setup?", kBuildHost, kBuildGuest, "build", &StartBuild, k);
+        if (it.id == kKindSpecs[k].id) {
+            RunKind(k);
+            return;
+        }
+}
+
+void Wire(core::Model& m, std::mutex&) {
+    if (A.build) {
+        m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kBuildsPage; }),
+                      m.lists.end());
+        core::ListPage lp;
+        lp.page = kBuildsPage;
+        lp.action = "Build";
+        lp.icon = ICON_HAMMER;
+        lp.rowIcon = ICON_HAMMER;
+        lp.empty = "No builds yet";
+        lp.items = ReadyItems();
+        lp.categories.assign(std::begin(kBuildCats), std::end(kBuildCats));
+        lp.run = [](const core::Item& it, int) { RunBuild(it); };
+        m.lists.push_back(std::move(lp));
+    }
     Arm(m, "base_fill", "base_fill", "Fill everything?", kFillHost, kFillGuest, "fill", &StartFill, 0);
     Arm(m, "base_undo", "base_undo", "Undo last build?", kUndoHost, kUndoGuest, "undo", &StartUndo, 0);
 }

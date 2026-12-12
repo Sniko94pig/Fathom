@@ -24,7 +24,7 @@ using un::Fld;
 const char* kGuest = "Only works as host";
 
 const char* kHostRows[] = {"instant_grow", "instant_mix",   "workers_247", "game_speed", "freeze_time",
-                           "invisible",    "people_spawner", "remove_spawned", "no_limits"};
+                           "invisible",    "people_spawner", "remove_spawned", "no_limits", "sure_deals"};
 const char* kHostJobs[] = {"spawn_people", "bring_person", "remove_spawned", "spawn_car"};
 
 bool HostRow(const std::string& id) {
@@ -82,7 +82,8 @@ std::unordered_set<std::string> heldIds;
 std::vector<std::function<void()>> waiting;
 
 const char* const kAskFirst = "ask_first";
-const char* kBackupFirst[] = {"unlimited_cash", "free_stuff", "instant_grow", "instant_mix"};
+const char* kBackupFirst[] = {"unlimited_cash", "free_stuff", "instant_grow", "instant_mix", "satisfy_customers",
+                              "sure_deals", "casino_blackjack", "casino_bus", "casino_slots"};
 
 struct GuestHint {
     const char* id;
@@ -623,22 +624,43 @@ Asked Backup(const std::function<void()>& then) { return AfterBackup(then); }
 bool AskFirstOn() { return askFirst.load(); }
 
 void AskFirst(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
-    if (!askFirst.load() || !asker) {
-        then();
-        return;
-    }
-    asker(title, body, yes, then);
+    if (!askFirst.load() || !asker || !asker(title, body, yes, then)) then();
 }
 
 Asked AskSaved(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
-    if (!askFirst.load() || !asker) return AfterBackup(then);
     std::function<void()> fn = then;
-    asker(title, body, yes, [fn] { AfterBackup(fn); });
-    return Asked::Asking;
+    if (askFirst.load() && asker && asker(title, body, yes, [fn] { AfterBackup(fn); })) return Asked::Asking;
+    return AfterBackup(then);
 }
 
 void AskTeleport(const std::string& where, const std::function<void()>& go) {
     AskFirst("Teleport?", "Teleport to " + where + "?", "Teleport", go);
+}
+
+Asked AskSure(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then) {
+    std::function<void()> fn = then;
+    if (asker && asker(title, body, yes, [fn] { AfterBackup(fn); })) return Asked::Asking;
+    return Asked::Refused;
+}
+
+bool SameRows(const std::vector<core::Item>& a, const std::vector<core::Item>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].id != b[i].id || a[i].name != b[i].name || a[i].category != b[i].category || a[i].desc != b[i].desc) return false;
+    return true;
+}
+
+bool PublishList(const std::string& page, const std::vector<core::Item>& items, const std::vector<std::string>& cats) {
+    if (!model || !modelLock) return false;
+    std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
+    if (!g.owns_lock()) return false;
+    for (core::ListPage& lp : model->lists)
+        if (lp.page == page) {
+            lp.items = items;
+            lp.categories = cats;
+            break;
+        }
+    return true;
 }
 
 bool NoLimits() { return limitsOff.load(); }
@@ -766,7 +788,8 @@ bool Prepare(std::string& err) {
     W.lobbyPlayers = W.lobby ? un::M(W.lobby, "get_PlayerCount", 0) : nullptr;
     if (slots.empty()) {
         for (const Group* g : {&PlayerGroup(), &MoneyGroup(), &ProductionGroup(), &WorldGroup(), &VehicleGroup(), &WeaponGroup(),
-                               &EspGroup(), &SpawnGroup(), &MapGroup(), &BaseGroup(), &EditorGroup(), &CustomerGroup()}) {
+                               &EspGroup(), &SpawnGroup(), &MapGroup(), &BaseGroup(), &EditorGroup(), &CustomerGroup(),
+                               &CasinoGroup()}) {
             Slot sl;
             sl.g = g;
             std::string gerr;
@@ -824,8 +847,8 @@ void Wire(core::Model& m, std::mutex& lock) {
                     std::lock_guard<std::mutex> g(qLock);
                     if (queued.size() < 16) queued.push_back(id);
                 };
-                if (id == "remove_spawned" && askFirst.load() && asker) {
-                    asker("Remove spawned?", "Removes the police, Benzies and cars this menu spawned.", "Remove", push);
+                if (id == "remove_spawned" && askFirst.load() && asker &&
+                    asker("Remove spawned?", "Removes the police, Benzies and cars this menu spawned.", "Remove", push)) {
                     row.result = "Confirm to remove";
                     return;
                 }

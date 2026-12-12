@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -132,6 +133,14 @@ std::wstring Wide(const std::string& s) {
     std::wstring w((size_t)n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
     return w;
+}
+
+std::string Narrow(const std::wstring& w) {
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
 }
 
 fs::path BuildsDir() { return fs::path(Folder()) / L"builds"; }
@@ -335,7 +344,10 @@ bool SaveLayout(kit::Layout l, std::string& said) {
     return true;
 }
 
-void LoadList() {
+std::mutex scanLock;
+
+std::vector<Saved> ScanList() {
+    std::lock_guard<std::mutex> g(scanLock);
     std::vector<Saved> list;
     std::unordered_map<std::wstring, SavedFile> seen;
     try {
@@ -377,6 +389,11 @@ void LoadList() {
     }
     savedFiles.swap(seen);
     std::sort(list.begin(), list.end(), [](const Saved& a, const Saved& b) { return a.made > b.made; });
+    return list;
+}
+
+void LoadList() {
+    std::vector<Saved> list = ScanList();
     savedList.swap(list);
     if (savedPick >= (int)savedList.size()) savedPick = -1;
 }
@@ -1200,6 +1217,52 @@ void Confirm(ImDrawList* dl, ImVec2 o, float w) {
     if (Button("edno", "Cancel", ImVec2(o.x + S(22) + bw, o.y + h - S(46)), ImVec2(bw, S(34)), Btn::Ghost)) confirmWhat = 0;
 }
 
+}
+
+std::vector<SavedBuild> SavedBuilds() {
+    std::vector<SavedBuild> out;
+    for (const Saved& s : ScanList()) {
+        SavedBuild b;
+        b.key = Narrow(fs::path(s.file).filename().wstring());
+        b.name = s.name;
+        b.where = s.where;
+        b.made = s.made;
+        b.items = s.items;
+        b.workers = s.workers;
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+void BuildSaved(const std::string& key, const std::string& name) {
+    if (!InWorldNow()) {
+        Note("Load a save first");
+        return;
+    }
+    kit::Layout l;
+    bool plain = !key.empty() && key != "." && key != ".." && key.find_first_of("/\\:") == std::string::npos;
+    if (!plain || Folder().empty() || !ReadLayout(BuildsDir() / Wide(key), l)) {
+        Note("Could not read that build file");
+        return;
+    }
+    auto inside = std::make_shared<bool>(true);
+    auto queued = std::make_shared<bool>(false);
+    auto run = [l, inside, queued] {
+        bool late = !*inside;
+        *queued = Queue("base_setup", [l](const Ctx& c) {
+            std::string why = kit::Build(l, c);
+            if (!why.empty()) Note(why);
+        });
+        if (!*queued && late) Note("Too much at once, try again in a moment");
+    };
+    std::string where = l.where.empty() ? std::string("its property") : l.where;
+    std::string body = GuestNow() ? "Builds " + name + " in your friend's property. It stays in your friend's save. Undo last build can take it back."
+                                  : "Builds " + name + " in " + where + ". Stand in that property first. It changes your save. Your saves are backed up first.";
+    Asked how = AskSaved("Build " + name + "?", body, "Build", run);
+    *inside = false;
+    if (how == Asked::Later) Note("The build starts after the save backup");
+    else if (how == Asked::Failed) Note("Backup failed, nothing was changed");
+    else if (how == Asked::Done && !*queued) Note("Too much at once, try again in a moment");
 }
 
 const Group& EditorGroup() {

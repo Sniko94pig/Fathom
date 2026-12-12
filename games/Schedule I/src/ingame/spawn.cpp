@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -31,27 +32,36 @@ const float kPi = 3.14159265f;
 
 const char* kCats[] = {"Products", "Packaging", "Growing", "Tools", "Furniture", "Lights", "Cash",
                        "Consumables", "Equipment", "Ingredients", "Decoration", "Clothing", "Storage"};
+const char* kQuality[] = {"Trash", "Poor", "Standard", "Premium", "Heavenly"};
 
 struct Refs {
     Class *registry = nullptr, *inventory = nullptr, *goonPool = nullptr, *station = nullptr, *police = nullptr, *npc = nullptr,
           *building = nullptr, *texture = nullptr, *sprite = nullptr, *renderTexture = nullptr, *graphics = nullptr,
-          *texture2d = nullptr, *imageConversion = nullptr;
-    Fld defName, defId, defCat, defIcon, defStack, stations, stPool, pAuto, nMovement, nBuilding, nVehicle, gSpawned;
+          *texture2d = nullptr, *imageConversion = nullptr, *productDef = nullptr, *productInst = nullptr, *iconMaker = nullptr,
+          *employee = nullptr, *cartelDealer = nullptr, *goonClass = nullptr;
+    Fld defName, defId, defCat, defIcon, defStack, stations, stPool, pAuto, nMovement, nBuilding, nVehicle, gSpawned, gLook, packs, packUnits;
     Method *allItems = nullptr, *getItem = nullptr, *canFit = nullptr, *addItem = nullptr, *pull = nullptr, *deactivate = nullptr,
-           *spawnGoon = nullptr, *despawn = nullptr, *warp = nullptr, *exitBuilding = nullptr;
+           *spawnGoon = nullptr, *despawn = nullptr, *warp = nullptr, *exitBuilding = nullptr, *clearInv = nullptr, *setQuality = nullptr,
+           *packIcon = nullptr, *dressGoon = nullptr, *setVisible = nullptr;
     Method *spriteTex = nullptr, *spriteRect = nullptr, *spritePacked = nullptr, *texW = nullptr, *texH = nullptr, *rtGet = nullptr,
            *rtRelease = nullptr, *rtActiveGet = nullptr, *rtActiveSet = nullptr, *blit = nullptr, *tex2dCtor = nullptr,
            *readPixels = nullptr, *encodePng = nullptr;
 } R;
 
 struct Avail {
-    bool items = false, icons = false, police = false, goons = false, bring = false;
+    bool items = false, icons = false, police = false, goons = false, bring = false, packs = false, clear = false, dress = false;
 } A;
 
 struct Spawned {
     uint32_t h = 0;
     bool cop = false;
     bool autoOff = false;
+    double dressAt = 0;
+};
+
+struct Face {
+    std::string id;
+    uint32_t h = 0;
 };
 
 core::Model* mdl = nullptr;
@@ -70,8 +80,35 @@ int iconsTried = 0, iconsWritten = 0, iconsFresh = 0;
 std::unordered_set<std::string> iconQueued;
 int regCount = -1, regIcons = -1;
 double nextRegCheck = 0;
+std::vector<Face> faces;
+size_t faceNext = 0;
+int facesWritten = 0;
+std::unordered_set<std::string> faceSeen, packIds;
 
 bool Inst(const Fld& f) { return f && !f.isStatic; }
+
+bool Is(Object* o, Class* parent) {
+    Class* k = o ? il2::ClassOf(o) : nullptr;
+    return k && parent && (k == parent || il2::IsSubclass(k, parent));
+}
+
+std::vector<std::string> ItemCats() {
+    std::vector<std::string> c(std::begin(kCats), std::end(kCats));
+    c.insert(c.begin() + 1, "Packaged");
+    return c;
+}
+
+int QualityOf(const Ctx& c) { return std::clamp((int)std::lround(c.s.Value("product_quality", 3.0f)) - 1, 0, 4); }
+
+bool SplitPack(const std::string& id, std::string& base, std::string& pack) {
+    size_t cut = id.rfind("__");
+    if (cut == std::string::npos || cut == 0) return false;
+    std::string p = id.substr(cut + 2);
+    if (!packIds.count(p)) return false;
+    base = id.substr(0, cut);
+    pack = p;
+    return true;
+}
 
 std::string StrOf(Object* s) { return s ? il2::Str(s) : std::string(); }
 
@@ -116,6 +153,46 @@ Object* ItemDef(const std::string& id) {
     return un::Alive(d) ? d : nullptr;
 }
 
+Object* IconOf(const std::string& id) {
+    std::string base, pack;
+    if (!SplitPack(id, base, pack)) {
+        Object* def = ItemDef(id);
+        return def ? un::Ref(def, R.defIcon) : nullptr;
+    }
+    Object* maker = R.packIcon ? Singleton(R.iconMaker) : nullptr;
+    if (!maker) return nullptr;
+    Object* a = il2::NewString(base.c_str());
+    Object* b = il2::NewString(pack.c_str());
+    bool quiet = true;
+    Object* s = a && b ? un::Call(R.packIcon, maker, {a, b, &quiet}) : nullptr;
+    return s && un::Alive(s) ? s : nullptr;
+}
+
+void AddPacks(Object* def, const core::Item& base, std::vector<core::Item>& out) {
+    Object* arr = un::Ref(def, R.packs);
+    size_t n = arr ? il2::Length(arr) : 0;
+    for (size_t i = 0; i < n && i < 8; ++i) {
+        Object* p = il2::At(arr, i);
+        if (!un::Alive(p)) continue;
+        std::string pid = StrOf(un::Ref(p, R.defId));
+        if (pid.empty() || pid == "none" || pid.find("__") != std::string::npos) continue;
+        std::string pname = StrOf(un::Ref(p, R.defName));
+        int units = Inst(R.packUnits) ? un::Val<int>(p, R.packUnits, 0) : 0;
+        packIds.insert(pid);
+        core::Item it;
+        it.id = base.id + "__" + pid;
+        it.name = base.name + " (" + (pname.empty() ? pid : pname) + ")";
+        it.category = "Packaged";
+        it.hidden = base.hidden;
+        if (units > 0) it.desc = "Each one holds " + std::to_string(units) + (units == 1 ? " unit" : " units");
+        out.push_back(it);
+        if (A.icons && SafeFile(it.id) && iconQueued.insert(it.id).second) {
+            iconQueue.push_back(it.id);
+            iconsDone = false;
+        }
+    }
+}
+
 int IconCount(const std::vector<Object*>& defs) {
     if (!Inst(R.defIcon)) return 0;
     int n = 0;
@@ -132,7 +209,7 @@ void BuildItems(double now) {
     Object* list = reg && R.allItems ? un::Call(R.allItems, reg) : nullptr;
     std::vector<Object*> defs = il2::ListItems(list);
     if (defs.empty()) return;
-    std::vector<core::Item> items;
+    std::vector<core::Item> items, packed;
     std::unordered_map<std::string, bool> seen;
     for (Object* d : defs) {
         if (!un::Alive(d)) continue;
@@ -151,7 +228,9 @@ void BuildItems(double now) {
             iconQueue.push_back(id);
             iconsDone = false;
         }
+        if (A.packs && Is(d, R.productDef)) AddPacks(d, it, packed);
     }
+    items.insert(items.end(), packed.begin(), packed.end());
     regCount = (int)defs.size();
     regIcons = IconCount(defs);
     std::sort(items.begin(), items.end(), [](const core::Item& a, const core::Item& b) {
@@ -247,8 +326,8 @@ void StepIcons() {
         if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
             ++work;
             ++iconsTried;
-            Object* def = ItemDef(id);
-            if (def && ExportSprite(un::Ref(def, R.defIcon), path)) ++iconsWritten;
+            Object* pic = IconOf(id);
+            if (pic && ExportSprite(pic, path)) ++iconsWritten;
         }
         if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(5)) break;
     }
@@ -266,6 +345,42 @@ void StepIcons() {
     if (fresh > 0) overlay::LoadAtlas(dir);
 }
 
+void StepFaces() {
+    if (faceNext >= faces.size()) return;
+    if (!A.icons || Folder().empty()) {
+        for (Face& f : faces)
+            if (f.h) il2::Unpin(f.h);
+        faces.clear();
+        faceNext = 0;
+        return;
+    }
+    std::wstring dir = Folder() + L"\\icons";
+    if (!iconDirMade) {
+        CreateDirectoryW(dir.c_str(), nullptr);
+        iconDirMade = true;
+    }
+    int work = 0;
+    while (faceNext < faces.size() && work < 2) {
+        Face& f = faces[faceNext++];
+        std::wstring path = dir + L"\\" + Wide(f.id) + L".png";
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            ++work;
+            Object* pic = f.h ? il2::Pinned(f.h) : nullptr;
+            if (pic && un::Alive(pic) && ExportSprite(pic, path)) ++facesWritten;
+        }
+        if (f.h) il2::Unpin(f.h);
+        f.h = 0;
+    }
+    if (faceNext < faces.size()) return;
+    faces.clear();
+    faceNext = 0;
+    if (facesWritten > 0) {
+        LOG("people pictures ready (%d new)", facesWritten);
+        facesWritten = 0;
+        overlay::LoadAtlas(dir);
+    }
+}
+
 void WatchRegistry(double now) {
     if (!itemsBuilt || now < nextRegCheck) return;
     nextRegCheck = now + 5.0;
@@ -281,15 +396,26 @@ void WatchRegistry(double now) {
     nextItemTry = 0;
 }
 
-void AddItems(const std::string& id, int wanted) {
-    Object* def = ItemDef(id);
+void AddItems(const std::string& id, int wanted, int quality) {
+    std::string base = id, pack;
+    bool packed = SplitPack(id, base, pack);
+    Object* def = ItemDef(base);
+    Object* box = packed ? ItemDef(pack) : nullptr;
     Object* inv = Singleton(R.inventory);
-    if (!def || !inv) {
-        Note(def ? "Your pockets are not ready yet" : "That item was not found");
+    if (!def || (packed && !box)) {
+        Note("That item was not found");
+        return;
+    }
+    if (!inv) {
+        Note("Your pockets are not ready yet");
         return;
     }
     std::string name = StrOf(un::Ref(def, R.defName));
-    if (name.empty()) name = id;
+    if (name.empty()) name = base;
+    if (packed) {
+        std::string boxName = StrOf(un::Ref(box, R.defName));
+        name += " (" + (boxName.empty() ? pack : boxName) + ")";
+    }
     Method* make = il2::FindMethod(il2::ClassOf(def), "GetDefaultInstance", 1);
     if (!make) {
         Note("That item can't be added");
@@ -297,10 +423,27 @@ void AddItems(const std::string& id, int wanted) {
     }
     int stack = std::clamp(un::Val<int>(def, R.defStack, 1), 1, 1000);
     int left = std::clamp(wanted, 1, kMaxAdd), added = 0;
+    bool graded = false, failed = false;
     for (int guard = 0; left > 0 && guard < 200; ++guard) {
         int q = std::min(left, stack);
         Object* inst = un::Call(make, def, {&q});
         if (!inst) break;
+        bool product = R.productInst && Is(inst, R.productInst);
+        if (product && R.setQuality) {
+            int grade = quality;
+            bool set = false;
+            un::Call(R.setQuality, inst, {&grade}, &set);
+            graded = graded || set;
+        }
+        if (packed) {
+            Method* wrap = product ? il2::FindMethod(il2::ClassOf(inst), "SetPackaging", 1) : nullptr;
+            bool done = false;
+            if (wrap) un::Call(wrap, inst, {box}, &done);
+            if (!done) {
+                failed = true;
+                break;
+            }
+        }
         if (R.canFit && !un::CallBool(R.canFit, inv, {inst, &q})) break;
         bool ok = false;
         un::Call(R.addItem, inv, {inst}, &ok);
@@ -308,9 +451,56 @@ void AddItems(const std::string& id, int wanted) {
         added += q;
         left -= q;
     }
+    if (failed && added == 0) {
+        Note(name + " can't be added right now");
+        return;
+    }
+    std::string what = std::to_string(added) + " x " + name + (graded ? ", " + std::string(kQuality[quality]) + " quality" : std::string());
     if (added == 0) Note("Your pockets are full");
-    else if (left > 0) Note("Added " + std::to_string(added) + " x " + name + ", your pockets are full");
-    else Note("Added " + std::to_string(added) + " x " + name);
+    else if (left > 0) Note("Added " + what + ", your pockets are full");
+    else Note("Added " + what);
+}
+
+void ClearPockets() {
+    Object* inv = Singleton(R.inventory);
+    if (!inv || !R.clearInv) {
+        Note("Your pockets are not ready yet");
+        return;
+    }
+    bool ok = false;
+    un::Call(R.clearInv, inv, {}, &ok);
+    Note(ok ? "Your inventory is cleared" : "That did not work this time");
+}
+
+void Dress(Object* goon) {
+    if (!A.dress || !goon || !un::Alive(goon)) return;
+    if (Inst(R.gSpawned) && !un::Val<bool>(goon, R.gSpawned, false)) return;
+    Object* look = un::Ref(goon, R.gLook);
+    if (!look) return;
+    bool ok = false;
+    un::Call(R.dressGoon, goon, {nullptr, look}, &ok);
+    if (!ok) LOG("Spawn: a Benzies member could not be dressed");
+    if (R.setVisible) {
+        bool show = true, networked = true;
+        un::Call(R.setVisible, goon, {&show, &networked});
+    }
+}
+
+void DressGoons(double now) {
+    if (!A.dress) return;
+    for (Spawned& s : people) {
+        if (s.cop || s.dressAt <= 0 || now < s.dressAt) continue;
+        s.dressAt = 0;
+        Dress(il2::Pinned(s.h));
+    }
+}
+
+Object* FindPerson(const std::string& id) {
+    bool byInstance = id.rfind("npc:", 0) == 0;
+    int want = byInstance ? std::atoi(id.c_str() + 4) : 0;
+    for (Object* o : Npcs())
+        if (un::Alive(o) && (byInstance ? un::InstanceId(o) == want : NpcKey(o) == id)) return o;
+    return nullptr;
 }
 
 std::string PeopleCat(NpcKind k) {
@@ -337,10 +527,14 @@ void PublishPeople(const Ctx& c) {
         if (A.goons) items.push_back({"spawn:goon", "Benzies member", "Spawn", false, true, "Spawns a Benzies gang member next to you"});
         if (A.bring) {
             std::vector<core::Item> found;
+            std::unordered_set<std::string> used;
             for (Object* npc : Npcs()) {
                 if (!un::Alive(npc)) continue;
                 core::Item it;
-                it.id = "npc:" + std::to_string(un::InstanceId(npc));
+                std::string key = NpcKey(npc);
+                bool own = !key.empty() && used.insert(key).second;
+                it.id = own ? key : "npc:" + std::to_string(un::InstanceId(npc));
+                if (own) QueueFace(key, npc);
                 it.name = NpcName(npc);
                 it.category = PeopleCat(KindOf(npc));
                 it.desc = "Brings this person next to you";
@@ -364,8 +558,7 @@ void PublishPeople(const Ctx& c) {
 
 void PublishItems() {
     if (!itemsBuilt || itemsShown || !mdl) return;
-    std::vector<std::string> cats(std::begin(kCats), std::end(kCats));
-    if (Publish(mdl->items, itemList, &mdl->categories, cats)) itemsShown = true;
+    if (Publish(mdl->items, itemList, &mdl->categories, ItemCats())) itemsShown = true;
 }
 
 Vec3 Near(Object* player, int i, int n) {
@@ -470,6 +663,7 @@ void SpawnPeople(const Ctx& c, bool cops, int wanted) {
         } else {
             npc = un::Call(R.spawnGoon, pool, {&pos});
             if (!un::Alive(npc)) break;
+            s.dressAt = c.now + 0.5;
         }
         s.h = il2::Pin(npc);
         people.push_back(s);
@@ -486,13 +680,8 @@ void SpawnPeople(const Ctx& c, bool cops, int wanted) {
     Note(msg);
 }
 
-void BringPerson(const Ctx& c, int id) {
-    Object* npc = nullptr;
-    for (Object* o : Npcs())
-        if (un::Alive(o) && un::InstanceId(o) == id) {
-            npc = o;
-            break;
-        }
+void BringPerson(const Ctx& c, const std::string& id) {
+    Object* npc = FindPerson(id);
     if (!npc || !c.player) {
         Note("That person is gone");
         return;
@@ -548,6 +737,8 @@ bool Supported(const std::string& id) {
     if (id == "add_items") return A.items;
     if (id == "people_spawner") return A.police || A.goons || A.bring;
     if (id == "remove_spawned" || id == "no_limits") return true;
+    if (id == "product_quality") return A.items && R.setQuality;
+    if (id == "clear_inventory") return A.clear;
     return false;
 }
 
@@ -562,6 +753,14 @@ bool Resolve(std::string& err) {
     R.npc = un::C(a, "ScheduleOne.NPCs", "NPC");
     Class* goon = un::C(a, "ScheduleOne.Cartel", "CartelGoon");
     Class* movement = un::C(a, "ScheduleOne.NPCs", "NPCMovement");
+    R.goonClass = goon;
+    R.employee = un::C(a, "ScheduleOne.Employees", "Employee");
+    R.cartelDealer = un::C(a, "ScheduleOne.Cartel", "CartelDealer");
+    Class* quality = un::C(a, "ScheduleOne.ItemFramework", "QualityItemInstance");
+    Class* packDef = un::C(a, "ScheduleOne.Product.Packaging", "PackagingDefinition");
+    R.productDef = un::C(a, "ScheduleOne.Product", "ProductDefinition");
+    R.productInst = un::C(a, "ScheduleOne.Product", "ProductItemInstance");
+    R.iconMaker = un::C(a, "ScheduleOne.Product", "ProductIconManager");
 
     R.defName = un::F(base, "Name");
     R.defId = un::F(base, "ID");
@@ -585,6 +784,14 @@ bool Resolve(std::string& err) {
     R.despawn = un::M(goon, "Despawn", 0);
     R.gSpawned = un::F(goon, "<IsGoonSpawned>k__BackingField");
     R.exitBuilding = un::M(R.npc, "ExitBuilding", std::vector<std::string>{"System.String"});
+    R.gLook = un::F(goon, "_appearance");
+    R.dressGoon = un::M(goon, "ConfigureGoonSettings", 2);
+    R.setVisible = un::M(R.npc, "SetVisible", 2);
+    R.clearInv = un::M(R.inventory, "ClearInventory", 0);
+    R.setQuality = un::M(quality, "SetQuality", 1);
+    R.packs = un::F(R.productDef, "ValidPackaging");
+    R.packUnits = un::F(packDef, "Quantity");
+    R.packIcon = un::M(R.iconMaker, "GetIcon", 3);
     R.warp = movement ? un::M(movement, "Warp", std::vector<std::string>{"UnityEngine.Vector3"}) : nullptr;
 
     const char* core = "UnityEngine.CoreModule";
@@ -615,18 +822,26 @@ bool Resolve(std::string& err) {
     A.police = R.pull && R.stations && R.stations.isStatic && Inst(R.stPool) && R.warp && Inst(R.nMovement);
     A.goons = R.goonPool && R.spawnGoon && R.despawn;
     A.bring = NpcsReady() && R.warp && Inst(R.nMovement);
+    A.packs = A.items && R.productDef && R.productInst && Inst(R.packs);
+    A.clear = R.inventory && R.clearInv;
+    A.dress = A.goons && R.dressGoon && Inst(R.gLook);
     if (!A.items) LOG("Spawn: add items is not available");
     if (!A.icons) LOG("Spawn: item pictures are not available");
     if (!A.police) LOG("Spawn: police spawning is not available");
     if (!A.goons) LOG("Spawn: Benzies spawning is not available");
     if (!A.bring) LOG("Spawn: bringing people is not available");
+    if (!A.packs) LOG("Spawn: packaged products are not available");
+    if (!A.clear) LOG("Spawn: clear inventory is not available");
     err.clear();
     return true;
 }
 
 void Tick(const Ctx& c) {
     if (c.stopping) return;
-    if (c.inWorld) Prune();
+    if (c.inWorld) {
+        Prune();
+        DressGoons(c.now);
+    }
     if (A.items && c.inWorld) {
         WatchRegistry(c.now);
         BuildItems(c.now);
@@ -634,6 +849,7 @@ void Tick(const Ctx& c) {
         StepIcons();
     }
     PublishPeople(c);
+    StepFaces();
 }
 
 bool Action(const std::string& id, const Ctx& c) {
@@ -650,6 +866,12 @@ void Release(const Ctx&) {
     }
     people.clear();
     lastPeople = -10.0;
+    for (size_t i = 0; i < faces.size(); ++i) {
+        if (faces[i].h) il2::Unpin(faces[i].h);
+        if (i >= faceNext) faceSeen.erase(faces[i].id);
+    }
+    faces.clear();
+    faceNext = 0;
     if (mdl && mlock && !peopleShown.empty()) {
         std::unique_lock<std::mutex> g(*mlock, std::try_to_lock);
         if (g.owns_lock()) {
@@ -662,7 +884,7 @@ void Release(const Ctx&) {
 void Wire(core::Model& m, std::mutex& lock) {
     mdl = &m;
     mlock = &lock;
-    m.categories.assign(std::begin(kCats), std::end(kCats));
+    m.categories = ItemCats();
     m.creatureCategories = {"Spawn", "Customers", "Dealers", "Police", "Benzies", "Workers", "Suppliers", "Others"};
     if (A.items) {
         m.spawn = [](const core::Item& it, int n) {
@@ -672,7 +894,32 @@ void Wire(core::Model& m, std::mutex& lock) {
             }
             std::string id = it.id;
             int count = std::clamp(n, 1, kMaxAdd);
-            Backup([id, count] { Queue("add_items", [id, count](const Ctx&) { AddItems(id, count); }); });
+            Backup([id, count] { Queue("add_items", [id, count](const Ctx& c) { AddItems(id, count, QualityOf(c)); }); });
+        };
+    }
+    if (core::Feature* f = m.find("clear_inventory"); f && f->available) {
+        f->apply = [](core::Feature& row) {
+            if (!InWorldNow()) {
+                row.result = "Load a save first";
+                return;
+            }
+            auto inside = std::make_shared<bool>(true);
+            auto queued = std::make_shared<bool>(false);
+            auto run = [inside, queued] {
+                bool late = !*inside;
+                *queued = Queue("clear_inventory", [](const Ctx&) { ClearPockets(); });
+                if (!*queued && late) Note("Too much at once, try again in a moment");
+            };
+            Asked how = AskSure("Clear inventory?",
+                                "Removes every item in your hotbar, also the one in your hand. Your cash stays. This can't be undone.",
+                                "Clear", run);
+            *inside = false;
+            if (*queued) row.result = "Clearing";
+            else if (how == Asked::Asking) row.result = "Confirm to clear";
+            else if (how == Asked::Later) row.result = "Clears after the save backup";
+            else if (how == Asked::Failed) row.result = "Backup failed, nothing was cleared";
+            else if (how == Asked::Refused) row.result = "Turn on Menu in the game in Settings to use this. It asks there first";
+            else row.result = "Too much at once, try again in a moment";
         };
     }
     if (A.police || A.goons || A.bring) {
@@ -685,14 +932,23 @@ void Wire(core::Model& m, std::mutex& lock) {
             if (it.id == "spawn:police" || it.id == "spawn:goon") {
                 bool cops = it.id == "spawn:police";
                 Queue("spawn_people", [cops, count](const Ctx& c) { SpawnPeople(c, cops, count); });
-            } else if (it.id.rfind("npc:", 0) == 0) {
-                int id = std::atoi(it.id.c_str() + 4);
+            } else if (it.id.rfind("npc", 0) == 0) {
+                std::string id = it.id;
                 Queue("bring_person", [id](const Ctx& c) { BringPerson(c, id); });
             }
         };
     }
 }
 
+}
+
+void QueueFace(const std::string& id, il2::Object* npc) {
+    if (!A.icons || id.empty() || faceSeen.count(id) || !SafeFile(id)) return;
+    if (Is(npc, R.employee) || Is(npc, R.police) || Is(npc, R.goonClass) || Is(npc, R.cartelDealer)) return;
+    il2::Object* pic = NpcFace(npc);
+    if (!pic) return;
+    faceSeen.insert(id);
+    faces.push_back({id, il2::Weak(pic)});
 }
 
 const Group& SpawnGroup() {

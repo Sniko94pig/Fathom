@@ -1,6 +1,8 @@
 #include "ingame/cheats.h"
 #include "ingame/log.h"
+#include "ui/icons.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -8,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace schedule1 {
@@ -21,6 +24,8 @@ using un::Fld;
 using un::Vec3;
 
 const char* kAsm = "Assembly-CSharp";
+const char* kPage = "list_customers";
+const char* kListCats[] = {"Deals", "Customers", "Locked"};
 
 struct Guid {
     uint32_t a = 0;
@@ -35,18 +40,66 @@ struct Refs {
     Fld unlocked, locked, offer, current, waiting, npcOf, dealer, conDealer, conPlace, state, infoGuid, infoPlace, stand, locStatic, locGuid,
         regions, regionPlaces;
     Method* fullName = nullptr;
+    Method *evaluate = nullptr, *sampleAsk = nullptr, *offerChance = nullptr, *sampleTry = nullptr, *counter = nullptr;
 } R;
 
+struct Avail {
+    bool happy = false, sure = false;
+} A;
+
 struct Known {
-    std::string name;
+    std::string name, key;
     int rank = 0;
+    bool locked = false;
 };
 
 std::mutex lk;
 std::vector<Known> known;
 std::unordered_map<Object*, std::string> names;
+std::vector<core::Item> listShown, listWaiting;
+bool listPending = false;
 double nextScan = 0, nextFlush = 0;
 bool can = false;
+
+std::atomic<bool> happyOn{false}, sureOn{false};
+
+using EvaluateFn = float (*)(Object*, Object*, Object*, float*, int*, int*, float*, const void*);
+using ChanceFn = float (*)(Object*, const void*);
+using OfferFn = float (*)(Object*, Object*, float, const void*);
+using SampleFn = float (*)(Object*, Object*, const void*);
+using CounterFn = bool (*)(Object*, Object*, int, float, const void*);
+
+EvaluateFn oEvaluate = nullptr;
+ChanceFn oSampleAsk = nullptr;
+OfferFn oOfferChance = nullptr;
+SampleFn oSampleTry = nullptr;
+CounterFn oCounter = nullptr;
+
+float HookEvaluate(Object* self, Object* contract, Object* items, float* addiction, int* type, int* matched, float* gap, const void* mi) {
+    InHook h;
+    float r = oEvaluate(self, contract, items, addiction, type, matched, gap, mi);
+    return happyOn.load() ? 1.0f : r;
+}
+
+float HookSampleAsk(Object* self, const void* mi) {
+    InHook h;
+    return happyOn.load() ? 1.0f : oSampleAsk(self, mi);
+}
+
+float HookOfferChance(Object* self, Object* items, float price, const void* mi) {
+    InHook h;
+    return happyOn.load() ? 1.0f : oOfferChance(self, items, price, mi);
+}
+
+float HookSampleTry(Object* self, Object* items, const void* mi) {
+    InHook h;
+    return sureOn.load() ? 1.0f : oSampleTry(self, items, mi);
+}
+
+bool HookCounter(Object* self, Object* product, int quantity, float price, const void* mi) {
+    InHook h;
+    return sureOn.load() ? true : oCounter(self, product, quantity, price, mi);
+}
 
 bool Inst(const Fld& f) { return f && !f.isStatic; }
 
@@ -150,6 +203,58 @@ Object* PlaceOf(Object* cust) {
     return nullptr;
 }
 
+int CatOrder(const Known& k) { return k.rank > 0 ? 0 : k.locked ? 2 : 1; }
+
+const std::vector<std::string>& Cats() {
+    static const std::vector<std::string> cats(std::begin(kListCats), std::end(kListCats));
+    return cats;
+}
+
+void PublishKnown(std::vector<Known> list) {
+    std::stable_sort(list.begin(), list.end(), [](const Known& a, const Known& b) {
+        if (CatOrder(a) != CatOrder(b)) return CatOrder(a) < CatOrder(b);
+        if (a.rank != b.rank) return a.rank > b.rank;
+        return a.name < b.name;
+    });
+    std::vector<core::Item> items;
+    std::unordered_set<std::string> used;
+    for (const Known& k : list) {
+        core::Item it;
+        it.id = !k.key.empty() && used.insert(k.key).second ? k.key : "cust:" + k.name;
+        it.name = k.name;
+        it.category = kListCats[CatOrder(k)];
+        it.desc = k.rank == 3   ? "Waiting for you at the deal spot. Takes you there"
+                  : k.rank == 2 ? "Has a deal with you. Takes you to the deal spot"
+                  : k.rank == 1 ? "Wants to make a deal. Takes you to where they want to meet"
+                  : k.locked    ? "Not unlocked yet. Takes you next to them"
+                                : "Takes you next to them";
+        items.push_back(it);
+    }
+    listPending = false;
+    listWaiting.clear();
+    if (SameRows(items, listShown)) return;
+    if (PublishList(kPage, items, Cats())) {
+        listShown = std::move(items);
+    } else {
+        listWaiting = std::move(items);
+        listPending = true;
+    }
+}
+
+void RetryList() {
+    if (!listPending || !PublishList(kPage, listWaiting, Cats())) return;
+    listShown = std::move(listWaiting);
+    listWaiting.clear();
+    listPending = false;
+}
+
+void ClearList() {
+    listPending = false;
+    listWaiting.clear();
+    if (listShown.empty()) return;
+    if (PublishList(kPage, {}, Cats())) listShown.clear();
+}
+
 void Scan(double now) {
     if (now < nextScan) return;
     nextScan = now + 1.5;
@@ -158,65 +263,43 @@ void Scan(double now) {
         nextFlush = now + 60.0;
     }
     std::vector<Known> list;
-    for (Object* cust : Customers()) {
-        if (!un::Alive(cust)) continue;
+    auto take = [&list](Object* cust, bool locked) {
+        if (!un::Alive(cust) || list.size() >= 400) return;
         Known k;
         k.name = NameOf(cust);
-        if (k.name.empty()) continue;
+        if (k.name.empty()) return;
+        Object* npc = un::Ref(cust, R.npcOf);
+        k.key = NpcKey(npc);
         k.rank = RankOf(cust);
+        k.locked = locked;
+        if (!k.key.empty()) QueueFace(k.key, npc);
         list.push_back(k);
-        if (list.size() >= 400) break;
-    }
+    };
+    for (Object* cust : il2::ListItems(un::Static(R.unlocked))) take(cust, false);
+    if (Stat(R.locked))
+        for (Object* cust : il2::ListItems(un::Static(R.locked))) take(cust, true);
+    PublishKnown(list);
     std::lock_guard<std::mutex> g(lk);
     known = std::move(list);
 }
 
-std::string Pick(const std::string& typed, std::string& why) {
+std::string NextDeal(std::string& why) {
     std::lock_guard<std::mutex> g(lk);
     if (known.empty()) {
         why = "Customers are not ready yet, try again in a moment";
         return {};
     }
-    if (typed.empty()) {
-        const Known* best = nullptr;
-        for (const Known& k : known)
-            if (k.rank > 0 && (!best || k.rank > best->rank)) best = &k;
-        if (!best) {
-            why = "You have no deals right now. Type a customer's name to go to them";
-            return {};
-        }
-        return best->name;
-    }
-    std::string t = Lower(typed);
-    const Known* hit = nullptr;
-    int score = 0;
-    for (const Known& k : known) {
-        std::string n = Lower(k.name);
-        int s = n == t ? 3 : n.rfind(t, 0) == 0 ? 2 : n.find(t) != std::string::npos ? 1 : 0;
-        if (s > score) {
-            score = s;
-            hit = &k;
-        }
-    }
-    if (!hit) {
-        why = "No customer is called " + typed;
+    const Known* best = nullptr;
+    for (const Known& k : known)
+        if (k.rank > 0 && (!best || k.rank > best->rank)) best = &k;
+    if (!best) {
+        why = "You have no deals right now. Pick a customer from Teleport to customer";
         return {};
     }
-    return hit->name;
+    return best->name;
 }
 
-void Go(const Ctx& c, const std::string& name) {
-    if (!c.inWorld || !c.player) return;
-    Object* cust = nullptr;
-    for (Object* x : Customers())
-        if (un::Alive(x) && NameOf(x) == name) {
-            cust = x;
-            break;
-        }
-    if (!cust) {
-        Note(name + " was not found");
-        return;
-    }
+void GoTo(const Ctx& c, Object* cust, const std::string& name) {
     Object* npc = un::Ref(cust, R.npcOf);
     Object* place = PlaceOf(cust);
     Object* stand = place ? un::Ref(place, R.stand) : nullptr;
@@ -233,6 +316,19 @@ void Go(const Ctx& c, const std::string& name) {
     std::string result;
     if (Teleport(c, target, true, result)) Note(spot ? "You are at " + name + "'s deal spot" : "You are next to " + name);
     else Note(result.empty() ? std::string("That did not work this time") : result);
+}
+
+void Go(const Ctx& c, const std::string& key, const std::string& name) {
+    if (!c.inWorld || !c.player) return;
+    bool byKey = key.rfind("npc_", 0) == 0;
+    for (Object* x : Customers()) {
+        if (!un::Alive(x)) continue;
+        if (byKey ? NpcKey(un::Ref(x, R.npcOf)) == key : NameOf(x) == name) {
+            GoTo(c, x, name);
+            return;
+        }
+    }
+    Note(name + " was not found");
 }
 
 bool Resolve(std::string&) {
@@ -262,15 +358,54 @@ bool Resolve(std::string&) {
     R.regions = un::F(R.map, "Regions");
     R.regionPlaces = un::F(R.region, "RegionDeliveryLocations");
     R.fullName = un::M(R.npc, "get_FullName", 0);
+    R.evaluate = un::M(R.customer, "EvaluateDelivery", 6);
+    R.sampleAsk = un::M(R.customer, "GetSampleRequestSuccessChance", 0);
+    R.offerChance = un::M(R.customer, "GetOfferSuccessChance", 2);
+    R.sampleTry = un::M(R.customer, "GetSampleSuccess", 1);
+    R.counter = un::M(R.customer, "EvaluateCounteroffer", 3);
     can = R.customer && Stat(R.unlocked) && Inst(R.npcOf) && R.fullName && Inst(R.current) && Inst(R.conPlace) && Inst(R.stand) &&
           Inst(R.state);
+    A.happy = R.evaluate != nullptr;
+    A.sure = R.sampleTry || R.counter;
     if (!can) LOG("customers: teleport to customer is not available");
+    if (!A.happy) LOG("customers: always satisfy is not available");
     return true;
 }
 
-bool Supported(const std::string& id) { return id == "tp_customer" && can && CanTeleport(); }
+bool Start(std::string& err) {
+    std::string why;
+    if (A.happy) {
+        if (Hook(R.evaluate, (void*)&HookEvaluate, (void**)&oEvaluate, "deal results", &why)) {
+            if (R.sampleAsk) Hook(R.sampleAsk, (void*)&HookSampleAsk, (void**)&oSampleAsk, "sample answers");
+            if (R.offerChance) Hook(R.offerChance, (void*)&HookOfferChance, (void**)&oOfferChance, "deal offers");
+        } else {
+            A.happy = false;
+            Broken("satisfy_customers", why);
+        }
+    }
+    if (A.sure) {
+        bool tried = R.sampleTry && Hook(R.sampleTry, (void*)&HookSampleTry, (void**)&oSampleTry, "sample results", &why);
+        bool countered = R.counter && Hook(R.counter, (void*)&HookCounter, (void**)&oCounter, "counteroffers", tried ? nullptr : &why);
+        if (!tried && !countered) {
+            A.sure = false;
+            Broken("sure_deals", why);
+        }
+    }
+    if (!A.happy && !A.sure) err = "nothing could be attached";
+    return A.happy || A.sure;
+}
+
+bool Supported(const std::string& id) {
+    if (id == "tp_customer" || id == "tp_deal") return can && CanTeleport();
+    if (id == "satisfy_customers") return A.happy;
+    if (id == "sure_deals") return A.sure;
+    return false;
+}
 
 void Tick(const Ctx& c) {
+    bool live = c.inWorld && c.player && c.cheats && !c.stopping;
+    happyOn = live && A.happy && c.s.On("satisfy_customers");
+    sureOn = live && A.sure && c.s.On("sure_deals");
     if (!can) return;
     if (!c.inWorld || !c.player || c.stopping) {
         if (nextScan != 0) {
@@ -279,36 +414,61 @@ void Tick(const Ctx& c) {
         }
         names.clear();
         nextScan = nextFlush = 0;
+        ClearList();
         return;
     }
+    RetryList();
     Scan(c.now);
 }
 
 void Release(const Ctx&) {
+    happyOn = false;
+    sureOn = false;
     {
         std::lock_guard<std::mutex> g(lk);
         known.clear();
     }
     names.clear();
     nextScan = nextFlush = 0;
+    ClearList();
 }
 
 void Wire(core::Model& m, std::mutex&) {
-    core::Feature* f = m.find("tp_customer");
+    if (can) {
+        m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kPage; }), m.lists.end());
+        core::ListPage lp;
+        lp.page = kPage;
+        lp.action = "Teleport";
+        lp.icon = ICON_NAVIGATION;
+        lp.rowIcon = ICON_USERS;
+        lp.empty = "Your customers show up here once you are in a save";
+        lp.categories.assign(std::begin(kListCats), std::end(kListCats));
+        lp.run = [](const core::Item& it, int) {
+            if (!InWorldNow()) {
+                Note("Load a save first");
+                return;
+            }
+            std::string key = it.id, name = it.name;
+            AskTeleport(name, [key, name] {
+                if (!Queue("tp_customer", [key, name](const Ctx& c) { Go(c, key, name); })) Note("Too much at once, try again in a moment");
+            });
+        };
+        m.lists.push_back(std::move(lp));
+    }
+    core::Feature* f = m.find("tp_deal");
     if (!f || !f->available) return;
     f->apply = [](core::Feature& row) {
         if (!InWorldNow()) {
             row.result = "Load a save first";
             return;
         }
-        std::string typed = Trim(row.inputs.empty() ? std::string() : row.inputs[0]);
-        std::string why, name = Pick(typed, why);
+        std::string why, name = NextDeal(why);
         if (name.empty()) {
             row.result = why;
             return;
         }
         AskTeleport(name, [name] {
-            if (!Queue("tp_customer", [name](const Ctx& c) { Go(c, name); })) Note("Too much at once, try again in a moment");
+            if (!Queue("tp_customer", [name](const Ctx& c) { Go(c, std::string(), name); })) Note("Too much at once, try again in a moment");
         });
         row.result = AskFirstOn() ? "Confirm to teleport" : "Teleporting to " + name;
     };
@@ -317,7 +477,7 @@ void Wire(core::Model& m, std::mutex&) {
 }
 
 const Group& CustomerGroup() {
-    static Group g{"Customers", &Resolve, &Supported, &Tick, nullptr, &Release, &Wire, nullptr};
+    static Group g{"Customers", &Resolve, &Supported, &Tick, nullptr, &Release, &Wire, &Start};
     return g;
 }
 

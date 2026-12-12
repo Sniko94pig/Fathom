@@ -18,19 +18,21 @@ using il2::Object;
 using un::Fld;
 
 const long long kMaxAdd = 1000000;
+const long long kMaxXp = 100000;
 const double kRefresh = 1.0;
 
 struct Refs {
     Class *money = nullptr, *shopListing = nullptr, *phoneListing = nullptr, *weaponOption = nullptr, *delivery = nullptr, *fixer = nullptr,
-          *carListing = nullptr, *property = nullptr, *employees = nullptr, *employee = nullptr, *atm = nullptr, *laundering = nullptr;
+          *carListing = nullptr, *property = nullptr, *employees = nullptr, *employee = nullptr, *atm = nullptr, *laundering = nullptr,
+          *level = nullptr;
     Fld properties, price, signing, atmOpen;
     Fld prefabs[4];
     Method *changeCash = nullptr, *createTx = nullptr, *shopPrice = nullptr, *phonePrice = nullptr, *weaponPrice = nullptr,
-           *deliveryFee = nullptr, *signingFee = nullptr, *carPrice = nullptr, *launderOpen = nullptr;
+           *deliveryFee = nullptr, *signingFee = nullptr, *carPrice = nullptr, *launderOpen = nullptr, *addXp = nullptr;
 } R;
 
 struct Avail {
-    bool add = false, unlimited = false, free = false;
+    bool add = false, unlimited = false, free = false, xp = false;
 } A;
 
 std::atomic<bool> unlimitedOn{false}, freeOn{false}, freePrices{false}, guestOn{false};
@@ -129,7 +131,19 @@ bool Supported(const std::string& id) {
     if (id == "add_cash") return A.add;
     if (id == "unlimited_cash") return A.unlimited;
     if (id == "free_stuff") return A.free;
+    if (id == "add_xp") return A.xp;
     return false;
+}
+
+long long Digits(const core::Feature& row, long long cap) {
+    std::string text = row.inputs.empty() ? std::string() : row.inputs[0];
+    long long amount = 0;
+    for (char ch : text) {
+        if (ch < '0' || ch > '9') continue;
+        amount = amount * 10 + (ch - '0');
+        if (amount > cap) return cap + 1;
+    }
+    return amount;
 }
 
 bool Resolve(std::string& err) {
@@ -165,6 +179,10 @@ bool Resolve(std::string& err) {
     R.signingFee = StaticMethod(R.fixer, "GetAdditionalSigningFee", 0);
     R.carPrice = un::M(R.carListing, "get_price", 0);
     R.launderOpen = un::M(R.laundering, "get_IsOpen", 0);
+    R.level = un::C("Assembly-CSharp", "ScheduleOne.Levelling", "LevelManager");
+    R.addXp = un::M(R.level, "AddXP", 1);
+    A.xp = R.level && R.addXp;
+    if (!A.xp) LOG("money: add XP is not available");
 
     A.add = R.money && R.changeCash;
     A.unlimited = A.add && R.createTx;
@@ -242,7 +260,57 @@ void AddCash(long long amount, bool say) {
     if (say) Note("Added $" + std::to_string(amount) + " cash");
 }
 
+void AddXp(int amount, bool say) {
+    Object* lm = Singleton(R.level);
+    if (!lm) {
+        Note("Your rank is not ready yet");
+        return;
+    }
+    int xp = amount;
+    bool ok = false;
+    un::Call(R.addXp, lm, {&xp}, &ok);
+    if (!ok) {
+        Note("That did not work this time");
+        return;
+    }
+    LOG("added %d xp", amount);
+    if (say) Note("Added " + std::to_string(amount) + " XP");
+}
+
+void WireXp(core::Model& m) {
+    core::Feature* f = m.find("add_xp");
+    if (!f || !f->available) return;
+    f->apply = [](core::Feature& row) {
+        long long amount = Digits(row, kMaxXp);
+        if (amount <= 0) {
+            row.result = "Type how much XP to add";
+            return;
+        }
+        if (!InWorldNow()) {
+            row.result = "Load a save first";
+            return;
+        }
+        bool capped = amount > kMaxXp;
+        int xp = (int)std::min(amount, kMaxXp);
+        auto inside = std::make_shared<bool>(true);
+        auto queued = std::make_shared<bool>(false);
+        auto run = [xp, inside, queued] {
+            bool say = !*inside;
+            *queued = Queue("add_xp", [xp, say](const Ctx&) { AddXp(xp, say); });
+            if (!*queued && say) Note("Too much at once, try again in a moment");
+        };
+        Asked how = Backup(run);
+        *inside = false;
+        std::string sum = std::to_string(xp) + " XP";
+        if (*queued) row.result = capped ? "Added " + sum + ", the most at once" : "Added " + sum;
+        else if (how == Asked::Later) row.result = "Adding " + sum + " after the save backup";
+        else if (how == Asked::Failed) row.result = "Backup failed, nothing was added";
+        else row.result = "Too much at once, try again in a moment";
+    };
+}
+
 void Wire(core::Model& m, std::mutex&) {
+    WireXp(m);
     core::Feature* f = m.find("add_cash");
     if (!f || !f->available) return;
     f->apply = [](core::Feature& row) {

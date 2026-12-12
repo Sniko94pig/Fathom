@@ -70,13 +70,14 @@ bool CanTeleport();
 bool CarSideSpot(un::Vec3 target, un::Vec3& out);
 int RemoveSpawnedCars(int& skipped);
 void CarMarkers(std::vector<core::Marker>& out);
-enum class Asked { Done, Later, Asking, Failed };
+enum class Asked { Done, Later, Asking, Failed, Refused };
 
 bool Queue(const std::string& id, const std::function<void(const Ctx&)>& fn);
 Asked Backup(const std::function<void()>& then);
 bool AskFirstOn();
 void AskFirst(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
 Asked AskSaved(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
+Asked AskSure(const std::string& title, const std::string& body, const std::string& yes, const std::function<void()>& then);
 void AskTeleport(const std::string& where, const std::function<void()>& go);
 bool NoLimits();
 int SpawnCap(int wanted, int alive, int perClick, int total);
@@ -87,6 +88,8 @@ bool Hook(il2::Method* m, void* detour, void** orig, const char* what, std::stri
 void Broken(const std::string& id, const std::string& why);
 il2::Method* StaticMethod(il2::Class* c, const char* name, int args);
 il2::Object* Singleton(il2::Class* c);
+bool SameRows(const std::vector<core::Item>& a, const std::vector<core::Item>& b);
+bool PublishList(const std::string& page, const std::vector<core::Item>& items, const std::vector<std::string>& cats);
 
 enum class NpcKind { Customer, Police, Dealer, Benzies, Worker, Supplier, Other };
 bool NpcsReady();
@@ -96,10 +99,21 @@ std::string NpcName(il2::Object* npc);
 bool NpcUp(il2::Object* npc);
 float NpcHeight(il2::Object* npc);
 bool NpcChest(il2::Object* npc, un::Vec3& out);
+bool NpcBody(il2::Object* npc, un::Vec3& feet, float& height);
+std::string NpcKey(il2::Object* npc);
+il2::Object* NpcFace(il2::Object* npc);
+void QueueFace(const std::string& id, il2::Object* npc);
 float NpcHealth(il2::Object* npc);
 bool NpcDead(il2::Object* npc);
 bool NpcWaiting(il2::Object* npc);
 void ForgetNpcs();
+
+struct SavedBuild {
+    std::string key, name, where, made;
+    int items = 0, workers = 0;
+};
+std::vector<SavedBuild> SavedBuilds();
+void BuildSaved(const std::string& key, const std::string& name);
 
 const Group& PlayerGroup();
 const Group& MoneyGroup();
@@ -113,5 +127,6 @@ const Group& MapGroup();
 const Group& BaseGroup();
 const Group& EditorGroup();
 const Group& CustomerGroup();
+const Group& CasinoGroup();
 
 }
