@@ -26,6 +26,8 @@ const double kFirstLook = 0.5;
 const double kGiveUp = 6.0;
 const double kUnreadable = 3.0;
 const double kTimerSlack = 0.0012;
+const double kSlowWait = 3.0;
+const float kSlowShare = 0.85f;
 const size_t kMaxRates = 32;
 
 un::Fn listRates("OVRPlugin", "get_systemDisplayFrequenciesAvailable", 0);
@@ -35,6 +37,7 @@ un::Fd xrActive("GorillaTagger", "xrSubsystemIsActive");
 un::Fd forcePerf("GorillaTagger", "_forcePerfRefreshRate");
 un::Fd perfRate("GorillaTagger", "_perfRefreshRate");
 un::Fd forceCheck("GorillaTagger", "_forceFramerateCheck");
+un::Fd drawnRate("GorillaTagger", "SmoothedFramerate");
 
 struct State {
     std::vector<float> rates;
@@ -51,6 +54,9 @@ struct State {
     float shown = 0.0f;
     float headset = 0.0f;
     double unreadSince = -1.0;
+    double lowSince = -1.0;
+    double slowSince = -1.0;
+    bool toldSlow = false;
 } hz;
 
 struct Lowered {
@@ -126,17 +132,12 @@ void LoadRates() {
     std::sort(hz.rates.begin(), hz.rates.end());
     if (hz.rates.empty()) return;
     for (float r : hz.rates) AddChoice(r);
-    if (GameFields()) {
-        float lowest = hz.rates.front();
-        for (int k = 2; k <= kMostSplit; ++k)
-            for (float r : hz.rates) {
-                float v = r / (float)k;
-                float whole = std::round(v);
-                if (whole < kLeast || v >= lowest - kSame || std::fabs(v - whole) > 0.05f) continue;
-                AddChoice(whole);
-            }
-    }
+    if (GameFields())
+        for (float v = kLeast; v < hz.rates.front() - kSame; v += 1.0f) AddChoice(v);
     std::sort(hz.choices.begin(), hz.choices.end());
+    std::string list;
+    for (float r : hz.rates) list += (list.empty() ? "" : ", ") + Say("%.0f", r);
+    LOG("hz changer: headset rates %s, lowest pick %.0f Hz", list.c_str(), hz.choices.front());
 }
 
 float NearestRate(float v) {
@@ -159,7 +160,7 @@ float HeadsetFor(float n, float prefer) {
     if (prefer > 0.0f && Divides(prefer, n)) return prefer;
     for (float r : hz.rates)
         if (Divides(r, n)) return r;
-    return hz.rates.front();
+    return prefer > 0.0f ? NearestRate(prefer) : hz.rates.front();
 }
 
 float Snap(float p, float from, int& edge) {
@@ -279,6 +280,9 @@ void Clear() {
     hz.headset = 0.0f;
     hz.unreadSince = -1.0;
     hz.toldNone = false;
+    hz.lowSince = -1.0;
+    hz.slowSince = -1.0;
+    hz.toldSlow = false;
 }
 
 void TellNone(const Ctx& c) {
@@ -300,6 +304,7 @@ float ReadRate(const Ctx& c) {
 
 bool Restore(const Ctx* c, const World& w) {
     bool wasLow = Raise();
+    if (wasLow) LOG("hz changer: game back to the headset's rate");
     if (hz.original <= 0.0f) {
         if (c && wasLow) {
             float cur = Current();
@@ -311,6 +316,7 @@ bool Restore(const Ctx* c, const World& w) {
     float back = hz.original;
     float cur = Current();
     Request(back);
+    LOG("hz changer: headset back to %.0f Hz", back);
     if (c && (wasLow || (cur > 0.0f && std::fabs(cur - back) > kSame))) c->Note(Say("Hz changer off, back to %.0f Hz", back));
     hz.original = 0.0f;
     return true;
@@ -346,6 +352,10 @@ void Apply(const Ctx& c, const World& w) {
         hz.askedGame = hz.shown;
         if (hz.shown < target - kSame) Lower(w, hz.shown);
         else Raise();
+        hz.lowSince = low.on ? c.now : -1.0;
+        hz.slowSince = -1.0;
+        hz.toldSlow = false;
+        LOG("hz changer: picked %.0f Hz, headset %.0f Hz (now %.0f Hz)", hz.shown, target, cur);
         if (std::fabs(cur - target) < kSame) {
             hz.checked = true;
             Done(c, true);
@@ -364,13 +374,40 @@ void Apply(const Ctx& c, const World& w) {
     float cur = Current();
     if (cur > 0.0f && std::fabs(cur - target) < kSame) {
         hz.checked = true;
+        LOG("hz changer: headset runs at %.0f Hz", cur);
         Done(c, false);
         return;
     }
     if (since < kGiveUp) return;
     hz.checked = true;
-    if (cur > 0.0f) c.Note(Say("Your headset stayed at %.0f Hz", cur));
-    else TellNone(c);
+    if (cur <= 0.0f) {
+        TellNone(c);
+        return;
+    }
+    LOG("hz changer: headset stayed at %.0f Hz", cur);
+    if (hz.shown < cur - kSame && GameFields()) {
+        hz.headset = NearestRate(cur);
+        hz.asked = hz.headset;
+        Lower(w, hz.shown);
+        hz.lowSince = c.now;
+        c.Note(Say("Your headset stayed at %.0f Hz, the game runs at %.0f Hz on it", cur, hz.shown));
+        return;
+    }
+    c.Note(Say("Your headset stayed at %.0f Hz", cur));
+}
+
+void CheckFrames(const Ctx& c, const World& w) {
+    if (!low.on || hz.toldSlow || hz.lowSince < 0.0 || c.now - hz.lowSince < kSlowWait || !drawnRate.ok()) return;
+    int drawn = drawnRate.Get<int>(w.tagger, 0);
+    if (drawn <= 0 || (float)drawn >= low.game * kSlowShare) {
+        hz.slowSince = -1.0;
+        return;
+    }
+    if (hz.slowSince < 0.0) hz.slowSince = c.now;
+    if (c.now - hz.slowSince < kSlowWait) return;
+    hz.toldSlow = true;
+    LOG("hz changer: the game draws about %d frames a second at %.0f Hz", drawn, low.game);
+    c.Note(Say("The game only gets about %.0f frames a second, not %.0f", (float)drawn, low.game));
 }
 
 }
@@ -403,6 +440,7 @@ void Tick(const Ctx& c) {
         if (hz.shown <= 0.0f || std::fabs(p - hz.shown) > 1e-3f) Settle(c, p);
         if (hz.shown > 0.0f) Apply(c, w);
     }
+    CheckFrames(c, w);
     if (low.on && low.game > 0.0f) Pace(low.game);
     else StopPacing();
 }
