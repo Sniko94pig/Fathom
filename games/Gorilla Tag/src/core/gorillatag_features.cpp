@@ -161,8 +161,8 @@ void BuildFeatures(Model& m) {
     Personal(Slider(m, Movement, "ghost_hz_rate", "Ghost Hz feel", "Lower climbs easier, like real low Hz", 24.0f, 72.0f, 30.0f, 1.0f, "%.0f Hz"));
     Toggle(m, Movement, "tree_climb", "Tree climb", "Hold grip, hands grab trees by themselves");
     Toggle(m, Movement, "no_slip", "No slip", "Ice and slippery walls feel like ground");
-    Toggle(m, Movement, "hz_changer", "Hz changer", "Runs your headset at the Hz you pick, like 90 or 120");
-    Personal(Slider(m, Movement, "hz_rate", "Hz", "Snaps to your headset's rates, like 72 or 120", 60.0f, 144.0f, 120.0f, 1.0f, "%.0f Hz"));
+    Toggle(m, Movement, "hz_changer", "Hz changer", "Runs the game at the Hz you pick, as low as 24");
+    Personal(Slider(m, Movement, "hz_rate", "Hz", "Snaps to rates your headset shows evenly", 24.0f, 144.0f, 120.0f, 1.0f, "%.0f Hz"));
     Slider(m, Movement, "player_speed", "Player speed", "How fast you can go", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");
     Toggle(m, Movement, "legit_speed", "Legit speed boost", "About the speed taggers get");
     Slider(m, Movement, "jump_power", "Jump power", "How far your arms push you", 1.0f, 3.0f, 1.0f, 0.1f, "%.1fx");

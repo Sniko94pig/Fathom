@@ -164,6 +164,7 @@ un::Fd history("GorillaLocomotion.GTPlayer", "velocityHistory");
 un::Fd historyIndex("GorillaLocomotion.GTPlayer", "velocityIndex");
 un::Fd averaged("GorillaLocomotion.GTPlayer", "averagedVelocity");
 un::Fn displayRate("OVRPlugin", "get_systemDisplayFrequency", 0);
+un::Fd drawnRate("GorillaTagger", "SmoothedFramerate");
 
 const float kSafeMult = 1.1f, kSafeLimit = 6.5f;
 
@@ -1235,7 +1236,7 @@ void EndStick(int i, const World* fling = nullptr) {
 
 float FixedStep() {
     float f = fixedStep.ok() ? fixedStep.Val<float>(nullptr, {}, 1.0f / 90.0f) : 1.0f / 90.0f;
-    return std::isfinite(f) ? std::clamp(f, 1.0f / 144.0f, 1.0f / 45.0f) : 1.0f / 90.0f;
+    return std::isfinite(f) ? std::clamp(f, 1.0f / 144.0f, 1.0f / 30.0f) : 1.0f / 90.0f;
 }
 
 void KeepStick(const World& w, int i) {
@@ -1664,10 +1665,16 @@ void GhostRestore() {
     ghost.player.reset();
 }
 
-float DisplayRate() {
-    float r = displayRate.ok() ? displayRate.Val<float>(nullptr, {}, 0.0f) : 0.0f;
-    if (!std::isfinite(r) || r < 30.0f || r > 240.0f) r = 1.0f / FixedStep();
-    return r;
+float GameRate(const World& w) {
+    float f = fixedStep.ok() ? fixedStep.Val<float>(nullptr, {}, 0.0f) : 0.0f;
+    float rate = std::isfinite(f) && f > 1.0f / 300.0f && f < 1.0f / 15.0f ? 1.0f / f : 0.0f;
+    if (rate <= 0.0f) {
+        float d = displayRate.ok() ? displayRate.Val<float>(nullptr, {}, 0.0f) : 0.0f;
+        rate = std::isfinite(d) && d >= 30.0f && d <= 240.0f ? d : 72.0f;
+    }
+    int drawn = un::Alive(w.tagger) ? drawnRate.Get<int>(w.tagger, 0) : 0;
+    if (drawn >= 15 && (float)drawn < rate) rate = (float)drawn;
+    return rate;
 }
 
 void GhostTick(const Ctx& c, const World& w) {
@@ -1686,7 +1693,10 @@ void GhostTick(const Ctx& c, const World& w) {
     }
     if (ghost.base < 1 || ghost.base > 60) return;
     float feel = std::clamp(c.value("ghost_hz_rate", 30.0f), 24.0f, 72.0f);
-    int n = std::clamp((int)std::lround(DisplayRate() * 6.0f / feel), ghost.base, 60);
+    float exact = GameRate(w) * 6.0f / feel;
+    int n = (int)std::lround(exact);
+    if (ghost.written >= ghost.base && std::fabs(exact - (float)ghost.written) < 0.75f) n = ghost.written;
+    n = std::clamp(n, ghost.base, 60);
     if (cur == n && HistoryLength(p) == n) {
         ghost.written = n;
         return;
