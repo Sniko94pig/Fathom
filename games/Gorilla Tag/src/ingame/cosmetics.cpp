@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,18 @@ using un::Vec3;
 
 const char* const kWarning = "Warning: can get you banned in public lobbies";
 const char* const kIds[] = {"cosmetics", "cosmetics_show", "cosmetics_clear"};
+const char* const kTalks[] = {
+    "Breakable", "Bubbler", "CatchableProjectile", "CosmeticCritter", "CosmeticCritterCatcher", "CosmeticCritterSpawner",
+    "Cosmetics.CosmeticParticleSurfaceEffect", "Cosmetics.CountDrivenEvents", "Cosmetics.GenericNetworkedEventsProvider", "CrittersActor",
+    "DJScratchSoundPlayer", "DeployableObject", "DrumsItem", "ElfLauncher", "GeodeItem", "GorillaNetworking.SubCosmeticCycleController",
+    "GorillaPressableButton", "GorillaTag.CosmeticTryOnNotifier", "GorillaTag.Cosmetics.ChickenSword",
+    "GorillaTag.Cosmetics.CosmeticEffectsOnPlayers", "GorillaTag.Cosmetics.CosmeticSwapper", "GorillaTag.Cosmetics.EdibleWearable",
+    "GorillaTag.Cosmetics.EvolvingCosmetic", "GorillaTag.Cosmetics.GlowBugsInJar", "GorillaTag.Cosmetics.ShakeReactorCosmetic",
+    "GorillaTag.Cosmetics.SprayCanCosmeticNetworked", "GrabbingColorPicker", "GrabbyTentacleNetworking", "HoldableHand", "LegacyTransferrableObject",
+    "MagicIngredient", "MoodRing", "NonCosmeticItemProvider", "OneStringGuitar", "ProjectileWeapon", "RequestableOwnershipGuard", "RoomSystemEffect",
+    "RubberDuck", "RubberDuckEvents", "SecondLookSkeleton", "SplineWalker", "StopwatchCosmetic", "TakeMyHand_HandLink", "ThrowableBug",
+    "ThrowableSetDressing", "TransferrableObject", "TriggerOnJump", "UmbrellaItem", "UseableObject", "UseableObjectEvents"};
+const char* const kTalkFields[] = {"PhotonEvent", "PhotonSignal", "PhotonView", "NetworkView", "RequestableOwnershipGuard"};
 const char* const kCloneName = "Fathom Cosmetic";
 const char* const kHolderName = "Fathom Cosmetics";
 const int kHeader = 16;
@@ -78,14 +91,13 @@ struct Built {
     Stage stage = Stage::Asked;
     double since = 0.0, poll = 0.0, settle = 0.0, check = 0.0;
     int parts = -1, rebuilds = 0;
-    bool limit = false;
+    bool limit = false, real = false, copy = false;
     un::Hold inst;
     std::vector<Piece> pieces;
 };
 
 struct Hidden {
     std::string id;
-    std::vector<un::Hold> rends;
 };
 
 struct Layout {
@@ -97,6 +109,7 @@ struct Kinds {
     bool tried = false;
     mono::Class *component = nullptr, *transform = nullptr, *meshFilter = nullptr, *renderer = nullptr, *particles = nullptr, *lod = nullptr,
                 *behaviour = nullptr, *joint = nullptr, *to = nullptr;
+    std::vector<mono::Class*> talks;
 };
 
 std::mutex lock;
@@ -118,9 +131,11 @@ std::unordered_map<int, int> slotOf;
 un::Hold holder, rigSeen;
 Layout layout;
 Kinds kinds;
+std::unordered_map<mono::Class*, bool> talkers;
 double catalogAt = 0.0, hideAt = 0.0;
 int catalogCount = -1;
 bool catalogLogged = false;
+bool modeLogged = false;
 
 un::Fd ctrlInstance("GorillaNetworking.CosmeticsController", "instance");
 un::Fn ctrlAll("GorillaNetworking.CosmeticsController", "get_allCosmetics", 0);
@@ -155,8 +170,9 @@ un::Fn objInstantiate("UnityEngine.Object", "Instantiate", {"UnityEngine.Object"
 un::Fn objSetFlags("UnityEngine.Object", "set_hideFlags", 1);
 un::Fn objSetName("UnityEngine.Object", "set_name", 1);
 un::Fn trParent("UnityEngine.Transform", "get_parent", 0);
-un::Fn rendEnabled("UnityEngine.Renderer", "get_enabled", 0);
-un::Fn rendSetEnabled("UnityEngine.Renderer", "set_enabled", 1);
+un::Fn instEnable("GorillaNetworking.CosmeticItemInstance", "EnableItem", {"GorillaNetworking.CosmeticsController.CosmeticSlots", "VRRig"});
+un::Fn instDisable("GorillaNetworking.CosmeticItemInstance", "DisableItem", 1);
+un::Fn goActiveSelf("UnityEngine.GameObject", "get_activeSelf", 0);
 
 void LoadKinds() {
     if (kinds.tried) return;
@@ -170,6 +186,8 @@ void LoadKinds() {
     kinds.behaviour = un::Cls("UnityEngine.MonoBehaviour");
     kinds.joint = un::Cls("UnityEngine.Joint");
     kinds.to = un::Cls("TransferrableObject");
+    for (const char* n : kTalks)
+        if (mono::Class* k = un::Cls(n)) kinds.talks.push_back(k);
 }
 
 bool KindsOk() {
@@ -185,7 +203,9 @@ bool Ok() {
 
 bool HeldOk() { return instHoldable.ok() && toDock.ok() && toRightMatrix.ok() && KindsOk() && kinds.to; }
 
-bool HideOk() { return rigMerged.ok() && setItems.ok() && rendEnabled.ok() && rendSetEnabled.ok(); }
+bool RealOk() { return instEnable.ok() && instDisable.ok() && goActiveSelf.ok() && KindsOk(); }
+
+bool HideOk() { return rigMerged.ok() && setItems.ok() && RealOk(); }
 
 int Inner(un::Fd& f, int size, int bytes) {
     if (!f.ok() || f.isStatic || f.size != bytes) return -1;
@@ -428,6 +448,10 @@ void CatalogTick(const Ctx& c) {
         catalogLogged = true;
         LOG("cosmetic giver: %d cosmetics can be worn", (int)cat->items.size());
     }
+    if (!modeLogged) {
+        modeLogged = true;
+        LOG(RealOk() ? "cosmetic giver: real cosmetics on" : "cosmetic giver: real cosmetics not found, copies only");
+    }
     std::lock_guard<std::mutex> g(lock);
     catalog = cat;
     Tidy(*cat, outfit);
@@ -654,6 +678,63 @@ std::vector<Object*> Sources(Object* inst, int slot, bool held) {
     return out;
 }
 
+std::vector<Object*> AllParts(Object* inst) {
+    std::vector<Object*> out;
+    for (un::Fd* f : {&instObjects, &instLeft, &instRight})
+        for (Object* go : Items(*f, inst)) out.push_back(go);
+    return out;
+}
+
+bool TalkField(mono::Class* k) {
+    for (mono::Field* f : mono::Fields(k)) {
+        mono::Class* fc = mono::FieldClass(f);
+        const char* n = fc ? mono::ClassName(fc) : nullptr;
+        if (!n) continue;
+        for (const char* t : kTalkFields)
+            if (std::strncmp(n, t, std::strlen(t)) == 0) return true;
+    }
+    return false;
+}
+
+bool Talks(mono::Class* c) {
+    if (!c) return false;
+    auto it = talkers.find(c);
+    if (it != talkers.end()) return it->second;
+    bool talks = false;
+    for (mono::Class* k = c; k && k != kinds.behaviour && !talks; k = mono::Parent(k)) {
+        if (std::find(kinds.talks.begin(), kinds.talks.end(), k) != kinds.talks.end()) talks = true;
+        else if (TalkField(k)) talks = true;
+    }
+    talkers[c] = talks;
+    return talks;
+}
+
+bool PartsTalk(Object* inst) {
+    for (Object* part : AllParts(inst))
+        for (Object* comp : un::ComponentsInChildren(part, kinds.behaviour, true))
+            if (comp && Talks(mono::ClassOf(comp))) return true;
+    return false;
+}
+
+bool InSet(Object* rig, const std::string& id);
+
+bool WearReal(const Built& b, Object* inst, Object* rig) {
+    int slot = b.slot;
+    bool ok = false;
+    instEnable.Call(inst, {&slot, rig}, &ok);
+    return ok;
+}
+
+void TakeOffReal(Built& b) {
+    if (!b.real) return;
+    b.real = false;
+    Object* inst = b.inst.get();
+    Object* rig = rigSeen.get();
+    if (!inst || AllParts(inst).empty() || (un::Alive(rig) && InSet(rig, b.id))) return;
+    int slot = b.slot;
+    instDisable.Call(inst, {&slot});
+}
+
 bool Decompose(const Mat4& mt, Vec3& pos, Quat& rot, Vec3& scale) {
     for (float f : mt.m)
         if (!std::isfinite(f)) return false;
@@ -775,32 +856,41 @@ void DropPieces(Built& b) {
     b.pieces.clear();
 }
 
-void Unhide(Hidden& h) {
-    for (un::Hold& r : h.rends) {
-        Object* rend = r.get();
-        if (!un::Alive(rend)) continue;
-        bool on = true;
-        rendSetEnabled.Call(rend, {&on});
-    }
-    h.rends.clear();
+Object* RegOf(Object* rig) { return un::Alive(rig) ? rigRegistry.Ref(rig) : nullptr; }
+
+std::string RealIn(Object* rig, int slot);
+
+void Unhide(Object* rig, Object* reg, int slot, const Hidden& h) {
+    if (!reg || RealIn(rig, slot) != h.id) return;
+    Object* inst = TryGet(reg, h.id);
+    if (!inst || AllParts(inst).empty()) return;
+    int s = slot;
+    instEnable.Call(inst, {&s, rig});
 }
 
 void UnhideId(const std::string& id) {
+    Object* rig = rigSeen.get();
+    Object* reg = RegOf(rig);
     for (auto it = hidden.begin(); it != hidden.end();) {
         if (it->second.id != id) {
             ++it;
             continue;
         }
-        Unhide(it->second);
+        Unhide(rig, reg, it->first, it->second);
         it = hidden.erase(it);
     }
 }
 
 void DropAll() {
-    for (auto& [s, h] : hidden) Unhide(h);
-    hidden.clear();
-    for (auto& [id, b] : built) DropPieces(b);
+    Object* rig = rigSeen.get();
+    Object* reg = RegOf(rig);
+    for (auto& [id, b] : built) {
+        DropPieces(b);
+        TakeOffReal(b);
+    }
     built.clear();
+    for (auto& [s, h] : hidden) Unhide(rig, reg, s, h);
+    hidden.clear();
 }
 
 std::string RealIn(Object* rig, int slot) {
@@ -816,17 +906,36 @@ std::string RealIn(Object* rig, int slot) {
     return UsableId(id) ? id : std::string();
 }
 
-void HideParts(Object* inst, Hidden& h) {
-    for (un::Fd* f : {&instObjects, &instLeft, &instRight})
-        for (Object* go : Items(*f, inst))
-            for (Object* rend : un::ComponentsInChildren(go, kinds.renderer, true)) {
-                if (!rendEnabled.Bool(rend)) continue;
-                bool off = false;
-                rendSetEnabled.Call(rend, {&off});
-                un::Hold r;
-                r.set(rend);
-                h.rends.push_back(std::move(r));
-            }
+bool InSet(Object* rig, const std::string& id) {
+    Object* set = rigMerged.Ref(rig);
+    Object* arr = set ? setItems.Ref(set) : nullptr;
+    size_t n = arr ? mono::Length(arr) : 0;
+    for (size_t s = 0; s < n && s < (size_t)kNoSlot; ++s)
+        if (RealIn(rig, (int)s) == id) return true;
+    return false;
+}
+
+bool Showing(Object* inst, int slot) {
+    for (Object* go : Sources(inst, slot, false))
+        if (goActiveSelf.Bool(go)) return true;
+    return false;
+}
+
+bool HideReal(Object* reg, int slot, const std::string& id) {
+    Object* inst = TryGet(reg, id);
+    if (!inst || !Showing(inst, slot)) return false;
+    int s = slot;
+    instDisable.Call(inst, {&s});
+    return true;
+}
+
+void HideUnder(Object* rig, Object* reg, const Built& b) {
+    for (int s : Related(b.slot)) {
+        std::string real = RealIn(rig, s);
+        if (real.empty() || real == b.id) continue;
+        HideReal(reg, s, real);
+        hidden[s].id = real;
+    }
 }
 
 void HideTick(const Ctx& c, const World& w, Object* reg) {
@@ -838,26 +947,28 @@ void HideTick(const Ctx& c, const World& w, Object* reg) {
         if (b.held || b.stage != Stage::Shown) continue;
         for (int s : Related(b.slot)) {
             std::string real = RealIn(w.rig, s);
-            if (!real.empty()) want[s] = real;
+            if (!real.empty() && real != b.id) want[s] = real;
         }
     }
+    bool again = false;
     for (auto it = hidden.begin(); it != hidden.end();) {
         auto f = want.find(it->first);
         if (f != want.end() && f->second == it->second.id) {
             ++it;
             continue;
         }
-        Unhide(it->second);
+        Unhide(w.rig, reg, it->first, it->second);
         it = hidden.erase(it);
+        again = true;
     }
     for (auto& [s, id] : want) {
-        if (hidden.count(s)) continue;
-        Object* inst = TryGet(reg, id);
-        if (!inst) continue;
-        Hidden h;
-        h.id = id;
-        HideParts(inst, h);
-        hidden[s] = std::move(h);
+        if (HideReal(reg, s, id)) again = true;
+        hidden[s].id = id;
+    }
+    if (!again) return;
+    for (auto& [id, b] : built) {
+        Object* inst = b.inst.get();
+        if (b.real && inst) WearReal(b, inst, w.rig);
     }
 }
 
@@ -922,12 +1033,37 @@ void Advance(const Ctx& c, const World& w, Object* reg, Built& b) {
     }
     case Stage::Building: {
         Object* inst = b.inst.get();
-        Object* box = Holder();
-        if (!inst || !box) {
+        if (!inst) {
             b.stage = Stage::Failed;
             return;
         }
         UnhideId(b.id);
+        if (!b.held && !b.copy && RealOk()) {
+            if (InSet(w.rig, b.id)) {
+                b.stage = Stage::Shown;
+                b.check = c.now + 0.5;
+                return;
+            }
+            b.copy = true;
+            if (PartsTalk(inst)) {
+                LOG("cosmetic giver: %s shows as a still copy", b.id.c_str());
+                c.Note(b.name + " shows as a still copy, because the real one sends effects to other players");
+            } else if (HideOk()) {
+                HideUnder(w.rig, reg, b);
+                if (WearReal(b, inst, w.rig)) {
+                    b.copy = false;
+                    b.real = true;
+                    b.stage = Stage::Shown;
+                    b.check = c.now + 0.5;
+                    return;
+                }
+            }
+        }
+        Object* box = Holder();
+        if (!box) {
+            b.stage = Stage::Failed;
+            return;
+        }
         for (Object* src : Sources(inst, b.slot, b.held)) MakePiece(b, src, w.rig, box);
         b.stage = b.pieces.empty() ? Stage::Failed : Stage::Stripping;
         return;
@@ -951,6 +1087,20 @@ void Advance(const Ctx& c, const World& w, Object* reg, Built& b) {
     case Stage::Shown: {
         if (c.now < b.check) return;
         b.check = c.now + 0.5;
+        if (b.real) {
+            Object* inst = b.inst.get();
+            bool gone = !inst || Sources(inst, b.slot, false).empty();
+            if (!gone && Showing(inst, b.slot)) return;
+            if (++b.rebuilds > kRebuilds) {
+                b.stage = Stage::Failed;
+                return;
+            }
+            if (!gone && WearReal(b, inst, w.rig)) return;
+            b.real = false;
+            b.inst.reset();
+            b.stage = Stage::Asked;
+            return;
+        }
         bool broken = false;
         for (Piece& p : b.pieces)
             if (p.placed && (!un::Alive(p.go.get()) || !un::Alive(p.parent.get()))) broken = true;
@@ -985,6 +1135,7 @@ void Failures(const Ctx& c) {
             continue;
         }
         DropPieces(b);
+        TakeOffReal(b);
         UnhideId(b.id);
         c.Note(b.limit ? "Too many cosmetics loaded, restart the game to load more" : "Could not show " + b.name);
         {
@@ -1002,6 +1153,7 @@ bool Resolve() {
     Ok();
     HeldOk();
     HideOk();
+    RealOk();
     ctrlSlot.ok();
     itemDisplay.ok();
     itemRename.ok();
@@ -1058,6 +1210,7 @@ void Tick(const Ctx& c) {
             continue;
         }
         DropPieces(it->second);
+        TakeOffReal(it->second);
         UnhideId(it->first);
         it = built.erase(it);
     }

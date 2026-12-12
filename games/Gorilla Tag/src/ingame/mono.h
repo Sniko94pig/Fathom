@@ -48,6 +48,7 @@ Class* FieldClass(Field* f);
 int ValueSize(Field* f);
 int ClassSize(Class* c);
 const char* FieldName(Field* f);
+std::vector<Field*> Fields(Class* c);
 
 Object* Invoke(Method* m, void* self, void** args, bool* ok = nullptr);
 bool GameFaulted();

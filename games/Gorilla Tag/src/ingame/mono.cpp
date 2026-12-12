@@ -36,6 +36,7 @@ struct Api {
     Type* (*signature_get_params)(Sig*, void**);
     uint32_t (*signature_get_param_count)(Sig*);
     Method* (*class_get_methods)(Class*, void**);
+    Field* (*class_get_fields)(Class*, void**);
     char* (*type_get_name)(Type*);
     Object* (*runtime_invoke)(Method*, void*, void**, Object**);
     void* (*object_unbox)(Object*);
@@ -169,6 +170,7 @@ bool Load(std::string& err) {
     Opt(m, api.value_box, "mono_value_box");
     Opt(m, api.class_is_valuetype, "mono_class_is_valuetype");
     Opt(m, api.type_size, "mono_type_size");
+    Opt(m, api.class_get_fields, "mono_class_get_fields");
     Opt(m, api.field_get_name, "mono_field_get_name");
     Opt(m, api.compile_method, "mono_compile_method");
     Opt(m, api.class_get_nested_types, "mono_class_get_nested_types");
@@ -310,6 +312,14 @@ int ClassSize(Class* c) {
 }
 
 const char* FieldName(Field* f) { return f && api.field_get_name ? api.field_get_name(f) : "?"; }
+
+std::vector<Field*> Fields(Class* c) {
+    std::vector<Field*> out;
+    if (!c || !api.class_get_fields) return out;
+    void* iter = nullptr;
+    while (Field* f = api.class_get_fields(c, &iter)) out.push_back(f);
+    return out;
+}
 
 std::atomic<bool> gameFault{false};
 
