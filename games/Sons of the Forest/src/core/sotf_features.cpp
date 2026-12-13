@@ -18,70 +18,69 @@ const Tab Building = Tab::Crafting;
 const Tab World = Tab::World;
 const Tab Companions = Tab::BaseHub;
 const Tab Spawner = Tab::Spawner;
-const Tab EspList = Tab::Legit;
+const Tab Hidden = Tab::Legit;
 
 struct EspType {
     int id;
     const char* group;
     const char* name;
-    const char* hint;
 };
 
 const EspType kEspTypes[] = {
-    {12, "Cannibals", "Carl", "Male cannibal"},
-    {13, "Cannibals", "Andy", "Male cannibal"},
-    {14, "Cannibals", "Danny", "Male cannibal"},
-    {15, "Cannibals", "Billy", "Male cannibal"},
-    {16, "Cannibals", "Gold mask", "Cannibal leader with a golden mask"},
-    {23, "Cannibals", "Angel", "Female cannibal"},
-    {25, "Cannibals", "Brandy", "Female cannibal"},
-    {26, "Cannibals", "Crystal", "Female cannibal"},
-    {27, "Cannibals", "Destiny", "Female cannibal"},
-    {28, "Cannibals", "Muddy female", "Female cannibal covered in mud"},
-    {29, "Cannibals", "Muddy male", "Male cannibal covered in mud"},
-    {30, "Cannibals", "Heavy male", "Big, heavy cannibal"},
-    {38, "Cannibals", "Fat male", "Fat male cannibal"},
-    {39, "Cannibals", "Fat female", "Fat female cannibal"},
-    {41, "Cannibals", "Faceless male", "Faceless cannibal"},
-    {43, "Cannibals", "Painted male", "Painted cannibal"},
-    {51, "Cannibals", "Frank", "Cannibal leader"},
-    {52, "Cannibals", "Eddy", "Male cannibal"},
-    {53, "Cannibals", "Greg", "Male cannibal"},
-    {54, "Cannibals", "Henry", "Male cannibal"},
-    {55, "Cannibals", "Igor", "Male cannibal"},
-    {56, "Cannibals", "Elise", "Female cannibal"},
-    {11, "Mutants", "Fingers", "Mutant with long fingers"},
-    {18, "Mutants", "Baby", "Mutant baby"},
-    {19, "Mutants", "Twins", "Two mutants grown together"},
-    {20, "Mutants", "Mr Puffy", "Bloated male mutant"},
-    {21, "Mutants", "Miss Puffy", "Bloated female mutant"},
-    {40, "Mutants", "John 2", "Mutant"},
-    {42, "Mutants", "Demon", "Demon mutant"},
-    {49, "Mutants", "Creepy Virginia", "Mutant that looks like Virginia, not the companion"},
-    {50, "Mutants", "Armsy", "Mutant made of arms"},
-    {58, "Mutants", "Legsy", "Mutant made of legs"},
-    {59, "Mutants", "Holey", "Mutant"},
-    {45, "Mutants", "Demon boss", "Boss"},
-    {46, "Mutants", "Mr Puffton", "Boss"},
-    {47, "Mutants", "Mrs Puffton", "Boss"},
-    {48, "Mutants", "Boss mutant", "Boss"},
-    {1, "Animals", "Rabbit", ""},
-    {2, "Animals", "Squirrel", ""},
-    {57, "Animals", "Raccoon", ""},
-    {60, "Animals", "Skunk", ""},
-    {33, "Animals", "Deer", ""},
-    {17, "Animals", "Moose", ""},
-    {37, "Animals", "Land turtle", ""},
-    {5, "Animals", "Seagull", ""},
-    {6, "Animals", "Eagle", ""},
-    {7, "Animals", "Duck", ""},
-    {34, "Animals", "Bluebird", ""},
-    {35, "Animals", "Hummingbird", ""},
-    {32, "Animals", "Bat", ""},
-    {3, "Animals", "Sea turtle", "Lives in the water"},
-    {24, "Animals", "Salmon", "Lives in the water"},
-    {4, "Animals", "Shark", "Lives in the water"},
-    {36, "Animals", "Killer whale", "Lives in the water"},
+    {12, "Cannibals", "Carl"},
+    {13, "Cannibals", "Andy"},
+    {14, "Cannibals", "Danny"},
+    {15, "Cannibals", "Billy"},
+    {16, "Cannibals", "Gold mask"},
+    {23, "Cannibals", "Angel"},
+    {25, "Cannibals", "Brandy"},
+    {26, "Cannibals", "Crystal"},
+    {27, "Cannibals", "Destiny"},
+    {28, "Cannibals", "Muddy female"},
+    {29, "Cannibals", "Muddy male"},
+    {30, "Cannibals", "Heavy male"},
+    {38, "Cannibals", "Fat male"},
+    {39, "Cannibals", "Fat female"},
+    {41, "Cannibals", "Faceless male"},
+    {43, "Cannibals", "Painted male"},
+    {51, "Cannibals", "Frank"},
+    {52, "Cannibals", "Eddy"},
+    {53, "Cannibals", "Greg"},
+    {54, "Cannibals", "Henry"},
+    {55, "Cannibals", "Igor"},
+    {56, "Cannibals", "Elise"},
+    {11, "Mutants", "Fingers"},
+    {18, "Mutants", "Baby"},
+    {19, "Mutants", "Twins"},
+    {20, "Mutants", "Mr Puffy"},
+    {21, "Mutants", "Miss Puffy"},
+    {40, "Mutants", "John 2"},
+    {42, "Mutants", "Demon"},
+    {49, "Mutants", "Creepy Virginia"},
+    {50, "Mutants", "Armsy"},
+    {58, "Mutants", "Legsy"},
+    {59, "Mutants", "Holey"},
+    {45, "Mutants", "Demon boss"},
+    {46, "Mutants", "Mr Puffton"},
+    {47, "Mutants", "Mrs Puffton"},
+    {48, "Mutants", "Boss mutant"},
+    {1, "Animals", "Rabbit"},
+    {2, "Animals", "Squirrel"},
+    {57, "Animals", "Raccoon"},
+    {60, "Animals", "Skunk"},
+    {33, "Animals", "Deer"},
+    {17, "Animals", "Moose"},
+    {37, "Animals", "Land turtle"},
+    {5, "Animals", "Seagull"},
+    {6, "Animals", "Eagle"},
+    {7, "Animals", "Duck"},
+    {34, "Animals", "Bluebird"},
+    {35, "Animals", "Hummingbird"},
+    {32, "Animals", "Bat"},
+    {3, "Animals", "Sea turtle"},
+    {24, "Animals", "Salmon"},
+    {4, "Animals", "Shark"},
+    {36, "Animals", "Killer whale"},
 };
 
 std::string EspTypeId(int id) { return "espt_" + std::to_string(id); }
@@ -123,15 +122,15 @@ void Action(Model& m, Tab tab, const char* group, const char* id, const char* la
 void BuildFeatures(Model& m) {
     m.features.clear();
     m.features.reserve(160);
-    m.tabs = {Player, Combat, Building, World, Companions, Spawner, EspList, Tab::Settings};
-    m.plainTabs = {Combat, Companions, Spawner, EspList};
+    m.tabs = {Player, Combat, Building, World, Companions, Spawner, Tab::Settings};
+    m.plainTabs = {Combat, Companions, Spawner};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE},
                    {Combat, "Combat", ICON_CROSSHAIR},
                    {Building, "Building", ICON_HAMMER},
                    {World, "World", ICON_GLOBE},
                    {Companions, "Kelvin & Virginia", ICON_USERS},
-                   {Spawner, "Spawner & Map", ICON_PACKAGE},
-                   {EspList, "ESP list", ICON_EYE}};
+                   {Spawner, "Spawner & Map", ICON_PACKAGE}};
+    m.pickTab = Hidden;
 
     Toggle(m, Player, "Vitals", "godmode", "Godmode", "Nothing can kill you");
     Toggle(m, Player, "Vitals", "unlimited_health", "Unlimited health", "Health refills as soon as it drops");
@@ -210,6 +209,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, World, "ESP", "esp_animals", "Animals", "");
     Toggle(m, World, "ESP", "esp_players", "Players", "Other players in multiplayer");
     Toggle(m, World, "ESP", "esp_companions", "Kelvin and Virginia", "");
+    Action(m, World, "ESP", "esp_list", "ESP list", "Turn the ESP on or off for each kind of enemy and animal", "Open");
     Toggle(m, World, "ESP shows", "esp_box", "Box", "");
     Toggle(m, World, "ESP shows", "esp_chams", "Chams", "Bodies glow in colour through walls");
     Toggle(m, World, "ESP shows", "esp_name", "Name", "");
@@ -239,13 +239,14 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Spawn", "remove_spawned_creatures", "Remove creatures I spawned", "Works until you load a save again", "Remove");
     Action(m, Spawner, "Map", "map", "Map with teleport", "See the whole map and teleport anywhere", "Open");
 
-    for (const EspType& t : kEspTypes) Toggle(m, EspList, t.group, EspTypeId(t.id).c_str(), t.name, t.hint);
+    for (const EspType& t : kEspTypes) Toggle(m, Hidden, "pick_esp", EspTypeId(t.id).c_str(), t.name, t.group);
 
     for (const char* id : {"add_items", "spawner", "creature_spawner", "instant_loadout", "map"})
         if (Feature* f = m.find(id)) f->page = id;
     if (Feature* f = m.find("vehicle_spawner")) f->page = "spawner";
     if (Feature* f = m.find("add_blueprints")) f->page = "add_items";
     if (Feature* f = m.find("fill_storage")) f->page = "fill_storage";
+    if (Feature* f = m.find("esp_list")) f->page = "pick_esp";
     for (const char* id : {"strength_levels", "enemy_range", "aim_enemies", "aim_animals", "aim_players"})
         if (Feature* f = m.find(id)) f->counts = false;
     for (const char* id : {"clear_logs_range", "aim_walls", "aim_range", "esp_range", "esp_enemies", "esp_animals", "esp_players", "esp_companions", "esp_box",

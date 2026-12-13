@@ -985,7 +985,7 @@ bool Supported(const std::string& id) {
     if (id == "esp" || id == "esp_range" || id == "esp_box" || id == "esp_name" || id == "esp_distance" || id == "esp_lines")
         return A.esp;
     if (id == "esp_enemies" || id == "esp_animals" || id == "esp_companions") return A.esp && A.actors;
-    if (id.rfind("espt_", 0) == 0) return A.esp && A.actors;
+    if (id == "esp_list" || id.rfind("espt_", 0) == 0) return A.esp && A.actors;
     if (id == "esp_players") return A.esp && A.players;
     if (id == "esp_health") return A.health;
     if (id == "esp_chams") return A.chams;
