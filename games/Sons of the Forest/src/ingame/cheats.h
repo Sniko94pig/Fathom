@@ -64,5 +64,6 @@ const Group& CompanionsGroup();
 const Group& SpawnGroup();
 const Group& MapGroup();
 const Group& EspGroup();
+const Group& StorageGroup();
 
 }
