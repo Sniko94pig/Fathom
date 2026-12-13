@@ -85,6 +85,25 @@ const EspType kEspTypes[] = {
 
 std::string EspTypeId(int id) { return "espt_" + std::to_string(id); }
 
+struct PickRow {
+    const char* id;
+    const char* name;
+    const char* hint;
+    bool on;
+};
+
+const PickRow kCleanup[] = {
+    {"cu_logs", "Logs", "Whole logs", true},
+    {"cu_log_parts", "Log pieces", "Log halves, quarters and planks", true},
+    {"cu_sticks", "Sticks", "Sticks lying on the ground", true},
+    {"cu_stones", "Stones", "Stones and rocks lying on the ground", true},
+    {"cu_bones", "Bones", "Bones and skulls", false},
+    {"cu_items", "Other items", "Anything else that was dropped, like weapons, food or tools", false},
+    {"cu_bodies", "Dead bodies", "Dead enemies and animals", false},
+};
+
+const int kFillSlots = 200;
+
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
     f.tab = tab;
@@ -121,7 +140,7 @@ void Action(Model& m, Tab tab, const char* group, const char* id, const char* la
 
 void BuildFeatures(Model& m) {
     m.features.clear();
-    m.features.reserve(160);
+    m.features.reserve(512);
     m.tabs = {Player, Combat, Building, World, Companions, Spawner, Tab::Settings};
     m.plainTabs = {Combat, Companions, Spawner};
     m.tabLabels = {{Player, "Player", ICON_HEART_PULSE},
@@ -191,12 +210,15 @@ void BuildFeatures(Model& m) {
     Toggle(m, Building, "3D printer", "fast_printing", "Fast printing", "The 3D printer finishes at once");
     Toggle(m, Building, "Building", "log_hack", "Endless held logs", "A log you hold and place is not used up");
     Toggle(m, Building, "Building", "stone_hack", "Endless held stones", "A stone you hold and place is not used up");
+    Action(m, Building, "Building", "remove_piece", "Remove piece in front",
+           "Removes the building piece you look at, nothing else falls down. It stays gone in your save", "Remove");
     Toggle(m, Building, "Storage", "free_fill", "Free storage filling", "Press the add key (X) at a storage to fill it without using your items");
-    Action(m, Building, "Storage", "fill_storage", "Fill storage in front", "Pick an item and fill the storage you look at", "Open");
-    Slider(m, Building, "Cleanup", "clear_logs_range", "Range", "For the button below", 5.0f, 200.0f, 30.0f, "%.0f m");
-    Action(m, Building, "Cleanup", "clear_logs", "Clear logs in area", "Removes logs lying on the ground within the range", "Clear");
+    Action(m, Building, "Storage", "fill_pick", "Items to fill", "Pick one or more items for the button below", "Open");
+    Action(m, Building, "Storage", "fill_storage", "Fill storage in front", "Fills the storage you look at with the picked items", "Fill");
+    Slider(m, Building, "Cleanup", "clear_logs_range", "Range", "How far Clean up area reaches", 5.0f, 200.0f, 30.0f, "%.0f m");
+    Action(m, Building, "Cleanup", "cleanup_pick", "What to clean up", "Pick what Clean up area removes", "Open");
+    Action(m, Building, "Cleanup", "clean_up", "Clean up area", "Removes the picked things lying on the ground within the range", "Clean");
     Toggle(m, Building, "Trees", "one_hit_trees", "One hit cut trees", "One swing cuts a tree");
-    Toggle(m, Building, "Trees", "instant_tree_fall", "Instant tree falling", "Cut trees fall right away");
 
     Toggle(m, World, "Time", "stop_time", "Stop time", "The time of day stays where it is");
     Slider(m, World, "Screen", "brightness", "Brightness", "", 0.5f, 3.0f, 1.0f);
@@ -223,6 +245,7 @@ void BuildFeatures(Model& m) {
     Action(m, Companions, "Kelvin", "kelvin_notepad", "Kelvin's notepad", "Give Kelvin orders from anywhere", "Open");
     Toggle(m, Companions, "Kelvin", "kelvin_freeze", "Freeze Kelvin", "Kelvin stops moving and doing tasks");
     Toggle(m, Companions, "Kelvin", "kelvin_godmode", "Kelvin cannot die", "Nothing can kill Kelvin");
+    Toggle(m, Companions, "Kelvin", "kelvin_never_tired", "Kelvin is never tired", "Kelvin keeps working and never needs to rest");
     Action(m, Companions, "Virginia", "virginia_heal", "Heal Virginia", "Virginia back to full health", "Apply");
     Action(m, Companions, "Virginia", "virginia_revive", "Revive Virginia", "Brings Virginia back to life", "Apply");
     Action(m, Companions, "Virginia", "virginia_bring", "Bring Virginia to you", "Teleports Virginia right next to you", "Apply");
@@ -240,12 +263,19 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Map", "map", "Map with teleport", "See the whole map and teleport anywhere", "Open");
 
     for (const EspType& t : kEspTypes) Toggle(m, Hidden, "pick_esp", EspTypeId(t.id).c_str(), t.name, t.group);
+    for (const PickRow& r : kCleanup) {
+        Feature& f = Add(m, Hidden, "pick_cleanup", r.id, r.name, r.hint);
+        f.counts = false;
+        f.on = r.on;
+    }
+    for (int i = 0; i < kFillSlots; ++i) Add(m, Hidden, "", ("fill_item_" + std::to_string(i)).c_str(), "", "").counts = false;
 
     for (const char* id : {"add_items", "spawner", "creature_spawner", "instant_loadout", "map"})
         if (Feature* f = m.find(id)) f->page = id;
     if (Feature* f = m.find("vehicle_spawner")) f->page = "spawner";
     if (Feature* f = m.find("add_blueprints")) f->page = "add_items";
-    if (Feature* f = m.find("fill_storage")) f->page = "fill_storage";
+    if (Feature* f = m.find("fill_pick")) f->page = "pick_fill";
+    if (Feature* f = m.find("cleanup_pick")) f->page = "pick_cleanup";
     if (Feature* f = m.find("esp_list")) f->page = "pick_esp";
     for (const char* id : {"strength_levels", "enemy_range", "aim_enemies", "aim_animals", "aim_players"})
         if (Feature* f = m.find(id)) f->counts = false;
@@ -260,6 +290,7 @@ void BuildFeatures(Model& m) {
     for (const EspType& t : kEspTypes)
         if (Feature* f = m.find(EspTypeId(t.id))) f->on = true;
     m.mapDrawn = true;
+    m.peopleIcon = ICON_SKULL;
 
     m.gameName = "Sons of the Forest";
     m.keyOpen = ImGuiKey_RightShift;

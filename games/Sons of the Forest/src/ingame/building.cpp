@@ -32,7 +32,7 @@ struct Refs {
     Class *scs = nullptr, *node = nullptr, *held = nullptr, *heldData = nullptr, *setup = nullptr;
     Class *crafting = nullptr, *recipeDb = nullptr, *recipe = nullptr, *recipeKind = nullptr, *ingredient = nullptr;
     Class *itemManager = nullptr, *itemDb = nullptr, *itemData = nullptr;
-    Class *printer = nullptr, *blueprint = nullptr, *cheats = nullptr, *treeCut = nullptr, *loadScene = nullptr, *saves = nullptr;
+    Class *printer = nullptr, *blueprint = nullptr, *cheats = nullptr, *loadScene = nullptr, *saves = nullptr;
     Fld lpInventory, lpInventoryStatic;
     Fld invPlaceAction, invHeld, invCraftDb;
     Fld psaPlacing, psaActiveOp, psaSingle, psaTree, psaMulti, psaScs;
@@ -48,22 +48,15 @@ struct Refs {
     Method* getItems = nullptr;
     Fld prCur, prMax, prPrinting, prPaused, prTime, prBlueprint, bpRequired, bpTotal;
     Method* prRefill = nullptr;
-    Fld chOverrides, chOneHit, tcOneHitFell, lsLoading;
-    Fld tcBroken, tcActiveHit, tcTriggered, tcLastForward;
-    Method* tcFell = nullptr;
+    Fld chOverrides, chOneHit, lsLoading;
     Method* loadInProgress = nullptr;
 } R;
 
 struct Support {
     bool noReq = false, anywhere = false, finish = false, autoFill = false, noCraft = false, noLimit = false;
-    bool resin = false, fastPrint = false, oneHit = false, instantFall = false, treeFell = false;
+    bool resin = false, fastPrint = false, oneHit = false;
     bool guestAdd = false, logHack = false, stoneHack = false;
 } S;
-
-struct StaticFlag {
-    bool have = false;
-    bool orig = false;
-};
 
 struct Printer {
     uint32_t h = 0;
@@ -91,13 +84,10 @@ struct GuestFill {
 };
 
 patch::Forced<bool> scsInfinite, heldInfinite, instantBuild, oneHitTrees, noCuttings;
-StaticFlag treeFall;
 Job job, fill;
 GuestFill guest;
 std::vector<int> logIds, stoneIds;
 double heldIdScan = 0;
-std::vector<uint32_t> trees;
-double treeScan = 0;
 std::vector<uint32_t> reused;
 patch::Hold craftDb;
 double craftCheck = 0;
@@ -187,24 +177,6 @@ void HoldFlag(Object* o, const Fld& f, bool want, patch::Forced<bool>& s) {
 bool ReadFlag(const Fld& f, bool& out) {
     out = false;
     return f && f.isStatic && il2::StaticGet(f.f, &out, sizeof(out));
-}
-
-void ForceStatic(const Fld& f, bool want, StaticFlag& s) {
-    if (!want && !s.have) return;
-    bool cur = false;
-    if (!ReadFlag(f, cur)) return;
-    if (!want) {
-        if (cur) un::SetStaticVal<bool>(f, s.orig);
-        s.have = false;
-        return;
-    }
-    if (!s.have) {
-        s.orig = cur;
-        s.have = true;
-    } else if (!cur) {
-        s.orig = false;
-    }
-    if (!cur) un::SetStaticVal<bool>(f, true);
 }
 
 void BuildAnywhere(Object* player) {
@@ -363,33 +335,6 @@ void TrackGuestFill(const Ctx& c, bool want) {
     guest.seen.swap(seen);
     guest.fresh.swap(fresh);
     guest.armed = true;
-}
-
-void DropTrees() {
-    for (uint32_t h : trees) il2::Unpin(h);
-    trees.clear();
-    treeScan = 0;
-}
-
-void FellHitTrees(const Ctx& c) {
-    if (c.now >= treeScan) {
-        for (uint32_t h : trees) il2::Unpin(h);
-        trees.clear();
-        for (Object* o : un::FindAll(R.treeCut))
-            if (uint32_t h = il2::Weak(o)) trees.push_back(h);
-        treeScan = c.now + 0.5;
-    }
-    for (uint32_t h : trees) {
-        Object* t = il2::Pinned(h);
-        if (!un::Alive(t) || un::Val<bool>(t, R.tcBroken) || !un::Val<bool>(t, R.tcActiveHit)) continue;
-        if (R.tcLastForward && c.player) {
-            un::Vec3 dir = un::Norm(un::Flat(un::Forward(c.player)));
-            if (un::Len(dir) > 0.5f) un::SetVal<un::Vec3>(t, R.tcLastForward, dir);
-        }
-        un::SetVal<bool>(t, R.tcTriggered, true);
-        bool straightToStump = false;
-        un::Call(R.tcFell, t, {&straightToStump});
-    }
 }
 
 void RestoreReuse() {
@@ -643,7 +588,6 @@ bool Supported(const std::string& id) {
     if (id == "unlimited_resin") return S.resin;
     if (id == "fast_printing") return S.fastPrint;
     if (id == "one_hit_trees") return S.oneHit;
-    if (id == "instant_tree_fall") return S.instantFall;
     if (id == "log_hack") return S.logHack;
     if (id == "stone_hack") return S.stoneHack;
     return false;
@@ -737,13 +681,6 @@ bool Resolve(std::string& err) {
     R.cheats = un::C("Sons.Settings", "Sons.Settings", "Cheats");
     R.chOverrides = Find(R.cheats, "Overrides", true);
     R.chOneHit = Find(R.cheats, "<OneHitTreeCutting>k__BackingField", false, "System.Boolean");
-    R.treeCut = un::C(kSons, "Sons.Gameplay.TreeCutting", "TreeCutManager");
-    R.tcOneHitFell = Find(R.treeCut, "UseOneHitFell", true, "System.Boolean");
-    R.tcBroken = Find(R.treeCut, "_broken", false, "System.Boolean");
-    R.tcActiveHit = Find(R.treeCut, "<IsActivelyBeingHit>k__BackingField", false, "System.Boolean");
-    R.tcTriggered = Find(R.treeCut, "_thisManagerTriggeredTheFell", false, "System.Boolean");
-    R.tcLastForward = Find(R.treeCut, "_lastHitSourceForward", false, "UnityEngine.Vector3");
-    R.tcFell = R.treeCut ? un::M(R.treeCut, "FellTree", std::vector<std::string>{"System.Boolean"}) : nullptr;
 
     R.loadScene = un::C("Sons.Loading", "Sons.Loading", "LoadScene");
     R.lsLoading = Find(R.loadScene, "_isLoading", true, "System.Boolean");
@@ -763,20 +700,18 @@ bool Resolve(std::string& err) {
     S.resin = R.printer && R.prCur && R.prMax && R.prRefill;
     S.fastPrint = R.printer && R.prCur && R.prPrinting && R.prPaused && R.prTime && R.prBlueprint && R.bpRequired && R.bpTotal;
     S.oneHit = R.chOverrides && R.chOneHit;
-    S.treeFell = R.treeCut && R.tcBroken && R.tcActiveHit && R.tcTriggered && R.tcFell;
-    S.instantFall = R.tcOneHitFell || S.treeFell;
     S.guestAdd = S.finish && R.nodeNext && R.nodeTryAdd && R.scsInfinite;
     S.logHack = inv && R.invHeld && R.held && R.heldInfinite && R.heldItemId;
     S.stoneHack = S.logHack;
 
     std::string off;
     for (const char* id : {"no_build_requirements", "build_anywhere", "finish_blueprints", "always_fill_blueprints", "no_craft_requirements",
-                           "no_item_limit", "unlimited_resin", "fast_printing", "one_hit_trees", "instant_tree_fall", "log_hack", "stone_hack"})
+                           "no_item_limit", "unlimited_resin", "fast_printing", "one_hit_trees", "log_hack", "stone_hack"})
         if (!Supported(id)) off += std::string(off.empty() ? "" : ", ") + id;
     if (!off.empty()) LOG("building: not available: %s", off.c_str());
     if (!S.guestAdd) LOG("building: blueprints cannot be filled as a guest");
     if (!S.noReq && !S.anywhere && !S.finish && !S.autoFill && !S.noCraft && !S.noLimit && !S.resin && !S.fastPrint && !S.oneHit &&
-        !S.instantFall && !S.logHack) {
+        !S.logHack) {
         err = "none of the building parts were found";
         return false;
     }
@@ -814,14 +749,6 @@ void Tick(const Ctx& c) {
         bool want = live && c.s.On("one_hit_trees");
         HoldFlag(want ? un::Static(R.chOverrides) : nullptr, R.chOneHit, want, oneHitTrees);
     }
-    if (S.instantFall) {
-        bool fall = live && c.s.On("instant_tree_fall");
-        if (R.tcOneHitFell) ForceStatic(R.tcOneHitFell, fall, treeFall);
-        if (S.treeFell) {
-            if (fall) FellHitTrees(c);
-            else if (!trees.empty() || treeScan != 0) DropTrees();
-        }
-    }
 }
 
 bool Action(const std::string& id, const Ctx& c) {
@@ -841,8 +768,6 @@ void Release(const Ctx&) {
     patch::Release(heldInfinite, R.heldInfinite);
     patch::Release(instantBuild, R.scsInstantBuild);
     DropFlag(oneHitTrees, R.chOneHit);
-    ForceStatic(R.tcOneHitFell, false, treeFall);
-    DropTrees();
     DropJob(job);
     DropGuestFill();
     RestoreReuse();
