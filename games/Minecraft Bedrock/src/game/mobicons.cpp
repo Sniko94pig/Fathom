@@ -190,18 +190,25 @@ std::string Lower(std::string s) {
     return s;
 }
 
+bool Nums(const Json& a, size_t n) {
+    if (!a.is_array() || a.size() < n) return false;
+    for (size_t i = 0; i < n; ++i)
+        if (!a[i].is_number()) return false;
+    return true;
+}
+
 void AddCubes(const Json& bone, int prio, const Geometry& g, std::vector<Face>& out) {
     auto cubes = bone.find("cubes");
     if (cubes == bone.end() || !cubes->is_array()) return;
     for (const Json& c : *cubes) {
         if (!c.is_object()) continue;
         auto size = c.find("size");
-        if (size == c.end() || !size->is_array() || size->size() != 3 || !(*size)[0].is_number()) continue;
+        if (size == c.end() || !size->is_array() || size->size() != 3 || !Nums(*size, 3)) continue;
         float w = (*size)[0].get<float>(), h = (*size)[1].get<float>(), d = (*size)[2].get<float>();
         Face f;
         auto uv = c.find("uv");
         if (uv == c.end()) continue;
-        if (uv->is_array() && uv->size() >= 2 && (*uv)[0].is_number()) {
+        if (Nums(*uv, 2)) {
             f.u = (*uv)[0].get<float>() + d;
             f.v = (*uv)[1].get<float>() + d;
             f.w = w;
@@ -211,7 +218,7 @@ void AddCubes(const Json& bone, int prio, const Geometry& g, std::vector<Face>& 
             if (n == uv->end() || !n->is_object()) continue;
             auto a = n->find("uv"), s = n->find("uv_size");
             if (a == n->end() || s == n->end() || !a->is_array() || !s->is_array() || a->size() < 2 || s->size() < 2) continue;
-            if (!(*a)[0].is_number() || !(*s)[0].is_number()) continue;
+            if (!Nums(*a, 2) || !Nums(*s, 2)) continue;
             f.u = (*a)[0].get<float>();
             f.v = (*a)[1].get<float>();
             f.w = (*s)[0].get<float>();
@@ -467,18 +474,23 @@ int Make(const std::wstring& outDir, const std::wstring& packDir, const std::vec
             std::vector<uint8_t> cell;
             bool found = false;
             for (const auto& def : defs) {
-                std::string tex = TextureOf(def.second), geo = GeometryOf(def.second);
-                if (tex.empty() || geo.empty()) continue;
-                std::vector<Face> faces;
-                Faces(geos, geo, 0, faces);
-                std::stable_sort(faces.begin(), faces.end(), [](const Face& a, const Face& b) { return a.prio != b.prio ? a.prio < b.prio : a.area > b.area; });
-                Image img;
-                if (faces.empty() || !LoadTexture(index, tex, img)) continue;
-                for (const Face& f : faces)
-                    if (Crop(img, f, cell)) {
-                        found = true;
-                        break;
-                    }
+                try {
+                    std::string tex = TextureOf(def.second), geo = GeometryOf(def.second);
+                    if (tex.empty() || geo.empty()) continue;
+                    std::vector<Face> faces;
+                    Faces(geos, geo, 0, faces);
+                    std::stable_sort(faces.begin(), faces.end(),
+                                     [](const Face& a, const Face& b) { return a.prio != b.prio ? a.prio < b.prio : a.area > b.area; });
+                    Image img;
+                    if (faces.empty() || !LoadTexture(index, tex, img)) continue;
+                    for (const Face& f : faces)
+                        if (Crop(img, f, cell)) {
+                            found = true;
+                            break;
+                        }
+                } catch (...) {
+                    found = false;
+                }
                 if (found) break;
             }
             if (found) {

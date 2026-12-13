@@ -146,6 +146,7 @@ bool Unload() {
         std::optional<core::Model> kept;
         SavedText(kept);
         core::SaveSettings(kept ? *kept : model);
+        game::BeginUnload();
         core::DisableAll(model);
     }
     game::SetMenuState(false, false);

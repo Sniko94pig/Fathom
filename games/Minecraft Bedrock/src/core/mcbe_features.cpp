@@ -152,7 +152,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "Through things", "jesus", "Jesus", "Walk on water and lava");
     Toggle(m, Movement, "Through things", "phase", "Phase", "Walk through walls while the floor still holds you");
     Toggle(m, Movement, "Through things", "noclip", "NoClip", "Walk and fly through every block");
-    Toggle(m, Movement, "Through things", "blink", "Blink", "Others don't see you move while it's on. Turn it off and you show up where you are");
+    Toggle(m, Movement, "Through things", "blink", "Blink",
+           "Others don't see you move while it's on. Turn it off and you show up where you are. Lets go by itself after 3 seconds")
+        .keep = false;
     Toggle(m, Movement, "Through things", "nofall", "NoFall", "No fall damage");
     Toggle(m, Movement, "Through things", "inventory_move", "InventoryMove", "Walk around while your inventory or a chest is open");
 
@@ -223,7 +225,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Break and place blocks far away: left click breaks, right click with a block places");
     Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break");
     Toggle(m, World, "Inventory", "cheststealer", "ChestStealer", "Takes everything out of a chest as soon as you open it");
-    Toggle(m, World, "Chat", "chat_spammer", "Chat spammer", "Sends your message in chat again and again");
+    Toggle(m, World, "Chat", "chat_spammer", "Chat spammer",
+           "Sends your message in chat again and again. Stops by itself when the server warns or mutes you")
+        .keep = false;
     Input(m, World, "Chat", "chat_message", "Message", "What Chat spammer sends", {"Message"}, "Set");
     Slider(m, World, "Chat", "chat_delay", "Time between messages", "", 3.0f, 60.0f, 5.0f, 1.0f, "%.0f s");
 

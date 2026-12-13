@@ -23,6 +23,7 @@ std::vector<std::string> TakeNotes();
 void LoadKept(core::Model& m, const std::wstring& folder);
 bool HasKept();
 void KeptView(core::Model& m);
+void BeginUnload();
 bool Shutdown();
 bool Detach();
 

@@ -19,6 +19,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <intrin.h>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -83,6 +84,10 @@ enum T {
     tActorBlocks,
     tArmorSlot,
     tArmorBox,
+    tPaipSend,
+    tChatMake,
+    tTextRecv,
+    tStartGame,
     tCount
 };
 
@@ -125,6 +130,10 @@ Target targets[tCount] = {
     {"actor blocks", 0x1ba9f80, "56574883ec28488b91f80100008b4208448d4001f0440fb1"},
     {"armor slot", 0x3222af0, "56574883ec38488b0583276a104831e04889442430488b41"},
     {"armor box", 0x33a7c60, "4883ec28488b51088b4110488b4a484c8b42504929c849c1"},
+    {"move send", 0x35b2f60, "5541574156415541545657534881ec88010000488dac2480"},
+    {"chat make", 0x607e100, "5541574156415541545657534881ec08010000488dac2480"},
+    {"chat receive", 0x79d12f0, "5541574156415541545657534881ec78010000488dac2480"},
+    {"start game", 0x3ee5290, "5541574156415541545657534881ec080f0000488dac2480"},
 };
 
 constexpr uint32_t Fnv(const char* t) {
@@ -3344,7 +3353,16 @@ void Finish(const Job& j, uintptr_t level) {
 
 }
 
+namespace net {
+void Left();
+}
+
+void KeptCheckClear();
+extern std::atomic<uint64_t> keptCheckAt;
+
 void WorldLeft() {
+    net::Left();
+    if (keptCheckAt.load()) KeptCheckClear();
     serverReg = 0;
     cmd::Clear();
     cmd::undoOk = cmd::copyOk = false;
@@ -3534,6 +3552,296 @@ bool UnhookIat() {
     return ok;
 }
 
+namespace net {
+
+constexpr uintptr_t kPaipVtable = 0x10429f80, kPaipFree = 0x35c21a0, kPaipSent = 0x35b3a4f;
+constexpr uintptr_t kCiUser = 0x79673d0, kCiPlatform = 0x7965700, kCiSender = 0x79720d0;
+constexpr size_t kPaipSize = 0xe8;
+constexpr uint64_t kBlinkMax = 3000;
+constexpr size_t kBlinkCap = 60;
+constexpr size_t kSpamMax = 256;
+
+using SendFn = void(__fastcall*)(uintptr_t, uintptr_t);
+using PaipFn = void(__fastcall*)(uintptr_t);
+using HandleFn = void(__fastcall*)(uintptr_t, uintptr_t, uintptr_t);
+
+std::atomic<bool> blinkOn{false}, spamOn{false}, managedChat{false}, stopping{false};
+std::atomic<bool> blinkBlocked{false}, spamBlocked{false};
+std::atomic<float> spamDelay{5.0f};
+std::mutex textLock, heldLock;
+std::string spamText;
+std::vector<std::pair<uint8_t*, uint64_t>> held;
+uintptr_t heldLp = 0, heldSender = 0;
+void** sendSlot = nullptr;
+SendFn oSend = nullptr;
+PaipFn oPaip = nullptr;
+HandleFn oText = nullptr, oStart = nullptr;
+thread_local bool inPaip = false;
+uint64_t spamAt = 0;
+bool slotFailed = false;
+const std::string kNoText;
+
+std::string SpamProblem(const std::string& t) {
+    if (t.find_first_not_of(" \t") == std::string::npos) return "Type a message first";
+    if (t.size() > kSpamMax) return "The message is too long: at most 256 letters";
+    if (t[t.find_first_not_of(" \t")] == '/') return "Chat spammer sends chat, not commands";
+    for (char c : t)
+        if ((unsigned char)c < 32) return "The message can't have line breaks";
+    return {};
+}
+
+std::vector<std::pair<uint8_t*, uint64_t>> TakeHeld() {
+    std::vector<std::pair<uint8_t*, uint64_t>> out;
+    std::lock_guard<std::mutex> l(heldLock);
+    out.swap(held);
+    return out;
+}
+
+void FreeHeld(uint8_t* b) {
+    __try {
+        ((void(__fastcall*)(void*, int))Val<uintptr_t>(Val<uintptr_t>((uintptr_t)b)))(b, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    _aligned_free(b);
+}
+
+bool SendNow(uintptr_t sender, uintptr_t pkt) {
+    __try {
+        oSend(sender, pkt);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void Drop() {
+    for (auto& h : TakeHeld()) FreeHeld(h.first);
+}
+
+void Flush(uintptr_t sender) {
+    for (auto& h : TakeHeld()) {
+        if (sender && oSend) SendNow(sender, (uintptr_t)h.first);
+        FreeHeld(h.first);
+    }
+}
+
+void __fastcall hkSend(uintptr_t sender, uintptr_t pkt) {
+    HookGuard hg;
+    if (inPaip && (uintptr_t)_ReturnAddress() == base + kPaipSent && Val<uintptr_t>(pkt) == base + kPaipVtable) {
+        if (uint8_t* b = (uint8_t*)_aligned_malloc(kPaipSize, 16)) {
+            std::memcpy(b, (void*)pkt, kPaipSize);
+            std::memset((void*)(pkt + 0xb0), 0, 0x28);
+            std::lock_guard<std::mutex> l(heldLock);
+            held.push_back({b, Now()});
+            return;
+        }
+    }
+    oSend(sender, pkt);
+}
+
+bool InstallSend(uintptr_t sender) {
+    uintptr_t vt = Val<uintptr_t>(sender);
+    if (sendSlot) return vt + 0x10 == (uintptr_t)sendSlot;
+    if (slotFailed) return false;
+    uintptr_t fn = vt ? Val<uintptr_t>(vt + 0x10) : 0;
+    bool ok = vt >= base && vt < base + imageSize && fn >= base && fn < base + imageSize && Val<uintptr_t>(base + kPaipVtable) == base + kPaipFree;
+    if (!ok || !SwapSlot((void**)(vt + 0x10), (void*)&hkSend, (void**)&oSend)) {
+        slotFailed = true;
+        LOG("blink: packet sender not usable");
+        return false;
+    }
+    sendSlot = (void**)(vt + 0x10);
+    return true;
+}
+
+void StopSpam(const char* why) {
+    spamBlocked = true;
+    if (spamOn.exchange(false)) Note(why);
+}
+
+void StopBlink(const char* why) {
+    blinkBlocked = true;
+    if (blinkOn.exchange(false)) Note(why);
+}
+
+void FreeGameString(uint8_t* s) {
+    uint64_t cap = *(uint64_t*)(s + 0x18);
+    if (cap >= 16) ShapeFree(*(uintptr_t*)s, (size_t)cap + 1);
+}
+
+int ChatRaw(uintptr_t ci, uintptr_t lp, const std::string& text) {
+    alignas(16) uint8_t pkt[0x100] = {};
+    alignas(8) uint8_t plat[32] = {};
+    alignas(8) uint8_t filtered[0x28] = {};
+    __try {
+        uintptr_t ref = ((uintptr_t(__fastcall*)(uintptr_t))cmd::SlotFn(ci, 153))(ci);
+        uintptr_t user = ref ? Val<uintptr_t>(ref) : 0;
+        const void* xuid = &kNoText;
+        if (user && !((bool(__fastcall*)(uintptr_t))cmd::SlotFn(user, 3))(user)) {
+            const void* x = ((const void*(__fastcall*)(uintptr_t, int))cmd::SlotFn(user, 21))(user, 1);
+            if (x) xuid = x;
+        }
+        ((void*(__fastcall*)(uintptr_t, void*))cmd::SlotFn(ci, 119))(ci, plat);
+        ((void*(__fastcall*)(void*, const void*, const void*, void*, const void*, const void*))(base + 0x607e100))(
+            pkt, (const void*)(lp + 0xc00), &text, filtered, xuid, plat);
+        FreeGameString(plat);
+        uintptr_t sender = ((uintptr_t(__fastcall*)(uintptr_t))cmd::SlotFn(ci, 264))(ci);
+        if (sender) ((SendFn)cmd::SlotFn(sender, 2))(sender, (uintptr_t)pkt);
+        ((void(__fastcall*)(void*, int))Val<uintptr_t>(*(uintptr_t*)pkt))(pkt, 0);
+        return sender ? 1 : -2;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+void SpamTick(uintptr_t lp, uint64_t now) {
+    if (!spamOn.load() || spamBlocked.load() || stopping.load()) {
+        spamAt = 0;
+        return;
+    }
+    if (managedChat.load()) return StopSpam("Chat spammer can't send here: this server uses signed chat");
+    std::string text;
+    {
+        std::lock_guard<std::mutex> l(textLock);
+        text = spamText;
+    }
+    std::string bad = SpamProblem(text);
+    if (!bad.empty()) return StopSpam(("Chat spammer stopped: " + bad).c_str());
+    uint64_t wait = (uint64_t)(std::max(3.0f, spamDelay.load()) * 1000.0f);
+    if (spamAt && now - spamAt < wait) return;
+    uintptr_t ci = clientCi.load();
+    if (!ci || Val<uintptr_t>(ci + 0x278) != lp || mem::Str(lp + 0xc00).empty()) return;
+    if (!cmd::SlotIs(ci, 153, kCiUser) || !cmd::SlotIs(ci, 119, kCiPlatform) || !cmd::SlotIs(ci, 264, kCiSender))
+        return StopSpam("Chat spammer can't send in this version");
+    spamAt = now;
+    int r = ChatRaw(ci, lp, text);
+    if (r != 1) {
+        LOG("chat spammer: %d", r);
+        StopSpam("Chat spammer could not send");
+    }
+}
+
+std::string Plain(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == 0xc2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0xa7) {
+            i += 2;
+            continue;
+        }
+        out += (char)std::tolower(c);
+    }
+    return out;
+}
+
+bool Warns(std::string s, const std::string& mine, const std::string& name) {
+    for (const std::string* cut : {&mine, &name})
+        if (cut->size() >= 4)
+            for (size_t at = s.find(*cut); at != std::string::npos; at = s.find(*cut, at)) s.erase(at, cut->size());
+    static const char* kWords[] = {"mute", "spam", "slow down", "too fast", "too quick", "wait", "cooldown", "cool down", "flood", "repeat",
+                                   "warn", "kick", "chat is disabled", "chat is off", "can't chat", "cannot chat", "not allowed to chat"};
+    for (const char* w : kWords)
+        if (s.find(w) != std::string::npos) return true;
+    return false;
+}
+
+void CheckText(uintptr_t p) {
+    uint8_t idx = Val<uint8_t>(p + 0xe8, 0xff), type = Val<uint8_t>(p + 0xa0);
+    if (idx > 2) return;
+    if (idx == 1 && type == 1 && !mem::Str(p + 0xa8, 512).empty()) return;
+    std::vector<std::string> parts{mem::Str(p + (idx == 1 ? 0xc8 : 0xa8), 4096)};
+    if (idx == 2) {
+        uintptr_t b = Val<uintptr_t>(p + 0xc8), e = Val<uintptr_t>(p + 0xd0);
+        for (int i = 0; b && b < e && i < 16; b += 0x20, ++i) parts.push_back(mem::Str(b, 1024));
+    }
+    std::string mine, name;
+    {
+        std::lock_guard<std::mutex> l(textLock);
+        mine = Plain(spamText);
+    }
+    {
+        std::lock_guard<std::mutex> l(tools::nameLock);
+        name = Plain(tools::myName);
+    }
+    for (const std::string& part : parts)
+        if (!part.empty() && Warns(Plain(part), mine, name)) {
+            LOG("chat spammer: stopped by a server message");
+            return StopSpam("Chat spammer stopped: the server warned you");
+        }
+}
+
+void __fastcall hkText(uintptr_t h, uintptr_t id, uintptr_t p) {
+    HookGuard hg;
+    if (active.load() && spamOn.load()) CheckText(p);
+    oText(h, id, p);
+}
+
+void __fastcall hkStart(uintptr_t h, uintptr_t id, uintptr_t p) {
+    HookGuard hg;
+    oStart(h, id, p);
+    uintptr_t mcc = Val<uintptr_t>(h + 0x2b8);
+    bool on = mcc && Val<uint8_t>(mcc + 0x200) == 1;
+    managedChat = on;
+    if (on) LOG("server uses signed chat");
+}
+
+void __fastcall hkPaip(uintptr_t lp) {
+    HookGuard hg;
+    if (!active.load()) return oPaip(lp);
+    uintptr_t sender = Val<uintptr_t>(lp + 0x838);
+    uint64_t now = Now();
+    if (lp != heldLp || sender != heldSender) {
+        Drop();
+        heldLp = lp;
+        heldSender = sender;
+    }
+    bool want = blinkOn.load() && !blinkBlocked.load() && !stopping.load() && sender;
+    size_t n = 0;
+    uint64_t first = 0;
+    {
+        std::lock_guard<std::mutex> l(heldLock);
+        n = held.size();
+        if (n) first = held.front().second;
+    }
+    if (want && n && (now - first >= kBlinkMax || n >= kBlinkCap)) {
+        want = false;
+        StopBlink("Blink let go after 3 seconds: others see you where you are now");
+    }
+    if (!want && n) Flush(sender);
+    if (want && !InstallSend(sender)) {
+        want = false;
+        StopBlink("Blink can't work in this version");
+    }
+    SpamTick(lp, now);
+    inPaip = want;
+    oPaip(lp);
+    inPaip = false;
+}
+
+void Left() {
+    managedChat = false;
+    spamAt = 0;
+    if (spamOn.load()) StopSpam("Chat spammer stopped: you left the world");
+    if (blinkOn.load()) StopBlink("Blink is off: you left the world");
+    Drop();
+}
+
+void Stop() {
+    stopping = true;
+    spamOn = blinkOn = false;
+    for (int i = 0; i < 30; ++i) {
+        {
+            std::lock_guard<std::mutex> l(heldLock);
+            if (held.empty()) break;
+        }
+        Sleep(10);
+    }
+    if (sendSlot && *sendSlot == (void*)&hkSend) SwapSlot(sendSlot, (void*)oSend, nullptr);
+    sendSlot = nullptr;
+}
+
+}
+
 bool Hook(T t, void* fn, void** orig) {
     Target& g = targets[t];
     if (!g.ok) {
@@ -3695,6 +4003,7 @@ core::Feature *fScaffold = nullptr, *fAirPlace = nullptr, *fFastPlace = nullptr,
               *fWorldEdit = nullptr, *fBrush = nullptr, *fBrushSize = nullptr, *fTpClick = nullptr;
 core::Feature *fSchemOpacity = nullptr, *fSchemLayer = nullptr;
 core::Feature *fSteal = nullptr, *fArmor = nullptr;
+core::Feature *fBlink = nullptr, *fSpam = nullptr, *fSpamMsg = nullptr, *fSpamDelay = nullptr;
 core::Feature *fReach = nullptr, *fReachDist = nullptr, *fHitbox = nullptr, *fHitboxSize = nullptr, *fCrit = nullptr, *fVelocity = nullptr,
               *fVelocityKb = nullptr;
 std::vector<core::Feature*> partPick;
@@ -3731,19 +4040,27 @@ void Remember(core::Model& m) {
     }
 }
 
-bool fromFile = false;
+std::vector<std::string> fromFileIds;
 std::wstring keptCheck;
-uint64_t keptCheckAt = 0;
+std::atomic<uint64_t> keptCheckAt{0};
+std::atomic<bool> unloading{false};
+std::mutex keptLock;
+std::vector<std::string> keptIds;
 
 void KeptCheckWrite(const std::vector<std::string>& ids) {
     if (keptCheck.empty() || ids.empty()) return;
+    std::lock_guard<std::mutex> l(keptLock);
+    for (const std::string& id : ids)
+        if (std::find(keptIds.begin(), keptIds.end(), id) == keptIds.end()) keptIds.push_back(id);
     std::ofstream o(fs::path(keptCheck), std::ios::binary | std::ios::trunc);
-    for (const std::string& id : ids) o << id << "\n";
+    for (const std::string& id : keptIds) o << id << "\n";
     keptCheckAt = Now();
 }
 
 void KeptCheckClear() {
+    std::lock_guard<std::mutex> l(keptLock);
     keptCheckAt = 0;
+    keptIds.clear();
     if (!keptCheck.empty()) DeleteFileW(keptCheck.c_str());
 }
 
@@ -3790,9 +4107,15 @@ void Restore(core::Model& m) {
         }
     rememberedValues.swap(waitingValues);
     if (!n) return;
-    if (fromFile) KeptCheckWrite(back);
-    Note(std::to_string(n) + (n == 1 ? " module" : " modules") + (fromFile ? " from last time" : "") + (n == 1 ? " is back on" : " are back on"));
-    fromFile = false;
+    std::vector<std::string> mark;
+    for (const std::string& id : back) {
+        auto at = std::find(fromFileIds.begin(), fromFileIds.end(), id);
+        if (at == fromFileIds.end()) continue;
+        mark.push_back(id);
+        fromFileIds.erase(at);
+    }
+    KeptCheckWrite(mark);
+    Note(std::to_string(n) + (n == 1 ? " module" : " modules") + (mark.empty() ? "" : " from last time") + (n == 1 ? " is back on" : " are back on"));
 }
 
 void KeepLoad(core::Model& m) {
@@ -3814,10 +4137,12 @@ void KeepLoad(core::Model& m) {
         }
         if (f.kind == core::Kind::Toggle && f.counts && s.on && !f.on) {
             if (std::find(remembered.begin(), remembered.end(), f.id) == remembered.end()) remembered.push_back(f.id);
+            fromFileIds.push_back(f.id);
             ++n;
         } else if (f.kind == core::Kind::Slider && std::fabs(s.value - f.value) > 0.0001f) {
             if (f.counts) {
                 rememberedValues.push_back({f.id, s.value});
+                fromFileIds.push_back(f.id);
                 ++n;
             } else {
                 f.value = s.value;
@@ -3825,7 +4150,6 @@ void KeepLoad(core::Model& m) {
             }
         }
     }
-    fromFile = n > 0;
     LOG("settings: %d modules from last time come back on in a world where they can run", n);
     if (skipped) {
         LOG("settings: the game closed right after these came back on last time, so they stay off: %s", skippedNames.c_str());
@@ -3872,6 +4196,7 @@ void Decide(core::Model& m, World w) {
 }
 
 void UpdateWorld(core::Model& m, ui::Menu& menu) {
+    if (unloading.load()) return;
     uint64_t now = Now();
     uint64_t p = prepAt.load();
     bool live = p && now - p < 1500;
@@ -4024,6 +4349,17 @@ void Sync(core::Model& m) {
     tools::boxOn = On(fWorldEdit);
     cmd::stealOn = On(fSteal);
     cmd::armorOn = On(fArmor);
+    if (net::spamBlocked.load() && fSpam && fSpam->on) core::SetFeature(m, *fSpam, false);
+    if (net::blinkBlocked.load() && fBlink && fBlink->on) core::SetFeature(m, *fBlink, false);
+    if (!On(fSpam)) net::spamBlocked = false;
+    if (!On(fBlink)) net::blinkBlocked = false;
+    net::spamOn = On(fSpam) && !net::spamBlocked.load();
+    net::blinkOn = On(fBlink) && !net::blinkBlocked.load();
+    net::spamDelay = Value(fSpamDelay, 5.0f);
+    if (fSpamMsg && !fSpamMsg->inputs.empty()) {
+        std::lock_guard<std::mutex> l(net::textLock);
+        if (net::spamText != fSpamMsg->inputs[0]) net::spamText = fSpamMsg->inputs[0];
+    }
     tools::brushOn = On(fBrush);
     tools::brushSize = Value(fBrushSize, 3.0f);
     tools::tpClickOn = On(fTpClick);
@@ -4549,6 +4885,9 @@ bool Attach(std::string& why) {
     Hook(tMoveRel, (void*)&hkMoveRel, (void**)&oMoveRel);
     Hook(tAutoStep, (void*)&hkAutoStep, (void**)&oAutoStep);
     Hook(tLocateOut, (void*)&cmd::hkSetPos, (void**)&cmd::oSetPos);
+    Hook(tPaipSend, (void*)&net::hkPaip, (void**)&net::oPaip);
+    Hook(tTextRecv, (void*)&net::hkText, (void**)&net::oText);
+    Hook(tStartGame, (void*)&net::hkStart, (void**)&net::oStart);
     if (targets[tReachCap].ok && !reach::Patch()) LOG("reach: could not change the hit distance");
     bool raw = HookIat();
     LOG("mouse hook %s", raw ? "installed" : "not found");
@@ -4595,6 +4934,10 @@ void WireWorld(core::Model& m) {
         });
     }
     Action(m, "we_corner1", [](core::Feature&) { tools::wantCorner = 1; });
+    Action(m, "chat_message", [](core::Feature& f) {
+        std::string bad = net::SpamProblem(f.inputs.empty() ? std::string() : f.inputs[0]);
+        f.result = bad.empty() ? "Saved. Turn on Chat spammer to send it" : bad;
+    });
     Action(m, "we_corner2", [](core::Feature&) { tools::wantCorner = 2; });
     Action(m, "we_fill", [](core::Feature& f) {
         std::string b = tools::BlockId(f.inputs.empty() ? std::string() : f.inputs[0]);
@@ -4903,6 +5246,10 @@ void Wire(core::Model& m) {
     fWorldEdit = get("worldedit");
     fSchemOpacity = get("schematic_opacity");
     fSteal = get("cheststealer");
+    fBlink = get("blink");
+    fSpam = get("chat_spammer");
+    fSpamMsg = get("chat_message");
+    fSpamDelay = get("chat_delay");
     fArmor = get("autoarmor");
     fSchemLayer = get("schematic_layer");
     fBrush = get("brush");
@@ -5000,6 +5347,11 @@ void Wire(core::Model& m) {
     ready(fSteal, stacks && targets[tBlockEntity].ok && targets[tActorBlocks].ok, noRunner);
     ready(fArmor, stacks && targets[tArmorSlot].ok && targets[tArmorBox].ok, noRunner);
     ready(get("spawn_items"), stacks && targets[tStackMake].ok, noRunner);
+    ready(fBlink, targets[tPaipSend].hooked && Val<uintptr_t>(base + net::kPaipVtable) == base + net::kPaipFree, changed);
+    bool chat = targets[tPaipSend].hooked && targets[tChatMake].ok && targets[tTextRecv].hooked;
+    ready(fSpam, chat, changed);
+    ready(fSpamMsg, chat, changed);
+    ready(fSpamDelay, chat, changed);
 }
 
 void Frame(core::Model& m, ui::Menu& menu) {
@@ -5068,6 +5420,8 @@ std::vector<std::string> TakeNotes() {
     return out;
 }
 
+void BeginUnload() { unloading = true; }
+
 bool Shutdown() {
     fbOn = false;
     zoomOn = false;
@@ -5087,6 +5441,7 @@ bool Shutdown() {
     tools::scaffoldOn = tools::airPlaceOn = tools::fastPlaceOn = tools::fastBreakOn = tools::instaOn = tools::nukerOn = tools::infReachOn = false;
     tools::autoToolOn = tools::boxOn = tools::brushOn = tools::tpClickOn = false;
     cmd::stealOn = cmd::armorOn = false;
+    net::Stop();
     phaseOn = false;
     if (keptCheckAt) KeptCheckClear();
     cmd::Clear();
@@ -5113,6 +5468,8 @@ bool Detach() {
     reach::Unpatch();
     Sleep(50);
     for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
+    net::Drop();
+    if (keptCheckAt.load()) KeptCheckClear();
     return inHook.load() == 0;
 }
 
