@@ -40,6 +40,10 @@ const double kChamsRetry = 5.0;
 const size_t kMaxTargets = 120;
 const size_t kMaxPainted = 64;
 const size_t kMaxParts = 24;
+const size_t kMaxBodies = 16;
+const float kBodyReach = 8.0f;
+const float kBodyMax = 12.0f;
+const float kBodyShare = 0.6f;
 const float kMinRange = 10.0f;
 const float kMaxRange = 500.0f;
 const float kDefaultRange = 150.0f;
@@ -65,7 +69,7 @@ struct Refs {
     Class *manager = nullptr, *actor = nullptr, *types = nullptr, *typeIds = nullptr, *classIds = nullptr, *localPlayer = nullptr;
     Class *boltEntity = nullptr, *boltCore = nullptr, *playerState = nullptr, *tracker = nullptr, *mpUtil = nullptr,
           *remoteSetup = nullptr;
-    Class *skinned = nullptr, *shader = nullptr, *material = nullptr, *layerMask = nullptr, *pass = nullptr, *volume = nullptr,
+    Class *renderer = nullptr, *skinned = nullptr, *shader = nullptr, *material = nullptr, *layerMask = nullptr, *pass = nullptr, *volume = nullptr,
           *drawPass = nullptr;
     Fld mgrInstance, mgrActive, acId, acDead, acCtrl, acCapRadius, acCapHeight, acCapCenter, acScale, acStats, lpMainCam;
     Fld trInstance, trEntities, mpEntities, rsName, rsAnimator, beEntity, enSerializer;
@@ -73,16 +77,17 @@ struct Refs {
         dpShaderPass;
     Method *actorClass = nullptr, *isFriendly = nullptr, *health = nullptr, *maxHealth = nullptr, *colBounds = nullptr;
     Method *beAttached = nullptr, *beControl = nullptr, *stateName = nullptr, *animBone = nullptr;
-    Method *camView = nullptr, *camProj = nullptr, *camMask = nullptr;
+    Method *camView = nullptr, *camProj = nullptr, *camMask = nullptr, *rendBounds = nullptr, *rendEnabled = nullptr;
     Method *goCtor = nullptr, *goGetLayer = nullptr, *goSetLayer = nullptr, *layerName = nullptr, *shaderFind = nullptr,
            *matCtor = nullptr, *matColor = nullptr, *addPass = nullptr;
     int timmy = 8, robby = 9, virginia = 10, playerRobby = 100, cannibal = 1, creepy = 2, animal = 3, headBone = 10;
     int injection = 2, queueAll = 10, modeMaterial = 1, always = 8, forward = 0;
     std::string names[kTypes];
+    std::string keys[kTypes];
 } R;
 
 struct Support {
-    bool esp = false, actors = false, players = false, health = false, chams = false;
+    bool esp = false, actors = false, players = false, health = false, chams = false, bodies = false;
 } A;
 
 struct TypeInfo {
@@ -101,14 +106,18 @@ struct Entry {
     uint32_t h = 0;
     Object* raw = nullptr;
     int kind = K_ENEMY;
+    int type = 0;
     bool player = false;
     bool keep = false;
+    bool useBody = false;
     std::string name;
     float health = -1.0f;
     float dist = 0;
     uint32_t head = 0;
-    double headAt = 0, nameAt = 0, partsAt = 0;
+    double headAt = 0, nameAt = 0, partsAt = 0, bodiesAt = 0, measureAt = 0;
+    Vec3 bodyOff{}, bodyExt{};
     std::vector<uint32_t> parts;
+    std::vector<uint32_t> bodies;
 };
 std::unordered_map<Object*, Entry> tracked;
 
@@ -315,12 +324,20 @@ void UnpinParts(Entry& e) {
     e.partsAt = 0;
 }
 
+void UnpinBodies(Entry& e) {
+    for (uint32_t h : e.bodies) il2::Unpin(h);
+    e.bodies.clear();
+    e.bodiesAt = 0;
+}
+
 void Forget(Entry& e) {
     if (e.h) il2::Unpin(e.h);
     if (e.head) il2::Unpin(e.head);
     UnpinParts(e);
+    UnpinBodies(e);
     e.h = 0;
     e.head = 0;
+    e.useBody = false;
 }
 
 void ForgetAll() {
@@ -527,6 +544,93 @@ void Paint(bool want, Object* cam, float range, const bool* kinds, double now) {
     }
 }
 
+bool CollisionBox(Object* o, Bounds& b) {
+    Object* ctl = R.colBounds ? un::Ref(o, R.acCtrl) : nullptr;
+    if (ctl && un::Alive(ctl)) {
+        bool ok = false;
+        Object* r = un::Call(R.colBounds, ctl, {}, &ok);
+        Bounds x = ok ? il2::Result<Bounds>(r, Bounds{}) : Bounds{};
+        if (ok && Finite(x.center) && Finite(x.extents) && x.extents.y > 0.05f && x.extents.y < 10.0f && x.extents.x >= 0.0f &&
+            x.extents.x < 10.0f && x.extents.z >= 0.0f && x.extents.z < 10.0f) {
+            b = x;
+            return true;
+        }
+    }
+    Vec3 root;
+    if (!Pos(o, root)) return false;
+    float h = un::Val<float>(o, R.acCapHeight);
+    float rad = un::Val<float>(o, R.acCapRadius);
+    Vec3 cc = un::Val<Vec3>(o, R.acCapCenter);
+    float s = un::Val<float>(o, R.acScale, 1.0f);
+    if (!(s > 0.05f && s < 20.0f)) s = 1.0f;
+    if (h > 0.05f && h < 20.0f && Finite(cc) && std::fabs(cc.y) < 20.0f) {
+        float r = rad > 0.05f && rad < 10.0f ? rad : 0.35f;
+        b.center = un::Add(root, Vec3{0, cc.y * s, 0});
+        b.extents = Vec3{r * s, h * s * 0.5f, r * s};
+        return Finite(b.center);
+    }
+    b.center = un::Add(root, Vec3{0, 0.9f, 0});
+    b.extents = Vec3{0.35f, 0.9f, 0.35f};
+    return true;
+}
+
+void RefreshBodies(Entry& e, Object* o, double now) {
+    UnpinBodies(e);
+    e.bodiesAt = now + kPartsEvery;
+    for (Object* r : un::CompsInChildren(o, R.skinned, false)) {
+        if (e.bodies.size() >= kMaxBodies) break;
+        if (r) e.bodies.push_back(il2::Weak(r));
+    }
+}
+
+bool BodyBounds(Entry& e, Object* o, Vec3 root, double now, Bounds& out) {
+    if (now >= e.bodiesAt) RefreshBodies(e, o, now);
+    Vec3 lo{FLT_MAX, FLT_MAX, FLT_MAX}, hi{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    int n = 0;
+    for (uint32_t h : e.bodies) {
+        Object* r = il2::Pinned(h);
+        if (!r || !un::Alive(r)) continue;
+        if (R.rendEnabled && !un::CallBool(R.rendEnabled, r, {}, false)) continue;
+        bool ok = false;
+        Object* res = un::Call(R.rendBounds, r, {}, &ok);
+        if (!ok || !res) continue;
+        Bounds x = il2::Result<Bounds>(res, Bounds{});
+        if (!Finite(x.center) || !Finite(x.extents)) continue;
+        if (!(x.extents.x >= 0.0f && x.extents.y >= 0.0f && x.extents.z >= 0.0f)) continue;
+        if (x.extents.x > kBodyMax || x.extents.y > kBodyMax || x.extents.z > kBodyMax) continue;
+        if (!(un::Dist(x.center, root) < kBodyReach)) continue;
+        lo = Vec3{std::min(lo.x, x.center.x - x.extents.x), std::min(lo.y, x.center.y - x.extents.y), std::min(lo.z, x.center.z - x.extents.z)};
+        hi = Vec3{std::max(hi.x, x.center.x + x.extents.x), std::max(hi.y, x.center.y + x.extents.y), std::max(hi.z, x.center.z + x.extents.z)};
+        ++n;
+    }
+    if (!n) return false;
+    out.center = un::Mul(un::Add(lo, hi), 0.5f);
+    out.extents = un::Mul(un::Sub(hi, lo), 0.5f);
+    float big = std::max(out.extents.x, std::max(out.extents.y, out.extents.z));
+    return Finite(out.center) && Finite(out.extents) && big > 0.02f && big < kBodyMax;
+}
+
+float Volume(const Bounds& b) { return std::max(b.extents.x, 0.01f) * std::max(b.extents.y, 0.01f) * std::max(b.extents.z, 0.01f); }
+
+void MeasureBody(Entry& e, Object* o, double now) {
+    if (!A.bodies) {
+        e.useBody = false;
+        return;
+    }
+    if (now < e.measureAt) return;
+    e.measureAt = now + 1.5;
+    Vec3 root;
+    Bounds col, body;
+    if (!Pos(o, root) || !CollisionBox(o, col) || !BodyBounds(e, o, root, now, body)) return;
+    if (!(Volume(body) < Volume(col) * kBodyShare)) {
+        e.useBody = false;
+        return;
+    }
+    e.useBody = true;
+    e.bodyOff = un::Sub(body.center, root);
+    e.bodyExt = body.extents;
+}
+
 struct Cand {
     Object* o = nullptr;
     int kind = K_ENEMY;
@@ -535,7 +639,9 @@ struct Cand {
     float dist = 0;
 };
 
-void Scan(Vec3 eye, float range, const bool* kinds, bool health, double now) {
+bool TypeShown(const bool* types, int type) { return type <= 0 || type >= kTypes || types[type]; }
+
+void Scan(Vec3 eye, float range, const bool* kinds, const bool* types, bool health, double now) {
     std::vector<Cand> cands;
     float reach = range + 10.0f;
     if (A.actors && (kinds[K_ENEMY] || kinds[K_ANIMAL] || kinds[K_MATE])) {
@@ -548,7 +654,7 @@ void Scan(Vec3 eye, float range, const bool* kinds, bool health, double now) {
                 if (!a || !un::Alive(a) || un::Val<bool>(a, R.acDead)) continue;
                 int type = un::Val<int>(a, R.acId, -1);
                 int kind = KindOfType(type);
-                if (kind < 0 || !kinds[kind]) continue;
+                if (kind < 0 || !kinds[kind] || !TypeShown(types, type)) continue;
                 Vec3 p;
                 if (!Pos(a, p)) continue;
                 float d = un::Dist(p, eye);
@@ -599,6 +705,7 @@ void Scan(Vec3 eye, float range, const bool* kinds, bool health, double now) {
         Entry& e = it->second;
         e.keep = true;
         e.kind = k.kind;
+        e.type = k.type;
         e.dist = k.dist;
         if (e.player) {
             if (now >= e.nameAt) {
@@ -615,6 +722,7 @@ void Scan(Vec3 eye, float range, const bool* kinds, bool health, double now) {
             e.health = -1.0f;
         } else {
             e.health = health ? HealthOf(k.o) : -1.0f;
+            MeasureBody(e, k.o, now);
         }
     }
     for (auto it = tracked.begin(); it != tracked.end();) {
@@ -627,34 +735,16 @@ void Scan(Vec3 eye, float range, const bool* kinds, bool health, double now) {
     }
 }
 
-bool ActorBox(Object* o, Bounds& b) {
-    Object* ctl = R.colBounds ? un::Ref(o, R.acCtrl) : nullptr;
-    if (ctl && un::Alive(ctl)) {
-        bool ok = false;
-        Object* r = un::Call(R.colBounds, ctl, {}, &ok);
-        Bounds x = ok ? il2::Result<Bounds>(r, Bounds{}) : Bounds{};
-        if (ok && Finite(x.center) && Finite(x.extents) && x.extents.y > 0.05f && x.extents.y < 10.0f && x.extents.x >= 0.0f &&
-            x.extents.x < 10.0f && x.extents.z >= 0.0f && x.extents.z < 10.0f) {
-            b = x;
+bool ActorBox(const Entry& e, Object* o, Bounds& b) {
+    if (e.useBody) {
+        Vec3 root;
+        if (Pos(o, root)) {
+            b.center = un::Add(root, e.bodyOff);
+            b.extents = e.bodyExt;
             return true;
         }
     }
-    Vec3 root;
-    if (!Pos(o, root)) return false;
-    float h = un::Val<float>(o, R.acCapHeight);
-    float rad = un::Val<float>(o, R.acCapRadius);
-    Vec3 cc = un::Val<Vec3>(o, R.acCapCenter);
-    float s = un::Val<float>(o, R.acScale, 1.0f);
-    if (!(s > 0.05f && s < 20.0f)) s = 1.0f;
-    if (h > 0.05f && h < 20.0f && Finite(cc) && std::fabs(cc.y) < 20.0f) {
-        float r = rad > 0.05f && rad < 10.0f ? rad : 0.35f;
-        b.center = un::Add(root, Vec3{0, cc.y * s, 0});
-        b.extents = Vec3{r * s, h * s * 0.5f, r * s};
-        return Finite(b.center);
-    }
-    b.center = un::Add(root, Vec3{0, 0.9f, 0});
-    b.extents = Vec3{0.35f, 0.9f, 0.35f};
-    return true;
+    return CollisionBox(o, b);
 }
 
 bool PlayerBox(const Entry& e, Object* o, Bounds& b) {
@@ -714,7 +804,7 @@ void Publish() {
     visible = shown.valid;
 }
 
-void Build(const Mat4& view, const Mat4& proj, Vec3 eye, float range, const bool* kinds, const Snap& s) {
+void Build(const Mat4& view, const Mat4& proj, Vec3 eye, float range, const bool* kinds, const bool* types, const Snap& s) {
     std::copy(view.m, view.m + 16, staged.view);
     std::copy(proj.m, proj.m + 16, staged.proj);
     staged.valid = true;
@@ -725,12 +815,12 @@ void Build(const Mat4& view, const Mat4& proj, Vec3 eye, float range, const bool
     staged.lines = s.On("esp_lines");
     staged.dots.clear();
     for (auto& [key, e] : tracked) {
-        if (!kinds[e.kind]) continue;
+        if (!kinds[e.kind] || (!e.player && !TypeShown(types, e.type))) continue;
         Object* o = il2::Pinned(e.h);
         if (!o || o != e.raw || !un::Alive(o)) continue;
         if (!e.player && un::Val<bool>(o, R.acDead)) continue;
         Bounds b;
-        if (!(e.player ? PlayerBox(e, o, b) : ActorBox(o, b))) continue;
+        if (!(e.player ? PlayerBox(e, o, b) : ActorBox(e, o, b))) continue;
         float d = un::Dist(b.center, eye);
         if (!(d <= range)) continue;
         Dot dot;
@@ -785,7 +875,10 @@ bool Resolve(std::string& err) {
     R.robby = Enum(R.typeIds, "Robby", 9);
     R.virginia = Enum(R.typeIds, "Virginia", 10);
     R.playerRobby = Enum(R.typeIds, "PlayerRobby", 100);
-    for (int i = 0; i < kTypes; ++i) R.names[i] = R.typeIds ? Plain(il2::EnumName(R.typeIds, i)) : std::string();
+    for (int i = 0; i < kTypes; ++i) {
+        R.names[i] = R.typeIds ? Plain(il2::EnumName(R.typeIds, i)) : std::string();
+        R.keys[i] = "espt_" + std::to_string(i);
+    }
     if (R.robby > 0 && R.robby < kTypes) R.names[R.robby] = "Kelvin";
     if (R.virginia > 0 && R.virginia < kTypes) R.names[R.virginia] = "Virginia";
     R.colBounds = un::E.collider ? un::M(un::E.collider, "get_bounds", 0) : nullptr;
@@ -824,6 +917,11 @@ bool Resolve(std::string& err) {
     if (un::E.animator) R.animBone = un::M(un::E.animator, "GetBoneTransform", 1);
     R.headBone = Enum(un::C("UnityEngine.AnimationModule", "UnityEngine", "HumanBodyBones"), "Head", 10);
 
+    R.renderer = un::C(kCore, "UnityEngine", "Renderer");
+    if (R.renderer) {
+        R.rendBounds = il2::Getter(R.renderer, "bounds");
+        R.rendEnabled = il2::Getter(R.renderer, "enabled");
+    }
     R.skinned = un::C(kCore, "UnityEngine", "SkinnedMeshRenderer");
     R.shader = un::C(kCore, "UnityEngine", "Shader");
     R.material = un::C(kCore, "UnityEngine", "Material");
@@ -869,12 +967,13 @@ bool Resolve(std::string& err) {
     A.players = R.beAttached && R.beControl && ((R.trInstance && R.trEntities) || R.mpEntities);
     A.esp = (A.actors || A.players) && R.camView && R.camProj && un::E.trGetPosition;
     A.health = A.esp && A.actors && R.health && R.maxHealth && R.acStats && !R.acStats.isStatic;
+    A.bodies = A.esp && A.actors && R.skinned && R.rendBounds && un::E.compGetComponentsInChildren;
     bool passFields = R.cpvInjection && R.cpEnabled && R.dpQueue && R.dpLayer && R.dpMode && R.dpMaterial && R.dpPassName && R.dpDepth &&
                       R.dpCompare && R.dpDepthWrite && R.dpStencil && R.dpShaderPass;
     A.chams = A.esp && R.skinned && R.shaderFind && R.matCtor && R.matColor && R.layerName && R.goCtor && R.goGetLayer && R.goSetLayer &&
               R.camMask && R.volume && R.drawPass && R.addPass && passFields && un::E.gameObject && un::E.goAddComponent &&
               un::E.destroy && un::E.collider && un::E.compGetComponentsInChildren;
-    LOG("esp: actors %d, players %d, health %d, chams %d", A.actors, A.players, A.health, A.chams);
+    LOG("esp: actors %d, players %d, health %d, chams %d, bodies %d", A.actors, A.players, A.health, A.chams, A.bodies);
     if (!A.esp) {
         err = "the game's camera or characters were not found";
         return false;
@@ -886,6 +985,7 @@ bool Supported(const std::string& id) {
     if (id == "esp" || id == "esp_range" || id == "esp_box" || id == "esp_name" || id == "esp_distance" || id == "esp_lines")
         return A.esp;
     if (id == "esp_enemies" || id == "esp_animals" || id == "esp_companions") return A.esp && A.actors;
+    if (id.rfind("espt_", 0) == 0) return A.esp && A.actors;
     if (id == "esp_players") return A.esp && A.players;
     if (id == "esp_health") return A.health;
     if (id == "esp_chams") return A.chams;
@@ -901,6 +1001,11 @@ void Tick(const Ctx& c) {
     float range = std::clamp(c.s.Value("esp_range", kDefaultRange), kMinRange, kMaxRange);
     bool kinds[K_COUNT] = {A.actors && c.s.On("esp_enemies"), A.actors && c.s.On("esp_animals"), A.players && c.s.On("esp_players"),
                            A.actors && c.s.On("esp_companions")};
+    bool types[kTypes];
+    for (int i = 0; i < kTypes; ++i) {
+        auto it = c.s.on.find(R.keys[i]);
+        types[i] = it == c.s.on.end() || it->second;
+    }
     bool chams = A.chams && c.s.On("esp_chams");
     Object* cam = nullptr;
     Mat4 view{}, proj{};
@@ -911,12 +1016,12 @@ void Tick(const Ctx& c) {
     }
     if (c.now >= nextScan) {
         nextScan = c.now + kScanEvery;
-        Scan(eye, range, kinds, A.health && c.s.On("esp_health"), c.now);
+        Scan(eye, range, kinds, types, A.health && c.s.On("esp_health"), c.now);
         Paint(chams, cam, range, kinds, c.now);
     } else if (!chams && (ch.go.held() || ch.ready || !painted.empty())) {
         StopChams();
     }
-    Build(view, proj, eye, range, kinds, c.s);
+    Build(view, proj, eye, range, kinds, types, c.s);
     Publish();
 }
 
