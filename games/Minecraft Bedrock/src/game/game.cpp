@@ -3388,12 +3388,18 @@ void Restore(core::Model& m) {
             else if (!f->on && !f->building) waiting.push_back(id);
         }
     remembered.swap(waiting);
+    std::vector<std::pair<std::string, float>> waitingValues;
     for (const auto& [id, v] : rememberedValues)
         if (core::Feature* f = m.find(id)) {
+            if (f->building) continue;
+            if (!f->available || !m.cheatsAllowed()) {
+                waitingValues.push_back({id, v});
+                continue;
+            }
             if (f->value != v) ++n;
             core::SetValue(m, *f, v);
         }
-    rememberedValues.clear();
+    rememberedValues.swap(waitingValues);
     if (!n) return;
     Note(std::to_string(n) + (n == 1 ? " module" : " modules") + (fromFile ? " from last time" : "") + (n == 1 ? " is back on" : " are back on"));
     fromFile = false;
