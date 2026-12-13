@@ -4,11 +4,18 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <climits>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -22,6 +29,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
+using core::Feature;
 using core::Item;
 using il2::Class;
 using il2::Method;
@@ -30,21 +38,38 @@ using un::Fld;
 using un::Vec3;
 
 const char* kSons = "Sons";
-const char* kPage = "fill_storage";
+const char* kVail = "Sons.Ai.Vail";
+const char* kItems = "Sons.Item";
+const char* kBuild = "Sons.Construction";
+const char* kOldPage = "fill_storage";
+const char* kPickPage = "pick_fill";
+const char* kSlotPrefix = "fill_item_";
+const wchar_t* kPicksFile = L"fill_picks.txt";
+const int kSlots = 200;
 const int kLogId = 78;
+const int kStickId = 392;
 const int kFishId = 436;
 const int kSeedIds[] = {78, 392, 640, 436};
+const int kPartIds[] = {395, 406, 408, 409, 576, 577, 578};
+const int kStoneIds[] = {640, 393};
 const float kReach = 6.0f;
 const float kNear = 15.0f;
 const float kCandidate = 10.0f;
 const float kPad = 0.25f;
-const double kScanEvery = 0.75;
-const double kIdsEvery = 15.0;
-const double kIdsLater = 120.0;
-int idScans = 0;
+const double kLookEvery = 0.1;
+const double kPruneEvery = 1.0;
+const double kIdsAt[] = {3.0, 30.0, 120.0};
 const double kPublishEvery = 2.0;
 const int kArrowCap = 500;
+const int kGroupsPerLook = 48;
 const std::vector<std::string> kCats = {"Weapons", "Ammo", "Weapon mods", "Clothing & armor", "Food & medicine", "Resources", "Tools", "Other"};
+
+enum Junk { JLogs, JParts, JSticks, JStones, JBones, JItems, JBodies, JCount };
+const char* kJunkIds[JCount] = {"cu_logs", "cu_log_parts", "cu_sticks", "cu_stones", "cu_bones", "cu_items", "cu_bodies"};
+const char* kJunkOne[JCount] = {"log", "log piece", "stick", "stone", "bone", "other item", "dead body"};
+const char* kJunkMany[JCount] = {"logs", "log pieces", "sticks", "stones", "bones", "other items", "dead bodies"};
+
+enum Why { WNone, WStorage, WBuild, WHeld, WSaved, WCount };
 
 struct Bounds {
     Vec3 center, extents;
@@ -59,23 +84,35 @@ struct Refs {
     Class *group = nullptr, *controller = nullptr, *hook = nullptr, *rack = nullptr, *instance = nullptr, *storage = nullptr,
           *pickup = nullptr, *boltEntity = nullptr, *localPlayer = nullptr, *inputSystem = nullptr, *mapping = nullptr,
           *inputAction = nullptr, *resources = nullptr, *setup = nullptr, *saves = nullptr, *coop = nullptr;
+    Class *node = nullptr, *ghost = nullptr, *element = nullptr, *iStructure = nullptr, *iScrew = nullptr, *held = nullptr,
+          *saver = nullptr, *hookBase = nullptr, *cooking = nullptr;
+    std::vector<Class*> skipPickups;
+    Class *actorManager = nullptr, *actor = nullptr, *vailTypes = nullptr, *typeIds = nullptr, *classIds = nullptr,
+          *carryBody = nullptr;
+    Class *itemManager = nullptr, *itemDb = nullptr, *itemData = nullptr;
     Fld gItem, gMax, gTransfer, gStorage, gBlock, gDisable, gUi, gCollider;
     Fld cHooks, cArrow;
     Fld hTemplates, hGroup;
     Fld rHooks;
-    Fld pItem, pInfinite, pCollected, pDestroying, pPending, pForced;
-    Fld lpCamTr, inMapping, mpPlace;
+    Fld pItem, pInfinite, pCollected, pDestroying, pPending, pForced, pOwnedDestroy, pOwnedHide;
+    Fld lpCamTr, lpCarry, inMapping, mpPlace;
+    Fld mgrInstance, mgrActive, acType, acDead, acBurning, acHeli, cbActor;
+    Fld imInstance, idbItems, idId, idName;
     Method *gDrop = nullptr, *gSpace = nullptr, *gRefresh = nullptr;
     Method* cAdd = nullptr;
     Method *hHasTemplate = nullptr, *hCreate = nullptr, *hSet = nullptr;
     Method* rDrop = nullptr;
     Method* instCtor = nullptr;
     Method* pClearOut = nullptr;
-    Method* beAttached = nullptr;
+    Method *beAttached = nullptr, *beScene = nullptr;
     Method* pressed = nullptr;
     Method* allAssets = nullptr;
     Method* colBounds = nullptr;
+    Method* fromId = nullptr;
     Method *saveType = nullptr, *gameId = nullptr, *slotForGuid = nullptr, *slotFolder = nullptr;
+    Method *removeActor = nullptr, *actorClass = nullptr, *friendly = nullptr, *carrying = nullptr;
+    Method* getItems = nullptr;
+    int robby = 9, virginia = 10, cannibal = 1, creepy = 2, animal = 3;
 } R;
 
 enum class Saved { Done, Nothing, Failed };
@@ -91,34 +128,52 @@ struct Candidate {
 
 struct Outcome {
     bool accepted = false;
-    int added = 0;
+    std::map<int, int> added;
+    int Total() const {
+        int n = 0;
+        for (const auto& [id, k] : added) n += k;
+        return n;
+    }
 };
 
-bool canFree = false, canFill = false, canClear = false, canBackup = false;
+struct Found {
+    Object* o = nullptr;
+    int kind = 0;
+};
+
+bool canFree = false, canFill = false, canClear = false, canBodies = false, canBackup = false;
 core::Model* model = nullptr;
 std::mutex* modelLock = nullptr;
-std::mutex qLock;
-std::vector<std::string> fills;
 
 patch::ForcedMany<uint8_t> blocked;
-double nextScan = 0;
+double nextLook = 0;
+double nextPrune = 0;
+int lastCol[2] = {0, 0};
+bool lastHad[2] = {false, false};
 bool keyWas = false;
 
 std::unordered_set<int> ids;
 bool idsChanged = false;
-double nextIds = 0;
+int idScans = 0;
+double worldSince = -1;
 double nextPublish = 0;
 size_t lastItemsSize = SIZE_MAX, lastWorldSize = SIZE_MAX;
+bool slotsBuilt = false;
 std::unordered_map<int, std::string> names;
+
+std::mutex pickLock;
+std::set<int> picked;
+bool picksDirty = false;
+std::vector<int> slotIds;
+std::vector<std::string> slotNames, slotCats, slotKeys;
+std::vector<size_t> slotAt;
+bool slotsTrimmedLogged = false;
+
+std::vector<int> boneIds;
+bool bonesKnown = false;
 
 bool backedUp = false;
 std::string backedKey;
-
-int ParseId(const std::string& s) {
-    int v = 0;
-    auto r = std::from_chars(s.data(), s.data() + s.size(), v);
-    return r.ec == std::errc() ? v : 0;
-}
 
 std::string NameOf(int id) {
     auto it = names.find(id);
@@ -200,6 +255,16 @@ bool View(const Ctx& c, Vec3& o, Vec3& d) {
     return un::Len(d) > 0.5f;
 }
 
+Object* FromId(int id) {
+    if (!id || !R.fromId) return nullptr;
+    bool ok = false;
+    Object* o = un::Call(R.fromId, nullptr, {&id}, &ok);
+    if (!ok || !o || !un::E.component || !il2::IsSubclass(il2::ClassOf(o), un::E.component)) return nullptr;
+    return un::Alive(o) ? o : nullptr;
+}
+
+bool IsA(Object* o, Class* k) { return o && k && il2::IsSubclass(il2::ClassOf(o), k); }
+
 bool IsStorage(Object* g) { return g && il2::ClassOf(g) == R.group && un::Alive(un::Ref(g, R.gStorage)); }
 
 int Space(Object* g) { return R.gSpace ? un::CallInt(R.gSpace, g, {}, 0) : 0; }
@@ -211,20 +276,7 @@ int Drop(Object* target, Method* m, int id, int count) {
 
 bool Guest(const Ctx& c) { return c.session == core::Session::Client; }
 
-void Refresh(Object* g);
-
-void ReleaseBlocks() {
-    std::vector<Object*> active;
-    if (R.gUi)
-        for (auto& [id, e] : blocked.items) {
-            Object* g = il2::Pinned(e.h);
-            if (g && un::Alive(g) && un::Val<uint8_t>(g, R.gUi) != 0) active.push_back(g);
-        }
-    if (R.gBlock) patch::ReleaseAll<uint8_t>(blocked, R.gBlock);
-    else blocked.items.clear();
-    for (Object* g : active)
-        if (un::Alive(g) && (!R.gBlock || un::Val<uint8_t>(g, R.gBlock) == 0)) Refresh(g);
-}
+bool Flag(Object* o, const Fld& f) { return un::Val<uint8_t>(o, f, 0) != 0; }
 
 void Refresh(Object* g) {
     if (!R.gRefresh) return;
@@ -233,29 +285,88 @@ void Refresh(Object* g) {
     un::Call(R.gRefresh, g, {&on});
 }
 
-void Prune() {
+void Unblock(patch::ForcedMany<uint8_t>::Entry& e) {
+    Object* g = il2::Pinned(e.h);
+    if (g && R.gBlock && un::Alive(g) && un::Val<uint8_t>(g, R.gBlock) == e.written) {
+        un::SetVal<uint8_t>(g, R.gBlock, e.orig);
+        if (e.orig == 0 && R.gUi && un::Val<uint8_t>(g, R.gUi) != 0) Refresh(g);
+    }
+    il2::Unpin(e.h);
+}
+
+void ReleaseBlocks() {
+    for (auto& [id, e] : blocked.items) Unblock(e);
+    blocked.items.clear();
+    lastCol[0] = lastCol[1] = 0;
+    lastHad[0] = lastHad[1] = false;
+}
+
+void Prune(const Ctx& c) {
+    Vec3 me = un::Position(c.player);
     for (auto it = blocked.items.begin(); it != blocked.items.end();) {
-        if (un::Alive(il2::Pinned(it->second.h))) {
+        Object* g = il2::Pinned(it->second.h);
+        if (g && un::Alive(g) && un::Dist(un::Position(g), me) <= kNear) {
             ++it;
             continue;
         }
-        il2::Unpin(it->second.h);
+        Unblock(it->second);
         it = blocked.items.erase(it);
+        lastCol[0] = lastCol[1] = 0;
     }
 }
 
-void ScanNear(const Ctx& c) {
-    Prune();
-    Vec3 me = un::Position(c.player);
-    for (Object* g : un::FindAll(R.group)) {
-        if (!IsStorage(g) || un::Dist(un::Position(g), me) > kNear) continue;
-        auto it = blocked.items.find(un::InstanceId(g));
-        bool mine = it != blocked.items.end();
-        uint8_t cur = un::Val<uint8_t>(g, R.gBlock);
-        if (!mine && cur != 0) continue;
-        if (mine && it->second.orig != 0) continue;
-        patch::ForceOne<uint8_t>(g, R.gBlock, 1, blocked);
-        if (cur == 0 && un::Val<uint8_t>(g, R.gUi) != 0) Refresh(g);
+void Block(Object* g) {
+    int id = un::InstanceId(g);
+    auto it = blocked.items.find(id);
+    bool mine = it != blocked.items.end();
+    uint8_t cur = un::Val<uint8_t>(g, R.gBlock);
+    if (!mine && cur != 0) return;
+    if (mine && it->second.orig != 0) return;
+    patch::ForceOne<uint8_t>(g, R.gBlock, 1, blocked);
+    if (cur == 0 && un::Val<uint8_t>(g, R.gUi) != 0) Refresh(g);
+}
+
+void GroupsAt(Object* col, std::vector<Object*>& out) {
+    auto add = [&](Object* g) {
+        if (IsStorage(g) && std::find(out.begin(), out.end(), g) == out.end()) out.push_back(g);
+    };
+    add(un::CompInParent(col, R.group));
+    Object* root = nullptr;
+    for (Class* k : {R.controller, R.storage, R.iScrew}) {
+        if (!k) continue;
+        root = un::CompInParent(col, k);
+        if (root) break;
+    }
+    if (!root) return;
+    std::vector<Object*> groups = un::CompsInChildren(root, R.group, false);
+    for (size_t i = 0; i < groups.size() && (int)out.size() < kGroupsPerLook; ++i) add(groups[i]);
+}
+
+void LookAndBlock(const Ctx& c) {
+    Vec3 eye, dir;
+    if (!View(c, eye, dir)) return;
+    const int modes[2] = {2, 1};
+    for (int i = 0; i < 2; ++i) {
+        un::RayHit hit;
+        if (!un::Raycast(eye, dir, kReach, hit, ~0, modes[i]) || !hit.collider) {
+            lastCol[i] = 0;
+            lastHad[i] = false;
+            continue;
+        }
+        if (hit.collider == lastCol[i]) {
+            if (lastHad[i]) return;
+            continue;
+        }
+        lastCol[i] = hit.collider;
+        lastHad[i] = false;
+        Object* col = FromId(hit.collider);
+        if (!col) continue;
+        std::vector<Object*> groups;
+        GroupsAt(col, groups);
+        if (groups.empty()) continue;
+        lastHad[i] = true;
+        for (Object* g : groups) Block(g);
+        return;
     }
 }
 
@@ -312,22 +423,38 @@ void StepFree(const Ctx& c) {
     if (!want) {
         if (!blocked.items.empty()) ReleaseBlocks();
         keyWas = false;
-        nextScan = 0;
+        nextLook = 0;
+        nextPrune = 0;
         return;
     }
-    if (c.now >= nextScan) {
-        nextScan = c.now + kScanEvery;
-        ScanNear(c);
+    if (c.now >= nextPrune) {
+        nextPrune = c.now + kPruneEvery;
+        Prune(c);
+        lastCol[0] = lastCol[1] = 0;
+        lastHad[0] = lastHad[1] = false;
+    }
+    if (c.now >= nextLook) {
+        nextLook = c.now + kLookEvery;
+        LookAndBlock(c);
     }
     if (!AddPressed(c)) return;
     if (Object* g = ActiveGroup(c)) FreeAdd(g);
 }
 
-Outcome FillGroup(Object* g, int id) {
+std::vector<int> Picks() {
+    std::lock_guard<std::mutex> g(pickLock);
+    return std::vector<int>(picked.begin(), picked.end());
+}
+
+bool Has(const std::vector<int>& v, int id) { return std::find(v.begin(), v.end(), id) != v.end(); }
+
+Outcome FillGroup(Object* g, const std::vector<int>& want) {
     Outcome r;
-    if (un::Val<int>(g, R.gItem) != id) return r;
+    int id = un::Val<int>(g, R.gItem);
+    if (!Has(want, id)) return r;
     r.accepted = true;
-    r.added = Drop(g, R.gDrop, id, Space(g));
+    int n = Drop(g, R.gDrop, id, Space(g));
+    if (n > 0) r.added[id] += n;
     return r;
 }
 
@@ -336,6 +463,8 @@ int TemplateMax(Object* hook, int id) {
         if (t && un::Val<int>(t, R.gItem) == id) return std::max(0, un::Val<int>(t, R.gMax));
     return 0;
 }
+
+bool HookTakes(Object* hook, int id) { return R.hHasTemplate && un::CallBool(R.hHasTemplate, hook, {&id}); }
 
 Object* NewInstance(int id) {
     if (!R.instance || !R.instCtor) return nullptr;
@@ -346,55 +475,98 @@ Object* NewInstance(int id) {
     return ok ? inst : nullptr;
 }
 
-Outcome FillController(const Ctx& c, Object* ctl, int id) {
+Outcome FillController(const Ctx& c, Object* ctl, const std::vector<int>& want) {
     Outcome r;
-    std::vector<Object*> hooks = il2::ListItems(un::Ref(ctl, R.cHooks));
+    std::vector<Object*> hooks;
+    for (Object* h : il2::ListItems(un::Ref(ctl, R.cHooks)))
+        if (un::Alive(h)) hooks.push_back(h);
     bool arrow = un::Val<uint8_t>(ctl, R.cArrow) != 0;
-    int cap = 0;
-    for (Object* hook : hooks) {
-        if (!un::Alive(hook)) continue;
-        Object* g = un::Ref(hook, R.hGroup);
-        if (un::Alive(g)) {
-            if (un::Val<int>(g, R.gItem) != id) continue;
-            r.accepted = true;
-            if (arrow) {
-                cap += std::max(0, Space(g));
+    std::vector<int> takes;
+    std::vector<int> caps;
+    for (int id : want) {
+        bool ok = false;
+        int cap = 0;
+        for (Object* hook : hooks) {
+            Object* g = un::Ref(hook, R.hGroup);
+            if (un::Alive(g)) {
+                if (un::Val<int>(g, R.gItem) != id) continue;
+                ok = true;
+                if (arrow) cap += std::max(0, Space(g));
                 continue;
             }
-            r.added += Drop(g, R.gDrop, id, Space(g));
-            continue;
+            if (!HookTakes(hook, id)) continue;
+            ok = true;
+            if (arrow) cap += TemplateMax(hook, id);
         }
-        if (!R.hHasTemplate || !un::CallBool(R.hHasTemplate, hook, {&id})) continue;
-        r.accepted = true;
-        if (arrow) {
-            cap += TemplateMax(hook, id);
-            continue;
-        }
-        if (!R.hCreate || !R.hSet) continue;
-        Object* ng = un::Call(R.hCreate, hook, {&id});
-        if (!un::Alive(ng)) continue;
-        bool ok = false;
-        un::Call(R.hSet, hook, {ng}, &ok);
-        if (!ok || !un::Alive(un::Ref(ng, R.gStorage))) continue;
-        r.added += Drop(ng, R.gDrop, id, Space(ng));
+        if (!ok) continue;
+        takes.push_back(id);
+        caps.push_back(cap);
     }
-    if (arrow && r.accepted && R.cAdd) {
-        cap = Guest(c) ? std::min(cap, kArrowCap) : kArrowCap;
-        for (int i = 0; i < cap; ++i) {
-            Object* inst = NewInstance(id);
-            if (!inst || !un::CallBool(R.cAdd, ctl, {inst})) break;
-            ++r.added;
+    if (takes.empty()) return r;
+    r.accepted = true;
+    if (arrow) {
+        if (!R.cAdd) return r;
+        std::vector<int> budget;
+        for (int cap : caps) budget.push_back(Guest(c) ? std::min(cap, kArrowCap) : kArrowCap);
+        std::vector<size_t> live;
+        for (size_t i = 0; i < takes.size(); ++i)
+            if (budget[i] > 0) live.push_back(i);
+        int total = 0;
+        size_t turn = 0;
+        while (!live.empty() && total < kArrowCap) {
+            size_t at = turn % live.size();
+            size_t k = live[at];
+            Object* inst = NewInstance(takes[k]);
+            if (!inst || !un::CallBool(R.cAdd, ctl, {inst})) {
+                live.erase(live.begin() + (std::ptrdiff_t)at);
+                continue;
+            }
+            ++r.added[takes[k]];
+            ++total;
+            if (--budget[k] <= 0) {
+                live.erase(live.begin() + (std::ptrdiff_t)at);
+                continue;
+            }
+            ++turn;
+        }
+        return r;
+    }
+    for (Object* hook : hooks) {
+        Object* g = un::Ref(hook, R.hGroup);
+        if (!un::Alive(g)) continue;
+        int id = un::Val<int>(g, R.gItem);
+        if (!Has(takes, id)) continue;
+        int n = Drop(g, R.gDrop, id, Space(g));
+        if (n > 0) r.added[id] += n;
+    }
+    if (!R.hCreate || !R.hSet) return r;
+    size_t turn = 0;
+    for (Object* hook : hooks) {
+        if (un::Alive(un::Ref(hook, R.hGroup))) continue;
+        for (size_t k = 0; k < takes.size(); ++k) {
+            int id = takes[(turn + k) % takes.size()];
+            if (!HookTakes(hook, id)) continue;
+            Object* ng = un::Call(R.hCreate, hook, {&id});
+            if (!un::Alive(ng)) break;
+            bool ok = false;
+            un::Call(R.hSet, hook, {ng}, &ok);
+            if (!ok || !un::Alive(un::Ref(ng, R.gStorage))) break;
+            int n = Drop(ng, R.gDrop, id, Space(ng));
+            if (n > 0) r.added[id] += n;
+            turn = (turn + k + 1) % takes.size();
+            break;
         }
     }
     return r;
 }
 
-Outcome FillRack(Object* rack, int id) {
+Outcome FillRack(Object* rack, const std::vector<int>& want) {
     Outcome r;
-    if (id != kFishId || !R.rDrop) return r;
+    if (!Has(want, kFishId) || !R.rDrop) return r;
     r.accepted = true;
     int n = (int)il2::ListItems(un::Ref(rack, R.rHooks)).size();
-    r.added = Drop(rack, R.rDrop, id, n);
+    int added = Drop(rack, R.rDrop, kFishId, n);
+    if (added > 0) r.added[kFishId] += added;
     return r;
 }
 
@@ -438,7 +610,23 @@ bool Pick(const Ctx& c, Candidate& best) {
     return have;
 }
 
-void Fill(const Ctx& c, int id) {
+std::string Joined(const std::vector<std::string>& parts) {
+    std::string s;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) s += i + 1 == parts.size() ? " and " : ", ";
+        s += parts[i];
+    }
+    return s;
+}
+
+std::string ListOf(const std::map<int, int>& added) {
+    std::vector<std::string> parts;
+    for (const auto& [id, n] : added)
+        if (n > 0) parts.push_back(std::to_string(n) + " " + NameOf(id));
+    return Joined(parts);
+}
+
+void Fill(const Ctx& c) {
     if (!c.inWorld || !c.player) {
         Note("Load a save first");
         return;
@@ -447,42 +635,40 @@ void Fill(const Ctx& c, int id) {
         Note("The host has cheats switched off");
         return;
     }
-    std::string name = NameOf(id);
+    std::vector<int> want = Picks();
+    if (want.empty()) {
+        Note("Pick items first in Items to fill");
+        return;
+    }
     Candidate cd;
-    if (id <= 0 || !Pick(c, cd)) {
+    if (!Pick(c, cd)) {
         Note("Look at a storage first (within 6 m)");
         return;
     }
     Outcome r;
     if (cd.kind == Kind::Group) {
         Object* ctl = R.controller ? un::CompInParent(cd.o, R.controller) : nullptr;
-        r = ctl ? FillController(c, ctl, id) : FillGroup(cd.o, id);
+        r = ctl ? FillController(c, ctl, want) : FillGroup(cd.o, want);
     } else if (cd.kind == Kind::Controller) {
-        r = FillController(c, cd.o, id);
+        r = FillController(c, cd.o, want);
     } else {
-        r = FillRack(cd.o, id);
+        r = FillRack(cd.o, want);
     }
     if (!r.accepted) {
-        Note("That storage cannot hold " + name);
+        if (want.size() == 1) Note("That storage cannot hold " + NameOf(want[0]));
+        else Note("That storage cannot hold any of the picked items");
         return;
     }
-    if (r.added <= 0) {
+    int total = r.Total();
+    if (total <= 0) {
         Note("That storage is already full");
         return;
     }
     WarnAchievementsOnce();
-    LOG("storage: filled with %d x item %d%s", r.added, id, Guest(c) ? " (asked the host)" : "");
-    if (Guest(c)) Note("Asked the host to put " + std::to_string(r.added) + " " + name + " in the storage");
-    else Note("Filled the storage with " + std::to_string(r.added) + " " + name);
-}
-
-void RunFills(const Ctx& c) {
-    std::vector<std::string> todo;
-    {
-        std::lock_guard<std::mutex> g(qLock);
-        todo.swap(fills);
-    }
-    for (const std::string& s : todo) Fill(c, ParseId(s));
+    std::string what = ListOf(r.added);
+    LOG("storage: filled with %d items of %d kinds%s", total, (int)r.added.size(), Guest(c) ? " (asked the host)" : "");
+    if (Guest(c)) Note("Asked the host to put " + what + " in the storage");
+    else Note("Filled the storage with " + what);
 }
 
 void AddId(int id) {
@@ -523,11 +709,30 @@ void ScanIds() {
     }
 }
 
-void PublishList() {
-    if (!canFill || !model || !modelLock) return;
-    std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
-    if (!g.owns_lock()) return;
-    if (!idsChanged && model->items.size() == lastItemsSize && model->worldItems.size() == lastWorldSize) return;
+Feature* SlotFeature(int i) {
+    if (!model || i < 0 || i >= (int)slotKeys.size()) return nullptr;
+    std::vector<Feature>& fs = model->features;
+    size_t& at = slotAt[(size_t)i];
+    if (at < fs.size() && fs[at].id == slotKeys[(size_t)i]) return &fs[at];
+    for (size_t k = 0; k < fs.size(); ++k)
+        if (fs[k].id == slotKeys[(size_t)i]) {
+            at = k;
+            return &fs[k];
+        }
+    at = SIZE_MAX;
+    return nullptr;
+}
+
+void OnPick(int slot, bool on) {
+    if (slot < 0 || slot >= (int)slotIds.size()) return;
+    int id = slotIds[(size_t)slot];
+    if (id <= 0) return;
+    std::lock_guard<std::mutex> g(pickLock);
+    bool changed = on ? picked.insert(id).second : picked.erase(id) > 0;
+    if (changed) picksDirty = true;
+}
+
+void BuildSlots() {
     std::unordered_map<std::string, const Item*> known;
     for (const Item& it : model->worldItems) known[it.id] = &it;
     for (const Item& it : model->items) known[it.id] = &it;
@@ -540,7 +745,6 @@ void PublishList() {
         if (it != known.end()) {
             x = *it->second;
             x.id = sid;
-            x.real = true;
             if (std::find(kCats.begin(), kCats.end(), x.category) == kCats.end()) x.category = "Other";
         } else {
             if (catalog) continue;
@@ -548,6 +752,7 @@ void PublishList() {
             x.name = "Item " + sid;
             x.category = "Other";
         }
+        if (x.name.empty()) x.name = "Item " + sid;
         names[id] = x.name;
         items.push_back(std::move(x));
     }
@@ -558,34 +763,121 @@ void PublishList() {
         if (a.name != b.name) return a.name < b.name;
         return a.id < b.id;
     });
-    std::vector<std::string> cats;
-    for (const std::string& cat : kCats)
-        for (const Item& it : items)
-            if (it.category == cat) {
-                cats.push_back(cat);
-                break;
-            }
-    for (core::ListPage& lp : model->lists) {
-        if (lp.page != kPage) continue;
-        lp.items = std::move(items);
-        lp.categories = std::move(cats);
-        break;
+    if (items.size() > (size_t)kSlots && !slotsTrimmedLogged) {
+        slotsTrimmedLogged = true;
+        LOG("storage: %d storable items found, only the first %d are listed", (int)items.size(), kSlots);
     }
-    idsChanged = false;
-    lastItemsSize = model->items.size();
-    lastWorldSize = model->worldItems.size();
+    for (int i = 0; i < kSlots; ++i) {
+        size_t k = (size_t)i;
+        if (k < items.size()) {
+            slotIds[k] = std::atoi(items[k].id.c_str());
+            slotNames[k] = items[k].name;
+            slotCats[k] = items[k].category;
+        } else {
+            slotIds[k] = 0;
+            slotNames[k].clear();
+            slotCats[k].clear();
+        }
+    }
+    slotsBuilt = true;
+}
+
+void PublishList() {
+    if (!canFill || !model || !modelLock || slotIds.empty()) return;
+    std::unique_lock<std::mutex> g(*modelLock, std::try_to_lock);
+    if (!g.owns_lock()) return;
+    if (!slotsBuilt || idsChanged || model->items.size() != lastItemsSize || model->worldItems.size() != lastWorldSize) {
+        BuildSlots();
+        idsChanged = false;
+        lastItemsSize = model->items.size();
+        lastWorldSize = model->worldItems.size();
+    }
+    std::lock_guard<std::mutex> pg(pickLock);
+    for (int i = 0; i < kSlots; ++i) {
+        Feature* f = SlotFeature(i);
+        if (!f) continue;
+        size_t k = (size_t)i;
+        if (slotIds[k] > 0) {
+            if (f->group != kPickPage) f->group = kPickPage;
+            if (f->label != slotNames[k]) f->label = slotNames[k];
+            if (f->hint != slotCats[k]) f->hint = slotCats[k];
+            f->available = true;
+            f->on = picked.count(slotIds[k]) > 0;
+        } else {
+            if (!f->group.empty()) f->group.clear();
+            if (!f->label.empty()) f->label.clear();
+            if (!f->hint.empty()) f->hint.clear();
+            f->on = false;
+        }
+    }
+}
+
+fs::path PicksPath() {
+    const std::wstring& base = Folder();
+    return base.empty() ? fs::path() : fs::path(base) / kPicksFile;
+}
+
+void LoadPicks() {
+    fs::path p = PicksPath();
+    if (p.empty()) return;
+    std::ifstream in(p);
+    if (!in) return;
+    std::set<int> got;
+    std::string line;
+    while (std::getline(in, line)) {
+        int v = 0;
+        const char* b = line.data();
+        while (b < line.data() + line.size() && std::isspace((unsigned char)*b)) ++b;
+        auto r = std::from_chars(b, line.data() + line.size(), v);
+        if (r.ec == std::errc() && v > 0 && v < 100000) got.insert(v);
+    }
+    std::lock_guard<std::mutex> g(pickLock);
+    picked = std::move(got);
+    picksDirty = false;
+}
+
+void SavePicks() {
+    std::vector<int> list;
+    {
+        std::lock_guard<std::mutex> g(pickLock);
+        if (!picksDirty) return;
+        picksDirty = false;
+        list.assign(picked.begin(), picked.end());
+    }
+    fs::path p = PicksPath();
+    if (p.empty()) return;
+    std::error_code ec;
+    fs::path tmp = p;
+    tmp += L".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        for (int id : list) out << id << "\n";
+        if (!out.good()) return;
+    }
+    fs::rename(tmp, p, ec);
+    if (ec) {
+        fs::remove(p, ec);
+        fs::rename(tmp, p, ec);
+    }
 }
 
 void StepList(const Ctx& c) {
     if (!canFill) return;
-    if (c.inWorld && c.now >= nextIds) {
-        nextIds = c.now + (idScans < 3 ? kIdsEvery : kIdsLater);
-        ++idScans;
-        ScanIds();
+    if (!c.inWorld) {
+        worldSince = -1;
+        idScans = 0;
+    } else {
+        if (worldSince < 0) worldSince = c.now;
+        if (idScans < (int)(sizeof(kIdsAt) / sizeof(kIdsAt[0])) && c.now - worldSince >= kIdsAt[idScans]) {
+            ++idScans;
+            ScanIds();
+        }
     }
     if (c.now >= nextPublish) {
         nextPublish = c.now + kPublishEvery;
         PublishList();
+        SavePicks();
     }
 }
 
@@ -668,7 +960,7 @@ Saved BackupSave(bool known, const std::string& dir, std::wstring& where) {
         wchar_t stamp[64];
         swprintf_s(stamp, L"_%04d-%02d-%02d_%02d-%02d-%02d-%03d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
                    t.wMilliseconds);
-        fs::path root = fs::path(base) / L"save-backups" / (std::wstring(L"ClearLogs") + stamp);
+        fs::path root = fs::path(base) / L"save-backups" / (std::wstring(L"CleanUp") + stamp);
         std::error_code ec;
         fs::path src, dst;
         if (known) {
@@ -700,12 +992,12 @@ bool EnsureBackup() {
     std::wstring where;
     Saved saved = BackupSave(known, dir, where);
     if (saved == Saved::Failed) {
-        LOG("clear logs: the save could not be backed up, nothing was removed");
-        Note("Could not back up your save, so no logs were removed");
+        LOG("clean up: the save could not be backed up, nothing was removed");
+        Note("Could not back up your save, so nothing was removed");
         return false;
     }
-    if (saved == Saved::Done) LOG("clear logs: save backed up to %s", Narrow(where).c_str());
-    else LOG("clear logs: this game has no save yet, nothing to back up");
+    if (saved == Saved::Done) LOG("clean up: save backed up to %s", Narrow(where).c_str());
+    else LOG("clean up: this game has no save yet, nothing to back up");
     if (saved == Saved::Done || key != "unsaved") {
         backedUp = true;
         backedKey = key;
@@ -713,55 +1005,214 @@ bool EnsureBackup() {
     return true;
 }
 
-bool Flag(Object* o, const Fld& f) { return un::Val<uint8_t>(o, f, 0) != 0; }
-
-bool InsideStorage(Object* p) {
-    for (Class* k : {R.group, R.controller, R.storage, R.rack})
-        if (k && un::CompInParent(p, k)) return true;
-    return false;
+Object* ItemList() {
+    if (R.imInstance && R.idbItems) {
+        Object* db = un::Static(R.imInstance);
+        if (un::Alive(db)) return un::Ref(db, R.idbItems);
+    }
+    return R.getItems ? un::Call(R.getItems, nullptr) : nullptr;
 }
 
-bool Networked(Object* p) {
+std::string Lower(std::string s) {
+    for (char& ch : s) ch = (char)std::tolower((unsigned char)ch);
+    return s;
+}
+
+void FindBones() {
+    if (bonesKnown || !R.idId || !R.idName) return;
+    std::vector<int> got;
+    bool any = false;
+    for (Object* d : il2::ListItems(ItemList())) {
+        if (!un::Alive(d)) continue;
+        any = true;
+        std::string n = Lower(il2::Str(un::Ref(d, R.idName)));
+        if (n == "bone" || n == "bones" || n == "skull" || n == "skulls") got.push_back(un::Val<int>(d, R.idId));
+    }
+    if (!any) return;
+    boneIds = std::move(got);
+    bonesKnown = true;
+    LOG("clean up: %d bone and skull items known", (int)boneIds.size());
+}
+
+int JunkOf(int id) {
+    if (id <= 0) return -1;
+    if (id == kLogId) return JLogs;
+    for (int p : kPartIds)
+        if (id == p) return JParts;
+    if (id == kStickId) return JSticks;
+    for (int s : kStoneIds)
+        if (id == s) return JStones;
+    if (Has(boneIds, id)) return JBones;
+    return JItems;
+}
+
+Why Kept(Object* p) {
+    for (Class* k : {R.group, R.controller, R.storage, R.rack, R.hook, R.hookBase, R.cooking})
+        if (k && un::CompInParent(p, k)) return WStorage;
+    for (Class* k : {R.node, R.ghost})
+        if (k && un::CompInParent(p, k)) return WBuild;
+    for (Class* k : {R.element, R.iStructure, R.iScrew})
+        if (k && un::Comp(p, k)) return WBuild;
+    if (Object* be = R.boltEntity ? un::CompInParent(p, R.boltEntity) : nullptr)
+        for (Class* k : {R.iScrew, R.iStructure, R.element})
+            if (k && un::Comp(be, k)) return WBuild;
+    for (Class* k : {R.localPlayer, R.held, R.actor})
+        if (k && un::CompInParent(p, k)) return WHeld;
+    if (R.saver && un::CompInParent(p, R.saver)) return WSaved;
+    return WNone;
+}
+
+bool Networked(Object* p, bool& scene) {
+    scene = false;
     if (!R.boltEntity || !R.beAttached) return false;
     Object* be = un::CompInParent(p, R.boltEntity);
-    return be && un::CallBool(R.beAttached, be);
+    if (!be || !un::CallBool(R.beAttached, be)) return false;
+    scene = R.beScene && un::CallBool(R.beScene, be);
+    return true;
 }
 
-void ClearLogs(const Ctx& c) {
+bool Carried(const Ctx& c, Object* a) {
+    Object* cb = R.lpCarry ? un::Ref(c.player, R.lpCarry) : nullptr;
+    if (un::Alive(cb) && R.cbActor && un::Ref(cb, R.cbActor) == a && (!R.carrying || un::CallBool(R.carrying, cb))) return true;
+    Object* tr = un::TransformOf(a);
+    Object* parent = tr && un::E.trParent ? un::Call(un::E.trParent, tr) : nullptr;
+    if (!un::Alive(parent)) return false;
+    return (R.actor && un::CompInParent(parent, R.actor)) || (R.localPlayer && un::CompInParent(parent, R.localPlayer));
+}
+
+void FindBodies(const Ctx& c, float range, std::vector<Found>& out) {
+    Object* mgr = un::Static(R.mgrInstance);
+    if (!un::Alive(mgr)) return;
+    Vec3 me = un::Position(c.player);
+    for (Object* a : il2::ListItems(un::Ref(mgr, R.mgrActive))) {
+        if (!un::Alive(a) || !Flag(a, R.acDead)) continue;
+        if (Flag(a, R.acBurning) || Flag(a, R.acHeli)) continue;
+        int type = un::Val<int>(a, R.acType, 0);
+        if (type <= 0 || type == R.robby || type == R.virginia) continue;
+        if (R.friendly && un::CallBool(R.friendly, nullptr, {&type}, true)) continue;
+        int cls = un::CallInt(R.actorClass, nullptr, {&type}, 0);
+        if (cls != R.cannibal && cls != R.creepy && cls != R.animal) continue;
+        if (un::Dist(un::Position(a), me) > range) continue;
+        if (Carried(c, a)) continue;
+        out.push_back({a, JBodies});
+    }
+}
+
+std::string Counted(const int* counts) {
+    std::vector<std::string> parts;
+    for (int k = 0; k < JCount; ++k)
+        if (counts[k] > 0) parts.push_back(std::to_string(counts[k]) + " " + (counts[k] == 1 ? kJunkOne[k] : kJunkMany[k]));
+    return Joined(parts);
+}
+
+void CleanUp(const Ctx& c) {
     if (!c.inWorld || !c.player) {
         Note("Load a save first");
         return;
     }
-    float range = std::clamp(c.s.Value("clear_logs_range", 30.0f), 5.0f, 200.0f);
-    Vec3 me = un::Position(c.player);
-    bool guest = Guest(c);
-    std::vector<Object*> logs;
-    int skipped = 0;
-    for (Object* p : un::FindAll(R.pickup)) {
-        if (un::Val<int>(p, R.pItem, -1) != kLogId || !un::Enabled(p)) continue;
-        if (Flag(p, R.pInfinite) || Flag(p, R.pCollected) || Flag(p, R.pDestroying) || Flag(p, R.pPending) || Flag(p, R.pForced)) continue;
-        if (un::Dist(un::Position(p), me) > range || InsideStorage(p)) continue;
-        if (guest && !Networked(p)) {
-            ++skipped;
-            continue;
-        }
-        logs.push_back(p);
+    if (Guest(c) && !c.cheats) {
+        Note("The host has cheats switched off");
+        return;
     }
+    bool want[JCount] = {};
+    bool any = false;
+    for (int k = 0; k < JCount; ++k) {
+        want[k] = c.s.On(kJunkIds[k]) && (k != JBodies || canBodies);
+        any = any || want[k];
+    }
+    if (!any) {
+        Note("Pick what to clean up first in What to clean up");
+        return;
+    }
+    float range = std::clamp(c.s.Value("clear_logs_range", 30.0f), 5.0f, 200.0f);
     int meters = (int)std::lround(range);
-    if (logs.empty()) {
-        Note("No loose logs within " + std::to_string(meters) + " m");
+    bool guest = Guest(c);
+    if (want[JBones]) FindBones();
+    Vec3 me = un::Position(c.player);
+    std::vector<Found> found;
+    int seen = 0, inRange = 0, guestSkipped = 0, notDropped = 0, off = 0;
+    int why[WCount] = {};
+    bool anyPickups = false;
+    for (int k = 0; k < JCount; ++k) anyPickups = anyPickups || (k != JBodies && want[k]);
+    if (anyPickups) {
+        for (Object* p : un::FindAll(R.pickup)) {
+            ++seen;
+            int k = JunkOf(un::Val<int>(p, R.pItem, -1));
+            if (k < 0 || !want[k]) continue;
+            if (Flag(p, R.pInfinite) || Flag(p, R.pCollected) || Flag(p, R.pDestroying) || Flag(p, R.pPending) || Flag(p, R.pForced)) continue;
+            if (Flag(p, R.pOwnedDestroy) || Flag(p, R.pOwnedHide)) continue;
+            if (un::Dist(un::Position(p), me) > range) continue;
+            if (!un::Enabled(p)) {
+                ++off;
+                continue;
+            }
+            ++inRange;
+            bool special = false;
+            for (Class* s : R.skipPickups)
+                if (IsA(p, s)) special = true;
+            if (special) {
+                ++why[WSaved];
+                continue;
+            }
+            Why w = Kept(p);
+            if (w != WNone) {
+                ++why[w];
+                continue;
+            }
+            bool scene = false;
+            bool net = Networked(p, scene);
+            if (k == JItems && (!net || scene)) {
+                ++notDropped;
+                continue;
+            }
+            if (guest && !net) {
+                ++guestSkipped;
+                continue;
+            }
+            found.push_back({p, k});
+        }
+    }
+    bool bodiesNeedHost = want[JBodies] && guest;
+    if (want[JBodies] && !guest) FindBodies(c, range, found);
+    LOG("clean up: %d pickups checked, %d picked kinds within %d m, %d to remove, kept: storage %d, building %d, held %d, special %d, "
+        "not dropped %d, guest %d, switched off %d",
+        seen, inRange, meters, (int)found.size(), why[WStorage], why[WBuild], why[WHeld], why[WSaved], notDropped, guestSkipped, off);
+    if (found.empty()) {
+        std::string msg = "Nothing to clean up within " + std::to_string(meters) + " m";
+        if (guestSkipped > 0) msg += ". " + std::to_string(guestSkipped) + " things there can only be removed by the host";
+        if (bodiesNeedHost) msg += ". Dead bodies can only be removed by the host";
+        if (!guest && (want[JLogs] || want[JParts])) msg += ". Logs that are part of a building stay, Remove piece in front takes those out";
+        Note(msg);
         return;
     }
     if (!EnsureBackup()) return;
-    int removed = 0;
-    for (Object* p : logs) {
-        if (!un::Alive(p)) continue;
-        bool fake = false, ok = false;
-        un::Call(R.pClearOut, p, {&fake}, &ok);
-        if (ok) ++removed;
+    int counts[JCount] = {};
+    int failed = 0;
+    for (const Found& f : found) {
+        if (!un::Alive(f.o)) continue;
+        bool ok = false;
+        if (f.kind == JBodies) {
+            un::Call(R.removeActor, nullptr, {f.o}, &ok);
+        } else {
+            if (Flag(f.o, R.pDestroying) || Flag(f.o, R.pPending) || Flag(f.o, R.pCollected)) continue;
+            bool fake = false;
+            un::Call(R.pClearOut, f.o, {&fake}, &ok);
+        }
+        if (ok) ++counts[f.kind];
+        else ++failed;
     }
-    LOG("clear logs: %d of %d removed within %d m, %d skipped", removed, (int)logs.size(), meters, skipped);
-    Note("Removed " + std::to_string(removed) + (removed == 1 ? " log" : " logs") + " within " + std::to_string(meters) + " m");
+    int removed = 0;
+    for (int k = 0; k < JCount; ++k) removed += counts[k];
+    LOG("clean up: removed %d (logs %d, log pieces %d, sticks %d, stones %d, bones %d, other %d, bodies %d), %d failed", removed,
+        counts[JLogs], counts[JParts], counts[JSticks], counts[JStones], counts[JBones], counts[JItems], counts[JBodies], failed);
+    if (removed <= 0) {
+        Note("Could not remove anything within " + std::to_string(meters) + " m");
+        return;
+    }
+    std::string msg = (guest ? "Asked the host to remove " : "Removed ") + Counted(counts) + " within " + std::to_string(meters) + " m";
+    if (guestSkipped > 0) msg += ". " + std::to_string(guestSkipped) + " more can only be removed by the host";
+    if (bodiesNeedHost) msg += ". Dead bodies can only be removed by the host";
+    Note(msg);
 }
 
 Method* StaticM(Class* c, const char* name, int args) {
@@ -769,6 +1220,12 @@ Method* StaticM(Class* c, const char* name, int args) {
     Method* m = il2::FindStaticMethod(c, name, args);
     if (!m) un::Missing((std::string(il2::ClassName(c)) + "." + name).c_str());
     return m;
+}
+
+int EnumOr(Class* c, const char* name, int fallback) {
+    if (!c) return fallback;
+    long long v = il2::EnumValue(c, name, LLONG_MIN);
+    return v == LLONG_MIN ? fallback : (int)v;
 }
 
 void ResolveGroups() {
@@ -806,16 +1263,23 @@ void ResolveGroups() {
         R.rHooks = un::F(R.rack, "_hookPoints");
         R.rDrop = un::M(R.rack, "Sons.Ai.Vail.Inventory.IVailDropTarget.TryAddItem", 2);
     }
+    R.iScrew = un::C(kSons, "Sons.Crafting.Structures", "IScrewStructure");
     R.instance = un::C(kSons, "Sons.Inventory", "ItemInstance");
     if (R.instance) R.instCtor = un::M(R.instance, ".ctor", std::vector<std::string>{"System.Int32"});
     R.resources = un::C("UnityEngine.CoreModule", "UnityEngine", "Resources");
     R.allAssets = StaticM(R.resources, "FindObjectsOfTypeAll", 1);
     R.colBounds = un::E.collider ? un::M(un::E.collider, "get_bounds", 0) : nullptr;
+    R.fromId = un::E.object ? il2::FindStaticMethod(un::E.object, "FindObjectFromInstanceID", 1) : nullptr;
+    if (!R.fromId) un::Missing("Object.FindObjectFromInstanceID");
 }
 
 void ResolveInput() {
     R.localPlayer = un::C(kSons, "TheForest.Utils", "LocalPlayer");
-    if (R.localPlayer) R.lpCamTr = un::F(R.localPlayer, "_mainCamTr");
+    if (R.localPlayer) {
+        R.lpCamTr = un::F(R.localPlayer, "_mainCamTr");
+        R.lpCarry = un::F(R.localPlayer, "_carryBody");
+        if (R.lpCarry.isStatic) R.lpCarry = Fld{};
+    }
     R.inputSystem = un::C("Sons.Input", "Sons.Input", "InputSystem");
     if (R.inputSystem) R.inMapping = un::F(R.inputSystem, "_sonsInputMapping");
     R.mapping = un::C("Sons.Input", "Sons.Input", "SonsInputMapping");
@@ -825,7 +1289,7 @@ void ResolveInput() {
     if (!R.inMapping.isStatic) R.inMapping = Fld{};
 }
 
-void ResolveLogs() {
+void ResolveCleanup() {
     R.pickup = un::C(kSons, "Sons.Gameplay", "PickUp");
     if (R.pickup) {
         R.pItem = un::F(R.pickup, "_itemId");
@@ -834,10 +1298,75 @@ void ResolveLogs() {
         R.pDestroying = un::F(R.pickup, "_isBeingDestroyed");
         R.pPending = un::F(R.pickup, "_pendingDestroyThroughBolt");
         R.pForced = un::F(R.pickup, "_forceDisabled");
+        R.pOwnedDestroy = un::F(R.pickup, "_destroyIfAlreadyOwned");
+        R.pOwnedHide = un::F(R.pickup, "_hideIfAlreadyOwned");
         R.pClearOut = un::M(R.pickup, "ClearOut", 1);
     }
+    R.skipPickups.clear();
+    for (const char* n : {"StoryPickUp", "DroppedInventoryItemsPickup", "ZiplinePickup", "RadioPickup", "ActionCameraPickup", "GatherablePickup",
+                          "AlternatingPickUp"})
+        if (Class* k = un::C(kSons, "Sons.Gameplay", n)) R.skipPickups.push_back(k);
     R.boltEntity = un::C("bolt", "", "BoltEntity");
-    if (R.boltEntity) R.beAttached = un::M(R.boltEntity, "get_isAttached", 0);
+    if (R.boltEntity) {
+        R.beAttached = un::M(R.boltEntity, "get_isAttached", 0);
+        R.beScene = un::M(R.boltEntity, "get_isSceneObject", 0);
+    }
+    R.node = un::C(kSons, "Sons.Crafting.Structures", "StructureCraftingNode");
+    R.ghost = un::C(kBuild, "Construction", "FreeFormGhostPrefab");
+    R.element = un::C(kBuild, "Construction", "StructureElement");
+    R.iStructure = un::C(kBuild, "Construction", "IStructure");
+    R.held = un::C(kSons, "TheForest.Items.Special", "HeldOnlyItemController");
+    R.saver = un::C(kSons, "Sons.Inventory", "WorldItemSaver");
+    R.hookBase = un::C(kSons, "Sons.Gameplay", "ItemHookPoint");
+    R.cooking = un::C(kSons, "Sons.Gameplay.Cooking", "CookingSurface");
+
+    R.itemManager = un::C(kItems, "Sons.Items.Core", "ItemDatabaseManager");
+    if (R.itemManager) {
+        R.imInstance = un::F(R.itemManager, "_instance");
+        if (!R.imInstance.isStatic) R.imInstance = Fld{};
+        R.getItems = il2::FindStaticMethod(R.itemManager, "get_Items", 0);
+    }
+    R.itemDb = un::C(kItems, "Sons.Items.Core", "ItemDatabase");
+    if (R.itemDb) R.idbItems = un::F(R.itemDb, "_itemDataList");
+    R.itemData = un::C(kItems, "Sons.Items.Core", "ItemData");
+    if (R.itemData) {
+        R.idId = un::F(R.itemData, "_id");
+        R.idName = un::F(R.itemData, "_name");
+    }
+
+    R.actorManager = un::C(kVail, "Sons.Ai.Vail", "VailActorManager");
+    if (R.actorManager) {
+        R.mgrInstance = un::F(R.actorManager, "_instance");
+        if (!R.mgrInstance.isStatic) R.mgrInstance = Fld{};
+        R.mgrActive = un::F(R.actorManager, "_activeActors");
+        if (R.mgrActive.isStatic) R.mgrActive = Fld{};
+        R.removeActor = StaticM(R.actorManager, "RemoveActor", 1);
+    }
+    R.actor = un::C(kVail, "Sons.Ai.Vail", "VailActor");
+    if (R.actor) {
+        R.acType = un::F(R.actor, "_id");
+        R.acDead = un::F(R.actor, "_isDead");
+        R.acBurning = un::F(R.actor, "_isBodyBurning");
+        R.acHeli = un::F(R.actor, "_helicopterHeld");
+    }
+    R.vailTypes = un::C(kVail, "Sons.Ai.Vail", "VailTypes");
+    if (R.vailTypes) {
+        R.actorClass = StaticM(R.vailTypes, "GetActorClass", 1);
+        R.friendly = il2::FindStaticMethod(R.vailTypes, "IsPlayerFriendly", 1);
+    }
+    R.typeIds = un::C(kVail, "Sons.Ai.Vail", "VailActorTypeId");
+    R.classIds = un::C(kVail, "Sons.Ai.Vail", "VailActorClassId");
+    R.robby = EnumOr(R.typeIds, "Robby", 9);
+    R.virginia = EnumOr(R.typeIds, "Virginia", 10);
+    R.cannibal = EnumOr(R.classIds, "Cannibal", 1);
+    R.creepy = EnumOr(R.classIds, "Creepy", 2);
+    R.animal = EnumOr(R.classIds, "Animal", 3);
+    R.carryBody = un::C(kSons, "Sons.Gameplay.CarryBody", "CarryBody");
+    if (R.carryBody) {
+        R.cbActor = un::F(R.carryBody, "_deadBodyActor");
+        R.carrying = un::M(R.carryBody, "IsCarryingBody", 0);
+    }
+
     R.setup = un::C("Sons.Gameplay.GameSetup", "Sons.Gameplay.GameSetup", "GameSetupManager");
     R.saves = un::C("Sons.Save", "Sons.Save", "SaveGameManager");
     R.coop = un::C("Sons.Multiplayer", "Sons.Multiplayer", "CoopSaveUtils");
@@ -850,18 +1379,23 @@ void ResolveLogs() {
 bool Resolve(std::string& err) {
     ResolveGroups();
     ResolveInput();
-    ResolveLogs();
+    ResolveCleanup();
     bool groups = R.group && R.gItem && R.gMax && R.gStorage && R.gDrop && R.gSpace && un::E.findObjectsOfType;
     bool view = R.lpCamTr || un::E.camMain;
-    canFree = groups && R.gTransfer && R.gBlock && R.gDisable && R.gUi && R.gRefresh && view;
+    canFree = groups && R.gTransfer && R.gBlock && R.gDisable && R.gUi && R.gRefresh && view && un::E.raycast && R.fromId &&
+              un::E.compGetComponentInParent;
     canFill = groups && view && R.colBounds && un::E.raycast;
     canBackup = R.saveType && R.gameId && R.slotForGuid && R.slotFolder;
     canClear = R.pickup && R.pItem && R.pInfinite && R.pCollected && R.pDestroying && R.pPending && R.pClearOut && un::E.findObjectsOfType &&
-               canBackup;
-    LOG("storage parts: free fill %d (game add key %d), fill %d (shelves %d, drying racks %d, prefab scan %d), clear logs %d", canFree,
-        R.pressed && R.inMapping && R.mpPlace ? 1 : 0, canFill,
+               un::E.compGetComponentInParent && canBackup;
+    canBodies = canClear && R.mgrInstance && R.mgrActive && R.acType && R.acDead && R.removeActor && R.actorClass;
+    if (canFill)
+        for (int id : kSeedIds) AddId(id);
+    LOG("storage parts: free fill %d (game add key %d), fill %d (shelves %d, drying racks %d, prefab scan %d), clean up %d (bodies %d, "
+        "item names %d)",
+        canFree, R.pressed && R.inMapping && R.mpPlace ? 1 : 0, canFill,
         R.controller && R.cHooks && R.hGroup && R.hHasTemplate && R.hCreate && R.hSet ? 1 : 0, R.rack && R.rDrop ? 1 : 0,
-        R.allAssets ? 1 : 0, canClear);
+        R.allAssets ? 1 : 0, canClear, canBodies, R.idId && R.idName && (R.idbItems || R.getItems) ? 1 : 0);
     if (!canFree && !canFill && !canClear) {
         err = "the game's storage functions were not found";
         return false;
@@ -869,69 +1403,69 @@ bool Resolve(std::string& err) {
     return true;
 }
 
+bool IsJunkId(const std::string& id) {
+    for (const char* k : kJunkIds)
+        if (id == k) return true;
+    return false;
+}
+
 bool Supported(const std::string& id) {
     if (id == "free_fill") return canFree;
-    if (id == "fill_storage") return canFill;
-    if (id == "clear_logs" || id == "clear_logs_range") return canClear;
+    if (id == "fill_storage" || id == "fill_pick") return canFill;
+    if (id.rfind(kSlotPrefix, 0) == 0) return canFill;
+    if (id == "clean_up" || id == "cleanup_pick" || id == "clear_logs_range") return canClear;
+    if (id == "cu_bodies") return canBodies;
+    if (IsJunkId(id)) return canClear;
     return false;
 }
 
 void Tick(const Ctx& c) {
     StepFree(c);
     StepList(c);
-    if (!c.inWorld || !c.player) {
-        std::vector<std::string> todo;
-        {
-            std::lock_guard<std::mutex> g(qLock);
-            todo.swap(fills);
-        }
-        if (!todo.empty()) Note("Load a save first");
-        return;
-    }
-    if (canFill) RunFills(c);
 }
 
 bool Action(const std::string& id, const Ctx& c) {
-    if (id == "clear_logs") {
-        if (canClear) ClearLogs(c);
+    if (id == "clean_up") {
+        if (canClear) CleanUp(c);
         return true;
     }
-    return id == "fill_storage";
+    if (id == "fill_storage") {
+        if (canFill) Fill(c);
+        return true;
+    }
+    return false;
 }
 
 void Release(const Ctx&) {
     ReleaseBlocks();
-    {
-        std::lock_guard<std::mutex> g(qLock);
-        fills.clear();
-    }
+    SavePicks();
     keyWas = false;
-    nextScan = 0;
-    nextIds = 0;
+    nextLook = 0;
+    nextPrune = 0;
     idScans = 0;
+    worldSince = -1;
     nextPublish = 0;
 }
 
 void Wire(core::Model& m, std::mutex& lock) {
     model = &m;
     modelLock = &lock;
-    if (!canFill) return;
-    core::ListPage lp;
-    lp.page = kPage;
-    lp.action = "Fill";
-    lp.empty = "Walk up to a storage to fill this list";
-    lp.maxAmount = 1;
-    lp.categories = kCats;
-    lp.run = [](const Item& it, int) {
-        std::lock_guard<std::mutex> g(qLock);
-        if (fills.size() < 8) fills.push_back(it.id);
-    };
-    for (core::ListPage& x : m.lists)
-        if (x.page == kPage) {
-            x = std::move(lp);
-            return;
-        }
-    m.lists.push_back(std::move(lp));
+    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& lp) { return lp.page == kOldPage; }), m.lists.end());
+    slotIds.assign((size_t)kSlots, 0);
+    slotNames.assign((size_t)kSlots, std::string());
+    slotCats.assign((size_t)kSlots, std::string());
+    slotKeys.clear();
+    for (int i = 0; i < kSlots; ++i) slotKeys.push_back(kSlotPrefix + std::to_string(i));
+    slotAt.assign((size_t)kSlots, SIZE_MAX);
+    slotsBuilt = false;
+    LoadPicks();
+    for (int i = 0; i < kSlots; ++i) {
+        Feature* f = SlotFeature(i);
+        if (!f) continue;
+        f->group.clear();
+        f->on = false;
+        if (canFill) f->apply = [i](Feature& x) { OnPick(i, x.on); };
+    }
 }
 
 }
