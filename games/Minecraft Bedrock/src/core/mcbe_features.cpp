@@ -32,7 +32,8 @@ const char* const kOwnWorld[] = {
     "item_duper", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end",
     "goto_village", "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city",
     "goto_trial_chambers", "goto_fortress", "goto_bastion", "goto_end_city", "timer", "timer_speed", "nofall",
-    "velocity", "velocity_knockback", "teleport_click", "airplace", "fastbreak", "fastbreak_speed", "instabreak", "worldedit"};
+    "velocity", "velocity_knockback", "teleport_click", "airplace", "fastbreak", "fastbreak_speed", "instabreak", "worldedit", "cheststealer",
+    "autoarmor"};
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -308,7 +309,7 @@ void BuildFeatures(Model& m) {
         m.features.push_back(std::move(f));
     }
 
-    const std::pair<const char*, const char*> pages[] = {{"add_items", "add_items"}, {"spawn_items", "spawner"}, {"spawn_mobs", "mob_spawner"}};
+    const std::pair<const char*, const char*> pages[] = {{"add_items", "add_items"}, {"spawn_items", "item_spawner"}, {"spawn_mobs", "mob_spawner"}};
     for (const auto& [id, page] : pages)
         if (Feature* f = m.find(id)) f->page = page;
 

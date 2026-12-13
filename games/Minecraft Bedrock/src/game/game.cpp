@@ -78,6 +78,11 @@ enum T {
     tStopBuild,
     tSelectSlot,
     tDestroySpeed,
+    tStackMake,
+    tBlockEntity,
+    tActorBlocks,
+    tArmorSlot,
+    tArmorBox,
     tCount
 };
 
@@ -115,6 +120,11 @@ Target targets[tCount] = {
     {"stop placing", 0x3a782c0, "564883ec204889ce807941017518488b8ec0000000488d56"},
     {"hotbar slot", 0x355a5f0, "554157415641545657534881ec80020000488dac24800000"},
     {"break speed", 0x337f8d0, "564883ec504889ce488d410848894424284889542430488b"},
+    {"item by name", 0x324a5a0, "555657534881ec08010000488dac248000000048c7858000"},
+    {"block entity", 0x3fc46b0, "41565657534883ec284889d64889cf488b01488b80480100"},
+    {"actor blocks", 0x1ba9f80, "56574883ec28488b91f80100008b4208448d4001f0440fb1"},
+    {"armor slot", 0x3222af0, "56574883ec38488b0583276a104831e04889442430488b41"},
+    {"armor box", 0x33a7c60, "4883ec28488b51088b4110488b4a484c8b42504929c849c1"},
 };
 
 constexpr uint32_t Fnv(const char* t) {
@@ -2348,7 +2358,7 @@ struct MsStr {
     uint64_t cap;
 };
 
-enum Kind { Plain, Locate, UndoSave, CopySave, Dupe };
+enum Kind { Plain, Locate, UndoSave, CopySave, Dupe, Spawn };
 
 struct Job {
     std::string text;
@@ -2495,10 +2505,209 @@ uintptr_t ServerPlayerActor() {
     return a && Val<uintptr_t>(a) == base + kServerPlayerVtable ? a : 0;
 }
 
+constexpr uintptr_t kEmptyStack = 0x139e6600;
+constexpr uintptr_t kChestManagerVtable = 0x105d03b0;
+constexpr uintptr_t kOwnChanged = 0x6527160;
+constexpr uintptr_t kSetArmor = 0x2070040, kAddItem = 0x337f8a0, kDropItem = 0x338fe40, kSendInventory = 0x206c850;
+
+std::atomic<bool> stealOn{false}, armorOn{false};
+uintptr_t stealMgr = 0;
+uint64_t stealSeen = 0, armorAt = 0;
+bool stealDone = false;
+
+uintptr_t SlotFn(uintptr_t obj, int i) { return Val<uintptr_t>(Val<uintptr_t>(obj) + (uintptr_t)i * 8); }
+
+bool SlotIs(uintptr_t obj, int i, uintptr_t rva) { return SlotFn(obj, i) == base + rva; }
+
+uintptr_t ItemOf(uintptr_t st) {
+    uintptr_t w = Val<uintptr_t>(st + 8);
+    return w ? Val<uintptr_t>(w) : 0;
+}
+
+bool EmptyStack(uintptr_t st) { return !st || !Val<uint8_t>(st + 0x22) || !ItemOf(st); }
+
+void CopyStack(uint8_t* st, uintptr_t src) {
+    ((void*(__fastcall*)(void*, uintptr_t))(base + 0x324cf00))(st, src);
+    *(uintptr_t*)st = base + kItemStackVtable;
+    *(int32_t*)(st + 0x80) = 0;
+    st[0x90] = 0;
+}
+
+void FreeStack(uint8_t* st) { ((void(__fastcall*)(void*, int))Val<uintptr_t>(*(uintptr_t*)st))(st, 0); }
+
+bool PlayerOk(uintptr_t player) {
+    return SlotIs(player, 71, kSetArmor) && SlotIs(player, 114, kAddItem) && SlotIs(player, 115, kDropItem) && SlotIs(player, 165, kSendInventory);
+}
+
+int StealRaw(uintptr_t player, uintptr_t mgr, int& left) {
+    left = 0;
+    __try {
+        if (Val<uintptr_t>(mgr) != base + kChestManagerVtable || Val<int64_t>(mgr + 0x198) != -1) return -2;
+        uint8_t type = Val<uint8_t>(mgr + 0x1a0);
+        if (type != 2 && type != 25 && type != 42) return -2;
+        if (Val<uint8_t>(player + 0x5a4)) return -3;
+        int pos[3] = {Val<int>(mgr + 0x188), Val<int>(mgr + 0x18c), Val<int>(mgr + 0x190)};
+        uintptr_t bs = ((uintptr_t(__fastcall*)(uintptr_t))(base + 0x1ba9f80))(player);
+        uintptr_t ba = bs ? ((uintptr_t(__fastcall*)(uintptr_t, const int*))(base + 0x3fc46b0))(bs, pos) : 0;
+        if (!ba || Val<uint8_t>(ba + 0x14) != type) return -3;
+        uintptr_t own = ((uintptr_t(__fastcall*)(uintptr_t))SlotFn(ba, 25))(ba);
+        uintptr_t c = own ? ((uintptr_t(__fastcall*)(uintptr_t))SlotFn(own, 3))(own) : 0;
+        if (!c) return -3;
+        int n = ((int(__fastcall*)(uintptr_t))SlotFn(c, 20))(c);
+        if (n <= 0 || n > 54) return -3;
+        auto getItem = (uintptr_t(__fastcall*)(uintptr_t, int))SlotFn(c, 7);
+        auto setItem = (void(__fastcall*)(uintptr_t, int, uintptr_t))SlotFn(c, 12);
+        auto add = (bool(__fastcall*)(uintptr_t, void*))SlotFn(player, 114);
+        int moved = 0;
+        for (int i = 0; i < n; ++i) {
+            uintptr_t it = getItem(c, i);
+            if (EmptyStack(it)) continue;
+            uint8_t before = Val<uint8_t>(it + 0x22);
+            alignas(16) uint8_t st[0xa0] = {};
+            CopyStack(st, it);
+            add(player, st);
+            uint8_t rest = ItemOf((uintptr_t)st) ? st[0x22] : 0;
+            if (rest == 0) setItem(c, i, base + kEmptyStack);
+            else if (rest < before) setItem(c, i, (uintptr_t)st);
+            if (rest < before) ++moved;
+            if (rest) ++left;
+            FreeStack(st);
+        }
+        if (moved && SlotIs(own, 22, kOwnChanged)) ((void(__fastcall*)(uintptr_t))SlotFn(own, 22))(own);
+        if (moved) ((void(__fastcall*)(uintptr_t, bool))SlotFn(player, 165))(player, false);
+        return moved;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+int ArmorScore(uintptr_t st) {
+    uintptr_t item = EmptyStack(st) ? 0 : ItemOf(st);
+    if (!item || !((bool(__fastcall*)(uintptr_t))SlotFn(item, 10))(item)) return -1;
+    int def = ((int(__fastcall*)(uintptr_t))SlotFn(item, 57))(item), tough = ((int(__fastcall*)(uintptr_t))SlotFn(item, 58))(item);
+    return std::clamp(def, 0, 100) * 16 + std::clamp(tough, 0, 15);
+}
+
+int ArmorRaw(uintptr_t player) {
+    __try {
+        uintptr_t pinv = Val<uintptr_t>(player + 0x5f8);
+        uintptr_t inv = pinv ? Val<uintptr_t>(pinv + 0xb8) : 0;
+        uintptr_t arm = ((uintptr_t(__fastcall*)(uintptr_t))(base + 0x33a7c60))(player + 8);
+        if (!inv || !arm || Val<uint8_t>(arm + 8) != 0x12) return -2;
+        auto slotOf = (int(__fastcall*)(uintptr_t))(base + 0x3222af0);
+        auto invGet = (uintptr_t(__fastcall*)(uintptr_t, int))SlotFn(inv, 7);
+        auto invSet = (void(__fastcall*)(uintptr_t, int, uintptr_t))SlotFn(inv, 12);
+        auto armGet = (uintptr_t(__fastcall*)(uintptr_t, int))SlotFn(arm, 7);
+        int n = ((int(__fastcall*)(uintptr_t))SlotFn(inv, 20))(inv);
+        if (n <= 0 || n > 64) return -2;
+        int done = 0;
+        for (int s = 0; s < 4; ++s) {
+            uintptr_t cur = armGet(arm, s);
+            int have = ArmorScore(cur);
+            if (!EmptyStack(cur) && have <= 0) continue;
+            int best = -1, bestScore = have < 16 ? 15 : have;
+            for (int i = 0; i < n; ++i) {
+                uintptr_t it = invGet(inv, i);
+                int sc = ArmorScore(it);
+                if (sc > bestScore && slotOf(it) == s) {
+                    best = i;
+                    bestScore = sc;
+                }
+            }
+            if (best < 0) continue;
+            alignas(16) uint8_t nw[0xa0] = {}, old[0xa0] = {};
+            bool wasEmpty = EmptyStack(cur);
+            CopyStack(nw, invGet(inv, best));
+            CopyStack(old, cur);
+            ((void(__fastcall*)(uintptr_t, int, void*))SlotFn(player, 71))(player, s, nw);
+            invSet(inv, best, wasEmpty ? base + kEmptyStack : (uintptr_t)old);
+            FreeStack(nw);
+            FreeStack(old);
+            ++done;
+        }
+        if (done) ((void(__fastcall*)(uintptr_t, bool))SlotFn(player, 165))(player, false);
+        return done;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+int SpawnRaw(uintptr_t player, const char* name, size_t len, int count) {
+    __try {
+        struct NameView {
+            const char* p;
+            size_t n;
+        } sv = {name, len};
+        auto make = (void*(__fastcall*)(void*, void*, int, int, void*))(base + 0x324a5a0);
+        auto drop = (void*(__fastcall*)(uintptr_t, void*, bool))SlotFn(player, 115);
+        int done = 0, maxStack = 64;
+        for (int guard = 0; count > 0 && guard < 128; ++guard) {
+            alignas(16) uint8_t st[0xa0] = {};
+            int n = count < maxStack ? count : maxStack;
+            make(st, &sv, n, 0, nullptr);
+            *(uintptr_t*)st = base + kItemStackVtable;
+            *(int32_t*)(st + 0x80) = 0;
+            st[0x90] = 0;
+            uintptr_t item = ItemOf((uintptr_t)st);
+            if (!item) {
+                FreeStack(st);
+                return done ? done : -2;
+            }
+            int m = Val<uint8_t>(item + 0xa8);
+            m = m < 1 ? 1 : (m > 64 ? 64 : m);
+            if (n > m) {
+                st[0x22] = (uint8_t)m;
+                n = m;
+                maxStack = m;
+            }
+            drop(player, st, false);
+            FreeStack(st);
+            count -= n;
+            done += n;
+        }
+        return done;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+void InventoryTick() {
+    bool steal = stealOn.load(), armor = armorOn.load();
+    if (!steal) stealMgr = 0;
+    if ((!steal && !armor) || !targets[tItemCopy].ok) return;
+    uintptr_t player = ServerPlayerActor();
+    if (!player || !PlayerOk(player)) return;
+    uint64_t now = Now();
+    if (steal && targets[tBlockEntity].ok && targets[tActorBlocks].ok) {
+        uintptr_t mgr = Val<uintptr_t>(player + 0x5e0);
+        if (mgr != stealMgr) {
+            stealMgr = mgr;
+            stealSeen = now;
+            stealDone = false;
+        } else if (mgr && !stealDone && now - stealSeen >= 150) {
+            stealDone = true;
+            int left = 0;
+            int r = StealRaw(player, mgr, left);
+            if (r > 0 && left) Note("Took " + std::to_string(r) + " stacks. Your inventory is full, the rest stays in the chest");
+            else if (r > 0) Note("Took " + std::to_string(r) + (r == 1 ? " stack" : " stacks"));
+            else if (r == 0 && left) Note("Your inventory is full");
+            else if (r < 0) LOG("chest stealer: %d", r);
+        }
+    }
+    if (armor && targets[tArmorSlot].ok && targets[tArmorBox].ok && now - armorAt >= 1000) {
+        armorAt = now;
+        int r = ArmorRaw(player);
+        if (r > 0) Note(r == 1 ? "Put on better armor" : "Put on " + std::to_string(r) + " better armor pieces");
+        else if (r < 0) LOG("auto armor: %d", r);
+    }
+}
+
 void Finish(const Job& j, uintptr_t level);
 
 void Tick(uintptr_t level) {
-    if (!ownWorld.load() || !Ready()) return;
+    if (!ownWorld.load()) return;
+    InventoryTick();
+    if (!Ready()) return;
     uint64_t now = Now();
     for (int n = 0; n < 48; ++n) {
         Job j;
@@ -3117,6 +3326,14 @@ void Finish(const Job& j, uintptr_t level) {
         Note(r == 1 ? "Copied the stack you hold" : (r == 0 ? "Hold an item first" : "ItemDuper could not find your player"));
         return;
     }
+    case Spawn: {
+        uintptr_t player = ServerPlayerActor();
+        int r = player && PlayerOk(player) ? SpawnRaw(player, j.text.data(), j.text.size(), std::clamp(j.tag, 1, 640)) : -3;
+        if (r > 0) return;
+        LOG("spawn items: %d", r);
+        Note(r == -2 ? j.label + " is not an item in this version" : "Could not drop " + j.label);
+        return;
+    }
     default: {
         int r = Run(level, j.text, true);
         if (r != 1 && !j.label.empty()) Note(j.label);
@@ -3477,6 +3694,7 @@ core::Feature *fScaffold = nullptr, *fAirPlace = nullptr, *fFastPlace = nullptr,
               *fInsta = nullptr, *fNuker = nullptr, *fNukerRange = nullptr, *fInfReach = nullptr, *fAutoTool = nullptr, *fPhase = nullptr,
               *fWorldEdit = nullptr, *fBrush = nullptr, *fBrushSize = nullptr, *fTpClick = nullptr;
 core::Feature *fSchemOpacity = nullptr, *fSchemLayer = nullptr;
+core::Feature *fSteal = nullptr, *fArmor = nullptr;
 core::Feature *fReach = nullptr, *fReachDist = nullptr, *fHitbox = nullptr, *fHitboxSize = nullptr, *fCrit = nullptr, *fVelocity = nullptr,
               *fVelocityKb = nullptr;
 std::vector<core::Feature*> partPick;
@@ -3804,6 +4022,8 @@ void Sync(core::Model& m) {
     tools::autoToolOn = On(fAutoTool);
     phaseOn = On(fPhase);
     tools::boxOn = On(fWorldEdit);
+    cmd::stealOn = On(fSteal);
+    cmd::armorOn = On(fArmor);
     tools::brushOn = On(fBrush);
     tools::brushSize = Value(fBrushSize, 3.0f);
     tools::tpClickOn = On(fTpClick);
@@ -4263,6 +4483,7 @@ std::string GameVersion() {
 }
 
 constexpr const char* kMobPage = "mob_spawner";
+constexpr const char* kItemPage = "item_spawner";
 
 bool Spawnable(const mobs::Pick& p) { return p.group != mobs::Players && p.group != mobs::Items && p.group != mobs::Other && *p.ids; }
 
@@ -4581,6 +4802,28 @@ void WireWorld(core::Model& m) {
         Note("Spawning " + std::to_string(count) + " x " + it.name);
     };
     m.lists.push_back(std::move(lp));
+    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kItemPage; }), m.lists.end());
+    core::ListPage ip;
+    ip.page = kItemPage;
+    ip.action = "Drop in front of me";
+    ip.icon = ICON_PACKAGE;
+    ip.maxAmount = 64;
+    ip.guarded = true;
+    ip.empty = "No items found";
+    ip.categories.assign(std::begin(mcbe::items::kCategories), std::end(mcbe::items::kCategories));
+    for (const auto& it : mcbe::items::kItems) {
+        core::Item x;
+        x.id = std::string("minecraft:") + it.id;
+        x.name = it.name;
+        x.category = it.category;
+        ip.items.push_back(std::move(x));
+    }
+    ip.run = [](const core::Item& it, int n) {
+        if (!ownWorld.load()) return Note("Only works in your own world");
+        cmd::Push(it.id, 0, cmd::Spawn, std::clamp(n, 1, 64), it.name);
+        Note("Dropping " + std::to_string(std::clamp(n, 1, 64)) + " x " + it.name);
+    };
+    m.lists.push_back(std::move(ip));
 }
 
 void Wire(core::Model& m) {
@@ -4659,6 +4902,8 @@ void Wire(core::Model& m) {
     fPhase = get("phase");
     fWorldEdit = get("worldedit");
     fSchemOpacity = get("schematic_opacity");
+    fSteal = get("cheststealer");
+    fArmor = get("autoarmor");
     fSchemLayer = get("schematic_layer");
     fBrush = get("brush");
     fBrushSize = get("brush_size");
@@ -4751,6 +4996,10 @@ void Wire(core::Model& m) {
         ready(get(id), runner && targets[tLocateOut].hooked, noRunner);
     ready(get("item_duper"), runner && targets[tItemCopy].ok, noRunner);
     ready(get("schematic_paste"), runner, noRunner);
+    bool stacks = runner && targets[tItemCopy].ok;
+    ready(fSteal, stacks && targets[tBlockEntity].ok && targets[tActorBlocks].ok, noRunner);
+    ready(fArmor, stacks && targets[tArmorSlot].ok && targets[tArmorBox].ok, noRunner);
+    ready(get("spawn_items"), stacks && targets[tStackMake].ok, noRunner);
 }
 
 void Frame(core::Model& m, ui::Menu& menu) {
@@ -4837,6 +5086,7 @@ bool Shutdown() {
     fightWant = false;
     tools::scaffoldOn = tools::airPlaceOn = tools::fastPlaceOn = tools::fastBreakOn = tools::instaOn = tools::nukerOn = tools::infReachOn = false;
     tools::autoToolOn = tools::boxOn = tools::brushOn = tools::tpClickOn = false;
+    cmd::stealOn = cmd::armorOn = false;
     phaseOn = false;
     if (keptCheckAt) KeptCheckClear();
     cmd::Clear();
