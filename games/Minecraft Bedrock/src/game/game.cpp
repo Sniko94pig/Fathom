@@ -3375,22 +3375,63 @@ void Remember(core::Model& m) {
     }
 }
 
+bool fromFile = false;
+
 void Restore(core::Model& m) {
     int n = 0;
+    std::vector<std::string> waiting;
     for (const std::string& id : remembered)
         if (core::Feature* f = m.find(id)) {
             bool was = f->on;
             core::SetFeature(m, *f, true);
             if (!was && f->on) ++n;
+            else if (!f->on && !f->building) waiting.push_back(id);
         }
-    remembered.clear();
+    remembered.swap(waiting);
     for (const auto& [id, v] : rememberedValues)
         if (core::Feature* f = m.find(id)) {
             if (f->value != v) ++n;
             core::SetValue(m, *f, v);
         }
     rememberedValues.clear();
-    if (n) Note(std::to_string(n) + (n == 1 ? " module is back on" : " modules are back on"));
+    if (!n) return;
+    Note(std::to_string(n) + (n == 1 ? " module" : " modules") + (fromFile ? " from last time" : "") + (n == 1 ? " is back on" : " are back on"));
+    fromFile = false;
+}
+
+void KeepLoad(core::Model& m) {
+    core::Model saved = m;
+    if (!core::RestoreMods(saved)) return;
+    int n = 0;
+    for (size_t i = 0; i < m.features.size() && i < saved.features.size(); ++i) {
+        core::Feature& f = m.features[i];
+        const core::Feature& s = saved.features[i];
+        if (f.id != s.id || f.building) continue;
+        if (f.kind == core::Kind::Toggle && f.counts && s.on && !f.on) {
+            if (std::find(remembered.begin(), remembered.end(), f.id) == remembered.end()) remembered.push_back(f.id);
+            ++n;
+        } else if (f.kind == core::Kind::Slider && std::fabs(s.value - f.value) > 0.0001f) {
+            if (f.counts) {
+                rememberedValues.push_back({f.id, s.value});
+                ++n;
+            } else {
+                f.value = s.value;
+                if (f.apply) f.apply(f);
+            }
+        }
+    }
+    fromFile = n > 0;
+    LOG("settings: %d modules from last time come back on in a world where they can run", n);
+}
+
+bool KeepAny() { return !remembered.empty() || !rememberedValues.empty(); }
+
+void KeepView(core::Model& m) {
+    for (const std::string& id : remembered)
+        if (core::Feature* f = m.find(id))
+            if (f->kind == core::Kind::Toggle) f->on = true;
+    for (const auto& [id, v] : rememberedValues)
+        if (core::Feature* f = m.find(id)) f->value = v;
 }
 
 void Locks(core::Model& m) {
@@ -4406,6 +4447,12 @@ bool Filter(UINT msg, WPARAM w, LPARAM l) {
     }
     return false;
 }
+
+void LoadKept(core::Model& m) { KeepLoad(m); }
+
+bool HasKept() { return KeepAny(); }
+
+void KeptView(core::Model& m) { KeepView(m); }
 
 std::vector<std::string> TakeNotes() {
     std::lock_guard<std::mutex> g(noteLock);

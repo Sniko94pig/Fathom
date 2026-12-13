@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -98,6 +99,14 @@ std::string BackupWorlds() {
     }
 }
 
+std::string SavedText(std::optional<core::Model>& kept) {
+    kept.reset();
+    if (!game::HasKept()) return core::SettingsText(model);
+    kept.emplace(model);
+    game::KeptView(*kept);
+    return core::SettingsText(*kept);
+}
+
 void LoadSettingsFile() {
     std::string note = core::LoadSettingsChecked(model);
     if (note.empty()) return;
@@ -131,8 +140,10 @@ bool Unload() {
     {
         std::lock_guard<std::mutex> g(modelLock);
         if (menu) menu->open = false;
+        std::optional<core::Model> kept;
+        SavedText(kept);
+        core::SaveSettings(kept ? *kept : model);
         core::DisableAll(model);
-        core::SaveSettings(model);
     }
     game::SetMenuState(false, false);
     bool safe = game::Shutdown();
@@ -186,6 +197,7 @@ DWORD WINAPI MainThread(void*) {
         model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         game::Wire(model);
         LoadSettingsFile();
+        game::LoadKept(model);
         if (!attached) {
             LOG("could not connect to the game: %s", why.c_str());
             for (core::Feature& f : model.features) {
@@ -224,7 +236,8 @@ DWORD WINAPI MainThread(void*) {
     std::string lastText;
     {
         std::lock_guard<std::mutex> g(modelLock);
-        lastText = core::SettingsText(model);
+        std::optional<core::Model> kept;
+        lastText = SavedText(kept);
     }
     auto knownTime = FileTime(settingsFile);
     ULONGLONG lastSync = 0;
@@ -234,16 +247,17 @@ DWORD WINAPI MainThread(void*) {
         if (now - lastSync < 500) continue;
         lastSync = now;
         std::lock_guard<std::mutex> g(modelLock);
-        std::string text = core::SettingsText(model);
+        std::optional<core::Model> kept;
+        std::string text = SavedText(kept);
         auto t = FileTime(settingsFile);
         if (text != lastText) {
-            core::SaveSettings(model);
+            core::SaveSettings(kept ? *kept : model);
             lastText = text;
             knownTime = FileTime(settingsFile);
         } else if (t != knownTime && t != fs::file_time_type::min()) {
             LoadSettingsFile();
             menu->SyncFromModel();
-            lastText = core::SettingsText(model);
+            lastText = SavedText(kept);
             knownTime = t;
             LOG("settings reloaded from the app");
         }
