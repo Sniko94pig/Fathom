@@ -35,6 +35,8 @@ const float kSpacing = 1.5f;
 const double kReviveEvery = 0.5;
 const double kSpawnCooldown = 10.0;
 const double kStateRetry = 1.0;
+const double kRestEvery = 0.25;
+const float kBreakMargin = 0.25f;
 
 struct Refs {
     Class *actor = nullptr, *manager = nullptr, *sim = nullptr, *simActor = nullptr, *state = nullptr, *typeIds = nullptr,
@@ -68,19 +70,28 @@ struct Refs {
     Method *robbyOrders = nullptr, *tapCan = nullptr, *tapBusy = nullptr, *inGetState = nullptr, *lpInventory = nullptr;
     int padClosed = 0, notInjured = 0;
     std::vector<int> uiStates;
+    Class *energy = nullptr, *running = nullptr, *getOrder = nullptr;
+    Object* energyType = nullptr;
+    Fld robbyOrder, runOrder, getExpire, getRestart;
+    Method *runMinutes = nullptr, *runReset = nullptr;
 } R;
 
 struct Avail {
     bool find = false, health = false, heal = false, revive = false, bring = false, freeze = false, god = false;
-    bool flagKelvin = false, flagVirginia = false, guestRevive = false, notepad = false;
+    bool flagKelvin = false, flagVirginia = false, guestRevive = false, notepad = false, tired = false, noBreak = false;
 } A;
 
 const char* kNotepad = "kelvin_notepad";
+const char* kTired = "kelvin_never_tired";
 
 struct PadOpen {
     bool pending = false;
     double pendingAt = 0;
 } P;
+
+struct Rested {
+    double last = -1000;
+} T;
 
 struct StateIds {
     bool ok = false;
@@ -272,11 +283,6 @@ bool AnyLiving(const Kind& k) {
     return false;
 }
 
-Object* HealthType() {
-    if (!R.healthType && R.health) R.healthType = il2::TypeObject(R.health);
-    return R.healthType;
-}
-
 Object* StatsOf(const Mate& m) {
     Object* sm = un::Ref(m.w, R.saStats);
     if (!sm && m.real) {
@@ -286,20 +292,23 @@ Object* StatsOf(const Mate& m) {
     return sm;
 }
 
-Object* HealthOf(const Mate& m) {
-    Object* sm = StatsOf(m);
-    if (!sm || !R.health) return nullptr;
+Object* StatIn(Object* sm, Class* type, Object*& typeObj) {
+    if (!sm || !type) return nullptr;
     if (Inst(R.smStats)) {
         std::vector<Object*> stats = il2::ListItems(un::Ref(sm, R.smStats));
         for (Object* s : stats)
-            if (s && il2::ClassOf(s) == R.health) return s;
+            if (s && il2::ClassOf(s) == type) return s;
         for (Object* s : stats)
-            if (s && il2::IsSubclass(il2::ClassOf(s), R.health)) return s;
+            if (s && il2::IsSubclass(il2::ClassOf(s), type)) return s;
     }
-    if (R.smGetStat)
-        if (Object* t = HealthType()) return un::Call(R.smGetStat, sm, {t});
-    return nullptr;
+    if (!R.smGetStat) return nullptr;
+    if (!typeObj) typeObj = il2::TypeObject(type);
+    return typeObj ? un::Call(R.smGetStat, sm, {typeObj}) : nullptr;
 }
+
+Object* HealthOf(const Mate& m) { return StatIn(StatsOf(m), R.health, R.healthType); }
+
+Object* EnergyOf(const Mate& m) { return StatIn(StatsOf(m), R.energy, R.energyType); }
 
 Fill Top(Object* hp) {
     if (!hp || !R.statSet) return Fill::Missing;
@@ -510,6 +519,32 @@ void Guard(Kind& k, const std::vector<Mate>& mates, const Ctx& c) {
     if (k.wasAlive && living == 0 && died) Note(std::string(k.name) + " died anyway, use Revive " + k.name);
     k.wasAlive = living > 0;
     Prune(k.guarded, keep, [&k](Object* o) { Unguard(o, k); });
+}
+
+void NoBreak(Object* real) {
+    Object* r = RobbyOf(real);
+    if (!r) return;
+    Object* run = un::Ref(r, R.robbyOrder);
+    if (!run || !il2::IsSubclass(il2::ClassOf(run), R.running)) return;
+    Object* order = un::Ref(run, R.runOrder);
+    if (!order || !il2::IsSubclass(il2::ClassOf(order), R.getOrder)) return;
+    if (un::Val<uint8_t>(order, R.getRestart) == 0) return;
+    float expire = un::Val<float>(order, R.getExpire);
+    if (!std::isfinite(expire) || expire <= 0.0f) return;
+    float spent = un::CallFloat(R.runMinutes, run, {}, NAN);
+    if (!std::isfinite(spent) || spent < expire - std::min(kBreakMargin, expire * 0.5f)) return;
+    float now = 0.0f;
+    bool ok = false;
+    un::Call(R.runReset, run, {&now}, &ok);
+    if (ok) LOG("Kelvin and Virginia: Kelvin kept working instead of resting after %.1f minutes on an order", spent);
+}
+
+void KeepRested(const std::vector<Mate>& mates) {
+    for (const Mate& m : mates) {
+        if (m.dead) continue;
+        Top(EnergyOf(m));
+        if (m.real && A.noBreak) NoBreak(m.real);
+    }
 }
 
 bool Pose(const Ctx& c, Vec3& pos, Vec3& fwd) {
@@ -1105,6 +1140,7 @@ void NotepadTick(const Ctx& c) {
 
 bool Supported(const std::string& id) {
     if (id == kNotepad) return A.notepad;
+    if (id == kTired) return A.tired;
     for (const Kind& k : kinds) {
         if (id == k.heal) return A.heal;
         if (id == k.revive) return HostRevive(k) || A.guestRevive;
@@ -1253,6 +1289,19 @@ bool Resolve(std::string& err) {
             else un::Missing((std::string("InputState.") + n).c_str());
         }
 
+    R.energy = un::C(stats, stats, "EnergyStat");
+    R.energyType = nullptr;
+    R.running = R.robby ? il2::Nested(R.robby, "RunningRobbyOrder") : nullptr;
+    if (R.robby && !R.running) un::Missing("Robby.RunningRobbyOrder");
+    R.getOrder = R.robby ? il2::Nested(R.robby, "RobbyGetOrder") : nullptr;
+    if (R.robby && !R.getOrder) un::Missing("Robby.RobbyGetOrder");
+    R.robbyOrder = un::F(R.robby, "_activeOrder");
+    R.runOrder = un::F(R.running, "_order");
+    R.getExpire = un::F(R.getOrder, "_expireTimeMinutes");
+    R.getRestart = un::F(R.getOrder, "_restartAfterExpire");
+    R.runMinutes = un::M(R.running, "get_MinutesElapsed", 0);
+    R.runReset = un::M(R.running, "ResetStartTime", std::vector<std::string>{"System.Single"});
+
     R.robbyType = R.typeIds ? (int)il2::EnumValue(R.typeIds, "Robby", -1) : -1;
     R.virginiaType = R.typeIds ? (int)il2::EnumValue(R.typeIds, "Virginia", -1) : -1;
     R.burning = R.effectTypes ? (int)il2::EnumValue(R.effectTypes, "Burning", -1) : -1;
@@ -1283,6 +1332,10 @@ bool Resolve(std::string& err) {
     A.notepad = Glob(R.mgInstance) && Inst(R.mgActive) && Inst(R.acId) && Inst(R.acState) && Inst(R.acDead) && Inst(R.stId) &&
                 Glob(R.stDying) && Glob(R.stDead) && R.robbyType >= 0 && R.robby && R.robbyOrders && Inst(R.robbyPad) &&
                 Glob(R.lpRobbyUse) && Glob(R.lpAnimator) && Glob(R.lpStimuli);
+    A.tired = A.find && R.energy && R.statSet && Inst(R.statCur) && Inst(R.statMax) && Inst(R.saStats) && (Inst(R.smStats) || R.smGetStat);
+    A.noBreak = R.robby && R.running && R.getOrder && Inst(R.robbyOrder) && Inst(R.runOrder) && Inst(R.getExpire) &&
+                Inst(R.getRestart) && R.runMinutes && R.runReset;
+    LOG("Kelvin and Virginia: never tired %d, rest after long orders skipped %d", A.tired ? 1 : 0, A.noBreak ? 1 : 0);
 
     bool any = false;
     for (const Kind& k : kinds)
@@ -1290,8 +1343,10 @@ bool Resolve(std::string& err) {
             if (Supported(id)) any = true;
             else LOG("Kelvin and Virginia: %s is not available", id);
         }
-    if (A.notepad) any = true;
-    else LOG("Kelvin and Virginia: %s is not available", kNotepad);
+    for (const char* id : {kNotepad, kTired}) {
+        if (Supported(id)) any = true;
+        else LOG("Kelvin and Virginia: %s is not available", id);
+    }
     if (!any) err = "Kelvin and Virginia were not found in this version of the game";
     return any;
 }
@@ -1302,13 +1357,18 @@ void Tick(const Ctx& c) {
     for (Kind& k : kinds) {
         bool god = live && A.god && c.s.On(k.god);
         bool freeze = live && A.freeze && c.s.On(k.freeze);
+        bool rest = k.kelvin && live && A.tired && c.s.On(kTired) && c.now - T.last >= kRestEvery;
         if (!god) ReleaseGuard(k);
         if (!freeze) ReleaseFreeze(k);
-        if (!god && !freeze) continue;
+        if (!god && !freeze && !rest) continue;
         if (SimLoading() || !States(c.now, false)) continue;
         std::vector<Mate> mates;
         if (!Find(k, false, mates)) continue;
         if (god) Guard(k, mates, c);
+        if (rest) {
+            T.last = c.now;
+            KeepRested(mates);
+        }
         if (freeze) {
             if (Cutscene()) ReleaseFreeze(k);
             else Freeze(k, mates);
@@ -1348,6 +1408,7 @@ bool Action(const std::string& id, const Ctx& c) {
 
 void Release(const Ctx&) {
     P.pending = false;
+    T.last = -1000;
     for (Kind& k : kinds) {
         ReleaseGuard(k);
         ReleaseFreeze(k);
