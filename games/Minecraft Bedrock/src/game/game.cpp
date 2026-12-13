@@ -2,6 +2,7 @@
 #include "core/mcbe_features.h"
 #include "game/mem.h"
 #include "core/mcbe_mobs.h"
+#include "core/mcbe_schematics.h"
 #include "core/mcbe_items.h"
 #include "imgui.h"
 #include "ingame/log.h"
@@ -701,7 +702,10 @@ bool inputLogged = false, inputMatchLogged = false;
 constexpr uint32_t kCorrected = Fnv("MovementWasCorrectedComponent");
 static_assert(kCorrected == 0x8a0c2797u);
 constexpr uintptr_t kCollisionCtxVtable = 0x105c64a0;
-constexpr uintptr_t kGrowShapes = 0x1f3abf0;
+constexpr uintptr_t kShapeAlloc = 0x138e3bf8;
+constexpr uintptr_t kShapeFree = 0x100bae10;
+constexpr size_t kShapeSize = 0x30;
+constexpr size_t kShapeBox = 8;
 
 void ResetSide(int si, uintptr_t reg) {
     sides[si] = Side();
@@ -1115,11 +1119,56 @@ int SideOf(uintptr_t ctx) {
 
 using FetchFn = void(__fastcall*)(void*, uintptr_t*, const float*, bool, void*, void*);
 FetchFn oFetch = nullptr;
-using GrowFn = void*(__fastcall*)(uintptr_t*, uintptr_t, const float*);
 
-bool Grow(uintptr_t* vec, const float* box) {
+bool ShapesOk(const uintptr_t* vec) {
+    if (!vec[0]) return !vec[1] && !vec[2];
+    return vec[1] >= vec[0] && vec[2] >= vec[1] && (vec[1] - vec[0]) % kShapeSize == 0 && (vec[2] - vec[0]) % kShapeSize == 0 &&
+           vec[2] - vec[0] <= kShapeSize * 65536;
+}
+
+uintptr_t ShapeAlloc(size_t bytes) {
+    uintptr_t a = Val<uintptr_t>(base + kShapeAlloc);
+    uintptr_t vt = a ? Val<uintptr_t>(a) : 0;
+    uintptr_t fn = vt ? Val<uintptr_t>(vt + 8) : 0;
+    if (!fn || fn < base || fn >= base + imageSize) return 0;
+    if (bytes < 0x1000) return (uintptr_t)((void*(__fastcall*)(uintptr_t, size_t))fn)(a, bytes);
+    uintptr_t raw = (uintptr_t)((void*(__fastcall*)(uintptr_t, size_t))fn)(a, bytes + 0x27);
+    if (!raw) return 0;
+    uintptr_t p = (raw + 0x27) & ~(uintptr_t)0x1f;
+    *(uintptr_t*)(p - 8) = raw;
+    return p;
+}
+
+void ShapeFree(uintptr_t p, size_t bytes) {
+    if (!p) return;
+    if (bytes >= 0x1000) {
+        bytes += 0x27;
+        p = *(uintptr_t*)(p - 8);
+    }
+    ((void(__fastcall*)(void*, size_t))(base + kShapeFree))((void*)p, bytes);
+}
+
+bool PushShape(uintptr_t* vec, const float* box) {
+    alignas(8) uint8_t e[kShapeSize] = {};
+    std::memcpy(e + kShapeBox, box, 24);
     __try {
-        ((GrowFn)(base + kGrowShapes))(vec, vec[1], box);
+        if (!ShapesOk(vec)) return false;
+        if (vec[1] && vec[1] + kShapeSize <= vec[2]) {
+            std::memcpy((void*)vec[1], e, kShapeSize);
+            vec[1] += kShapeSize;
+            return true;
+        }
+        size_t n = vec[0] ? (vec[1] - vec[0]) / kShapeSize : 0, cap = vec[0] ? (vec[2] - vec[0]) / kShapeSize : 0;
+        size_t want = std::max<size_t>(std::max<size_t>(cap + cap / 2, n + 1), 8);
+        uintptr_t p = ShapeAlloc(want * kShapeSize);
+        if (!p) return false;
+        if (n) std::memcpy((void*)p, (void*)vec[0], n * kShapeSize);
+        std::memcpy((void*)(p + n * kShapeSize), e, kShapeSize);
+        uintptr_t old = vec[0];
+        vec[0] = p;
+        vec[1] = p + (n + 1) * kShapeSize;
+        vec[2] = p + want * kShapeSize;
+        ShapeFree(old, cap * kShapeSize);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -1161,17 +1210,33 @@ void Floor(uintptr_t bs, uintptr_t* out, const float* box, int si) {
     int x0 = (int)std::floor(box[0]), x1 = (int)std::floor(box[3]), y0 = (int)std::floor(box[1]), y1 = (int)std::floor(box[4]);
     int z0 = (int)std::floor(box[2]), z1 = (int)std::floor(box[5]);
     if (x1 - x0 > 4 || y1 - y0 > 4 || z1 - z0 > 4) return;
+    int added = 0;
     for (int x = x0; x <= x1; ++x)
         for (int z = z0; z <= z1; ++z)
             for (int y = y0; y <= y1; ++y) {
                 if (me[1] < (float)(y + 1) - 0.01f) continue;
                 if (!IsLiquid(LiquidAt(bs, x, y, z)) || IsLiquid(LiquidAt(bs, x, y + 1, z))) continue;
                 float c[6] = {(float)x, (float)y, (float)z, (float)x + 1, (float)y + 1, (float)z + 1};
-                if (out[1] && out[1] + 24 <= out[2]) {
-                    std::memcpy((void*)out[1], c, sizeof(c));
-                    out[1] += 24;
-                } else if (!Grow(out, c)) return;
+                if (!PushShape(out, c) || ++added >= 32) return;
             }
+}
+
+void KeepLow(uintptr_t* out, int si) {
+    float me[6];
+    uintptr_t bx = ecs::Of(ecs::Storage(sideReg[si].load(), kAabb), sideEnt[si].load(), 32);
+    if (!bx || !mem::Read(bx, me, sizeof(me)) || !Finite(me, 6)) return;
+    __try {
+        if (!ShapesOk(out) || !out[0]) return;
+        uintptr_t w = out[0];
+        for (uintptr_t r = out[0]; r + kShapeSize <= out[1]; r += kShapeSize) {
+            const float* c = (const float*)(r + kShapeBox);
+            if (c[4] > me[1] + 0.6f) continue;
+            if (w != r) std::memmove((void*)w, (void*)r, kShapeSize);
+            w += kShapeSize;
+        }
+        out[1] = w;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 void __fastcall hkFetch(void* bs, uintptr_t* out, const float* box, bool loaded, void* ctx, void* scratch) {
@@ -1183,22 +1248,9 @@ void __fastcall hkFetch(void* bs, uintptr_t* out, const float* box, bool loaded,
         return;
     }
     oFetch(bs, out, box, loaded, ctx, scratch);
-    if (si >= 0 && phaseOn.load() && out && out[0] && out[1] > out[0]) {
-        float me[6];
-        uintptr_t bx = ecs::Of(ecs::Storage(sideReg[si].load(), kAabb), sideEnt[si].load(), 32);
-        if (bx && mem::Read(bx, me, sizeof(me)) && Finite(me, 6)) {
-            uintptr_t w = out[0];
-            for (uintptr_t r = out[0]; r + 24 <= out[1]; r += 24) {
-                float c[6];
-                if (!mem::Read(r, c, sizeof(c))) break;
-                if (c[4] > me[1] + 0.6f) continue;
-                if (w != r) mem::Write(w, c, sizeof(c));
-                w += 24;
-            }
-            out[1] = w;
-        }
-    }
-    if (si >= 0 && jesusOn.load() && !flyOn.load() && !pubSneak.load() && out && box) Floor((uintptr_t)bs, out, box, si);
+    if (si < 0 || !out) return;
+    if (phaseOn.load()) KeepLow(out, si);
+    if (jesusOn.load() && !flyOn.load() && !pubSneak.load() && box) Floor((uintptr_t)bs, out, box, si);
 }
 
 using MoveRelFn = uint64_t(__fastcall*)(void*, void*, void*, uintptr_t, uintptr_t, void*, uint64_t, uint64_t);
@@ -2768,8 +2820,88 @@ void Scaffold(uintptr_t actor, uintptr_t gm) {
     }
 }
 
+struct SchemCell {
+    int x, y, z, block;
+};
+
+std::mutex schemLock;
+int schemPick = -1, schemRot = 0;
+int schemLo[3] = {};
+bool schemHas = false;
+std::vector<std::vector<SchemCell>> schemCells;
+
+void ParseSchematics() {
+    namespace sc = mcbe::schematics;
+    schemCells.clear();
+    for (const sc::Build& b : sc::kBuilds) {
+        std::vector<SchemCell> out;
+        int x = 0, y = 0, z = 0;
+        for (const char* p = b.layers; *p; ++p) {
+            if (*p == '|') {
+                ++y;
+                z = x = 0;
+                continue;
+            }
+            if (*p == ' ') {
+                ++z;
+                x = 0;
+                continue;
+            }
+            if (*p != '.')
+                for (int k = 0; k < (int)std::size(sc::kBlocks); ++k)
+                    if (sc::kBlocks[k].key == *p) {
+                        out.push_back({x, y, z, k});
+                        break;
+                    }
+            ++x;
+        }
+        schemCells.push_back(std::move(out));
+    }
+}
+
+void SchemSize(int pick, int rot, int& w, int& d) {
+    const mcbe::schematics::Build& b = mcbe::schematics::kBuilds[pick];
+    w = (rot & 1) ? b.d : b.w;
+    d = (rot & 1) ? b.w : b.d;
+}
+
+void SchemWorld(int pick, int rot, const int lo[3], const SchemCell& c, int out[3]) {
+    const mcbe::schematics::Build& b = mcbe::schematics::kBuilds[pick];
+    int rx = c.x, rz = c.z;
+    switch (rot & 3) {
+        case 1: rx = b.d - 1 - c.z, rz = c.x; break;
+        case 2: rx = b.w - 1 - c.x, rz = b.d - 1 - c.z; break;
+        case 3: rx = c.z, rz = b.w - 1 - c.x; break;
+        default: break;
+    }
+    out[0] = lo[0] + rx;
+    out[1] = lo[1] + c.y;
+    out[2] = lo[2] + rz;
+}
+
+void SchemTrack(uintptr_t actor) {
+    int pick, rot;
+    {
+        std::lock_guard<std::mutex> l(schemLock);
+        pick = schemPick;
+        rot = schemRot;
+    }
+    if (pick < 0) return;
+    int hit[3], face = -1;
+    if (!Ray(actor, 64.0f, hit, face)) return;
+    int w, d;
+    SchemSize(pick, rot, w, d);
+    std::lock_guard<std::mutex> l(schemLock);
+    if (schemPick != pick || schemRot != rot) return;
+    schemLo[0] = hit[0] - w / 2;
+    schemLo[1] = hit[1] + 1;
+    schemLo[2] = hit[2] - d / 2;
+    schemHas = true;
+}
+
 void Requests(uintptr_t actor) {
     int hit[3], face = -1;
+    SchemTrack(actor);
     if (int c = wantCorner.exchange(0)) {
         if (Ray(actor, 256.0f, hit, face)) {
             {
@@ -2999,6 +3131,10 @@ void WorldLeft() {
     serverReg = 0;
     cmd::Clear();
     cmd::undoOk = cmd::copyOk = false;
+    {
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        tools::schemHas = false;
+    }
     std::lock_guard<std::mutex> l(tools::boxLock);
     tools::hasCorner[0] = tools::hasCorner[1] = false;
 }
@@ -3324,6 +3460,7 @@ core::Feature* fJesus = nullptr;
 core::Feature* fInvMove = nullptr;
 core::Feature* fXray = nullptr;
 core::Feature* fXrayRange = nullptr;
+core::Feature* fXrayOpacity = nullptr;
 core::Feature* fStorage = nullptr;
 core::Feature* fStorageRange = nullptr;
 core::Feature* fNoclip = nullptr;
@@ -3339,6 +3476,7 @@ core::Feature *fClicker = nullptr, *fClickerSpeed = nullptr, *fTPlayers = nullpt
 core::Feature *fScaffold = nullptr, *fAirPlace = nullptr, *fFastPlace = nullptr, *fFastBreak = nullptr, *fFastBreakSpeed = nullptr,
               *fInsta = nullptr, *fNuker = nullptr, *fNukerRange = nullptr, *fInfReach = nullptr, *fAutoTool = nullptr, *fPhase = nullptr,
               *fWorldEdit = nullptr, *fBrush = nullptr, *fBrushSize = nullptr, *fTpClick = nullptr;
+core::Feature *fSchemOpacity = nullptr, *fSchemLayer = nullptr;
 core::Feature *fReach = nullptr, *fReachDist = nullptr, *fHitbox = nullptr, *fHitboxSize = nullptr, *fCrit = nullptr, *fVelocity = nullptr,
               *fVelocityKb = nullptr;
 std::vector<core::Feature*> partPick;
@@ -3376,16 +3514,46 @@ void Remember(core::Model& m) {
 }
 
 bool fromFile = false;
+std::wstring keptCheck;
+uint64_t keptCheckAt = 0;
+
+void KeptCheckWrite(const std::vector<std::string>& ids) {
+    if (keptCheck.empty() || ids.empty()) return;
+    std::ofstream o(fs::path(keptCheck), std::ios::binary | std::ios::trunc);
+    for (const std::string& id : ids) o << id << "\n";
+    keptCheckAt = Now();
+}
+
+void KeptCheckClear() {
+    keptCheckAt = 0;
+    if (!keptCheck.empty()) DeleteFileW(keptCheck.c_str());
+}
+
+std::vector<std::string> KeptCheckTake() {
+    std::vector<std::string> ids;
+    if (keptCheck.empty()) return ids;
+    std::ifstream in(fs::path(keptCheck), std::ios::binary);
+    if (!in) return ids;
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) ids.push_back(line);
+    }
+    in.close();
+    DeleteFileW(keptCheck.c_str());
+    return ids;
+}
 
 void Restore(core::Model& m) {
     int n = 0;
-    std::vector<std::string> waiting;
+    std::vector<std::string> waiting, back;
     for (const std::string& id : remembered)
         if (core::Feature* f = m.find(id)) {
             bool was = f->on;
             core::SetFeature(m, *f, true);
-            if (!was && f->on) ++n;
-            else if (!f->on && !f->building) waiting.push_back(id);
+            if (!was && f->on) {
+                ++n;
+                back.push_back(id);
+            } else if (!f->on && !f->building) waiting.push_back(id);
         }
     remembered.swap(waiting);
     std::vector<std::pair<std::string, float>> waitingValues;
@@ -3396,23 +3564,36 @@ void Restore(core::Model& m) {
                 waitingValues.push_back({id, v});
                 continue;
             }
-            if (f->value != v) ++n;
+            if (f->value != v) {
+                ++n;
+                back.push_back(id);
+            }
             core::SetValue(m, *f, v);
         }
     rememberedValues.swap(waitingValues);
     if (!n) return;
+    if (fromFile) KeptCheckWrite(back);
     Note(std::to_string(n) + (n == 1 ? " module" : " modules") + (fromFile ? " from last time" : "") + (n == 1 ? " is back on" : " are back on"));
     fromFile = false;
 }
 
 void KeepLoad(core::Model& m) {
+    std::vector<std::string> crashed = KeptCheckTake();
     core::Model saved = m;
     if (!core::RestoreMods(saved)) return;
-    int n = 0;
+    int n = 0, skipped = 0;
+    std::string skippedNames;
     for (size_t i = 0; i < m.features.size() && i < saved.features.size(); ++i) {
         core::Feature& f = m.features[i];
         const core::Feature& s = saved.features[i];
         if (f.id != s.id || f.building) continue;
+        if (f.counts && std::find(crashed.begin(), crashed.end(), f.id) != crashed.end() &&
+            ((f.kind == core::Kind::Toggle && s.on && !f.on) || (f.kind == core::Kind::Slider && std::fabs(s.value - f.value) > 0.0001f))) {
+            ++skipped;
+            if (!skippedNames.empty()) skippedNames += ", ";
+            skippedNames += f.label;
+            continue;
+        }
         if (f.kind == core::Kind::Toggle && f.counts && s.on && !f.on) {
             if (std::find(remembered.begin(), remembered.end(), f.id) == remembered.end()) remembered.push_back(f.id);
             ++n;
@@ -3428,6 +3609,10 @@ void KeepLoad(core::Model& m) {
     }
     fromFile = n > 0;
     LOG("settings: %d modules from last time come back on in a world where they can run", n);
+    if (skipped) {
+        LOG("settings: the game closed right after these came back on last time, so they stay off: %s", skippedNames.c_str());
+        Note("The game closed right after your saved modules came back on last time, so these stay off: " + skippedNames);
+    }
 }
 
 bool KeepAny() { return !remembered.empty() || !rememberedValues.empty(); }
@@ -3854,10 +4039,67 @@ void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool st
         }
 }
 
+void DrawGhost(ImDrawList* dl, const View& v, const Snap& s, int pick, int rot, const int lo[3]) {
+    namespace sc = mcbe::schematics;
+    if (pick < 0 || pick >= (int)tools::schemCells.size()) return;
+    static const int faces[6][4] = {{0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}};
+    static const int normals[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    int layer = (int)std::lround(Value(fSchemLayer, 0.0f));
+    float op = std::clamp(Value(fSchemOpacity, 50.0f) / 100.0f, 0.05f, 1.0f);
+    struct Cell {
+        int p[3];
+        int block;
+        float away;
+    };
+    std::vector<Cell> cells;
+    std::unordered_set<uint64_t> set;
+    for (const tools::SchemCell& c : tools::schemCells[pick]) {
+        if (sc::kBlocks[c.block].key == 'a' || (layer > 0 && c.y != layer - 1)) continue;
+        Cell x;
+        tools::SchemWorld(pick, rot, lo, c, x.p);
+        x.block = c.block;
+        float dx = x.p[0] + 0.5f - s.px, dy = x.p[1] + 0.5f - s.py, dz = x.p[2] + 0.5f - s.pz;
+        x.away = dx * dx + dy * dy + dz * dz;
+        cells.push_back(x);
+        set.insert(BlockKey(x.p[0], x.p[1], x.p[2], 0));
+    }
+    std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) { return a.away > b.away; });
+    for (const Cell& c : cells) {
+        const sc::Block& bk = sc::kBlocks[c.block];
+        ImU32 fill = IM_COL32(bk.r, bk.g, bk.b, (int)(op * 110)), edge = IM_COL32(bk.r, bk.g, bk.b, (int)(op * 235));
+        float q[8][3];
+        for (int i = 0; i < 8; ++i) {
+            q[i][0] = (float)c.p[0] + ((i & 1) ? 1.0f : 0.0f);
+            q[i][1] = (float)c.p[1] + ((i & 4) ? 1.0f : 0.0f);
+            q[i][2] = (float)c.p[2] + ((i & 2) ? 1.0f : 0.0f);
+        }
+        for (int f = 0; f < 6; ++f) {
+            const int* n = normals[f];
+            if (set.count(BlockKey(c.p[0] + n[0], c.p[1] + n[1], c.p[2] + n[2], 0))) continue;
+            ImVec2 pt[4];
+            bool all = true;
+            for (int j = 0; j < 4 && all; ++j) all = W2S(v, q[faces[f][j]][0], q[faces[f][j]][1], q[faces[f][j]][2], pt[j]);
+            if (!all) continue;
+            dl->AddQuadFilled(pt[0], pt[1], pt[2], pt[3], fill);
+            dl->AddQuad(pt[0], pt[1], pt[2], pt[3], edge, 1.2f);
+        }
+    }
+}
+
 void DrawWorld(core::Model& m) {
     bool esp = On(fEsp), tracers = On(fTracers), tags = On(fNametags), chunks = On(fChunks), ores = On(fXray), store = On(fStorage);
     bool editBox = On(fWorldEdit);
-    if (!esp && !tracers && !tags && !chunks && !ores && !store && !editBox) return;
+    int ghostPick = -1, ghostRot = 0, ghostLo[3] = {};
+    {
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        if (tools::schemHas) {
+            ghostPick = tools::schemPick;
+            ghostRot = tools::schemRot;
+            std::memcpy(ghostLo, tools::schemLo, sizeof(ghostLo));
+        }
+    }
+    bool ghost = ghostPick >= 0;
+    if (!esp && !tracers && !tags && !chunks && !ores && !store && !editBox && !ghost) return;
     if (world == World::None) return;
     Snap s;
     {
@@ -3876,8 +4118,13 @@ void DrawWorld(core::Model& m) {
     v.w = io.DisplaySize.x;
     v.h = io.DisplaySize.y;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (ores && fXrayOpacity && fXrayOpacity->available) {
+        float keep = std::clamp(Value(fXrayOpacity, 100.0f) / 100.0f, 0.0f, 1.0f);
+        if (keep < 0.99f) dl->AddRectFilled(ImVec2(0, 0), ImVec2(v.w, v.h), IM_COL32(0, 0, 0, (int)((1.0f - keep) * 235.0f)));
+    }
     if (chunks) DrawChunks(dl, v, s);
     if (ores || store) DrawBlocks(dl, v, s, ores, store);
+    if (ghost) DrawGhost(dl, v, s, ghostPick, ghostRot, ghostLo);
     if (editBox) {
         int c[2][3];
         bool have[2];
@@ -4013,6 +4260,22 @@ bool KnownBuild(std::string& why) {
 std::string GameVersion() {
     std::string v = FileVersion();
     return v.empty() ? std::string("unknown") : v;
+}
+
+constexpr const char* kMobPage = "mob_spawner";
+
+bool Spawnable(const mobs::Pick& p) { return p.group != mobs::Players && p.group != mobs::Items && p.group != mobs::Other && *p.ids; }
+
+std::string MobId(const mobs::Pick& p) {
+    std::string id = p.ids;
+    return id.substr(0, id.find('|'));
+}
+
+std::vector<std::string> MobIds() {
+    std::vector<std::string> out;
+    for (const mobs::Pick& p : mobs::kPicks)
+        if (Spawnable(p)) out.push_back(MobId(p));
+    return out;
 }
 
 bool Attach(std::string& why) {
@@ -4173,6 +4436,77 @@ void WireWorld(core::Model& m) {
         if (!tools::Queue("structure load fathom_undo " + tools::P(at[0], at[1], at[2]))) return NeedName(f);
         f.result = "Took back the last change";
     });
+    tools::ParseSchematics();
+    for (int i = 0; i < (int)std::size(mcbe::schematics::kBuilds); ++i) {
+        std::string id = std::string("schem_") + mcbe::schematics::kBuilds[i].id;
+        Action(m, id.c_str(), [i](core::Feature& f) {
+            std::lock_guard<std::mutex> l(tools::schemLock);
+            if (tools::schemPick != i) tools::schemHas = false;
+            tools::schemPick = i;
+            f.result = std::string("Showing ") + mcbe::schematics::kBuilds[i].name + ". Look where you want it";
+        });
+    }
+    Action(m, "schematic_rotate", [](core::Feature& f) {
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        if (tools::schemPick < 0) {
+            f.result = "Pick a build first";
+            return;
+        }
+        tools::schemRot = (tools::schemRot + 1) & 3;
+        tools::schemHas = false;
+        f.result = "Turned a quarter turn";
+    });
+    Action(m, "schematic_clear", [](core::Feature& f) {
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        tools::schemPick = -1;
+        tools::schemHas = false;
+        f.result = "Ghost hidden";
+    });
+    Action(m, "schematic_paste", [](core::Feature& f) {
+        if (!ownWorld.load()) {
+            f.result = "Only works in your own world";
+            return;
+        }
+        int pick, rot, lo[3];
+        bool has;
+        {
+            std::lock_guard<std::mutex> l(tools::schemLock);
+            pick = tools::schemPick;
+            rot = tools::schemRot;
+            has = tools::schemHas;
+            std::memcpy(lo, tools::schemLo, sizeof(lo));
+        }
+        if (pick < 0 || pick >= (int)tools::schemCells.size()) {
+            f.result = "Pick a build first";
+            return;
+        }
+        if (!has) {
+            f.result = "Look at a block first, the ghost shows where it goes";
+            return;
+        }
+        if (tools::Me().empty()) return NeedName(f);
+        const mcbe::schematics::Build& b = mcbe::schematics::kBuilds[pick];
+        int w, d;
+        tools::SchemSize(pick, rot, w, d);
+        int hi[3] = {lo[0] + w - 1, lo[1] + b.h - 1, lo[2] + d - 1};
+        tools::SaveUndo(lo, hi);
+        const std::vector<tools::SchemCell>& cells = tools::schemCells[pick];
+        std::string fail = std::string("Could not build ") + b.name;
+        for (size_t i = 0; i < cells.size();) {
+            size_t j = i + 1;
+            while (j < cells.size() && cells[j].y == cells[i].y && cells[j].z == cells[i].z && cells[j].block == cells[i].block && cells[j].x == cells[j - 1].x + 1)
+                ++j;
+            int a[3], c[3];
+            tools::SchemWorld(pick, rot, lo, cells[i], a);
+            tools::SchemWorld(pick, rot, lo, cells[j - 1], c);
+            std::string block = mcbe::schematics::kBlocks[cells[i].block].id;
+            std::string line = j - i == 1 ? "setblock " + tools::P(a[0], a[1], a[2]) + " " + block
+                                          : "fill " + tools::P(a[0], a[1], a[2]) + " " + tools::P(c[0], c[1], c[2]) + " " + block;
+            tools::Queue(line, 0, cmd::Plain, 0, i ? std::string() : fail);
+            i = j;
+        }
+        f.result = std::string("Building ") + b.name + ". WorldEdit Undo takes it back";
+    });
     Action(m, "goto_overworld", [](core::Feature& f) {
         if (!tools::Queue("effect @s resistance 25 255 true")) return NeedName(f);
         tools::Queue("execute in overworld run tp @s ~ 260 ~");
@@ -4221,24 +4555,32 @@ void WireWorld(core::Model& m) {
         if (me.empty() || it.id.empty()) return Note("Your player name was not found yet, try again in a few seconds");
         cmd::Push("give " + me + " " + it.id + " " + std::to_string(std::clamp(n, 1, 6400)), 0, cmd::Plain, 0, "Could not add " + it.name);
     };
-    m.creatureItems.clear();
-    m.creatureCategories.clear();
+    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kMobPage; }), m.lists.end());
+    core::ListPage lp;
+    lp.page = kMobPage;
+    lp.action = "Spawn in front of me";
+    lp.icon = ICON_SPARKLES;
+    lp.rowIcon = ICON_SKULL;
+    lp.maxAmount = 20;
+    lp.guarded = true;
+    lp.empty = "No mobs found";
     for (const mobs::Pick& p : mobs::kPicks) {
-        if (p.group == mobs::Players || p.group == mobs::Items || p.group == mobs::Other || !*p.ids) continue;
-        std::string id = p.ids;
-        id = id.substr(0, id.find('|'));
+        if (!Spawnable(p)) continue;
         core::Item x;
-        x.id = "minecraft:" + id;
+        x.id = "summon " + MobId(p);
         x.name = p.name;
         x.category = mobs::GroupName(p.group);
-        if (std::find(m.creatureCategories.begin(), m.creatureCategories.end(), x.category) == m.creatureCategories.end())
-            m.creatureCategories.push_back(x.category);
-        m.creatureItems.push_back(std::move(x));
+        if (std::find(lp.categories.begin(), lp.categories.end(), x.category) == lp.categories.end()) lp.categories.push_back(x.category);
+        lp.items.push_back(std::move(x));
     }
-    m.spawnCreature = [](const core::Item& it, int n) {
+    lp.run = [](const core::Item& it, int n) {
         if (!ownWorld.load()) return Note("Only works in your own world");
-        for (int i = 0; i < std::clamp(n, 1, 20); ++i) tools::Queue("summon " + it.id + " ^ ^ ^3", 0, cmd::Plain, 0, i ? std::string() : "Could not spawn " + it.name);
+        if (it.id.size() <= 7 || it.id.rfind("summon ", 0) != 0) return;
+        int count = std::clamp(n, 1, 20);
+        for (int i = 0; i < count; ++i) tools::Queue(it.id + " ^ ^ ^3", 0, cmd::Plain, 0, i ? std::string() : "Could not spawn " + it.name);
+        Note("Spawning " + std::to_string(count) + " x " + it.name);
     };
+    m.lists.push_back(std::move(lp));
 }
 
 void Wire(core::Model& m) {
@@ -4274,6 +4616,7 @@ void Wire(core::Model& m) {
     fInvMove = get("inventory_move");
     fXray = get("xray");
     fXrayRange = get("xray_range");
+    fXrayOpacity = get("xray_opacity");
     fStorage = get("storage_esp");
     fStorageRange = get("storage_range");
     fNoclip = get("noclip");
@@ -4315,6 +4658,8 @@ void Wire(core::Model& m) {
     fAutoTool = get("autotool");
     fPhase = get("phase");
     fWorldEdit = get("worldedit");
+    fSchemOpacity = get("schematic_opacity");
+    fSchemLayer = get("schematic_layer");
     fBrush = get("brush");
     fBrushSize = get("brush_size");
     fTpClick = get("teleport_click");
@@ -4374,10 +4719,12 @@ void Wire(core::Model& m) {
     ready(fParticles, np, changed);
     ready(get("noparticles_pick"), np, changed);
     for (core::Feature* f : partPick) ready(f, np, changed);
-    for (core::Feature* f : {fXray, fXrayRange, get("xray_pick"), fStorage, fStorageRange, get("storage_pick")}) ready(f, prep, changed);
+    for (core::Feature* f : {fXray, fXrayRange, fXrayOpacity, get("xray_pick"), fStorage, fStorageRange, get("storage_pick")}) ready(f, prep, changed);
     for (core::Feature* f : orePick) ready(f, prep, changed);
     for (core::Feature* f : storePick) ready(f, prep, changed);
     for (const char* id : {"we_tools", "schematics", "goto"}) ready(get(id), true, changed);
+    for (const char* id : {"schematic_opacity", "schematic_layer", "schematic_rotate", "schematic_clear"}) ready(get(id), prep, changed);
+    for (const mcbe::schematics::Build& b : mcbe::schematics::kBuilds) ready(get((std::string("schem_") + b.id).c_str()), prep, changed);
     bool clicks = prep && targets[tFeed].hooked;
     for (core::Feature* f : {fAura, fAuraRange, fAuraSpeed, fTrigger, fAim, fAimStrength, fClicker, fClickerSpeed, fTPlayers, fTMonsters, fTAnimals, fTSkip})
         ready(f, clicks, changed);
@@ -4403,9 +4750,11 @@ void Wire(core::Model& m) {
                            "goto_bastion", "goto_end_city"})
         ready(get(id), runner && targets[tLocateOut].hooked, noRunner);
     ready(get("item_duper"), runner && targets[tItemCopy].ok, noRunner);
+    ready(get("schematic_paste"), runner, noRunner);
 }
 
 void Frame(core::Model& m, ui::Menu& menu) {
+    if (keptCheckAt && Now() - keptCheckAt > 60000) KeptCheckClear();
     UpdateWorld(m, menu);
     Sync(m);
     DrawWorld(m);
@@ -4454,7 +4803,10 @@ bool Filter(UINT msg, WPARAM w, LPARAM l) {
     return false;
 }
 
-void LoadKept(core::Model& m) { KeepLoad(m); }
+void LoadKept(core::Model& m, const std::wstring& folder) {
+    keptCheck = folder.empty() ? std::wstring() : folder + L"\\kept_check.txt";
+    KeepLoad(m);
+}
 
 bool HasKept() { return KeepAny(); }
 
@@ -4486,6 +4838,7 @@ bool Shutdown() {
     tools::scaffoldOn = tools::airPlaceOn = tools::fastPlaceOn = tools::fastBreakOn = tools::instaOn = tools::nukerOn = tools::infReachOn = false;
     tools::autoToolOn = tools::boxOn = tools::brushOn = tools::tpClickOn = false;
     phaseOn = false;
+    if (keptCheckAt) KeptCheckClear();
     cmd::Clear();
     reach::Set(false, 3.0f);
     for (int i = 0; i < 50 && (heldSides.load() || serverTimerWritten.load() != 0 || combat::busy.load()) && Now() - prepAt.load() < 500; ++i) Sleep(10);

@@ -1,5 +1,6 @@
 #include "core/mcbe_features.h"
 #include "core/mcbe_mobs.h"
+#include "core/mcbe_schematics.h"
 #include "imgui.h"
 #include "ui/icons.h"
 #include <algorithm>
@@ -182,7 +183,7 @@ void BuildFeatures(Model& m) {
                                    {"xray_quartz", "Nether quartz", "Nether"},  {"xray_nether_gold", "Nether gold", "Nether"},
                                    {"xray_debris", "Ancient debris", "Nether"}, {"xray_other", "Other ores", "Other"}};
     for (const auto& o : ores) Option(m, Hidden, "pick_xray", o[0], o[1], o[2]);
-    Slider(m, Visuals, "World", "xray_opacity", "See-through blocks", "How much you still see of the stone and dirt around the ores", 0.0f, 100.0f, 20.0f, 5.0f, "%.0f%%");
+    Slider(m, Visuals, "World", "xray_opacity", "See-through blocks", "How much you still see of the world around the ores. Lower makes the ores stand out more", 0.0f, 100.0f, 35.0f, 5.0f, "%.0f%%");
     Slider(m, Visuals, "World", "xray_range", "XRay range", "", 8.0f, 64.0f, 32.0f, 4.0f, "%.0f blocks");
     Toggle(m, Visuals, "World", "fullbright", "Fullbright", "Everything is fully lit, also caves and the night");
     Slider(m, Visuals, "World", "fullbright_amount", "Brightness", "", 10.0f, 100.0f, 100.0f, 5.0f, "%.0f%%");
@@ -237,11 +238,13 @@ void BuildFeatures(Model& m) {
     Toggle(m, Building, "Brush", "brush", "BrushTool", "Hold a block and right click: a ball of it is painted where you look");
     Slider(m, Building, "Brush", "brush_size", "Brush size", "How many blocks wide the ball is", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f");
     Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more. It shows as see-through ghost blocks where you look", "Open").page = "set_schematics";
+    for (const schematics::Build& b : schematics::kBuilds)
+        Action(m, Hidden, "set_schematics|Builds", (std::string("schem_") + b.id).c_str(), b.name, b.hint, "Show", false);
     Slider(m, Hidden, "set_schematics|Ghost", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
     Slider(m, Hidden, "set_schematics|Ghost", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 64.0f, 0.0f, 1.0f, "%.0f");
-    Action(m, Hidden, "set_schematics|Place it", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Apply", false);
-    Action(m, Hidden, "set_schematics|Place it", "schematic_paste", "Paste instantly", "Builds the whole build at once", "Apply", false);
-    Action(m, Hidden, "set_schematics|Place it", "schematic_clear", "Remove ghost", "Hides the ghost blocks", "Apply", false);
+    Action(m, Hidden, "set_schematics|Place it", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Turn", false);
+    Action(m, Hidden, "set_schematics|Place it", "schematic_paste", "Paste instantly", "Builds the whole build at once. WorldEdit Undo takes it back", "Build", false);
+    Action(m, Hidden, "set_schematics|Place it", "schematic_clear", "Remove ghost", "Hides the ghost blocks", "Hide", false);
 
     Action(m, Spawner, "Gamemode", "gamemode_survival", "Survival", "Switch gamemode without turning on cheats, so achievements stay on", "Apply");
     Action(m, Spawner, "Gamemode", "gamemode_creative", "Creative", "", "Apply", false);
@@ -305,7 +308,7 @@ void BuildFeatures(Model& m) {
         m.features.push_back(std::move(f));
     }
 
-    const std::pair<const char*, const char*> pages[] = {{"add_items", "add_items"}, {"spawn_items", "spawner"}, {"spawn_mobs", "creature_spawner"}};
+    const std::pair<const char*, const char*> pages[] = {{"add_items", "add_items"}, {"spawn_items", "spawner"}, {"spawn_mobs", "mob_spawner"}};
     for (const auto& [id, page] : pages)
         if (Feature* f = m.find(id)) f->page = page;
 

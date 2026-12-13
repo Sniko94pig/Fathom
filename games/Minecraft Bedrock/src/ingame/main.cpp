@@ -1,6 +1,7 @@
 #include "core/mcbe_features.h"
 #include "core/model.h"
 #include "game/game.h"
+#include "game/mobicons.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
 #include "ui/icons.h"
@@ -12,7 +13,9 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -197,7 +200,7 @@ DWORD WINAPI MainThread(void*) {
         model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         game::Wire(model);
         LoadSettingsFile();
-        game::LoadKept(model);
+        game::LoadKept(model, dir);
         if (!attached) {
             LOG("could not connect to the game: %s", why.c_str());
             for (core::Feature& f : model.features) {
@@ -220,7 +223,7 @@ DWORD WINAPI MainThread(void*) {
         std::lock_guard<std::mutex> g(modelLock);
         model.iconTexture = tex;
         model.icons.clear();
-        for (const auto& [id, r] : a.rects) model.icons[id] = {r.u0, r.v0, r.u1, r.v1};
+        for (const auto& [id, r] : a.rects) model.icons[id.rfind("mob_", 0) == 0 ? "summon " + id.substr(4) : id] = {r.u0, r.v0, r.u1, r.v1};
     };
     cb.logoReady = [](uint64_t tex) {
         std::lock_guard<std::mutex> g(modelLock);
@@ -231,6 +234,15 @@ DWORD WINAPI MainThread(void*) {
         LOG("overlay failed to start");
         unloadRequested = true;
     }
+
+    std::atomic<bool> iconStop{false};
+    std::vector<std::string> mobIds = game::MobIds();
+    std::wstring iconDir = dir + L"\\mob_icons";
+    std::string iconStamp = game::GameVersion() + " 1";
+    std::future<int> iconJob = std::async(std::launch::async, [&iconStop, mobIds, iconDir, iconStamp] {
+        return mobicons::Make(iconDir, mobicons::GamePacks(), mobIds, iconStamp, iconStop);
+    });
+    bool iconsDone = false;
 
     std::wstring settingsFile = dir + L"\\settings.json";
     std::string lastText;
@@ -244,6 +256,10 @@ DWORD WINAPI MainThread(void*) {
     while (!unloadRequested) {
         Sleep(50);
         ULONGLONG now = GetTickCount64();
+        if (!iconsDone && iconJob.valid() && iconJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            iconsDone = true;
+            if (iconJob.get() > 0) overlay::LoadAtlas(iconDir);
+        }
         if (now - lastSync < 500) continue;
         lastSync = now;
         std::lock_guard<std::mutex> g(modelLock);
@@ -262,6 +278,8 @@ DWORD WINAPI MainThread(void*) {
             LOG("settings reloaded from the app");
         }
     }
+    iconStop = true;
+    if (iconJob.valid()) iconJob.wait();
     if (Unload()) FreeLibraryAndExitThread(self, 0);
     ExitThread(0);
 }
