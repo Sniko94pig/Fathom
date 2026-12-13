@@ -25,6 +25,7 @@ std::atomic<ULONGLONG> lastTick{0};
 std::atomic<bool> hooked{false};
 std::atomic<bool> modulesReady{false};
 std::atomic<bool> prefsDirty{false};
+bool restoredApplied = false;
 
 std::wstring PrefsPath() { return gd::Folder() + L"\\gd.json"; }
 
@@ -159,6 +160,18 @@ void UpdateAvailability() {
     for (const Feature& f : model->features)
         if (f.available) ++on;
     LOG("%d of %d modules are ready", on, (int)model->features.size());
+    if (restoredApplied) return;
+    restoredApplied = true;
+    for (Feature& f : model->features) {
+        bool set = (f.kind == core::Kind::Toggle && f.counts && f.on) || (f.kind == core::Kind::Slider && f.value != f.def);
+        if (!set) continue;
+        if (!f.available) {
+            if (f.kind == core::Kind::Toggle) f.on = false;
+            else f.value = f.def;
+            continue;
+        }
+        Apply(f);
+    }
 }
 
 }

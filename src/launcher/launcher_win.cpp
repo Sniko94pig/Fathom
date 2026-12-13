@@ -217,11 +217,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : model.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     model.backupSaves = [] { return inject::BackupSaves(); };
     std::string settingsNotes;
     auto loadChecked = [&settingsNotes](core::Model& m, const char* game) {
+        m.modsRestored = true;
+        m.keepFileMods = true;
         std::string note = core::LoadSettingsChecked(m);
         if (!note.empty()) settingsNotes += (settingsNotes.empty() ? "" : "\n\n") + std::string(game) + ": " + note;
     };
@@ -231,7 +233,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : sn1Model.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     sn1Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSubnautica, home.sn1Paths); };
     loadChecked(sn1Model, "Subnautica");
@@ -246,7 +248,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : sotfModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     sotfModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kSonsOfTheForest, home.sotfPaths); };
     loadChecked(sotfModel, "Sons of the Forest");
@@ -289,7 +291,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : ukModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     ukModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kUltrakill, home.ukPaths); };
     loadChecked(ukModel, "ULTRAKILL");
@@ -304,7 +306,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : gdModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     gdModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGeometryDash, home.gdPaths); };
     loadChecked(gdModel, "Geometry Dash");
@@ -319,7 +321,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : bl3Model.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     bl3Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kBorderlands3, home.bl3Paths); };
     loadChecked(bl3Model, "Borderlands 3");
@@ -334,7 +336,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : gtavModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     gtavModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kGtav, home.gtavPaths); };
     loadChecked(gtavModel, "Grand Theft Auto V");
@@ -349,7 +351,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : cpModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     cpModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kCyberpunk, home.cpPaths); };
     loadChecked(cpModel, "Cyberpunk 2077");
@@ -364,7 +366,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : fnafModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     fnafModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kFnaf1, home.fnafPaths); };
     loadChecked(fnafModel, "Five Nights at Freddy's");
@@ -393,7 +395,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : totfModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     loadChecked(totfModel, "The Thrill of the Fight");
     std::string totfLastText = core::SettingsText(totfModel, false);
@@ -407,7 +409,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : s1Model.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     s1Model.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kScheduleI, home.s1Paths); };
     loadChecked(s1Model, "Schedule I");
@@ -422,7 +424,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : ccModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     ccModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kCookieClicker, home.ccPaths); };
     loadChecked(ccModel, "Cookie Clicker");
@@ -437,7 +439,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (core::Feature& f : beModel.features)
     {
         f.available = false;
-        f.missing = "Turn this on inside the game. Cheats always start off.";
+        f.missing = "Turn this on inside the game.";
     }
     beModel.backupSaves = [&home] { return gameinject::BackupSaves(gameinject::kMinecraftBedrock, home.bePaths); };
     loadChecked(beModel, "Minecraft: Bedrock Edition");

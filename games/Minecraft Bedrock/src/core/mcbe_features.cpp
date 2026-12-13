@@ -101,6 +101,7 @@ bool OwnWorldOnly(const std::string& id) {
 void BuildFeatures(Model& m) {
     m.features.clear();
     m.features.reserve(256);
+    m.keepMods = false;
     m.tabs = {Combat, Movement, Visuals, World, Building, Spawner, Tab::Settings};
     m.plainTabs = {Building, Spawner};
     m.tabLabels = {{Combat, "Combat", ICON_CROSSHAIR},

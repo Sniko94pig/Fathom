@@ -94,8 +94,28 @@ std::string SettingsText(const Model& m, bool live) {
     return j.dump(2, ' ', false, json::error_handler_t::replace);
 }
 
+static std::string WithFileMods(const Model& m, const std::string& text) {
+    std::ifstream in(PathOf(m.settingsPath), std::ios::binary);
+    if (!in) return text;
+    json old = json::parse(in, nullptr, false);
+    json j = json::parse(text, nullptr, false);
+    if (!old.is_object() || !j.is_object() || !old.contains("features") || !old["features"].is_object() || !j["features"].is_object()) return text;
+    for (auto& [id, e] : old["features"].items()) {
+        if (!e.is_object()) continue;
+        const Feature* f = nullptr;
+        for (const Feature& x : m.features)
+            if (x.id == id) f = &x;
+        bool fileWins = !f || (f->kind == Kind::Toggle && f->counts) || f->kind == Kind::Slider;
+        if (!fileWins) continue;
+        for (const char* k : {"on", "value"})
+            if (e.contains(k)) j["features"][id][k] = e[k];
+    }
+    return j.dump(2, ' ', false, json::error_handler_t::replace);
+}
+
 bool SaveSettings(const Model& m) {
     std::string text = SettingsText(m);
+    if (m.keepFileMods) text = WithFileMods(m, text);
     std::string tmp = m.settingsPath + ".tmp";
     {
         std::ofstream out(PathOf(tmp), std::ios::binary | std::ios::trunc);
@@ -104,6 +124,23 @@ bool SaveSettings(const Model& m) {
         if (!out.good()) return false;
     }
     return MoveFileExW(PathOf(tmp).c_str(), PathOf(m.settingsPath).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+static void RestoreModsFrom(Model& m, const json& feats) {
+    for (Feature& f : m.features) {
+        if (!f.keep || f.building || f.id.rfind("unlock_", 0) == 0) continue;
+        auto it = feats.find(f.id);
+        if (it == feats.end() || !it->is_object()) continue;
+        if (f.kind == Kind::Toggle && f.counts) {
+            auto on = it->find("on");
+            if (on != it->end() && on->is_boolean()) f.on = on->get<bool>();
+        } else if (f.kind == Kind::Slider) {
+            auto v = it->find("value");
+            if (v == it->end() || !v->is_number()) continue;
+            float x = v->get<float>();
+            if (std::isfinite(x)) f.value = std::clamp(x, std::min(f.min, f.def), f.max);
+        }
+    }
 }
 
 static void ApplySettings(Model& m, const json& j) {
@@ -167,12 +204,13 @@ static void ApplySettings(Model& m, const json& j) {
                 for (size_t i = 0; i < f.inputs.size() && i < in->size(); ++i)
                     if ((*in)[i].is_string()) f.inputs[i] = (*in)[i].get<std::string>();
         }
+        if (m.keepMods && !m.modsRestored) RestoreModsFrom(m, j["features"]);
     }
 }
 
 enum class SettingsFile { Missing, Loaded, Damaged };
 
-static SettingsFile ReadSettings(Model& m, std::string& text) {
+static SettingsFile ReadSettingsFile(Model& m, std::string& text) {
     std::ifstream in(PathOf(m.settingsPath), std::ios::binary);
     if (!in) return SettingsFile::Missing;
     text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -186,6 +224,25 @@ static SettingsFile ReadSettings(Model& m, std::string& text) {
     }
     ApplySettings(m, j);
     return SettingsFile::Loaded;
+}
+
+static SettingsFile ReadSettings(Model& m, std::string& text) {
+    SettingsFile r = ReadSettingsFile(m, text);
+    m.modsRestored = true;
+    return r;
+}
+
+bool RestoreMods(Model& m) {
+    std::ifstream in(PathOf(m.settingsPath), std::ios::binary);
+    if (!in) return false;
+    json j = json::parse(in, nullptr, false);
+    if (!j.is_object() || !j.contains("features") || !j["features"].is_object()) return false;
+    try {
+        RestoreModsFrom(m, j["features"]);
+    } catch (const json::exception&) {
+        return false;
+    }
+    return true;
 }
 
 bool LoadSettings(Model& m) {

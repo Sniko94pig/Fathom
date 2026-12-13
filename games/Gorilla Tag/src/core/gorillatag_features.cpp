@@ -143,6 +143,7 @@ const std::vector<std::pair<std::string, std::string>>& MenuParents() {
 void BuildFeatures(Model& m) {
     m.features.clear();
     m.features.reserve(96);
+    m.keepMods = false;
     m.tabs = {Movement, Tagging, Visuals, Players, Tab::Settings};
     m.plainTabs = {Players};
     m.tabLabels = {{Movement, "Movement", ICON_ZAP}, {Tagging, "Tag", ICON_CROSSHAIR}, {Visuals, "Visuals", ICON_EYE}, {Players, "Players", ICON_USERS}};

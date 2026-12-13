@@ -74,6 +74,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, Troll, "Colors", "rgb", "RGB", "Rainbow colors on your icon and the level");
     Slider(m, Troll, "Colors", "rgb_speed", "RGB speed", "How fast the colors change", 0.1f, 5.0f, 1.0f, 0.1f, "%.1fx", false);
 
+    for (const char* id : {"macro_record", "macro_play"})
+        if (auto* f = m.find(id)) f->keep = false;
+
     m.gameName = "Geometry Dash";
     m.keyOpen = ImGuiKey_RightShift;
     m.keyUnload = ImGuiKey_End;

@@ -29,6 +29,7 @@ struct Feature {
     bool confirm = false;
     bool digits = false;
     bool counts = true;
+    bool keep = true;
     bool available = false;
     bool building = false;
     std::string missing = "Not found in the game's SDK";
@@ -282,6 +283,9 @@ struct Model {
     std::function<std::string()> backupSaves;
     std::string lastBackup;
     std::string settingsPath = "fathom_settings.json";
+    bool keepMods = true;
+    bool modsRestored = false;
+    bool keepFileMods = false;
     std::string settingsCard;
     std::string gameName = "Subnautica 2";
     bool requestUnload = false;
@@ -310,6 +314,7 @@ bool LoadItems(std::vector<Item>& items, const std::string& path);
 std::string SettingsText(const Model& m, bool live = true);
 bool SaveSettings(const Model& m);
 bool LoadSettings(Model& m);
+bool RestoreMods(Model& m);
 std::string LoadSettingsChecked(Model& m);
 void ResetSettings(Model& m);
 const char* KeyName(int key);
