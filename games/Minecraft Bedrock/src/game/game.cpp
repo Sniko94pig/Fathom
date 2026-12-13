@@ -2,6 +2,7 @@
 #include "core/mcbe_features.h"
 #include "game/mem.h"
 #include "core/mcbe_mobs.h"
+#include "core/mcbe_items.h"
 #include "imgui.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
@@ -15,11 +16,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 namespace mobs = mcbe::mobs;
@@ -58,6 +61,22 @@ enum T {
     tJumpTick,
     tInputTick,
     tFeed,
+    tPickRadius,
+    tSetMotion,
+    tKnockback,
+    tReachCap,
+    tFetch,
+    tMoveRel,
+    tAutoStep,
+    tLocateOut,
+    tCmdOrigin,
+    tCmdContext,
+    tCmdExec,
+    tItemCopy,
+    tStartBuild,
+    tStopBuild,
+    tSelectSlot,
+    tDestroySpeed,
     tCount
 };
 
@@ -79,6 +98,22 @@ Target targets[tCount] = {
     {"movement tick", 0xc334dc0, "564883ec40488b05b40459074831e0488944243880b9a800000000750b4889ce"},
     {"input tick", 0x7b42da0, "5541574156415541545657534881ec88020000488dac24800000000f29b5f001"},
     {"mouse", 0xf256c0, "4157415641554154565755534883ec484489cf4489c389d54889ce448bb424c8"},
+    {"hitbox", 0x539d140, "488b4a108b4218488b51484c8b41504929d049c1e80341ffc84181e0c7679269"},
+    {"motion", 0x1bcacc0, "488b81480200008b4a08894820488b0a48894818c3"},
+    {"knockback", 0x3780ab0, "55415741565657534881ece8010000488dac2480000000440f29955001000044"},
+    {"reach", 0xe62c74, "e81768d8009084c0750af30f103d9ea3290feb08f30f103df0d94a0f"},
+    {"collision", 0x3fce540, "554883ec60488d6c246048c745f8feffffff4c8b5538488b02483b4208740448"},
+    {"walk", 0x7720380, "41565657534881ec88000000440f29542470440f294c2460440f294424500f29"},
+    {"step", 0x957ac40, "5541574156415541545657534881ec18010000488dac2480000000440f298580"},
+    {"command result", 0x2708e40, "5541574156415541545657534883ec58488d6c245048c745"},
+    {"command origin", 0x2748e10, "4157415641545657534883ec284489cb4d89c64889d74889"},
+    {"command context", 0x2747210, "5541574156415541545657534883ec38488d6c243048c745"},
+    {"command run", 0x26e1d20, "5541574156415541545657534881ecd8010000488dac2480"},
+    {"item copy", 0x324cf00, "5556574881ec80000000488dac248000000048c745f8feff"},
+    {"place block", 0x3a77140, "4883ec28c7414000000000488b01488b4030c644242000ff"},
+    {"stop placing", 0x3a782c0, "564883ec204889ce807941017518488b8ec0000000488d56"},
+    {"hotbar slot", 0x355a5f0, "554157415641545657534881ec80020000488dac24800000"},
+    {"break speed", 0x337f8d0, "564883ec504889ce488d410848894424284889542430488b"},
 };
 
 constexpr uint32_t Fnv(const char* t) {
@@ -149,6 +184,7 @@ std::atomic<float> wheelAcc{0.0f};
 std::atomic<bool> hurtOn{false};
 std::atomic<bool> sprintOn{false};
 std::atomic<bool> wantEnts{false};
+std::atomic<bool> fightWant{false};
 std::atomic<bool> healthOn{false};
 std::atomic<bool> flyOn{false}, glideOn{false}, airJumpOn{false}, highJumpOn{false}, stepOn{false}, jesusOn{false}, invMoveOn{false};
 std::atomic<float> flySpeed{1.0f}, speedMul{1.0f}, walkMul{1.0f}, sprintMul{1.0f}, jumpMul{2.0f}, stepHeight{1.0f};
@@ -162,6 +198,7 @@ std::atomic<bool> ownWorld{false};
 std::atomic<uintptr_t> clientReg{0};
 std::atomic<uint32_t> clientEnt{0};
 std::atomic<uint64_t> clientUid{0};
+std::atomic<uintptr_t> clientCi{0};
 std::atomic<int> heldSides{0};
 std::atomic<bool> xrayOn{false}, storageOn{false}, cartsOn{false};
 std::atomic<float> xrayRange{32.0f}, storageRange{64.0f};
@@ -267,6 +304,9 @@ struct Ent {
     float hp = 0, hpMax = 0;
     bool box = false;
     int pick = -1;
+    uint32_t id = 0;
+    bool hurt = false;
+    char color = 0;
     std::string name;
 };
 
@@ -321,12 +361,21 @@ const void* CallNameTag(uintptr_t actor) {
     }
 }
 
-std::string NameTag(uintptr_t actor) {
+std::string NameTagRaw(uintptr_t actor) {
     if (!targets[tNameTag].ok || !actor) return {};
     if (!Val<uintptr_t>(actor + 0x150)) return {};
     const void* s = CallNameTag(actor);
     if (!s) return {};
-    std::string out = mem::Str((uintptr_t)s, 256);
+    return mem::Str((uintptr_t)s, 256);
+}
+
+char TeamColor(const std::string& n) {
+    size_t p = n.find("\xc2\xa7");
+    return p != std::string::npos && p + 2 < n.size() ? n[p + 2] : 0;
+}
+
+std::string NameTag(uintptr_t actor) {
+    std::string out = NameTagRaw(actor);
     std::string clean;
     for (size_t i = 0; i < out.size(); ++i) {
         unsigned char c = (unsigned char)out[i];
@@ -496,11 +545,17 @@ void Collect(uintptr_t lr, uintptr_t actor) {
         }
     }
     bool carts = cartsOn.load();
-    if (sv && work.hasPos && (wantEnts.load() || carts)) {
+    float alpha = 1.0f;
+    if (uintptr_t ci = clientCi.load()) {
+        float a = 1.0f;
+        if (Get(ci + 0xf08, a) && std::isfinite(a)) alpha = std::clamp(a, 0.0f, 1.0f);
+    }
+    if (sv && work.hasPos && (wantEnts.load() || carts || fightWant.load())) {
         uintptr_t adiSt = ecs::Storage(reg, kIdentifier);
         uintptr_t boxSt = ecs::Storage(reg, kAabb);
         uintptr_t ownSt = ecs::Storage(reg, kOwner);
         uintptr_t attrSt = healthOn.load() ? ecs::Storage(reg, kAttributes) : 0;
+        uintptr_t hurtSt = ecs::Storage(reg, kHurtTime);
         uintptr_t pk0 = 0, pk1 = 0;
         if (adiSt && Get(sv + 0x20, pk0) && Get(sv + 0x28, pk1) && pk1 > pk0) {
             size_t n = std::min<size_t>((pk1 - pk0) / 4, 8192);
@@ -511,8 +566,11 @@ void Collect(uintptr_t lr, uintptr_t actor) {
                     uint32_t e = packed[i];
                     if ((e & 0x3ffff) == 0x3ffff || e == pid) continue;
                     uintptr_t pe = ecs::Elem(sv, (int64_t)i, 36);
-                    float pos[3];
-                    if (!pe || !mem::Read(pe, pos, sizeof(pos)) || !Finite(pos, 3)) continue;
+                    float pp[6];
+                    if (!pe || !mem::Read(pe, pp, sizeof(pp)) || !Finite(pp, 6)) continue;
+                    float lag[3] = {(pp[3] - pp[0]) * (1.0f - alpha), (pp[4] - pp[1]) * (1.0f - alpha), (pp[5] - pp[2]) * (1.0f - alpha)};
+                    if (std::fabs(lag[0]) > 8 || std::fabs(lag[1]) > 8 || std::fabs(lag[2]) > 8) lag[0] = lag[1] = lag[2] = 0;
+                    float pos[3] = {pp[0] + lag[0], pp[1] + lag[1], pp[2] + lag[2]};
                     float dx = pos[0] - work.px, dy = pos[1] - work.py, dz = pos[2] - work.pz;
                     if (dx * dx + dy * dy + dz * dz > 260.0f * 260.0f) continue;
                     uintptr_t adi = ecs::Of(adiSt, e, 184);
@@ -527,10 +585,12 @@ void Collect(uintptr_t lr, uintptr_t actor) {
                         if (uintptr_t bx = ecs::Of(boxSt, e, 32))
                             c.box = mem::Read(bx, c.b, sizeof(c.b)) && Finite(c.b, 6) && c.b[3] >= c.b[0] && c.b[4] >= c.b[1] && c.b[5] >= c.b[2] &&
                                     c.b[3] - c.b[0] < 4 && c.b[4] - c.b[1] < 4;
+                        if (c.box)
+                            for (int a = 0; a < 6; ++a) c.b[a] += lag[a % 3];
                         work.carts.push_back(c);
                         continue;
                     }
-                    if (!wantEnts.load()) continue;
+                    if (!wantEnts.load() && !fightWant.load()) continue;
                     int pick = PickFor(full);
                     if (pick < 0) continue;
                     Ent ent;
@@ -538,15 +598,26 @@ void Collect(uintptr_t lr, uintptr_t actor) {
                     ent.y = pos[1];
                     ent.z = pos[2];
                     ent.pick = pick;
+                    ent.id = e;
+                    if (uintptr_t ht = ecs::Of(hurtSt, e, 4)) {
+                        int32_t hv = 0;
+                        ent.hurt = Get(ht, hv) && hv > 0;
+                    }
                     if (uintptr_t bx = ecs::Of(boxSt, e, 32)) {
                         if (mem::Read(bx, ent.b, sizeof(ent.b)) && Finite(ent.b, 6) && ent.b[3] >= ent.b[0] && ent.b[4] >= ent.b[1] &&
-                            ent.b[5] >= ent.b[2] && ent.b[3] - ent.b[0] < 40 && ent.b[4] - ent.b[1] < 40)
+                            ent.b[5] >= ent.b[2] && ent.b[3] - ent.b[0] < 40 && ent.b[4] - ent.b[1] < 40) {
                             ent.box = true;
+                            for (int a = 0; a < 6; ++a) ent.b[a] += lag[a % 3];
+                        }
                     }
                     if (attrSt) Health(attrSt, e, ent.hp, ent.hpMax);
                     if (uintptr_t own = ecs::Of(ownSt, e, 8)) {
                         uintptr_t a = Val<uintptr_t>(own);
-                        if (a) ent.name = NameTag(a);
+                        if (a) {
+                            std::string raw = NameTagRaw(a);
+                            ent.color = TeamColor(raw);
+                            ent.name = NameTag(a);
+                        }
                         if (!ent.name.empty()) ++named;
                     }
                     if (!loggedEnts && work.ents.size() < 6)
@@ -620,6 +691,17 @@ struct Side {
 };
 Side sides[2];
 std::mutex sideLock[2];
+std::atomic<uint32_t> sideRegId[2] = {0, 0}, sideEnt[2] = {kNoEnt, kNoEnt};
+std::atomic<uintptr_t> sideReg[2] = {0, 0}, sideSv[2] = {0, 0};
+std::atomic<float> sideK[2] = {1.0f, 1.0f};
+std::atomic<bool> sideLive[2] = {false, false};
+std::atomic<bool> phaseOn{false};
+int corrected = 0, ticks = 0;
+bool inputLogged = false, inputMatchLogged = false;
+constexpr uint32_t kCorrected = Fnv("MovementWasCorrectedComponent");
+static_assert(kCorrected == 0x8a0c2797u);
+constexpr uintptr_t kCollisionCtxVtable = 0x105c64a0;
+constexpr uintptr_t kGrowShapes = 0x1f3abf0;
 
 void ResetSide(int si, uintptr_t reg) {
     sides[si] = Side();
@@ -630,7 +712,7 @@ void ResetSide(int si, uintptr_t reg) {
 
 bool AnyMove() {
     return flyOn.load() || noclipOn.load() || glideOn.load() || airJumpOn.load() || highJumpOn.load() || stepOn.load() || jesusOn.load() ||
-           noFallOn.load() || std::fabs(speedMul.load() * walkMul.load() - 1.0f) > 0.001f ||
+           noFallOn.load() || freecamOn.load() || phaseOn.load() || std::fabs(speedMul.load() * walkMul.load() - 1.0f) > 0.001f ||
            std::fabs(speedMul.load() * sprintMul.load() - 1.0f) > 0.001f || heldSides.load() != 0;
 }
 
@@ -786,7 +868,24 @@ void TickMove(uintptr_t reg) {
     bool sprint = fp && Get(fp, flags) && (flags & 8);
 
     float k = off ? 1.0f : speedMul.load() * (sprint ? sprintMul.load() : walkMul.load());
-    HoldFloat(ecs::Of(ecs::Storage(reg, kMoveSpeed), e, 4), std::fabs(k - 1.0f) > 0.001f, k, 0.0f, sd.speedHeld, sd.speedNatural, sd.speedWritten);
+    sideReg[si] = reg;
+    sideRegId[si] = Val<uint32_t>(reg + 0x130, 0);
+    sideEnt[si] = e;
+    sideSv[si] = sv;
+    sideK[si] = std::clamp(k, 0.1f, 10.0f);
+    sideLive[si] = !off;
+    if (si == 0) {
+        ++ticks;
+        if (Has(reg, kCorrected, e)) ++corrected;
+        if (ticks >= 400) {
+            if (corrected) LOG("movement: the server moved you back on %d of %d ticks", corrected, ticks);
+            ticks = corrected = 0;
+        }
+    }
+    if (sd.speedHeld) {
+        bool no = false;
+        HoldFloat(ecs::Of(ecs::Storage(reg, kMoveSpeed), e, 4), no, 1.0f, 0.0f, sd.speedHeld, sd.speedNatural, sd.speedWritten);
+    }
     HoldFloat(ecs::Of(ecs::Storage(reg, kStep), e, 4), stepOn.load() && !off, 0.0f, stepHeight.load() + 0.0625f, sd.stepHeld, sd.stepNatural,
               sd.stepWritten);
     bool fly = flyOn.load() && !off, noclip = noclipOn.load() && !off;
@@ -830,7 +929,7 @@ void TickMove(uintptr_t reg) {
         nv[1] = (jump ? sp : 0.0f) - (sneak ? sp : 0.0f);
         changed = true;
     } else if (!fly && !noclip) {
-        if (jesusOn.load() && (water || lava) && !sneak && nv[1] < 0.1f) {
+        if (jesusOn.load() && !targets[tFetch].hooked && (water || lava) && !sneak && nv[1] < 0.1f) {
             nv[1] = 0.1f;
             changed = true;
         }
@@ -863,6 +962,11 @@ void TickMove(uintptr_t reg) {
             changed = true;
         }
     }
+    if (freecamOn.load() && !fly && !noclip) {
+        nv[0] = nv[2] = 0;
+        if (nv[1] > 0) nv[1] = 0;
+        changed = true;
+    }
     sd.jumpWas = jump;
     sd.wasGround = ground;
     sd.lastVy = nv[1];
@@ -879,6 +983,8 @@ void GiveBackSide(int si, bool alive) {
         HoldFloat(ecs::Of(ecs::Storage(sd.reg, kMoveSpeed), sd.ent, 4), no, 1.0f, 0.0f, sd.speedHeld, sd.speedNatural, sd.speedWritten);
     }
     sd.abHeld = sd.stepHeld = sd.speedHeld = false;
+    sideLive[si] = false;
+    sideSv[si] = 0;
     heldSides.fetch_and(~(1 << si));
 }
 
@@ -895,9 +1001,21 @@ void GiveBackAll(bool leaving) {
 }
 
 bool screenSeen = false;
+bool cursorWas = false, screenOk = false;
+uint64_t chatKeyAt = 0;
+
+bool Down(int vk) { return KeyOk(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 void InputTick(uintptr_t reg) {
+    if (!inputLogged) {
+        inputLogged = true;
+        LOG("input tick: seen");
+    }
     if (reg != clientReg.load()) return;
+    if (!inputMatchLogged) {
+        inputMatchLogged = true;
+        LOG("input tick: your player matched");
+    }
     uint32_t e = clientEnt.load();
     uintptr_t mip = ecs::Of(ecs::Storage(reg, kMoveInput), e, 0x64);
     if (!mip) return;
@@ -906,10 +1024,11 @@ void InputTick(uintptr_t reg) {
         if (!mem::Read(mip, mi, sizeof(mi))) return;
         uint32_t bits;
         std::memcpy(&bits, mi, 4);
-        bits &= ~0x40021u;
+        bits &= 0xffe0001eu;
         std::memcpy(mi, &bits, 4);
         std::memset(mi + 0x04, 0, 8);
-        std::memset(mi + 0x24, 0, 8);
+        std::memset(mi + 0x0c, 0, 3);
+        std::memset(mi + 0x24, 0, 16);
         uint16_t st;
         std::memcpy(&st, mi + 0x60, 2);
         st &= ~0x30;
@@ -917,31 +1036,38 @@ void InputTick(uintptr_t reg) {
         mem::Write(mip, mi, sizeof(mi));
         return;
     }
-    if (!invMoveOn.load()) return;
+    if (!invMoveOn.load()) {
+        cursorWas = false;
+        return;
+    }
+    uint64_t now = Now();
+    for (int vk : {(int)'T', (int)VK_OEM_2, (int)VK_RETURN, (int)VK_ESCAPE, (int)VK_DIVIDE})
+        if (Down(vk)) chatKeyAt = now;
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
-    if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;
-    if (menuOpen.load() && menuFocused.load()) return;
-    if (!CursorShowing() || !Has(reg, kScreen, e)) return;
+    bool mine = fg && GetWindowThreadProcessId(fg, &pid) && pid == GetCurrentProcessId();
+    bool cursor = mine && CursorShowing() && !(menuOpen.load() && menuFocused.load());
+    if (cursor && !cursorWas) screenOk = now - chatKeyAt > 400;
+    cursorWas = cursor;
+    if (!cursor || !screenOk) return;
     if (!screenSeen) {
         screenSeen = true;
-        LOG("inventory move: container screen seen");
+        LOG("inventory move: walking with a screen open");
     }
-    auto down = [](int vk) { return KeyOk(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    float f = (down(keyFwd) ? 1.0f : 0.0f) - (down(keyBack) ? 1.0f : 0.0f);
-    float s = (down(keyLeft) ? 1.0f : 0.0f) - (down(keyRight) ? 1.0f : 0.0f);
-    float l = std::sqrt(f * f + s * s);
+    float f = (Down(keyFwd) ? 1.0f : 0.0f) - (Down(keyBack) ? 1.0f : 0.0f);
+    float sd = (Down(keyLeft) ? 1.0f : 0.0f) - (Down(keyRight) ? 1.0f : 0.0f);
+    float l = std::sqrt(f * f + sd * sd);
     if (l > 1.0f) {
         f /= l;
-        s /= l;
+        sd /= l;
     }
-    if (down(keySneak)) {
+    if (Down(keySneak)) {
         f *= 0.3f;
-        s *= 0.3f;
+        sd *= 0.3f;
     }
-    float v[2] = {s, f};
+    float v[2] = {sd, f};
     mem::Write(mip + 0x24, v, sizeof(v));
-    if (down(keyJump)) {
+    if (Down(keyJump)) {
         uint32_t bits = 0;
         if (Get(mip, bits)) {
             bits |= 0x20;
@@ -953,11 +1079,19 @@ void InputTick(uintptr_t reg) {
 using SysTickFn = void(__fastcall*)(void*, void*);
 SysTickFn oJumpTick = nullptr, oInputTick = nullptr;
 
+std::atomic<uintptr_t> serverReg{0};
+
 void __fastcall hkJumpTick(void* sys, void* ctx) {
     HookGuard g;
+    if (active.load() && ctx) {
+        uintptr_t owner = Val<uintptr_t>((uintptr_t)ctx);
+        if (owner && owner + 0x30 != clientReg.load()) serverReg = owner + 0x30;
+    }
     if (active.load() && ctx && AnyMove()) {
         uintptr_t owner = Val<uintptr_t>((uintptr_t)ctx);
         if (owner) TickMove(owner + 0x30);
+    } else {
+        sideLive[0] = sideLive[1] = false;
     }
     oJumpTick(sys, ctx);
 }
@@ -969,6 +1103,139 @@ void __fastcall hkInputTick(void* sys, void* ctx) {
         uintptr_t owner = Val<uintptr_t>((uintptr_t)ctx);
         if (owner) InputTick(owner + 0x30);
     }
+}
+
+int SideOf(uintptr_t ctx) {
+    if (!ctx || Val<uintptr_t>(ctx) != base + kCollisionCtxVtable) return -1;
+    uint32_t e = Val<uint32_t>(ctx + 8, kNoEnt), rid = Val<uint32_t>(ctx + 0xc, 0);
+    for (int i = 0; i < 2; ++i)
+        if (sideLive[i].load() && sideEnt[i].load() == e && sideRegId[i].load() == rid && (i == 0 || ownWorld.load())) return i;
+    return -1;
+}
+
+using FetchFn = void(__fastcall*)(void*, uintptr_t*, const float*, bool, void*, void*);
+FetchFn oFetch = nullptr;
+using GrowFn = void*(__fastcall*)(uintptr_t*, uintptr_t, const float*);
+
+bool Grow(uintptr_t* vec, const float* box) {
+    __try {
+        ((GrowFn)(base + kGrowShapes))(vec, vec[1], box);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uintptr_t LiquidAt(uintptr_t bs, int x, int y, int z) {
+    uintptr_t fn = Val<uintptr_t>(Val<uintptr_t>(bs) + 5 * 8);
+    if (!fn || fn < base || fn >= base + imageSize) return 0;
+    int pos[3] = {x, y, z};
+    __try {
+        return ((uintptr_t(__fastcall*)(uintptr_t, const int*))fn)(bs, pos);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+std::string BlockName(uintptr_t block);
+
+bool IsLiquid(uintptr_t block) {
+    if (!block) return false;
+    thread_local std::unordered_map<uintptr_t, bool> cache;
+    auto it = cache.find(block);
+    if (it != cache.end()) return it->second;
+    if (cache.size() > 20000) cache.clear();
+    std::string n = BlockName(block);
+    bool liq = n == "minecraft:water" || n == "minecraft:flowing_water" || n == "minecraft:lava" || n == "minecraft:flowing_lava";
+    cache[block] = liq;
+    return liq;
+}
+
+void Floor(uintptr_t bs, uintptr_t* out, const float* box, int si) {
+    uintptr_t reg = sideReg[si].load();
+    uint32_t e = sideEnt[si].load();
+    float me[6];
+    uintptr_t bx = ecs::Of(ecs::Storage(reg, kAabb), e, 32);
+    if (!bx || !mem::Read(bx, me, sizeof(me)) || !Finite(me, 6)) return;
+    if (!Finite(box, 6)) return;
+    int x0 = (int)std::floor(box[0]), x1 = (int)std::floor(box[3]), y0 = (int)std::floor(box[1]), y1 = (int)std::floor(box[4]);
+    int z0 = (int)std::floor(box[2]), z1 = (int)std::floor(box[5]);
+    if (x1 - x0 > 4 || y1 - y0 > 4 || z1 - z0 > 4) return;
+    for (int x = x0; x <= x1; ++x)
+        for (int z = z0; z <= z1; ++z)
+            for (int y = y0; y <= y1; ++y) {
+                if (me[1] < (float)(y + 1) - 0.01f) continue;
+                if (!IsLiquid(LiquidAt(bs, x, y, z)) || IsLiquid(LiquidAt(bs, x, y + 1, z))) continue;
+                float c[6] = {(float)x, (float)y, (float)z, (float)x + 1, (float)y + 1, (float)z + 1};
+                if (out[1] && out[1] + 24 <= out[2]) {
+                    std::memcpy((void*)out[1], c, sizeof(c));
+                    out[1] += 24;
+                } else if (!Grow(out, c)) return;
+            }
+}
+
+void __fastcall hkFetch(void* bs, uintptr_t* out, const float* box, bool loaded, void* ctx, void* scratch) {
+    HookGuard g;
+    int si = -1;
+    if (active.load() && (noclipOn.load() || jesusOn.load() || phaseOn.load()) && Now() >= pauseUntil.load()) si = SideOf((uintptr_t)ctx);
+    if (si >= 0 && noclipOn.load() && out) {
+        out[1] = out[0];
+        return;
+    }
+    oFetch(bs, out, box, loaded, ctx, scratch);
+    if (si >= 0 && phaseOn.load() && out && out[0] && out[1] > out[0]) {
+        float me[6];
+        uintptr_t bx = ecs::Of(ecs::Storage(sideReg[si].load(), kAabb), sideEnt[si].load(), 32);
+        if (bx && mem::Read(bx, me, sizeof(me)) && Finite(me, 6)) {
+            uintptr_t w = out[0];
+            for (uintptr_t r = out[0]; r + 24 <= out[1]; r += 24) {
+                float c[6];
+                if (!mem::Read(r, c, sizeof(c))) break;
+                if (c[4] > me[1] + 0.6f) continue;
+                if (w != r) mem::Write(w, c, sizeof(c));
+                w += 24;
+            }
+            out[1] = w;
+        }
+    }
+    if (si >= 0 && jesusOn.load() && !flyOn.load() && !pubSneak.load() && out && box) Floor((uintptr_t)bs, out, box, si);
+}
+
+using MoveRelFn = uint64_t(__fastcall*)(void*, void*, void*, uintptr_t, uintptr_t, void*, uint64_t, uint64_t);
+MoveRelFn oMoveRel = nullptr;
+
+uint64_t __fastcall hkMoveRel(void* q, void* box, void* rot, uintptr_t mt, uintptr_t sv, void* bs, uint64_t a7, uint64_t a8) {
+    HookGuard g;
+    float k = 1.0f;
+    if (active.load() && mt && sv)
+        for (int i = 0; i < 2; ++i)
+            if (sideLive[i].load() && sideSv[i].load() == sv && (i == 0 || ownWorld.load())) k = sideK[i].load();
+    float before = 0;
+    bool scaled = std::fabs(k - 1.0f) > 0.001f && Get(mt + 0xc, before) && std::isfinite(before);
+    if (scaled) {
+        float v = before * k;
+        mem::Write(mt + 0xc, &v, sizeof(v));
+    }
+    uint64_t r = oMoveRel(q, box, rot, mt, sv, bs, a7, a8);
+    if (scaled) mem::Write(mt + 0xc, &before, sizeof(before));
+    return r;
+}
+
+using StepFn = uint64_t(__fastcall*)(void*, const float*, uintptr_t, void*, uint64_t, uint64_t);
+StepFn oAutoStep = nullptr;
+
+uint64_t __fastcall hkAutoStep(void* e, const float* maxStep, uintptr_t mr, void* box, uint64_t a5, uint64_t a6) {
+    HookGuard g;
+    float top = 0, step = 0;
+    bool raised = active.load() && stepOn.load() && maxStep && mr && Get((uintptr_t)maxStep, step) && step > 1.1f && step < 12.0f &&
+                  Get(mr + 0x10, top) && std::isfinite(top);
+    if (raised) {
+        float t = top + step;
+        mem::Write(mr + 0x10, &t, sizeof(t));
+    }
+    uint64_t r = oAutoStep(e, maxStep, mr, box, a5, a6);
+    if (raised) mem::Write(mr + 0x10, &top, sizeof(top));
+    return r;
 }
 
 namespace blocks {
@@ -1240,13 +1507,19 @@ void Scan(uintptr_t actor, float px, float py, float pz) {
 
 }
 
+std::string BlockName(uintptr_t block) { return blocks::Name(block); }
+
 uintptr_t timerCi = 0;
 float timerWritten = 0;
 std::atomic<float> serverTimerWritten{0};
 
 void ClientTimer(void* screen, void* lr) {
     uintptr_t ci = Val<uintptr_t>((uintptr_t)screen + 0x198);
-    if (!ci || Val<uintptr_t>(ci) != base + kClientInstanceVtable || Val<uintptr_t>(ci + 0x1f0) != (uintptr_t)lr) return;
+    if (!ci || Val<uintptr_t>(ci) != base + kClientInstanceVtable || Val<uintptr_t>(ci + 0x1f0) != (uintptr_t)lr) {
+        clientCi = 0;
+        return;
+    }
+    clientCi = ci;
     if (ci != timerCi) {
         timerCi = ci;
         timerWritten = 0;
@@ -1289,7 +1562,6 @@ void __fastcall hkAdvance(void* t, float step, bool b) {
 
 namespace freecam {
 
-uint32_t camEnt = kNoEnt;
 uintptr_t camReg = 0;
 float lastCam[3] = {};
 bool lastOk = false;
@@ -1298,19 +1570,22 @@ float pos[3] = {};
 uint64_t lastTick = 0;
 bool missLogged = false;
 
-uintptr_t Find(uintptr_t reg) {
+std::vector<uint32_t> ents;
+
+void Find(uintptr_t reg, std::vector<uintptr_t>& out) {
+    out.clear();
     uintptr_t st = ecs::Storage(reg, kCamera);
-    if (!st) return 0;
+    if (!st) return;
     if (reg != camReg) {
         camReg = reg;
-        camEnt = kNoEnt;
+        ents.clear();
     }
-    if (camEnt != kNoEnt)
-        if (uintptr_t cc = ecs::Of(st, camEnt, 0x128)) return cc;
-    camEnt = kNoEnt;
-    if (!lastOk) return 0;
+    for (uint32_t e : ents)
+        if (uintptr_t cc = ecs::Of(st, e, 0x128)) out.push_back(cc);
+    if (!out.empty() || !lastOk) return;
+    ents.clear();
     uintptr_t pk0 = 0, pk1 = 0;
-    if (!Get(st + 0x20, pk0) || !Get(st + 0x28, pk1) || pk1 <= pk0) return 0;
+    if (!Get(st + 0x20, pk0) || !Get(st + 0x28, pk1) || pk1 <= pk0) return;
     size_t n = std::min<size_t>((pk1 - pk0) / 4, 256);
     for (size_t i = 0; i < n; ++i) {
         uint32_t e = 0;
@@ -1319,16 +1594,15 @@ uintptr_t Find(uintptr_t reg) {
         float p[3];
         if (!cc || !mem::Read(cc + 0x48, p, sizeof(p))) continue;
         if (std::fabs(p[0] - lastCam[0]) < 0.001f && std::fabs(p[1] - lastCam[1]) < 0.001f && std::fabs(p[2] - lastCam[2]) < 0.001f) {
-            camEnt = e;
-            LOG("freecam: camera found (%x of %zu)", e, n);
-            return cc;
+            ents.push_back(e);
+            out.push_back(cc);
         }
     }
-    if (!missLogged) {
+    if (!out.empty()) LOG("freecam: %zu of %zu cameras are at your view", out.size(), n);
+    else if (!missLogged) {
         missLogged = true;
         LOG("freecam: camera not found among %zu", n);
     }
-    return 0;
 }
 
 void Steer(uintptr_t actor, float dt) {
@@ -1356,13 +1630,20 @@ void Steer(uintptr_t actor, float dt) {
 
 }
 
+namespace combat {
+void Frame(uintptr_t actor);
+}
+namespace tools {
+void Frame(uintptr_t actor);
+}
+
 void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
     HookGuard g;
     bool on = active.load();
     if (on && actor && hurtOn.load()) ClearHurt((uintptr_t)actor);
-    uintptr_t cc = 0;
-    float saved[3];
-    bool swapped = false;
+    static std::vector<uintptr_t> cams;
+    float saved[8][3];
+    size_t swapped = 0;
     if (on && actor && lr) {
         uintptr_t reg = Val<uintptr_t>((uintptr_t)actor + 0x10);
         uint32_t pe = Val<uint32_t>((uintptr_t)actor + 0x18);
@@ -1376,21 +1657,27 @@ void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
         float dt = freecam::lastTick ? std::clamp((float)(now - freecam::lastTick) / 1000.0f, 0.0f, 0.1f) : 0.0f;
         freecam::lastTick = now;
         if (freecamOn.load()) {
-            cc = freecam::Find(reg);
-            if (cc && mem::Read(cc + 0x48, saved, sizeof(saved)) && Finite(saved, 3)) {
+            freecam::Find(reg, cams);
+            if (cams.size() > 8) cams.resize(8);
+            if (!cams.empty() && mem::Read(cams[0] + 0x48, saved[0], sizeof(saved[0])) && Finite(saved[0], 3)) {
                 if (!freecam::on) {
-                    std::memcpy(freecam::pos, saved, sizeof(saved));
+                    std::memcpy(freecam::pos, saved[0], sizeof(saved[0]));
                     freecam::on = true;
                 }
                 freecam::Steer((uintptr_t)actor, dt);
-                if (Finite(freecam::pos, 3)) swapped = mem::Write(cc + 0x48, freecam::pos, sizeof(freecam::pos));
+                if (Finite(freecam::pos, 3))
+                    for (; swapped < cams.size(); ++swapped) {
+                        if (!mem::Read(cams[swapped] + 0x48, saved[swapped], sizeof(saved[swapped]))) break;
+                        if (!mem::Write(cams[swapped] + 0x48, freecam::pos, sizeof(freecam::pos))) break;
+                    }
             }
         } else {
             freecam::on = false;
+            freecam::ents.clear();
         }
     }
     oPrep(screen, ctx, lr, actor);
-    if (swapped) mem::Write(cc + 0x48, saved, sizeof(saved));
+    for (size_t i = 0; i < swapped; ++i) mem::Write(cams[i] + 0x48, saved[i], sizeof(saved[i]));
     if (!on || !actor || !lr) return;
     prepAt = Now();
     if (uintptr_t lrp = Val<uintptr_t>((uintptr_t)lr + kLevelRendererPlayer); lrp && Val<uintptr_t>(lrp) == base + kLrpVtable) {
@@ -1401,6 +1688,8 @@ void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
         }
     }
     Collect((uintptr_t)lr, (uintptr_t)actor);
+    combat::Frame((uintptr_t)actor);
+    tools::Frame((uintptr_t)actor);
     {
         float p[3];
         bool hp;
@@ -1457,10 +1746,15 @@ bool __fastcall hkHideHand(void* opts) {
     return v;
 }
 
+namespace cmd {
+void Tick(uintptr_t level);
+}
+
 void __fastcall hkSubTick(void* level) {
     HookGuard g;
     serverAt = Now();
     oSubTick(level);
+    if (active.load() && level) cmd::Tick((uintptr_t)level);
 }
 
 void Intent(std::atomic<uint64_t>& at, const char* what, long long extra) {
@@ -1498,9 +1792,12 @@ void* __fastcall hkNetwork(void* a, void* b, void* c, void* d, void* e, void* f,
     return oNetwork(a, b, c, d, e, f, g, h, i, j, k, l);
 }
 
+void WorldLeft();
+
 void* __fastcall hkLeave(void* a, void* b, void* c, void* d, void* e, void* f, void* g, void* h, void* i, void* j, void* k, void* l) {
     HookGuard hg;
     leaveAt = Now();
+    WorldLeft();
     GiveBackAll(true);
     TimerOff();
     LOG("leaving the world");
@@ -1516,9 +1813,18 @@ bool feedLogged = false;
 using FeedFn = void(__fastcall*)(void*, char, char, short, short, short, short, int, bool);
 FeedFn oFeed = nullptr;
 
+namespace combat {
+bool OnButton(char button, char data);
+void Track(char button, char data);
+}
+namespace tools {
+bool OnButton(char button, char data);
+}
+
 void __fastcall hkFeed(void* self, char button, char data, short x, short y, short dx, short dy, int id, bool still) {
     HookGuard g;
     if (active.load()) {
+        combat::Track(button, data);
         if (!feedLogged && button == 0 && (dx || dy)) {
             feedLogged = true;
             LOG("mouse: game input seen");
@@ -1532,6 +1838,8 @@ void __fastcall hkFeed(void* self, char button, char data, short x, short y, sho
             return;
         }
         if (button == 4 && zoomOn.load() && zoomWheel.load() && Gameplay()) return;
+        if (button == 1 && combat::OnButton(button, data)) return;
+        if (button >= 1 && button <= 3 && tools::OnButton(button, data)) return;
         float z = zoomNow.load();
         if (button == 0 && z > 1.01f && (dx || dy)) {
             float fx = dx / z + feedRestX, fy = dy / z + feedRestY;
@@ -1543,6 +1851,1156 @@ void __fastcall hkFeed(void* self, char button, char data, short x, short y, sho
         }
     }
     oFeed(self, button, data, x, y, dx, dy, id, still);
+}
+
+LPARAM KeyParam(int vk, bool down);
+
+namespace combat {
+
+constexpr uint32_t kHeadRot = Fnv("ActorHeadRotationComponent");
+static_assert(kHeadRot == 0xbabe7211u);
+constexpr uintptr_t kMouseDevice = 0x139ac070;
+constexpr uintptr_t kLevelGetter = 0x7967010;
+
+std::atomic<bool> auraOn{false}, triggerOn{false}, aimOn{false}, clickerOn{false}, critOn{false}, skipTeam{true}, hitboxWant{false};
+std::atomic<bool> tPlayers{true}, tMonsters{true}, tAnimals{false};
+std::atomic<float> auraRange{4.0f}, auraCps{10.0f}, aimStrength{3.0f}, clickerCps{12.0f};
+
+int queued = -1;
+uint64_t lastClick = 0;
+std::atomic<DWORD> feedThread{0};
+std::atomic<bool> busy{false};
+bool threadLogged = false;
+std::vector<Ent> nearby;
+std::unordered_set<uint32_t> bigger;
+bool realHeld = false;
+int critState = 0;
+uint64_t critAt = 0;
+bool jumpDown = false;
+bool critHeldAfter = false;
+uintptr_t localActor = 0;
+
+void Press(bool down) {
+    uintptr_t d = base + kMouseDevice;
+    short x = Val<short>(d + 4), y = Val<short>(d + 6);
+    oFeed((void*)d, 1, down ? 1 : 0, x, y, 0, 0, 0, false);
+}
+
+uintptr_t HitOf() {
+    uintptr_t ci = clientCi.load();
+    if (!ci) return 0;
+    uintptr_t vt = Val<uintptr_t>(ci);
+    if (!vt || Val<uintptr_t>(vt + 143 * 8) != base + kLevelGetter) return 0;
+    uintptr_t lv = ((uintptr_t(__fastcall*)(uintptr_t))(base + kLevelGetter))(ci);
+    return lv ? Val<uintptr_t>(lv + 0x1e8) : 0;
+}
+
+int LookType() {
+    uintptr_t hr = HitOf();
+    return hr ? Val<int32_t>(hr + 0x18, 3) : 3;
+}
+
+uint32_t Looking() {
+    uintptr_t hr = HitOf();
+    if (!hr || Val<int32_t>(hr + 0x18, -1) != 1) return kNoEnt;
+    return Val<uint32_t>(hr + 0x48, kNoEnt);
+}
+
+bool IsTarget(const Ent& e, char mine) {
+    if (e.pick < 0) return false;
+    switch (mobs::kPicks[e.pick].group) {
+    case mobs::Players:
+        if (!tPlayers.load()) return false;
+        if (skipTeam.load() && mine && e.color == mine) return false;
+        return true;
+    case mobs::Hostile:
+    case mobs::Bosses: return tMonsters.load();
+    case mobs::Animals:
+    case mobs::Villagers:
+    case mobs::Water: return tAnimals.load();
+    default: return false;
+    }
+}
+
+struct Me {
+    uintptr_t reg = 0;
+    uint32_t id = 0;
+    float eye[3] = {};
+    bool ground = false;
+    float vy = 0;
+    bool ok = false;
+};
+
+Me Read(uintptr_t actor) {
+    Me m;
+    m.reg = Val<uintptr_t>(actor + 0x10);
+    m.id = Val<uint32_t>(actor + 0x18);
+    float b[6];
+    uintptr_t bx = ecs::Of(ecs::Storage(m.reg, kAabb), m.id, 32);
+    if (!bx || !mem::Read(bx, b, sizeof(b)) || !Finite(b, 6)) return m;
+    m.eye[0] = (b[0] + b[3]) * 0.5f;
+    m.eye[1] = b[1] + 1.62f;
+    m.eye[2] = (b[2] + b[5]) * 0.5f;
+    m.ground = Has(m.reg, kOnGround, m.id);
+    float v[3];
+    uintptr_t sv = ecs::Of(ecs::Storage(m.reg, kStateVector), m.id, 36);
+    if (sv && mem::Read(sv + 0x18, v, sizeof(v)) && Finite(v, 3)) m.vy = v[1];
+    m.ok = true;
+    return m;
+}
+
+void Aim(const Me& m, const Ent& e, float out[2]) {
+    float cx = e.box ? (e.b[0] + e.b[3]) * 0.5f : e.x, cz = e.box ? (e.b[2] + e.b[5]) * 0.5f : e.z;
+    float lo = e.box ? e.b[1] : e.y, hi = e.box ? e.b[4] : e.y + 1.8f;
+    float cy = std::clamp(m.eye[1], lo + 0.2f, std::max(lo + 0.2f, hi - 0.2f));
+    float dx = cx - m.eye[0], dy = cy - m.eye[1], dz = cz - m.eye[2];
+    out[1] = std::atan2(-dx, dz) * 57.29578f;
+    out[0] = -std::atan2(dy, std::sqrt(dx * dx + dz * dz)) * 57.29578f;
+}
+
+float Dist(const Me& m, const Ent& e) {
+    float cx = e.box ? std::clamp(m.eye[0], e.b[0], e.b[3]) : e.x, cy = e.box ? std::clamp(m.eye[1], e.b[1], e.b[4]) : e.y,
+          cz = e.box ? std::clamp(m.eye[2], e.b[2], e.b[5]) : e.z;
+    float dx = cx - m.eye[0], dy = cy - m.eye[1], dz = cz - m.eye[2];
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+float Wrap(float a) {
+    a = std::fmod(a + 180.0f, 360.0f);
+    if (a < 0) a += 360.0f;
+    return a - 180.0f;
+}
+
+bool Turn(const Me& m, const float want[2], float step, float frac) {
+    uintptr_t rp = ecs::Of(ecs::Storage(m.reg, kRotation), m.id, 16);
+    float rot[2];
+    if (!rp || !mem::Read(rp, rot, sizeof(rot)) || !Finite(rot, 2)) return false;
+    float dyaw = Wrap(want[1] - rot[1]), dp = want[0] - rot[0];
+    dyaw = std::clamp(dyaw * frac, -step, step);
+    dp = std::clamp(dp * frac, -step, step);
+    rot[1] += dyaw;
+    rot[0] = std::clamp(rot[0] + dp, -89.5f, 89.5f);
+    mem::Write(rp, rot, sizeof(rot));
+    if (uintptr_t hp = ecs::Of(ecs::Storage(m.reg, kHeadRot), m.id, 8)) {
+        float h[2] = {rot[1], rot[1]};
+        mem::Write(hp, h, sizeof(h));
+    }
+    return true;
+}
+
+float Off(const Me& m, const Ent& e) {
+    uintptr_t rp = ecs::Of(ecs::Storage(m.reg, kRotation), m.id, 16);
+    float rot[2], want[2];
+    if (!rp || !mem::Read(rp, rot, sizeof(rot))) return 999.0f;
+    Aim(m, e, want);
+    return std::fabs(Wrap(want[1] - rot[1])) + std::fabs(want[0] - rot[0]);
+}
+
+void JumpKey(bool down) {
+    if (!KeyOk(keyJump) || down == jumpDown) return;
+    jumpDown = down;
+    if (!down && (GetAsyncKeyState(keyJump) & 0x8000)) return;
+    overlay::CallGame(down ? WM_KEYDOWN : WM_KEYUP, (WPARAM)keyJump, KeyParam(keyJump, down));
+}
+
+void Hit(const Me& m, bool held) {
+    lastClick = Now();
+    if (critOn.load() && m.ground && critState == 0) {
+        critState = 1;
+        critAt = Now();
+        critHeldAfter = held;
+        JumpKey(true);
+        return;
+    }
+    if (critState) return;
+    Press(true);
+    queued = held ? 2 : 0;
+}
+
+bool rightDown = false;
+
+void Track(char button, char data) {
+    feedThread = GetCurrentThreadId();
+    if (button == 1 && !data) realHeld = false;
+    if (button == 2) rightDown = data != 0;
+}
+
+bool OnButton(char button, char data) {
+    if (button != 1) return false;
+    if (menuOpen.load() && menuFocused.load()) return false;
+    if (data) {
+        realHeld = true;
+        if (!critOn.load() || !Gameplay() || !localActor) return false;
+        Me m = Read(localActor);
+        if (!m.ok || !m.ground || Looking() == kNoEnt || critState) return false;
+        critState = 1;
+        critAt = Now();
+        critHeldAfter = false;
+        JumpKey(true);
+        return true;
+    }
+    realHeld = false;
+    return critState != 0;
+}
+
+void Reset() {
+    if (queued == 0 || queued == 2 || critState) Press(false);
+    if (jumpDown) JumpKey(false);
+    queued = -1;
+    critState = 0;
+}
+
+void Frame(uintptr_t actor) {
+    localActor = actor;
+    uint64_t now = Now();
+    if (feedThread.load() != GetCurrentThreadId()) {
+        if (feedThread.load() && !threadLogged) {
+            threadLogged = true;
+            LOG("combat: clicks come from another thread here, so clicking modules wait");
+        }
+        return;
+    }
+    nearby.clear();
+    if (fightWant.load()) {
+        std::lock_guard<std::mutex> l(snapLock);
+        for (const Ent& e : snap.ents) {
+            float dx = e.x - snap.px, dy = e.y - snap.py, dz = e.z - snap.pz;
+            if (dx * dx + dy * dy + dz * dz < 12.0f * 12.0f && nearby.size() < 256) nearby.push_back(e);
+        }
+    }
+    bigger.clear();
+    if (hitboxWant.load())
+        for (const Ent& e : nearby)
+            if (e.pick >= 0 && mobs::kPicks[e.pick].group != mobs::Items && mobs::kPicks[e.pick].group != mobs::Other) bigger.insert(e.id);
+    if (queued == 1 && !realHeld) queued = -1;
+    if (queued == 0) {
+        Press(false);
+        queued = -1;
+    } else if (queued == 2) {
+        queued = -1;
+    } else if (queued == 1) {
+        Press(true);
+        queued = -1;
+    }
+    bool live = Gameplay();
+    Me m = Read(actor);
+    bool anyOn = auraOn.load() || triggerOn.load() || aimOn.load() || clickerOn.load() || critOn.load();
+    busy = queued != -1 || critState != 0 || jumpDown;
+    if (critState && !anyOn) {
+        JumpKey(false);
+        critState = 0;
+        return;
+    }
+    if (critState) {
+        if (jumpDown && now - critAt > 90) JumpKey(false);
+        bool falling = m.ok && !m.ground && m.vy < -0.05f;
+        if (falling || now - critAt > 700 || !live) {
+            JumpKey(false);
+            critState = 0;
+            if (live) {
+                Press(true);
+                queued = critHeldAfter || realHeld ? 2 : 0;
+            }
+        }
+        return;
+    }
+    if (!live || !m.ok) return;
+    if (clickerOn.load() && realHeld && LookType() != 0 && now - lastClick >= (uint64_t)(1000.0f / std::max(1.0f, clickerCps.load()))) {
+        lastClick = now;
+        Press(false);
+        queued = 1;
+        return;
+    }
+    bool aura = auraOn.load(), trig = triggerOn.load(), aim = aimOn.load();
+    if (!aura && !trig && !aim) return;
+    char mine = skipTeam.load() ? TeamColor(NameTagRaw(actor)) : 0;
+    const Ent* best = nullptr;
+    float bestD = 1e9f;
+    float range = aura ? auraRange.load() : 6.0f;
+    for (const Ent& e : nearby) {
+        if (!IsTarget(e, mine)) continue;
+        float d = Dist(m, e);
+        if (d > range) continue;
+        if (!aura && Off(m, e) > 70.0f) continue;
+        float score = d + (e.hurt ? 2.0f : 0.0f);
+        if (score < bestD) {
+            bestD = score;
+            best = &e;
+        }
+    }
+    uint32_t looking = Looking();
+    if (aura && best) {
+        float want[2];
+        Aim(m, *best, want);
+        Turn(m, want, 45.0f, 1.0f);
+        if (looking == best->id && !best->hurt && now - lastClick >= (uint64_t)(1000.0f / std::max(1.0f, auraCps.load()))) Hit(m, realHeld);
+        return;
+    }
+    if (aim && best) {
+        float want[2];
+        Aim(m, *best, want);
+        Turn(m, want, 6.0f, std::clamp(aimStrength.load() * 0.02f, 0.01f, 0.25f));
+    }
+    if (trig && looking != kNoEnt && now - lastClick >= 100)
+        for (const Ent& e : nearby)
+            if (e.id == looking) {
+                if (IsTarget(e, mine) && !e.hurt) Hit(m, realHeld);
+                break;
+            }
+}
+
+}
+
+namespace reach {
+
+uintptr_t page = 0;
+uint8_t saved[2][4] = {};
+bool patched = false;
+constexpr uintptr_t kAt[2] = {0xe62c7e, 0xe62c88};
+
+uintptr_t NearPage() {
+    for (uintptr_t a = (base > 0x40000000 ? base - 0x40000000 : 0x10000) & ~0xffffull; a < base; a += 0x10000)
+        if (void* p = VirtualAlloc((void*)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) return (uintptr_t)p;
+    return 0;
+}
+
+bool Patch() {
+    if (patched) return true;
+    float vals[2] = {3.0f, 7.0f};
+    int32_t old[2] = {}, disp[2] = {};
+    if (!page) page = NearPage();
+    if (!page) return false;
+    for (int i = 0; i < 2; ++i) {
+        uintptr_t ins = base + kAt[i];
+        if (!Get(ins + 4, old[i])) return false;
+        float orig = 0;
+        if (!Get(ins + 8 + (intptr_t)old[i], orig) || orig != vals[i]) return false;
+        int64_t d = (int64_t)(page + i * 4) - (int64_t)(ins + 8);
+        if (d > INT32_MAX || d < INT32_MIN) return false;
+        disp[i] = (int32_t)d;
+    }
+    std::memcpy((void*)page, vals, sizeof(vals));
+    for (int i = 0; i < 2; ++i) {
+        uintptr_t ins = base + kAt[i];
+        DWORD prot = 0;
+        if (!VirtualProtect((void*)(ins + 4), 4, PAGE_EXECUTE_READWRITE, &prot)) {
+            if (i == 1) {
+                DWORD p0 = 0;
+                if (VirtualProtect((void*)(base + kAt[0] + 4), 4, PAGE_EXECUTE_READWRITE, &p0)) {
+                    std::memcpy((void*)(base + kAt[0] + 4), &old[0], 4);
+                    VirtualProtect((void*)(base + kAt[0] + 4), 4, p0, &p0);
+                }
+            }
+            return false;
+        }
+        std::memcpy((void*)(ins + 4), &disp[i], 4);
+        VirtualProtect((void*)(ins + 4), 4, prot, &prot);
+        FlushInstructionCache(GetCurrentProcess(), (void*)ins, 8);
+        std::memcpy(saved[i], &old[i], 4);
+    }
+    patched = true;
+    return true;
+}
+
+void Set(bool on, float dist) {
+    if (!patched) return;
+    float vals[2] = {on ? std::clamp(dist, 3.0f, 6.0f) : 3.0f, on ? std::max(7.0f, dist) : 7.0f};
+    std::memcpy((void*)page, vals, sizeof(vals));
+}
+
+void Unpatch() {
+    if (!patched) return;
+    for (int i = 0; i < 2; ++i) {
+        uintptr_t ins = base + kAt[i];
+        DWORD prot = 0;
+        if (!VirtualProtect((void*)(ins + 4), 4, PAGE_EXECUTE_READWRITE, &prot)) continue;
+        std::memcpy((void*)(ins + 4), saved[i], 4);
+        VirtualProtect((void*)(ins + 4), 4, prot, &prot);
+        FlushInstructionCache(GetCurrentProcess(), (void*)ins, 8);
+    }
+    patched = false;
+}
+
+}
+
+std::atomic<bool> hitboxOn{false}, velocityOn{false};
+std::atomic<float> hitboxSize{1.5f}, velocityLeft{0.0f};
+
+using PickFn = float(__fastcall*)(void*, void*);
+PickFn oPickRadius = nullptr;
+
+float __fastcall hkPickRadius(void* self, void* actor) {
+    HookGuard g;
+    float r = oPickRadius(self, actor);
+    if (active.load() && hitboxOn.load() && actor && (uintptr_t)actor != combat::localActor && GetCurrentThreadId() == combat::feedThread.load() &&
+        combat::bigger.count(Val<uint32_t>((uintptr_t)actor + 0x18, kNoEnt)))
+        r += std::clamp(hitboxSize.load() - 1.0f, 0.0f, 2.0f) * 0.3f;
+    return r;
+}
+
+using MotionFn = void(__fastcall*)(void*, const float*);
+MotionFn oSetMotion = nullptr;
+
+constexpr uintptr_t kMotionPacketReturn = 0x79cbc52;
+
+void __fastcall hkSetMotion(void* self, const float* v) {
+    HookGuard g;
+    if (active.load() && velocityOn.load() && ownWorld.load() && self && v && (uintptr_t)self == combat::localActor &&
+        (uintptr_t)_ReturnAddress() == base + kMotionPacketReturn) {
+        float k = std::clamp(velocityLeft.load(), 0.0f, 1.0f);
+        float w[3] = {v[0] * k, v[1] * k, v[2] * k};
+        oSetMotion(self, w);
+        return;
+    }
+    oSetMotion(self, v);
+}
+
+using KnockFn = void(__fastcall*)(void*, void*, float, float, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+KnockFn oKnockback = nullptr;
+
+void __fastcall hkKnockback(void* self, void* src, float xd, float zd, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9) {
+    HookGuard g;
+    uintptr_t sv = 0;
+    float before[3];
+    bool scale = false;
+    if (active.load() && velocityOn.load() && ownWorld.load() && self) {
+        uintptr_t reg = sideReg[1].load();
+        uint32_t ent = sideEnt[1].load();
+        if (reg && ent != kNoEnt && Val<uintptr_t>((uintptr_t)self + 0x10) == reg && Val<uint32_t>((uintptr_t)self + 0x18, kNoEnt) == ent) {
+            sv = ecs::Of(ecs::Storage(reg, kStateVector), ent, 36);
+            scale = sv && mem::Read(sv + 0x18, before, sizeof(before)) && Finite(before, 3);
+        }
+    }
+    oKnockback(self, src, xd, zd, a5, a6, a7, a8, a9);
+    if (!scale) return;
+    float after[3];
+    if (!mem::Read(sv + 0x18, after, sizeof(after)) || !Finite(after, 3)) return;
+    float k = std::clamp(velocityLeft.load(), 0.0f, 1.0f);
+    for (int i = 0; i < 3; ++i) after[i] = before[i] + (after[i] - before[i]) * k;
+    mem::Write(sv + 0x18, after, sizeof(after));
+}
+
+namespace cmd {
+
+constexpr uintptr_t kAllocGlobal = 0x138e3bf8;
+constexpr uintptr_t kDelete = 0x100bae10;
+constexpr uintptr_t kItemStackVtable = 0x10277350;
+constexpr uintptr_t kServerPlayerVtable = 0x10381900;
+
+struct MsStr {
+    union {
+        char buf[16];
+        const char* ptr;
+    };
+    uint64_t size;
+    uint64_t cap;
+};
+
+enum Kind { Plain, Locate, UndoSave, CopySave, Dupe };
+
+struct Job {
+    std::string text;
+    uint64_t at = 0;
+    int kind = Plain;
+    int tag = 0;
+    std::string label;
+};
+
+std::mutex lock;
+std::deque<Job> jobs;
+std::atomic<bool> capturing{false};
+int capPos[3] = {};
+bool capGot = false;
+bool loggedRun = false, loggedFail = false;
+std::atomic<bool> undoOk{false}, copyOk{false};
+
+void Push(const std::string& text, uint64_t delay = 0, int kind = Plain, int tag = 0, const std::string& label = {}) {
+    std::lock_guard<std::mutex> l(lock);
+    if (jobs.size() > 4000) return;
+    Job j;
+    j.text = text;
+    j.at = Now() + delay;
+    j.kind = kind;
+    j.tag = tag;
+    j.label = label;
+    jobs.push_back(std::move(j));
+}
+
+void Clear() {
+    std::lock_guard<std::mutex> l(lock);
+    jobs.clear();
+}
+
+bool Ready() {
+    for (T t : {tCmdOrigin, tCmdContext, tCmdExec})
+        if (!targets[t].ok) return false;
+    return true;
+}
+
+int RunRaw(uintptr_t level, const char* text, size_t len, bool suppress) {
+    __try {
+        uintptr_t holder = Val<uintptr_t>(level + 0x7a0);
+        uintptr_t cmds = holder ? Val<uintptr_t>(holder) : 0;
+        uintptr_t alloc = Val<uintptr_t>(base + kAllocGlobal);
+        uintptr_t avt = alloc ? Val<uintptr_t>(alloc) : 0;
+        uintptr_t af = avt ? Val<uintptr_t>(avt + 8) : 0;
+        if (!cmds || !af) return -2;
+        void* origin = ((void*(__fastcall*)(uintptr_t, size_t))af)(alloc, 0x48);
+        if (!origin) return -3;
+        MsStr empty{};
+        empty.size = 0;
+        empty.cap = 15;
+        ((void*(__fastcall*)(void*, const MsStr*, uintptr_t, int, int))(base + 0x2748e10))(origin, &empty, level, 4, 0);
+        void* owned = origin;
+        MsStr c{};
+        if (len < 16) {
+            std::memcpy(c.buf, text, len);
+            c.buf[len] = 0;
+            c.cap = 15;
+        } else {
+            c.ptr = text;
+            c.cap = len;
+        }
+        c.size = len;
+        alignas(16) uint8_t ctx[0x40] = {};
+        ((void*(__fastcall*)(void*, const MsStr*, void**, int))(base + 0x2747210))(ctx, &c, &owned, 0x39);
+        uint32_t r = 0;
+        ((void*(__fastcall*)(uintptr_t, uint32_t*, void*, bool))(base + 0x26e1d20))(cmds, &r, ctx, suppress);
+        void* o = *(void**)(ctx + 0x20);
+        if (o) ((void*(__fastcall*)(void*, int))Val<uintptr_t>(Val<uintptr_t>((uintptr_t)o)))(o, 1);
+        uint64_t cap = *(uint64_t*)(ctx + 0x18);
+        if (cap >= 16) {
+            uintptr_t p = *(uintptr_t*)ctx;
+            size_t n = (size_t)cap + 1;
+            if (n >= 0x1000) {
+                n += 0x27;
+                p = *(uintptr_t*)(p - 8);
+            }
+            ((void(__fastcall*)(void*, size_t))(base + kDelete))((void*)p, n);
+        }
+        return (r & 0xff) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+int Run(uintptr_t level, const std::string& text, bool suppress) {
+    int r = RunRaw(level, text.c_str(), text.size(), suppress);
+    if (!loggedRun) {
+        loggedRun = true;
+        LOG("commands: first command ran (%d)", r);
+    }
+    if (r < 0 && !loggedFail) {
+        loggedFail = true;
+        LOG("commands: a command could not run (%d): %s", r, text.c_str());
+    }
+    return r;
+}
+
+using SetPosFn = void(__fastcall*)(void*, const char*, const int*);
+SetPosFn oSetPos = nullptr;
+
+void __fastcall hkSetPos(void* out, const char* key, const int* pos) {
+    HookGuard g;
+    if (capturing.load() && key && pos && std::strcmp(key, "destination") == 0) {
+        int v[3];
+        if (mem::Read((uintptr_t)pos, v, sizeof(v))) {
+            std::memcpy(capPos, v, sizeof(v));
+            capGot = true;
+        }
+    }
+    oSetPos(out, key, pos);
+}
+
+int DupeRaw(uintptr_t player) {
+    __try {
+        uintptr_t vt = Val<uintptr_t>(player);
+        uintptr_t held = ((uintptr_t(__fastcall*)(uintptr_t))Val<uintptr_t>(vt + 77 * 8))(player);
+        if (!held || Val<uint8_t>(held + 0x22) == 0 || !Val<uintptr_t>(held + 8)) return 0;
+        alignas(16) uint8_t st[0xa0] = {};
+        ((void*(__fastcall*)(void*, uintptr_t))(base + 0x324cf00))(st, held);
+        *(uintptr_t*)st = base + kItemStackVtable;
+        *(int32_t*)(st + 0x80) = 0;
+        st[0x90] = 0;
+        bool added = ((bool(__fastcall*)(uintptr_t, void*))Val<uintptr_t>(vt + 114 * 8))(player, st);
+        if (!added) ((void*(__fastcall*)(uintptr_t, void*, bool))Val<uintptr_t>(vt + 115 * 8))(player, st, false);
+        ((void(__fastcall*)(uintptr_t, bool))Val<uintptr_t>(vt + 165 * 8))(player, false);
+        ((void*(__fastcall*)(void*, int))Val<uintptr_t>(*(uintptr_t*)st))(st, 0);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+uintptr_t ServerPlayerActor() {
+    uintptr_t reg = serverReg.load();
+    if (!reg) return 0;
+    std::lock_guard<std::mutex> l(sideLock[1]);
+    uint32_t e = FindServerPlayer(reg);
+    if (e == kNoEnt) return 0;
+    uintptr_t own = ecs::Of(ecs::Storage(reg, kOwner), e, 8);
+    uintptr_t a = own ? Val<uintptr_t>(own) : 0;
+    return a && Val<uintptr_t>(a) == base + kServerPlayerVtable ? a : 0;
+}
+
+void Finish(const Job& j, uintptr_t level);
+
+void Tick(uintptr_t level) {
+    if (!ownWorld.load() || !Ready()) return;
+    uint64_t now = Now();
+    for (int n = 0; n < 48; ++n) {
+        Job j;
+        {
+            std::lock_guard<std::mutex> l(lock);
+            if (jobs.empty() || jobs.front().at > now) return;
+            j = std::move(jobs.front());
+            jobs.pop_front();
+        }
+        Finish(j, level);
+    }
+}
+
+}
+
+namespace tools {
+
+constexpr uintptr_t kGameModeVt[2] = {0x10447940, 0x104479e0};
+constexpr uintptr_t kCarried = 0x33905e0;
+
+std::atomic<bool> fastPlaceOn{false}, fastBreakOn{false}, instaOn{false}, nukerOn{false}, infReachOn{false}, autoToolOn{false}, scaffoldOn{false},
+    airPlaceOn{false}, brushOn{false}, tpClickOn{false}, boxOn{false}, phaseOn{false};
+std::atomic<float> fastBreakSpeed{1.5f}, nukerRange{3.0f}, brushSize{3.0f};
+std::atomic<int> wantCorner{0};
+std::atomic<bool> wantBrush{false}, wantTp{false}, wantFarBreak{false}, wantFarPlace{false}, wantAirPlace{false}, wantPaste{false};
+bool swallowRight = false, swallowMiddle = false;
+std::atomic<bool> holdingBlock{false};
+std::string heldBlock;
+std::mutex boxLock;
+int corner[2][3] = {};
+bool hasCorner[2] = {false, false};
+int lastBox[6] = {};
+int copySize[3] = {};
+std::mutex nameLock;
+std::string myName;
+uint64_t nameAt = 0, nukeAt = 0, scaffoldAt = 0;
+uint64_t brokeKey = ~0ull, toolKey = ~0ull;
+uintptr_t bs = 0, getBlock = 0;
+std::unordered_map<uintptr_t, int8_t> solidOf;
+bool loggedScaffold = false, loggedTool = false;
+float pos[3] = {};
+bool posOk = false;
+
+std::string Me() {
+    std::lock_guard<std::mutex> l(nameLock);
+    if (myName.empty() || myName.find('"') != std::string::npos) return {};
+    return "@a[name=\"" + myName + "\"]";
+}
+
+std::string At(const std::string& c) {
+    std::string me = Me();
+    return me.empty() ? std::string() : "execute as " + me + " at @s run " + c;
+}
+
+bool Queue(const std::string& c, uint64_t delay = 0, int kind = cmd::Plain, int tag = 0, const std::string& label = {}) {
+    std::string full = At(c);
+    if (full.empty()) return false;
+    cmd::Push(full, delay, kind, tag, label);
+    return true;
+}
+
+std::string BlockId(std::string t) {
+    std::string out;
+    for (char ch : t) {
+        char c = (char)std::tolower((unsigned char)ch);
+        if (c == ' ') c = '_';
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == ':' || c == '.') out += c;
+    }
+    if (out.empty() || out.size() > 64) return {};
+    if (out.find(':') == std::string::npos) out = "minecraft:" + out;
+    return out;
+}
+
+std::string P(int x, int y, int z) { return std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(z); }
+
+uintptr_t BlockAt(int x, int y, int z) {
+    if (!bs || !getBlock) return 0;
+    int p[3] = {x, y, z};
+    return blocks::CallBlock(getBlock, bs, p);
+}
+
+int SolidKind(uintptr_t b) {
+    if (!b) return -1;
+    auto it = solidOf.find(b);
+    if (it != solidOf.end()) return it->second;
+    if (solidOf.size() > 20000) solidOf.clear();
+    std::string n = BlockName(b);
+    int k = 1;
+    if (n.empty()) k = -1;
+    else if (n == "minecraft:air" || n == "minecraft:water" || n == "minecraft:flowing_water" || n == "minecraft:lava" || n == "minecraft:flowing_lava" ||
+             n == "minecraft:light_block" || n == "minecraft:structure_void" || n.find("light_block") != std::string::npos)
+        k = 0;
+    solidOf[b] = (int8_t)k;
+    return k;
+}
+
+bool Solid(int x, int y, int z) { return SolidKind(BlockAt(x, y, z)) == 1; }
+
+bool Eye(uintptr_t actor, float eye[3], float dir[3]) {
+    uintptr_t reg = Val<uintptr_t>(actor + 0x10);
+    uint32_t id = Val<uint32_t>(actor + 0x18);
+    float b[6], rot[2];
+    uintptr_t bx = ecs::Of(ecs::Storage(reg, kAabb), id, 32);
+    uintptr_t rp = ecs::Of(ecs::Storage(reg, kRotation), id, 16);
+    if (!bx || !rp || !mem::Read(bx, b, sizeof(b)) || !mem::Read(rp, rot, sizeof(rot)) || !Finite(b, 6) || !Finite(rot, 2)) return false;
+    eye[0] = (b[0] + b[3]) * 0.5f;
+    eye[1] = b[1] + 1.62f;
+    eye[2] = (b[2] + b[5]) * 0.5f;
+    float yaw = rot[1] * 0.0174533f, pitch = rot[0] * 0.0174533f;
+    dir[0] = -std::sin(yaw) * std::cos(pitch);
+    dir[1] = -std::sin(pitch);
+    dir[2] = std::cos(yaw) * std::cos(pitch);
+    return true;
+}
+
+bool Ray(uintptr_t actor, float maxDist, int hit[3], int& face) {
+    float o[3], d[3];
+    if (!Eye(actor, o, d)) return false;
+    int c[3], step[3];
+    float tMax[3], tDelta[3];
+    for (int a = 0; a < 3; ++a) {
+        c[a] = (int)std::floor(o[a]);
+        step[a] = d[a] > 0 ? 1 : (d[a] < 0 ? -1 : 0);
+        float next = step[a] > 0 ? (float)c[a] + 1 - o[a] : o[a] - (float)c[a];
+        tDelta[a] = step[a] ? std::fabs(1.0f / d[a]) : 1e30f;
+        tMax[a] = step[a] ? next * tDelta[a] : 1e30f;
+    }
+    face = -1;
+    for (int i = 0; i < 1024; ++i) {
+        int a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
+        if (tMax[a] > maxDist) return false;
+        c[a] += step[a];
+        tMax[a] += tDelta[a];
+        static const int faces[3][2] = {{5, 4}, {1, 0}, {3, 2}};
+        face = faces[a][step[a] > 0 ? 1 : 0];
+        int k = SolidKind(BlockAt(c[0], c[1], c[2]));
+        if (k < 0) return false;
+        if (k == 1) {
+            std::memcpy(hit, c, sizeof(c));
+            return true;
+        }
+    }
+    return false;
+}
+
+void Side(int face, int out[3]) {
+    static const int n[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+    for (int a = 0; a < 3; ++a) out[a] += n[face][a];
+}
+
+void Box(int lo[3], int hi[3]) {
+    std::lock_guard<std::mutex> l(boxLock);
+    for (int a = 0; a < 3; ++a) {
+        lo[a] = std::min(corner[0][a], corner[1][a]);
+        hi[a] = std::max(corner[0][a], corner[1][a]);
+    }
+}
+
+bool SaveUndo(const int lo[3], const int hi[3]) {
+    int64_t sx = hi[0] - lo[0] + 1, sy = hi[1] - lo[1] + 1, sz = hi[2] - lo[2] + 1;
+    cmd::undoOk = false;
+    if (sx > 64 || sz > 64 || sy > 384) return false;
+    {
+        std::lock_guard<std::mutex> l(boxLock);
+        std::memcpy(lastBox, lo, sizeof(int) * 3);
+        std::memcpy(lastBox + 3, hi, sizeof(int) * 3);
+    }
+    return Queue("structure save fathom_undo " + P(lo[0], lo[1], lo[2]) + " " + P(hi[0], hi[1], hi[2]) + " false memory true", 0, cmd::UndoSave);
+}
+
+int FillBox(const int lo[3], const int hi[3], const std::string& tail) {
+    int64_t sx = hi[0] - lo[0] + 1, sz = hi[2] - lo[2] + 1;
+    int64_t layer = std::max<int64_t>(1, sx * sz);
+    int rows = (int)std::max<int64_t>(1, 32768 / layer);
+    int n = 0;
+    if (layer > 32768) {
+        int stepX = (int)std::max<int64_t>(1, 32768 / sz);
+        for (int y = lo[1]; y <= hi[1]; ++y)
+            for (int x = lo[0]; x <= hi[0]; x += stepX, ++n)
+                Queue("fill " + P(x, y, lo[2]) + " " + P(std::min(hi[0], x + stepX - 1), y, hi[2]) + " " + tail);
+        return n;
+    }
+    for (int y = lo[1]; y <= hi[1]; y += rows, ++n) Queue("fill " + P(lo[0], y, lo[2]) + " " + P(hi[0], std::min(hi[1], y + rows - 1), hi[2]) + " " + tail);
+    return n;
+}
+
+void Brush(const int c[3]) {
+    std::string b = heldBlock;
+    if (b.empty()) return;
+    int r = std::max(0, (int)std::round(brushSize.load()) / 2);
+    int lo[3] = {c[0] - r, c[1] - r, c[2] - r}, hi[3] = {c[0] + r, c[1] + r, c[2] + r};
+    SaveUndo(lo, hi);
+    for (int y = -r; y <= r; ++y)
+        for (int z = -r; z <= r; ++z) {
+            int w2 = r * r - y * y - z * z;
+            if (w2 < 0) continue;
+            int w = (int)std::floor(std::sqrt((float)w2) + 0.25f);
+            Queue("fill " + P(c[0] - w, c[1] + y, c[2] + z) + " " + P(c[0] + w, c[1] + y, c[2] + z) + " " + b);
+        }
+}
+
+bool CallBuild(uintptr_t fn, uintptr_t gm, const int* p, int face) {
+    __try {
+        ((void*(__fastcall*)(uintptr_t, const int*, uint8_t, uint8_t))fn)(gm, p, (uint8_t)face, 0);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallStop(uintptr_t fn, uintptr_t gm) {
+    __try {
+        ((void*(__fastcall*)(uintptr_t))fn)(gm);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+float CallSpeed(uintptr_t player, uintptr_t block) {
+    __try {
+        return ((float(__fastcall*)(uintptr_t, uintptr_t))(base + 0x337f8d0))(player, block);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1.0f;
+    }
+}
+
+bool CallSelect(uintptr_t inv, int slot) {
+    __try {
+        ((bool(__fastcall*)(uintptr_t, int, bool))(base + 0x355a5f0))(inv, slot, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uintptr_t Carried(uintptr_t actor) {
+    __try {
+        uintptr_t vt = Val<uintptr_t>(actor);
+        if (!vt || Val<uintptr_t>(vt + 77 * 8) != base + kCarried) return 0;
+        return ((uintptr_t(__fastcall*)(uintptr_t))(base + kCarried))(actor);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+void AutoTool(uintptr_t actor, const int p[3]) {
+    if (!targets[tDestroySpeed].ok || !targets[tSelectSlot].ok) return;
+    uintptr_t inv = Val<uintptr_t>(actor + 0x5f8);
+    int32_t cur = -1;
+    if (!inv || !Get(inv + 0x10, cur) || cur < 0 || cur > 8) return;
+    uintptr_t block = BlockAt(p[0], p[1], p[2]);
+    if (SolidKind(block) != 1) return;
+    float best = CallSpeed(actor, block);
+    int bi = cur;
+    for (int32_t sl = 0; sl < 9; ++sl) {
+        if (sl == cur) continue;
+        mem::Write(inv + 0x10, &sl, sizeof(sl));
+        float v = CallSpeed(actor, block);
+        if (v > best * 1.05f + 1e-6f) {
+            best = v;
+            bi = sl;
+        }
+    }
+    mem::Write(inv + 0x10, &cur, sizeof(cur));
+    if (bi != cur) {
+        bool ok = CallSelect(inv, bi);
+        if (!loggedTool) {
+            loggedTool = true;
+            LOG("autotool: switched to slot %d (%d)", bi + 1, (int)ok);
+        }
+    }
+}
+
+void Breaking(uintptr_t actor, uintptr_t gm) {
+    int p[3];
+    float prog = 0;
+    if (!mem::Read(gm + 0x10, p, sizeof(p)) || !Get(gm + 0x24, prog) || !std::isfinite(prog)) return;
+    if (prog <= 0.0f || prog > 1.5f) {
+        brokeKey = ~0ull;
+        if (prog <= 0.0f) toolKey = ~0ull;
+        return;
+    }
+    uint64_t key = ((uint64_t)(uint32_t)p[0] << 40) ^ ((uint64_t)(uint32_t)p[1] << 20) ^ (uint64_t)(uint32_t)p[2];
+    if (autoToolOn.load() && key != toolKey) {
+        toolKey = key;
+        AutoTool(actor, p);
+    }
+    if (ownWorld.load() && (instaOn.load() || fastBreakOn.load()) && key != brokeKey) {
+        float need = instaOn.load() ? 0.0f : 1.0f / std::max(1.0f, fastBreakSpeed.load());
+        if (prog >= need && Queue("setblock " + P(p[0], p[1], p[2]) + " air destroy")) brokeKey = key;
+    }
+}
+
+void Scaffold(uintptr_t actor, uintptr_t gm) {
+    uint64_t now = Now();
+    if (now - scaffoldAt < 120 || !holdingBlock.load() || !targets[tStartBuild].ok || !targets[tStopBuild].ok) return;
+    uintptr_t reg = Val<uintptr_t>(actor + 0x10);
+    uint32_t id = Val<uint32_t>(actor + 0x18);
+    float b[6];
+    uintptr_t bx = ecs::Of(ecs::Storage(reg, kAabb), id, 32);
+    if (!bx || !mem::Read(bx, b, sizeof(b)) || !Finite(b, 6)) return;
+    int cx = (int)std::floor((b[0] + b[3]) * 0.5f), cy = (int)std::floor(b[1] - 0.01f), cz = (int)std::floor((b[2] + b[5]) * 0.5f);
+    int k = SolidKind(BlockAt(cx, cy, cz));
+    if (k != 0) return;
+    const int cand[5][4] = {{cx, cy - 1, cz, 1}, {cx - 1, cy, cz, 5}, {cx + 1, cy, cz, 4}, {cx, cy, cz - 1, 3}, {cx, cy, cz + 1, 2}};
+    uintptr_t vt = Val<uintptr_t>(gm);
+    uintptr_t start = Val<uintptr_t>(vt + 5 * 8), stop = Val<uintptr_t>(vt + 8 * 8);
+    if (start != base + 0x3a77140 || stop != base + 0x3a782c0) return;
+    for (const auto& c : cand) {
+        if (!Solid(c[0], c[1], c[2])) continue;
+        scaffoldAt = now;
+        bool ok = CallBuild(start, gm, c, c[3]) && CallStop(stop, gm);
+        if (!loggedScaffold) {
+            loggedScaffold = true;
+            LOG("scaffold: placed a block under you (%d)", (int)ok);
+        }
+        return;
+    }
+}
+
+void Requests(uintptr_t actor) {
+    int hit[3], face = -1;
+    if (int c = wantCorner.exchange(0)) {
+        if (Ray(actor, 256.0f, hit, face)) {
+            {
+                std::lock_guard<std::mutex> l(boxLock);
+                std::memcpy(corner[c - 1], hit, sizeof(hit));
+                hasCorner[c - 1] = true;
+            }
+            Note("Corner " + std::to_string(c) + " set to " + P(hit[0], hit[1], hit[2]));
+        } else {
+            Note("Look at a block first");
+        }
+    }
+    if (wantTp.exchange(false)) {
+        if (Ray(actor, 256.0f, hit, face)) {
+            char t[96];
+            std::snprintf(t, sizeof(t), "tp @s %.1f %d %.1f", hit[0] + 0.5, hit[1] + 1, hit[2] + 0.5);
+            Queue(t);
+        }
+        else
+            Note("No block in sight to teleport to");
+    }
+    if (wantBrush.exchange(false)) {
+        if (Ray(actor, 160.0f, hit, face)) Brush(hit);
+        else Note("No block in sight for the brush");
+    }
+    if (wantFarBreak.exchange(false) && Ray(actor, 160.0f, hit, face)) Queue("setblock " + P(hit[0], hit[1], hit[2]) + " air destroy");
+    if (wantFarPlace.exchange(false) && !heldBlock.empty() && Ray(actor, 160.0f, hit, face) && face >= 0) {
+        Side(face, hit);
+        Queue("setblock " + P(hit[0], hit[1], hit[2]) + " " + heldBlock + " keep");
+    }
+    if (wantAirPlace.exchange(false) && !heldBlock.empty()) {
+        float o[3], d[3];
+        if (Eye(actor, o, d)) {
+            int x = (int)std::floor(o[0] + d[0] * 3.5f), y = (int)std::floor(o[1] + d[1] * 3.5f), z = (int)std::floor(o[2] + d[2] * 3.5f);
+            Queue("setblock " + P(x, y, z) + " " + heldBlock + " keep");
+        }
+    }
+    if (wantPaste.exchange(false) && posOk) {
+        int at[3] = {(int)std::floor(pos[0]), (int)std::floor(pos[1]), (int)std::floor(pos[2])};
+        int size[3];
+        {
+            std::lock_guard<std::mutex> l(boxLock);
+            std::memcpy(size, copySize, sizeof(size));
+        }
+        int hi[3] = {at[0] + size[0] - 1, at[1] + size[1] - 1, at[2] + size[2] - 1};
+        SaveUndo(at, hi);
+        Queue("structure load fathom_copy " + P(at[0], at[1], at[2]));
+        Note("Pasted at " + P(at[0], at[1], at[2]));
+    }
+}
+
+void Frame(uintptr_t actor) {
+    uint64_t now = Now();
+    if (now - nameAt > 2000) {
+        nameAt = now;
+        std::string n = NameTag(actor);
+        std::lock_guard<std::mutex> l(nameLock);
+        myName = n;
+    }
+    {
+        std::lock_guard<std::mutex> l(snapLock);
+        posOk = snap.hasPos;
+        pos[0] = snap.px;
+        pos[1] = snap.py;
+        pos[2] = snap.pz;
+    }
+    bs = getBlock = 0;
+    uintptr_t dim = Val<uintptr_t>(actor + 0x1f0), ctrl = Val<uintptr_t>(actor + 0x1f8);
+    if (dim && ctrl && Val<int32_t>(ctrl + 8) > 0) {
+        uintptr_t dvt = Val<uintptr_t>(dim);
+        uintptr_t bsFn = dvt ? Val<uintptr_t>(dvt + 0x68) : 0;
+        if (blocks::InImage(bsFn)) {
+            bs = blocks::CallChunk(bsFn, dim, nullptr);
+            uintptr_t vt = bs ? Val<uintptr_t>(bs) : 0;
+            getBlock = vt ? Val<uintptr_t>(vt + 0x10) : 0;
+            if (!blocks::InImage(getBlock)) bs = getBlock = 0;
+        }
+    }
+    static uintptr_t seenBs = 0;
+    if (bs != seenBs) {
+        seenBs = bs;
+        solidOf.clear();
+    }
+    static uintptr_t heldPtr = 0;
+    static std::string heldName;
+    heldBlock.clear();
+    if (uintptr_t st = Carried(actor)) {
+        uintptr_t b = Val<uintptr_t>(st + 0x18);
+        if (b && Val<uint8_t>(st + 0x22) > 0) {
+            if (b != heldPtr) {
+                heldPtr = b;
+                heldName = BlockName(b);
+            }
+            if (!heldName.empty() && heldName != "minecraft:air") heldBlock = heldName;
+        }
+    }
+    holdingBlock = !heldBlock.empty();
+    bool live = Gameplay();
+    uintptr_t gm = Val<uintptr_t>(actor + 0xae0);
+    uintptr_t gvt = gm ? Val<uintptr_t>(gm) : 0;
+    bool gmOk = gvt && (gvt == base + kGameModeVt[0] || gvt == base + kGameModeVt[1]);
+    if (gmOk && live && fastPlaceOn.load() && combat::rightDown) {
+        int64_t zero = 0;
+        mem::Write(gm + 0x88, &zero, sizeof(zero));
+    }
+    if (gmOk && live) Breaking(actor, gm);
+    if (gmOk && live && scaffoldOn.load() && bs) Scaffold(actor, gm);
+    if (!ownWorld.load()) {
+        wantCorner = 0;
+        wantBrush = wantTp = wantFarBreak = wantFarPlace = wantAirPlace = wantPaste = false;
+        return;
+    }
+    if (bs) Requests(actor);
+    if (nukerOn.load() && live && now - nukeAt > 300) {
+        nukeAt = now;
+        int r = std::clamp((int)std::round(nukerRange.load()), 1, 6);
+        Queue("fill ~" + std::to_string(-r) + " ~ ~" + std::to_string(-r) + " ~" + std::to_string(r) + " ~" + std::to_string(r) + " ~" + std::to_string(r) +
+              " air destroy");
+    }
+}
+
+bool OnButton(char button, char data) {
+    if (menuOpen.load() && menuFocused.load()) return false;
+    if (button == 2 && !data && swallowRight) {
+        swallowRight = false;
+        return true;
+    }
+    if (button == 3 && !data && swallowMiddle) {
+        swallowMiddle = false;
+        return true;
+    }
+    if (!data || !ownWorld.load() || !Gameplay()) return false;
+    if (button == 3 && tpClickOn.load()) {
+        wantTp = true;
+        swallowMiddle = true;
+        return true;
+    }
+    if (button == 2 && holdingBlock.load()) {
+        int lt = combat::LookType();
+        bool want = false;
+        if (brushOn.load()) want = wantBrush = true;
+        else if (lt == 3 && infReachOn.load()) want = wantFarPlace = true;
+        else if (lt == 3 && airPlaceOn.load()) want = wantAirPlace = true;
+        if (want) {
+            swallowRight = true;
+            return true;
+        }
+    }
+    if (button == 1 && infReachOn.load() && combat::LookType() == 3) wantFarBreak = true;
+    return false;
+}
+
+}
+
+namespace cmd {
+
+struct Place {
+    const char* id;
+    const char* name;
+    bool nether;
+};
+
+const Place kPlaces[] = {{"village", "village", false},           {"mansion", "woodland mansion", false},
+                         {"stronghold", "stronghold", false},     {"monument", "ocean monument", false},
+                         {"ancient_city", "ancient city", false}, {"trial_chambers", "trial chambers", false},
+                         {"fortress", "Nether fortress", true},   {"bastion_remnant", "bastion", true},
+                         {"end_city", "End city", false}};
+
+void Arrive(int x, int y, int z, bool nether) {
+    std::string xz = std::to_string(x) + " " + std::to_string(z);
+    tools::Queue("effect @s resistance 25 255 true");
+    tools::Queue("tp @s " + std::to_string(x) + " " + std::to_string(nether ? std::clamp(y, 32, 100) : 260) + " " + std::to_string(z));
+    tools::Queue("spreadplayers " + xz + " 0 1 @s" + std::string(nether ? " 110" : ""), 2500);
+}
+
+void Finish(const Job& j, uintptr_t level) {
+    switch (j.kind) {
+    case Locate: {
+        capGot = false;
+        capturing = true;
+        int r = Run(level, j.text, false);
+        if (!capGot && r != 1) {
+            std::string alt = j.text;
+            size_t at = alt.rfind(' ');
+            if (at != std::string::npos) {
+                alt.insert(at + 1, "minecraft:");
+                r = Run(level, alt, false);
+            }
+        }
+        capturing = false;
+        const Place& pl = kPlaces[std::clamp(j.tag, 0, (int)std::size(kPlaces) - 1)];
+        if (capGot) {
+            Note("Going to the nearest " + std::string(pl.name) + " at " + std::to_string(capPos[0]) + ", " + std::to_string(capPos[2]));
+            Arrive(capPos[0], capPos[1], capPos[2], pl.nether);
+        } else {
+            Note(std::string("No ") + pl.name + " found near you" + (pl.nether ? ". Go to the Nether first" : ""));
+        }
+        return;
+    }
+    case UndoSave:
+        undoOk = Run(level, j.text, true) == 1;
+        return;
+    case CopySave: {
+        bool ok = Run(level, j.text, true) == 1;
+        copyOk = ok;
+        Note(ok ? "Copied" : "Copy failed: the box can be at most 64 x 384 x 64 blocks");
+        return;
+    }
+    case Dupe: {
+        uintptr_t player = ServerPlayerActor();
+        int r = player ? DupeRaw(player) : -2;
+        LOG("item duper: %d", r);
+        Note(r == 1 ? "Copied the stack you hold" : (r == 0 ? "Hold an item first" : "ItemDuper could not find your player"));
+        return;
+    }
+    default: {
+        int r = Run(level, j.text, true);
+        if (r != 1 && !j.label.empty()) Note(j.label);
+        return;
+    }
+    }
+}
+
+}
+
+void WorldLeft() {
+    serverReg = 0;
+    cmd::Clear();
+    cmd::undoOk = cmd::copyOk = false;
+    std::lock_guard<std::mutex> l(tools::boxLock);
+    tools::hasCorner[0] = tools::hasCorner[1] = false;
 }
 
 namespace particles {
@@ -1876,6 +3334,13 @@ core::Feature* fTimerSpeed = nullptr;
 core::Feature* fParticles = nullptr;
 core::Feature* fFreecam = nullptr;
 core::Feature* fFreecamSpeed = nullptr;
+core::Feature *fAura = nullptr, *fAuraRange = nullptr, *fAuraSpeed = nullptr, *fTrigger = nullptr, *fAim = nullptr, *fAimStrength = nullptr;
+core::Feature *fClicker = nullptr, *fClickerSpeed = nullptr, *fTPlayers = nullptr, *fTMonsters = nullptr, *fTAnimals = nullptr, *fTSkip = nullptr;
+core::Feature *fScaffold = nullptr, *fAirPlace = nullptr, *fFastPlace = nullptr, *fFastBreak = nullptr, *fFastBreakSpeed = nullptr,
+              *fInsta = nullptr, *fNuker = nullptr, *fNukerRange = nullptr, *fInfReach = nullptr, *fAutoTool = nullptr, *fPhase = nullptr,
+              *fWorldEdit = nullptr, *fBrush = nullptr, *fBrushSize = nullptr, *fTpClick = nullptr;
+core::Feature *fReach = nullptr, *fReachDist = nullptr, *fHitbox = nullptr, *fHitboxSize = nullptr, *fCrit = nullptr, *fVelocity = nullptr,
+              *fVelocityKb = nullptr;
 std::vector<core::Feature*> partPick;
 std::vector<core::Feature*> orePick, storePick;
 std::vector<core::Feature*> pickFeat;
@@ -2067,6 +3532,49 @@ void Sync(core::Model& m) {
         if (partPick[i] && partPick[i]->on) mask |= 1u << i;
     npMask = mask;
     ownWorld = world == World::Own;
+    combat::auraOn = On(fAura);
+    combat::auraRange = Value(fAuraRange, 4.0f);
+    combat::auraCps = Value(fAuraSpeed, 10.0f);
+    combat::triggerOn = On(fTrigger);
+    combat::aimOn = On(fAim);
+    combat::aimStrength = Value(fAimStrength, 3.0f);
+    combat::clickerOn = On(fClicker);
+    combat::clickerCps = Value(fClickerSpeed, 12.0f);
+    combat::critOn = On(fCrit);
+    combat::tPlayers = !fTPlayers || fTPlayers->on;
+    combat::tMonsters = !fTMonsters || fTMonsters->on;
+    combat::tAnimals = fTAnimals && fTAnimals->on;
+    combat::skipTeam = !fTSkip || fTSkip->on;
+    hitboxOn = On(fHitbox);
+    hitboxSize = Value(fHitboxSize, 1.5f);
+    combat::hitboxWant = hitboxOn.load();
+    velocityOn = On(fVelocity);
+    velocityLeft = Value(fVelocityKb, 0.0f) / 100.0f;
+    {
+        bool ro = On(fReach);
+        float rd = ro ? Value(fReachDist, 4.0f) : 3.0f;
+        if (combat::auraOn.load()) {
+            ro = true;
+            rd = std::max(rd, combat::auraRange.load());
+        }
+        reach::Set(ro, rd);
+    }
+    fightWant = combat::auraOn.load() || combat::triggerOn.load() || combat::aimOn.load() || hitboxOn.load();
+    tools::scaffoldOn = On(fScaffold);
+    tools::airPlaceOn = On(fAirPlace);
+    tools::fastPlaceOn = On(fFastPlace);
+    tools::fastBreakOn = On(fFastBreak);
+    tools::fastBreakSpeed = Value(fFastBreakSpeed, 1.5f);
+    tools::instaOn = On(fInsta);
+    tools::nukerOn = On(fNuker);
+    tools::nukerRange = Value(fNukerRange, 3.0f);
+    tools::infReachOn = On(fInfReach);
+    tools::autoToolOn = On(fAutoTool);
+    phaseOn = On(fPhase);
+    tools::boxOn = On(fWorldEdit);
+    tools::brushOn = On(fBrush);
+    tools::brushSize = Value(fBrushSize, 3.0f);
+    tools::tpClickOn = On(fTpClick);
     float wheel = wheelAcc.exchange(0.0f);
     if (wheel != 0.0f && fZoomAmount && zoomOn.load()) {
         float v = std::clamp(fZoomAmount->value + wheel * fZoomAmount->step, fZoomAmount->min, fZoomAmount->max);
@@ -2209,6 +3717,58 @@ void Cube(ImDrawList* dl, const View& v, const float lo[3], const float hi[3], I
     }
 }
 
+uint64_t BlockKey(int x, int y, int z, int kind) {
+    return ((uint64_t)(uint32_t)(x & 0x3ffffff) << 38) ^ ((uint64_t)(uint32_t)((y + 2048) & 0xfff) << 26) ^ (uint64_t)(uint32_t)(z & 0x3ffffff) ^
+           ((uint64_t)(uint32_t)kind << 58);
+}
+
+void Shape(ImDrawList* dl, const View& v, const std::vector<blocks::Hit>& list, const std::unordered_set<uint64_t>& set) {
+    static const int faces[6][4] = {{0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}};
+    static const int normals[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    auto has = [&](int x, int y, int z, int k) { return set.count(BlockKey(x, y, z, k)) != 0; };
+    std::vector<std::pair<ImVec2, ImVec2>> lines;
+    std::vector<ImU32> cols;
+    for (const blocks::Hit& h : list) {
+        int k = h.kind;
+        ImU32 edge = BlockColor(k, 255), fill = BlockColor(k, k < blocks::kOres ? 55 : 45);
+        float c[8][3];
+        for (int i = 0; i < 8; ++i) {
+            c[i][0] = (float)h.x + ((i & 1) ? 1.0f : 0.0f);
+            c[i][1] = (float)h.y + ((i & 4) ? 1.0f : 0.0f);
+            c[i][2] = (float)h.z + ((i & 2) ? 1.0f : 0.0f);
+        }
+        for (int f = 0; f < 6; ++f) {
+            const int* n = normals[f];
+            if (has(h.x + n[0], h.y + n[1], h.z + n[2], k)) continue;
+            ImVec2 q[4];
+            bool all = true;
+            for (int j = 0; j < 4 && all; ++j) all = W2S(v, c[faces[f][j]][0], c[faces[f][j]][1], c[faces[f][j]][2], q[j]);
+            if (all) dl->AddQuadFilled(q[0], q[1], q[2], q[3], fill);
+            float center[3] = {0, 0, 0};
+            for (int j = 0; j < 4; ++j)
+                for (int a = 0; a < 3; ++a) center[a] += c[faces[f][j]][a] * 0.25f;
+            for (int j = 0; j < 4; ++j) {
+                const float* a = c[faces[f][j]];
+                const float* b = c[faces[f][(j + 1) & 3]];
+                int t[3];
+                for (int ax = 0; ax < 3; ++ax) {
+                    float d = (a[ax] + b[ax]) * 0.5f - center[ax];
+                    t[ax] = d > 0.25f ? 1 : (d < -0.25f ? -1 : 0);
+                }
+                int qx = h.x + t[0], qy = h.y + t[1], qz = h.z + t[2];
+                if (has(qx, qy, qz, k) && !has(qx + n[0], qy + n[1], qz + n[2], k)) continue;
+                ImVec2 pa, pb;
+                if (Segment(v, a, b, pa, pb)) {
+                    lines.push_back({pa, pb});
+                    cols.push_back(edge);
+                }
+            }
+        }
+    }
+    for (const auto& l : lines) dl->AddLine(l.first, l.second, IM_COL32(0, 0, 0, 150), 3.6f);
+    for (size_t i = 0; i < lines.size(); ++i) dl->AddLine(lines[i].first, lines[i].second, cols[i], 1.8f);
+}
+
 void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool store) {
     std::vector<blocks::Hit> hits;
     {
@@ -2216,7 +3776,8 @@ void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool st
         hits = blocks::shown;
     }
     float xr = Value(fXrayRange, 32.0f), sr = Value(fStorageRange, 64.0f);
-    int drawn = 0;
+    std::vector<blocks::Hit> list;
+    std::unordered_set<uint64_t> set;
     for (const blocks::Hit& h : hits) {
         float cx = h.x + 0.5f - s.px, cy = h.y + 0.5f - s.py, cz = h.z + 0.5f - s.pz;
         float d2 = cx * cx + cy * cy + cz * cz;
@@ -2227,16 +3788,11 @@ void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool st
             int k = h.kind == blocks::kTrapped ? 0 : h.kind - blocks::kStore;
             if (!store || d2 > sr * sr || k < 0 || k >= (int)storePick.size() || !storePick[k] || !storePick[k]->on) continue;
         }
-        if (++drawn > 3000) break;
-        float lo[3] = {(float)h.x, (float)h.y, (float)h.z}, hi[3] = {h.x + 1.0f, h.y + 1.0f, h.z + 1.0f};
-        if (!ore) {
-            lo[0] += 0.0625f;
-            lo[2] += 0.0625f;
-            hi[0] -= 0.0625f;
-            hi[2] -= 0.0625f;
-        }
-        Cube(dl, v, lo, hi, BlockColor(h.kind, ore ? 220 : 240), ore ? 1.4f : 1.8f);
+        if (list.size() >= 2500) break;
+        list.push_back(h);
+        set.insert(BlockKey(h.x, h.y, h.z, h.kind));
     }
+    Shape(dl, v, list, set);
     if (store && storePick.size() > 7 && storePick[7] && storePick[7]->on)
         for (const Ent& c : s.carts) {
             float dx = c.x - s.px, dy = c.y - s.py, dz = c.z - s.pz;
@@ -2246,13 +3802,15 @@ void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool st
                 lo[0] = c.b[0], lo[1] = c.b[1], lo[2] = c.b[2];
                 hi[0] = c.b[3], hi[1] = c.b[4], hi[2] = c.b[5];
             }
-            Cube(dl, v, lo, hi, BlockColor(blocks::kStore + 7, 240), 1.8f);
+            Cube(dl, v, lo, hi, IM_COL32(0, 0, 0, 150), 3.6f);
+            Cube(dl, v, lo, hi, BlockColor(blocks::kStore + 7, 255), 1.8f);
         }
 }
 
 void DrawWorld(core::Model& m) {
     bool esp = On(fEsp), tracers = On(fTracers), tags = On(fNametags), chunks = On(fChunks), ores = On(fXray), store = On(fStorage);
-    if (!esp && !tracers && !tags && !chunks && !ores && !store) return;
+    bool editBox = On(fWorldEdit);
+    if (!esp && !tracers && !tags && !chunks && !ores && !store && !editBox) return;
     if (world == World::None) return;
     Snap s;
     {
@@ -2273,6 +3831,31 @@ void DrawWorld(core::Model& m) {
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     if (chunks) DrawChunks(dl, v, s);
     if (ores || store) DrawBlocks(dl, v, s, ores, store);
+    if (editBox) {
+        int c[2][3];
+        bool have[2];
+        {
+            std::lock_guard<std::mutex> l(tools::boxLock);
+            std::memcpy(c, tools::corner, sizeof(c));
+            have[0] = tools::hasCorner[0];
+            have[1] = tools::hasCorner[1];
+        }
+        for (int i = 0; i < 2; ++i)
+            if (have[i]) {
+                float lo[3] = {(float)c[i][0], (float)c[i][1], (float)c[i][2]}, hi[3] = {lo[0] + 1, lo[1] + 1, lo[2] + 1};
+                Cube(dl, v, lo, hi, IM_COL32(0, 0, 0, 150), 3.6f);
+                Cube(dl, v, lo, hi, i ? IM_COL32(80, 160, 255, 255) : IM_COL32(255, 120, 60, 255), 1.8f);
+            }
+        if (have[0] && have[1]) {
+            float lo[3], hi[3];
+            for (int a = 0; a < 3; ++a) {
+                lo[a] = (float)std::min(c[0][a], c[1][a]);
+                hi[a] = (float)std::max(c[0][a], c[1][a]) + 1;
+            }
+            Cube(dl, v, lo, hi, IM_COL32(0, 0, 0, 150), 3.6f);
+            Cube(dl, v, lo, hi, IM_COL32(255, 230, 80, 255), 2.0f);
+        }
+    }
     if (!esp && !tracers && !tags) return;
     float range = Value(fEspRange, 128.0f);
     bool dist = fEspDistance && fEspDistance->on;
@@ -2428,6 +4011,14 @@ bool Attach(std::string& why) {
     Hook(tFeed, (void*)&hkFeed, (void**)&oFeed);
     Hook(tAdvance, (void*)&hkAdvance, (void**)&oAdvance);
     Hook(tEmitter, (void*)&particles::hkCreate, (void**)&particles::oCreate);
+    Hook(tPickRadius, (void*)&hkPickRadius, (void**)&oPickRadius);
+    Hook(tSetMotion, (void*)&hkSetMotion, (void**)&oSetMotion);
+    Hook(tKnockback, (void*)&hkKnockback, (void**)&oKnockback);
+    Hook(tFetch, (void*)&hkFetch, (void**)&oFetch);
+    Hook(tMoveRel, (void*)&hkMoveRel, (void**)&oMoveRel);
+    Hook(tAutoStep, (void*)&hkAutoStep, (void**)&oAutoStep);
+    Hook(tLocateOut, (void*)&cmd::hkSetPos, (void**)&cmd::oSetPos);
+    if (targets[tReachCap].ok && !reach::Patch()) LOG("reach: could not change the hit distance");
     bool raw = HookIat();
     LOG("mouse hook %s", raw ? "installed" : "not found");
     if (!targets[tPrep].hooked) {
@@ -2436,6 +4027,171 @@ bool Attach(std::string& why) {
     }
     active = true;
     return true;
+}
+
+void NeedName(core::Feature& f) { f.result = "Your player name was not found yet, try again in a few seconds"; }
+
+void Action(core::Model& m, const char* id, std::function<void(core::Feature&)> fn) {
+    if (core::Feature* f = m.find(id)) f->apply = std::move(fn);
+}
+
+bool Corners(core::Feature& f, int lo[3], int hi[3]) {
+    {
+        std::lock_guard<std::mutex> l(tools::boxLock);
+        if (!tools::hasCorner[0] || !tools::hasCorner[1]) {
+            f.result = "Set Corner 1 and Corner 2 first";
+            return false;
+        }
+    }
+    tools::Box(lo, hi);
+    int64_t n = (int64_t)(hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+    if (n > 1000000) {
+        f.result = "The box is too big: at most 1,000,000 blocks";
+        return false;
+    }
+    return true;
+}
+
+void WireWorld(core::Model& m) {
+    const char* modes[][2] = {{"gamemode_survival", "survival"}, {"gamemode_creative", "creative"}, {"gamemode_adventure", "adventure"},
+                              {"gamemode_spectator", "spectator"}};
+    for (const auto& md : modes) {
+        std::string mode = md[1];
+        Action(m, md[0], [mode](core::Feature& f) {
+            std::string me = tools::Me();
+            if (me.empty()) return NeedName(f);
+            cmd::Push("gamemode " + mode + " " + me, 0, cmd::Plain, 0, "Gamemode could not be changed");
+        });
+    }
+    Action(m, "we_corner1", [](core::Feature&) { tools::wantCorner = 1; });
+    Action(m, "we_corner2", [](core::Feature&) { tools::wantCorner = 2; });
+    Action(m, "we_fill", [](core::Feature& f) {
+        std::string b = tools::BlockId(f.inputs.empty() ? std::string() : f.inputs[0]);
+        if (b.empty()) {
+            f.result = "Type a block name, like stone";
+            return;
+        }
+        int lo[3], hi[3];
+        if (!Corners(f, lo, hi)) return;
+        if (tools::Me().empty()) return NeedName(f);
+        tools::SaveUndo(lo, hi);
+        tools::FillBox(lo, hi, b);
+        f.result = "Filling the box with " + b.substr(10);
+    });
+    Action(m, "we_replace", [](core::Feature& f) {
+        std::string from = tools::BlockId(f.inputs.size() > 0 ? f.inputs[0] : std::string());
+        std::string to = tools::BlockId(f.inputs.size() > 1 ? f.inputs[1] : std::string());
+        if (from.empty() || to.empty()) {
+            f.result = "Type both block names, like dirt and stone";
+            return;
+        }
+        int lo[3], hi[3];
+        if (!Corners(f, lo, hi)) return;
+        if (tools::Me().empty()) return NeedName(f);
+        tools::SaveUndo(lo, hi);
+        tools::FillBox(lo, hi, to + " replace " + from);
+        f.result = "Replacing " + from.substr(10) + " with " + to.substr(10);
+    });
+    Action(m, "we_copy", [](core::Feature& f) {
+        int lo[3], hi[3];
+        if (!Corners(f, lo, hi)) return;
+        {
+            std::lock_guard<std::mutex> l(tools::boxLock);
+            for (int a = 0; a < 3; ++a) tools::copySize[a] = hi[a] - lo[a] + 1;
+        }
+        if (!tools::Queue("structure save fathom_copy " + tools::P(lo[0], lo[1], lo[2]) + " " + tools::P(hi[0], hi[1], hi[2]) + " false memory true", 0,
+                          cmd::CopySave))
+            return NeedName(f);
+        f.result = "Copying";
+    });
+    Action(m, "we_paste", [](core::Feature& f) {
+        if (!cmd::copyOk.load()) {
+            f.result = "Copy something first";
+            return;
+        }
+        tools::wantPaste = true;
+        f.result = "Pasting where you stand";
+    });
+    Action(m, "we_undo", [](core::Feature& f) {
+        if (!cmd::undoOk.load()) {
+            f.result = "Nothing to undo";
+            return;
+        }
+        cmd::undoOk = false;
+        int at[3];
+        {
+            std::lock_guard<std::mutex> l(tools::boxLock);
+            std::memcpy(at, tools::lastBox, sizeof(at));
+        }
+        if (!tools::Queue("structure load fathom_undo " + tools::P(at[0], at[1], at[2]))) return NeedName(f);
+        f.result = "Took back the last change";
+    });
+    Action(m, "goto_overworld", [](core::Feature& f) {
+        if (!tools::Queue("effect @s resistance 25 255 true")) return NeedName(f);
+        tools::Queue("execute in overworld run tp @s ~ 260 ~");
+        tools::Queue("spreadplayers ~ ~ 0 1 @s", 2500);
+        f.result = "Going to the Overworld";
+    });
+    Action(m, "goto_nether", [](core::Feature& f) {
+        if (!tools::Queue("effect @s resistance 25 255 true")) return NeedName(f);
+        tools::Queue("execute in nether run tp @s ~ 70 ~");
+        tools::Queue("spreadplayers ~ ~ 0 1 @s 110", 2500);
+        f.result = "Going to the Nether";
+    });
+    Action(m, "goto_end", [](core::Feature& f) {
+        if (!tools::Queue("effect @s resistance 25 255 true")) return NeedName(f);
+        tools::Queue("execute in the_end run tp @s 60 90 0");
+        tools::Queue("spreadplayers 60 0 0 3 @s", 2500);
+        f.result = "Going to the End";
+    });
+    const char* places[] = {"goto_village", "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city", "goto_trial_chambers", "goto_fortress",
+                            "goto_bastion", "goto_end_city"};
+    for (int i = 0; i < (int)std::size(places); ++i)
+        Action(m, places[i], [i](core::Feature& f) {
+            if (!tools::Queue(std::string("locate structure ") + cmd::kPlaces[i].id, 0, cmd::Locate, i)) return NeedName(f);
+            f.result = std::string("Looking for the nearest ") + cmd::kPlaces[i].name;
+        });
+    Action(m, "item_duper", [](core::Feature& f) {
+        cmd::Push("", 0, cmd::Dupe);
+        f.result = "Copying the stack you hold";
+    });
+    m.duplicateHeld = [] {
+        if (!ownWorld.load()) return Note("Only works in your own world");
+        cmd::Push("", 0, cmd::Dupe);
+    };
+    m.items.clear();
+    for (const auto& it : mcbe::items::kItems) {
+        core::Item x;
+        x.id = std::string("minecraft:") + it.id;
+        x.name = it.name;
+        x.category = it.category;
+        m.items.push_back(std::move(x));
+    }
+    m.categories.assign(std::begin(mcbe::items::kCategories), std::end(mcbe::items::kCategories));
+    m.spawn = [](const core::Item& it, int n) {
+        if (!ownWorld.load()) return Note("Only works in your own world");
+        std::string me = tools::Me();
+        if (me.empty() || it.id.empty()) return Note("Your player name was not found yet, try again in a few seconds");
+        cmd::Push("give " + me + " " + it.id + " " + std::to_string(std::clamp(n, 1, 6400)), 0, cmd::Plain, 0, "Could not add " + it.name);
+    };
+    m.creatureItems.clear();
+    m.creatureCategories.clear();
+    for (const mobs::Pick& p : mobs::kPicks) {
+        if (p.group == mobs::Players || p.group == mobs::Items || p.group == mobs::Other || !*p.ids) continue;
+        std::string id = p.ids;
+        id = id.substr(0, id.find('|'));
+        core::Item x;
+        x.id = "minecraft:" + id;
+        x.name = p.name;
+        x.category = mobs::GroupName(p.group);
+        if (std::find(m.creatureCategories.begin(), m.creatureCategories.end(), x.category) == m.creatureCategories.end())
+            m.creatureCategories.push_back(x.category);
+        m.creatureItems.push_back(std::move(x));
+    }
+    m.spawnCreature = [](const core::Item& it, int n) {
+        if (!ownWorld.load()) return Note("Only works in your own world");
+        for (int i = 0; i < std::clamp(n, 1, 20); ++i) tools::Queue("summon " + it.id + " ^ ^ ^3", 0, cmd::Plain, 0, i ? std::string() : "Could not spawn " + it.name);
+    };
 }
 
 void Wire(core::Model& m) {
@@ -2481,6 +4237,41 @@ void Wire(core::Model& m) {
     fParticles = get("noparticles");
     fFreecam = get("freecam");
     fFreecamSpeed = get("freecam_speed");
+    fAura = get("killaura");
+    fAuraRange = get("killaura_range");
+    fAuraSpeed = get("killaura_speed");
+    fTrigger = get("triggerbot");
+    fAim = get("aimassist");
+    fAimStrength = get("aimassist_strength");
+    fClicker = get("autoclicker");
+    fClickerSpeed = get("autoclicker_speed");
+    fTPlayers = get("target_players");
+    fTMonsters = get("target_monsters");
+    fTAnimals = get("target_animals");
+    fTSkip = get("target_skip_team");
+    fReach = get("reach");
+    fReachDist = get("reach_distance");
+    fHitbox = get("hitbox");
+    fHitboxSize = get("hitbox_size");
+    fCrit = get("criticals");
+    fVelocity = get("velocity");
+    fVelocityKb = get("velocity_knockback");
+    fScaffold = get("scaffold");
+    fAirPlace = get("airplace");
+    fFastPlace = get("fastplace");
+    fFastBreak = get("fastbreak");
+    fFastBreakSpeed = get("fastbreak_speed");
+    fInsta = get("instabreak");
+    fNuker = get("nuker");
+    fNukerRange = get("nuker_range");
+    fInfReach = get("infinite_reach");
+    fAutoTool = get("autotool");
+    fPhase = get("phase");
+    fWorldEdit = get("worldedit");
+    fBrush = get("brush");
+    fBrushSize = get("brush_size");
+    fTpClick = get("teleport_click");
+    WireWorld(m);
     partPick.clear();
     for (const char* id : {"np_explosions", "np_potions", "np_smoke", "np_fire", "np_drips", "np_rain", "np_blocks", "np_hits", "np_magic", "np_mood",
                            "np_nature", "np_other"})
@@ -2525,7 +4316,7 @@ void Wire(core::Model& m) {
     bool tick = targets[tJumpTick].hooked;
     const char* noTick = "The game's movement code changed, so this can't work in this version yet";
     for (core::Feature* f : {fFly, fFlySpeed, fGlide, fAirJump, fHighJump, fJumpHeight, fStep, fStepHeight, fJesus, fNoclip, fNoFall}) ready(f, prep && tick, noTick);
-    for (core::Feature* f : {fSpeed, fSpeedAmount, fWalk, fSprintSpeed}) ready(f, prep && tick, noTick);
+    for (core::Feature* f : {fSpeed, fSpeedAmount, fWalk, fSprintSpeed}) ready(f, prep && tick && targets[tMoveRel].hooked, noTick);
     ready(fInvMove, prep && targets[tInputTick].hooked, noTick);
     ready(fTimer, prep, changed);
     ready(fTimerSpeed, prep, changed);
@@ -2540,6 +4331,31 @@ void Wire(core::Model& m) {
     for (core::Feature* f : orePick) ready(f, prep, changed);
     for (core::Feature* f : storePick) ready(f, prep, changed);
     for (const char* id : {"we_tools", "schematics", "goto"}) ready(get(id), true, changed);
+    bool clicks = prep && targets[tFeed].hooked;
+    for (core::Feature* f : {fAura, fAuraRange, fAuraSpeed, fTrigger, fAim, fAimStrength, fClicker, fClickerSpeed, fTPlayers, fTMonsters, fTAnimals, fTSkip})
+        ready(f, clicks, changed);
+    ready(fCrit, clicks && KeyOk(keyJump), "Your jump key is a mouse button, so Criticals can't hop for you");
+    ready(fReach, prep && reach::patched, changed);
+    ready(fReachDist, prep && reach::patched, changed);
+    ready(fHitbox, prep && targets[tPickRadius].hooked, changed);
+    ready(fHitboxSize, prep && targets[tPickRadius].hooked, changed);
+    ready(fVelocity, prep && targets[tKnockback].hooked, changed);
+    ready(fVelocityKb, prep && targets[tKnockback].hooked, changed);
+    ready(fFastPlace, prep, changed);
+    ready(fScaffold, prep && targets[tStartBuild].ok && targets[tStopBuild].ok, changed);
+    ready(fAutoTool, prep && targets[tDestroySpeed].ok && targets[tSelectSlot].ok, changed);
+    ready(fPhase, prep && tick && targets[tFetch].hooked, noTick);
+    bool runner = prep && cmd::Ready() && targets[tSubTick].hooked;
+    const char* noRunner = "The game's command code changed, so this can't work in this version yet";
+    for (core::Feature* f : {fAirPlace, fFastBreak, fFastBreakSpeed, fInsta, fNuker, fNukerRange, fInfReach, fWorldEdit, fBrush, fBrushSize, fTpClick})
+        ready(f, runner, noRunner);
+    for (const char* id : {"we_corner1", "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste", "we_undo", "gamemode_survival", "gamemode_creative",
+                           "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end"})
+        ready(get(id), runner, noRunner);
+    for (const char* id : {"goto_village", "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city", "goto_trial_chambers", "goto_fortress",
+                           "goto_bastion", "goto_end_city"})
+        ready(get(id), runner && targets[tLocateOut].hooked, noRunner);
+    ready(get("item_duper"), runner && targets[tItemCopy].ok, noRunner);
 }
 
 void Frame(core::Model& m, ui::Menu& menu) {
@@ -2610,7 +4426,16 @@ bool Shutdown() {
     speedMul = walkMul = sprintMul = 1.0f;
     zoomNow = 1.0f;
     timerOn = false;
-    for (int i = 0; i < 50 && (heldSides.load() || serverTimerWritten.load() != 0) && Now() - prepAt.load() < 500; ++i) Sleep(10);
+    combat::auraOn = combat::triggerOn = combat::aimOn = combat::clickerOn = combat::critOn = false;
+    hitboxOn = velocityOn = false;
+    combat::hitboxWant = false;
+    fightWant = false;
+    tools::scaffoldOn = tools::airPlaceOn = tools::fastPlaceOn = tools::fastBreakOn = tools::instaOn = tools::nukerOn = tools::infReachOn = false;
+    tools::autoToolOn = tools::boxOn = tools::brushOn = tools::tpClickOn = false;
+    phaseOn = false;
+    cmd::Clear();
+    reach::Set(false, 3.0f);
+    for (int i = 0; i < 50 && (heldSides.load() || serverTimerWritten.load() != 0 || combat::busy.load()) && Now() - prepAt.load() < 500; ++i) Sleep(10);
     for (int i = 0; i < 20 && timerWritten != 0 && Now() - prepAt.load() < 500; ++i) Sleep(10);
     active = false;
     for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
@@ -2629,9 +4454,11 @@ bool Detach() {
             targets[i].hooked = false;
         }
     for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
+    reach::Unpatch();
     Sleep(50);
     for (int i = 0; i < 300 && inHook.load() > 0; ++i) Sleep(10);
     return inHook.load() == 0;
 }
 
 }
+

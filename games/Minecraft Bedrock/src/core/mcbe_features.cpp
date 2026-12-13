@@ -30,7 +30,8 @@ const char* const kOwnWorld[] = {
     "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_items",
     "item_duper", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end",
     "goto_village", "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city",
-    "goto_trial_chambers", "goto_fortress", "goto_bastion", "goto_end_city", "timer", "timer_speed", "nofall"};
+    "goto_trial_chambers", "goto_fortress", "goto_bastion", "goto_end_city", "timer", "timer_speed", "nofall",
+    "velocity", "velocity_knockback", "teleport_click", "airplace", "fastbreak", "fastbreak_speed", "instabreak", "worldedit"};
 
 Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
     Feature f;
@@ -109,13 +110,13 @@ void BuildFeatures(Model& m) {
                    {Building, "Building", ICON_HAMMER},
                    {Spawner, "Spawner", ICON_PACKAGE}};
 
-    Toggle(m, Combat, "Aura", "killaura", "Killaura", "Hits the players and mobs around you by itself");
+    Toggle(m, Combat, "Aura", "killaura", "Killaura", "Turns you to the nearest target and hits it for you");
     Slider(m, Combat, "Aura", "killaura_range", "Killaura range", "", 3.0f, 6.0f, 4.0f, 0.1f, "%.1f blocks");
     Slider(m, Combat, "Aura", "killaura_speed", "Killaura hits per second", "", 1.0f, 20.0f, 10.0f, 1.0f, "%.0f");
     Toggle(m, Combat, "Aim", "triggerbot", "TriggerBot", "Hits as soon as your crosshair is on a target");
     Toggle(m, Combat, "Aim", "aimassist", "AimAssist", "Slowly turns your aim to the nearest target");
     Slider(m, Combat, "Aim", "aimassist_strength", "AimAssist strength", "", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f");
-    Toggle(m, Combat, "Aim", "autoclicker", "AutoClicker", "Clicks for you while you hold the attack button");
+    Toggle(m, Combat, "Aim", "autoclicker", "AutoClicker", "Clicks for you while you hold the attack button (not while mining)");
     Slider(m, Combat, "Aim", "autoclicker_speed", "Clicks per second", "", 1.0f, 20.0f, 12.0f, 1.0f, "%.0f");
     Option(m, Combat, "Targets", "target_players", "Target players", "Killaura, TriggerBot and AimAssist go for players");
     Option(m, Combat, "Targets", "target_monsters", "Target hostile mobs", "Zombies, skeletons, creepers, spiders and the like");
@@ -125,8 +126,8 @@ void BuildFeatures(Model& m) {
     Slider(m, Combat, "Hits", "reach_distance", "Reach distance", "", 3.0f, 6.0f, 4.0f, 0.1f, "%.1f blocks");
     Toggle(m, Combat, "Hits", "hitbox", "Hitbox", "Makes players and mobs bigger to hit, so you miss less");
     Slider(m, Combat, "Hits", "hitbox_size", "Hitbox size", "", 1.0f, 3.0f, 1.5f, 0.1f, "%.1fx");
-    Toggle(m, Combat, "Hits", "criticals", "Criticals", "Every hit is a critical hit");
-    Toggle(m, Combat, "Defense", "velocity", "Velocity", "You take less or no knockback when you get hit");
+    Toggle(m, Combat, "Hits", "criticals", "Criticals", "Hops for you when you hit, so the hit lands as a critical");
+    Toggle(m, Combat, "Defense", "velocity", "Velocity", "You take less or no knockback when you get hit (your own world)");
     Slider(m, Combat, "Defense", "velocity_knockback", "Knockback left", "", 0.0f, 100.0f, 0.0f, 5.0f, "%.0f%%");
     Toggle(m, Combat, "Defense", "autoarmor", "AutoArmor", "Puts on the best armor from your inventory by itself");
 
@@ -138,15 +139,15 @@ void BuildFeatures(Model& m) {
     Slider(m, Movement, "Speed", "walk_speed", "Walk speed", "How fast you walk", 1.0f, 10.0f, 1.0f, 0.1f, "%.1fx", true);
     Slider(m, Movement, "Speed", "sprint_speed", "Sprint speed", "How fast you sprint", 1.0f, 10.0f, 1.0f, 0.1f, "%.1fx", true);
     Toggle(m, Movement, "Speed", "autosprint", "AutoSprint", "Always sprint when you walk forward");
-    Toggle(m, Movement, "Speed", "timer", "Timer", "Speeds up your game, so everything you do goes faster");
-    Slider(m, Movement, "Speed", "timer_speed", "Timer speed", "", 0.5f, 5.0f, 1.5f, 0.1f, "%.1fx");
+    Toggle(m, Movement, "Speed", "timer", "Game speed", "Speeds up the whole game: you, mobs, crops and the day");
+    Slider(m, Movement, "Speed", "timer_speed", "Game speed amount", "", 0.5f, 5.0f, 1.5f, 0.1f, "%.1fx");
     Toggle(m, Movement, "Jumping", "airjump", "AirJump", "Jump again in mid-air, as often as you want");
     Toggle(m, Movement, "Jumping", "highjump", "HighJump", "Jump much higher");
     Slider(m, Movement, "Jumping", "jump_height", "Jump height", "", 1.0f, 10.0f, 2.0f, 0.5f, "%.1fx");
     Toggle(m, Movement, "Jumping", "step", "Step", "Walk straight up blocks without jumping");
     Slider(m, Movement, "Jumping", "step_height", "Step height", "How many blocks high you can step up", 1.0f, 5.0f, 1.0f, 1.0f, "%.0f");
     Toggle(m, Movement, "Through things", "jesus", "Jesus", "Walk on water and lava");
-    Toggle(m, Movement, "Through things", "phase", "Phase", "Slip through the wall in front of you");
+    Toggle(m, Movement, "Through things", "phase", "Phase", "Walk through walls while the floor still holds you");
     Toggle(m, Movement, "Through things", "noclip", "NoClip", "Walk and fly through every block");
     Toggle(m, Movement, "Through things", "blink", "Blink", "Others don't see you move while it's on. Turn it off and you show up where you are");
     Toggle(m, Movement, "Through things", "nofall", "NoFall", "No fall damage");
@@ -214,9 +215,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, World, "Breaking", "fastbreak", "FastBreak", "Break blocks faster");
     Slider(m, World, "Breaking", "fastbreak_speed", "FastBreak speed", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
     Toggle(m, World, "Breaking", "instabreak", "InstaBreak", "Break any block with one hit");
-    Toggle(m, World, "Breaking", "nuker", "Nuker", "Breaks every block around you");
+    Toggle(m, World, "Breaking", "nuker", "Nuker", "Breaks every block around you, but not the floor you stand on");
     Slider(m, World, "Breaking", "nuker_range", "Nuker range", "How many blocks around you are broken", 1.0f, 6.0f, 3.0f, 1.0f, "%.0f");
-    Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Hit, break and place blocks from far away");
+    Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Break and place blocks far away: left click breaks, right click with a block places");
     Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break");
     Toggle(m, World, "Inventory", "cheststealer", "ChestStealer", "Takes everything out of a chest as soon as you open it");
     Toggle(m, World, "Chat", "chat_spammer", "Chat spammer", "Sends your message in chat again and again");
@@ -270,7 +271,16 @@ void BuildFeatures(Model& m) {
                                  "highjump", "jump_height", "step", "step_height", "jesus", "inventory_move", "xray", "xray_pick",
                                  "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "goto",
                                  "timer", "timer_speed", "noclip", "nofall", "nofog", "freecam", "freecam_speed", "noparticles",
-                                 "noparticles_pick"};
+                                 "noparticles_pick", "killaura", "killaura_range", "killaura_speed", "triggerbot", "aimassist",
+                                 "aimassist_strength", "autoclicker", "autoclicker_speed", "target_players", "target_monsters",
+                                 "target_animals", "target_skip_team", "reach", "reach_distance", "hitbox", "hitbox_size", "criticals",
+                                 "velocity", "velocity_knockback", "scaffold", "airplace", "fastplace", "fastbreak", "fastbreak_speed",
+                                 "instabreak", "nuker", "nuker_range", "infinite_reach", "autotool", "phase", "worldedit", "we_corner1",
+                                 "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste", "we_undo", "brush", "brush_size",
+                                 "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items",
+                                 "item_duper", "spawn_mobs", "teleport_click", "goto_overworld", "goto_nether", "goto_end", "goto_village",
+                                 "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city", "goto_trial_chambers",
+                                 "goto_fortress", "goto_bastion", "goto_end_city"};
     for (const char* id : ready)
         if (Feature* f = m.find(id)) f->building = false;
     for (Feature& f : m.features)
