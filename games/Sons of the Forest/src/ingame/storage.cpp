@@ -308,7 +308,7 @@ void FreeAdd(Object* g) {
 }
 
 void StepFree(const Ctx& c) {
-    bool want = canFree && c.inWorld && c.player && !c.stopping && c.s.On("free_fill");
+    bool want = canFree && c.inWorld && c.player && c.cheats && !c.stopping && c.s.On("free_fill");
     if (!want) {
         if (!blocked.items.empty()) ReleaseBlocks();
         keyWas = false;
