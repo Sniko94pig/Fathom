@@ -20,6 +20,7 @@ add_library(fathom_sotf SHARED
   ${SOTF_SRC}/ingame/map.cpp
   ${SOTF_SRC}/ingame/esp.cpp
   ${SOTF_SRC}/ingame/storage.cpp
+  ${SOTF_SRC}/ingame/structures.cpp
   ${SOTF_SRC}/ingame/overlay.cpp
   ${SOTF_SRC}/ingame/log.cpp
   ${SOTF_SRC}/core/sotf_features.cpp

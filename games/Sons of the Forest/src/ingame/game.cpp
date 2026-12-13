@@ -57,7 +57,8 @@ std::unordered_map<std::string, std::pair<bool, std::string>> savedAvail;
 std::unordered_set<std::string> droppedIds;
 
 const char* kHostOnly[] = {"fast_printing", "stop_time", "kelvin_heal", "kelvin_bring", "kelvin_freeze", "kelvin_godmode",
-                           "virginia_heal", "virginia_bring", "virginia_freeze", "virginia_godmode", "remove_spawned_creatures"};
+                           "virginia_heal", "virginia_bring", "virginia_freeze", "virginia_godmode", "remove_spawned_creatures",
+                           "kelvin_never_tired", "remove_piece"};
 
 bool HostOnly(const std::string& id) {
     for (const char* h : kHostOnly)
@@ -470,7 +471,7 @@ bool Prepare(std::string& err) {
     }
     if (slots.empty()) {
         for (const Group* g : {&VitalsGroup(), &MovementGroup(), &WeaponsGroup(), &EnemiesGroup(), &BuildingGroup(), &WorldGroup(),
-                               &CompanionsGroup(), &SpawnGroup(), &MapGroup(), &EspGroup(), &StorageGroup()}) {
+                               &CompanionsGroup(), &SpawnGroup(), &MapGroup(), &EspGroup(), &StorageGroup(), &StructuresGroup()}) {
             Slot sl;
             sl.g = g;
             std::string gerr;
