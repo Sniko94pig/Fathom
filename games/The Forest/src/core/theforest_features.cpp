@@ -67,8 +67,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, Player, "Vitals", "unlimited_health", "Unlimited health", "Health refills as soon as it drops");
     Toggle(m, Player, "Vitals", "unlimited_stamina", "Unlimited stamina", "Stamina never runs out");
     Toggle(m, Player, "Vitals", "unlimited_energy", "Unlimited energy", "Energy stays full, so you never get tired");
+    Toggle(m, Player, "Vitals", "no_hunger", "No hunger", "You never get hungry");
     Toggle(m, Player, "Vitals", "no_thirst", "No thirst", "You never get thirsty");
-    Toggle(m, Player, "Vitals", "stable_body_temp", "Stable body temperature", "You never get too cold or too hot");
+    Toggle(m, Player, "Vitals", "stable_body_temp", "Stable body temperature", "You stay warm, so the cold never hurts you");
     Toggle(m, Player, "Vitals", "unlimited_lung", "Unlimited lung capacity", "Hold your breath underwater forever");
     Action(m, Player, "Restore", "restore_health", "Restore health", "Health back to full once", "Apply");
     Action(m, Player, "Restore", "restore_hunger", "Restore hunger", "Fullness back to full once", "Apply");
@@ -76,15 +77,18 @@ void BuildFeatures(Model& m) {
     Action(m, Player, "Restore", "restore_rest", "Rest", "Energy back to full once, as if you slept", "Apply");
     Action(m, Player, "Restore", "restore_lung", "Restore lung capacity", "Breath back to full once", "Apply");
     Action(m, Player, "Restore", "restore_temperature", "Restore temperature", "Warms you back up once", "Apply");
-    Toggle(m, Player, "Gear", "unbreakable_armor", "Unbreakable armor", "The armor you wear never breaks");
+    Toggle(m, Player, "Gear", "unbreakable_armor", "Unbreakable armor", "The armor you wear is repaired after every hit");
     Toggle(m, Player, "Gear", "unlimited_battery", "Unlimited battery", "Your flashlight battery never runs out");
     Toggle(m, Player, "Gear", "unlimited_chainsaw_fuel", "Unlimited chainsaw fuel", "The chainsaw never runs out of fuel");
-    Toggle(m, Player, "Movement", "noclip", "No-clip", "Walk normally, but go through walls and rocks");
-    Toggle(m, Player, "Movement", "fly", "Fly", "Fly freely around the map");
-    Slider(m, Player, "Movement", "fly_speed", "Fly speed", "", 0.25f, 10.0f, 1.0f);
+    Toggle(m, Player, "Gear", "unlimited_hairspray", "Unlimited hairspray", "The hairspray never runs out");
+    Toggle(m, Player, "Movement", "noclip", "No-clip", "Fly through walls, rocks and the ground. W A S D to move, Space up, Ctrl down, Shift faster");
+    Toggle(m, Player, "Movement", "fly", "Fly", "Fly around the map, walls still stop you. W A S D to move, Space up, Ctrl down, Shift faster");
+    Slider(m, Player, "Movement", "fly_speed", "Fly speed", "For fly and no-clip", 0.25f, 10.0f, 1.0f);
+    Toggle(m, Player, "Movement", "no_fall_damage", "No fall damage", "Falling never hurts you");
     Toggle(m, Player, "Movement", "unlimited_jumps", "Unlimited jumps", "Jump again in mid-air, as often as you want");
     Slider(m, Player, "Movement", "walk_speed", "Walking speed", "", 1.0f, 10.0f, 1.0f);
     Slider(m, Player, "Movement", "run_speed", "Running speed", "", 1.0f, 10.0f, 1.0f);
+    Slider(m, Player, "Movement", "swim_speed", "Swimming speed", "", 1.0f, 10.0f, 1.0f);
     Slider(m, Player, "Movement", "jump_height", "Jump height", "", 1.0f, 10.0f, 1.0f);
 
     Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "The flintlock pistol never runs out of ammo");
@@ -116,6 +120,14 @@ void BuildFeatures(Model& m) {
     for (const char* id : {"fly_speed", "enemy_range"})
         if (Feature* f = m.find(id)) f->counts = false;
 
+    for (const char* id : {"godmode", "unlimited_health", "unlimited_stamina", "unlimited_energy", "no_hunger", "no_thirst",
+                           "stable_body_temp", "unlimited_lung", "restore_health", "restore_hunger", "restore_hydration", "restore_rest",
+                           "restore_lung", "restore_temperature", "unbreakable_armor", "unlimited_battery", "unlimited_chainsaw_fuel",
+                           "unlimited_hairspray", "noclip", "fly", "fly_speed", "no_fall_damage", "unlimited_jumps", "walk_speed",
+                           "run_speed", "swim_speed", "jump_height"})
+        if (Feature* f = m.find(id)) f->building = false;
+
+    m.warning = "Warning: can get you banned in public lobbies";
     m.gameName = "The Forest";
     m.keyOpen = ImGuiKey_RightShift;
     m.keyUnload = ImGuiKey_End;
