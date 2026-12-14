@@ -467,7 +467,20 @@ int main(int argc, char** argv) {
     std::string outDir = argc > 1 ? argv[1] : ".";
     float density = argc > 2 ? (float)std::atof(argv[2]) : 2.0f;
     float menuScale = argc > 3 ? (float)std::atof(argv[3]) : 1.0f;
-    const ImVec2 display(1120, 720);
+    ImVec2 display(1120, 720);
+    bool fill = false;
+    {
+        char* v = nullptr;
+        size_t len = 0;
+        int sw = 0, sh = 0;
+        if (!_dupenv_s(&v, &len, "FATHOM_SHOT_SIZE") && v) {
+            if (sscanf_s(v, "%dx%d", &sw, &sh) == 2 && sw >= 640 && sh >= 400) {
+                display = ImVec2((float)sw, (float)sh);
+                fill = true;
+            }
+            free(v);
+        }
+    }
 
     auto on = [](core::Model& m, const char* id) { core::SetFeature(m, *m.find(id), true); };
 
@@ -1946,6 +1959,7 @@ int main(int argc, char** argv) {
         model.menuScale = menuScale;
         ui::Menu menu(model);
         if (shot.setup) shot.setup(model, menu);
+        if (fill) menu.embedded = true;
         static ImTextureData* logo = [] {
             std::vector<uint8_t> px;
             int lw = 0, lh = 0;

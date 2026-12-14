@@ -330,10 +330,12 @@ void Home::DrawMapList() {
         if (match) shown.push_back(g);
     }
     float gap = S(16), top = o.y + S(56);
-    int cols = std::clamp((int)((w + gap) / (S(320) + gap)), 2, 5);
+    int rcols = std::clamp((int)((w + gap) / (S(320) + gap)), 2, 5);
+    float rw = std::floor((w - gap * (rcols - 1)) / rcols);
+    int cols = std::clamp((int)((w + gap) / (S(400) + gap)), 2, 4);
     float cw = std::floor((w - gap * (cols - 1)) / cols), ch = std::floor(cw * 0.62f), r = S(14);
-    float is = std::floor(std::clamp(cw * 0.27f, S(72), S(120))), ir = std::floor(is * 0.2f), m = S(18);
-    float tbase = std::clamp(cw / S(1.0f) * 0.09f, 24.0f, 34.0f), ssz = std::clamp(tbase * 0.62f, 16.0f, 22.0f);
+    float is = std::floor(std::clamp(rw * 0.27f, S(72), S(120))), ir = std::floor(is * 0.2f), m = S(18);
+    float tbase = std::clamp(rw / S(1.0f) * 0.09f, 24.0f, 34.0f), ssz = std::clamp(tbase * 0.62f, 16.0f, 22.0f);
     if (shown.empty()) Text(dl, T().regular, 13, ImVec2(o.x, top + S(8)), White(0.45f), "No map or place matches your search.");
     ImVec4 shade = ImGui::ColorConvertU32ToFloat4(Bg(1.0f));
     for (int n = 0; n < (int)shown.size(); ++n) {
