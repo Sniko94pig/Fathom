@@ -1,5 +1,6 @@
 #include "ingame/groups.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <deque>
@@ -36,6 +37,29 @@ un::Fd rcProduct("TheForest.Items.Craft.Receipe", "_productItemID");
 un::Fd rcAmount("TheForest.Items.Craft.Receipe", "_productItemAmount");
 un::Fd rrMin("TheForest.Utils.RandomRange", "_min");
 un::Fn spawnItem("TheForest.Items.Utils.ItemUtils", "SpawnItem", {"System.Int32", "UnityEngine.Vector3", "UnityEngine.Quaternion", "System.Boolean"});
+un::Fn invView("TheForest.Items.Inventory.PlayerInventory", "get_CurrentView", 0);
+un::Fn invAmount("TheForest.Items.Inventory.PlayerInventory", "AmountOfNF", {"System.Int32", "System.Boolean"});
+un::Fn invRemove("TheForest.Items.Inventory.PlayerInventory", "RemoveItemNF", {"System.Int32", "System.Int32", "System.Boolean", "System.Boolean"});
+un::Fd cdInstance("TheForest.Player.Clothing.ClothingItemDatabase", "_instance");
+un::Fn cdItems("TheForest.Player.Clothing.ClothingItemDatabase", "get_Items", 0);
+un::Fn cdById("TheForest.Player.Clothing.ClothingItemDatabase", "ClothingItemById", {"System.Int32"});
+un::Fn cdCombine("TheForest.Player.Clothing.ClothingItemDatabase", "CombineClothingItemWithOutfit", 2);
+un::Fd ciId("TheForest.Player.Clothing.ClothingItem", "_id");
+un::Fd ciDisplay("TheForest.Player.Clothing.ClothingItem", "_displayType");
+un::Fd ciName("TheForest.Player.Clothing.ClothingItem", "_name");
+un::Fd ciDisplayName("TheForest.Player.Clothing.ClothingItem", "_displayName");
+un::Fd lpClothing("TheForest.Utils.LocalPlayer", "Clothing");
+un::Fd pcWorn("TheForest.Player.Clothing.PlayerClothing", "_wornClothingItems");
+un::Fn pcAdd("TheForest.Player.Clothing.PlayerClothing", "AddClothingOutfit", 2);
+un::Fn pcRefresh("TheForest.Player.Clothing.PlayerClothing", "RefreshVisibleClothing", 0);
+un::Fn psArms("PlayerStats", "CheckArmsStart", 0);
+un::Fn resFindAll("UnityEngine.Resources", "FindObjectsOfTypeAll", {"System.Type"});
+un::Fn objInstantiate("UnityEngine.Object", "Instantiate", {"UnityEngine.Object", "UnityEngine.Vector3", "UnityEngine.Quaternion"});
+un::Fn physRay("UnityEngine.Physics", "Raycast",
+               {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32",
+                "UnityEngine.QueryTriggerInteraction"});
+un::Fd gzDefs("GreebleZone", "GreebleDefinitions");
+un::Fd gdPrefab("GreebleDefinition", "Prefab");
 
 const int kStory = 1024;
 
@@ -47,7 +71,7 @@ struct Entry {
     bool pickupMp = false;
 };
 
-enum class Where { Inventory, World, Craft };
+enum class Where { Inventory, World, Craft, Remove, Wear, Prop };
 
 struct Request {
     Where where = Where::Inventory;
@@ -56,6 +80,19 @@ struct Request {
 };
 
 const char* const kRecipePage = "list_recipes";
+const char* const kRemovePage = "list_remove";
+const char* const kClothingPage = "list_clothing";
+const char* const kPropsPage = "list_props";
+const char* const kSoloNote = "Only works when you play alone";
+
+struct Hit {
+    Vec3 point, normal;
+    int face = 0;
+    float distance = 0;
+    float uv[2] = {0, 0};
+    void* collider = nullptr;
+    char pad[16] = {};
+};
 
 core::Model* model = nullptr;
 std::mutex qLock;
@@ -71,6 +108,25 @@ bool published = false;
 int listTries = 0;
 core::Session publishedFor = core::Session::Solo;
 double nextSpawn = 0;
+std::vector<core::Item> owned;
+bool ownedDirty = false;
+double nextOwned = 0;
+std::vector<core::Item> clothes;
+bool clothesListed = false;
+bool clothesPublished = false;
+int clothesTries = 0;
+double nextClothes = 0;
+int pendingWear = -1;
+double nextWear = 0;
+std::vector<un::Hold> propPrefabs;
+std::vector<core::Item> props;
+bool propsListed = false;
+bool propsPublished = false;
+int propTries = 0;
+double nextPropTry = 0;
+std::deque<int> pendingProps;
+double nextProp = 0;
+std::atomic<bool> hud{false};
 
 std::string Pretty(const std::string& raw) {
     std::string out;
@@ -218,6 +274,187 @@ bool AddToInventory(Object* inv, int id, int amount) {
     return ok && mono::Result<uint8_t>(r, 0) != 0;
 }
 
+int AmountOf(Object* inv, int id) {
+    if (!inv || !invAmount.ok()) return 0;
+    uint8_t no = 0;
+    return invAmount.Val<int>(inv, {&id, &no}, 0);
+}
+
+bool RemoveFrom(Object* inv, int id, int amount) {
+    if (!inv || !invRemove.ok() || amount <= 0) return false;
+    uint8_t yes = 1;
+    return invRemove.Bool(inv, {&id, &amount, &yes, &yes});
+}
+
+void RefreshOwned(Object* inv) {
+    std::vector<core::Item> out;
+    if (inv) {
+        for (const Entry& e : entries) {
+            if (!e.inventory) continue;
+            int have = AmountOf(inv, e.id);
+            if (have <= 0) continue;
+            core::Item it;
+            it.id = std::to_string(e.id);
+            it.name = e.name;
+            it.category = e.category;
+            it.desc = "You have " + std::to_string(have);
+            out.push_back(std::move(it));
+        }
+    }
+    bool same = out.size() == owned.size();
+    for (size_t i = 0; same && i < out.size(); ++i) same = out[i].id == owned[i].id && out[i].desc == owned[i].desc;
+    if (same) return;
+    owned = std::move(out);
+    ownedDirty = true;
+}
+
+int ClearInventory(Object* inv) {
+    int kinds = 0;
+    for (const Entry& e : entries) {
+        if (!e.inventory) continue;
+        int have = AmountOf(inv, e.id);
+        if (have > 0 && RemoveFrom(inv, e.id, have)) ++kinds;
+    }
+    return kinds;
+}
+
+std::string ClothingCategory(int display) {
+    if (display & 64) return "Hats";
+    if (display & 32) return "Pants";
+    if (display & 128) return "Full body";
+    return "Tops";
+}
+
+bool BuildClothes() {
+    if (!cdItems.ok() || !un::Alive(cdInstance.Static())) return false;
+    Object* arr = cdItems.Call(nullptr);
+    size_t n = mono::Length(arr);
+    if (!arr || n == 0) return false;
+    std::vector<core::Item> out;
+    std::unordered_map<std::string, int> seen;
+    for (size_t i = 0; i < n && i < 1024; ++i) {
+        Object* it = mono::At(arr, i);
+        if (!it) continue;
+        int id = ciId.Get<int>(it, -1);
+        if (id < 0) continue;
+        std::string name = mono::Str(ciDisplayName.Ref(it));
+        if (name.empty()) name = Pretty(mono::Str(ciName.Ref(it)));
+        if (name.empty()) continue;
+        int& count = seen[name];
+        if (++count > 1) name += " (" + std::to_string(count) + ")";
+        core::Item item;
+        item.id = std::to_string(id);
+        item.name = name;
+        item.category = ClothingCategory(ciDisplay.Get<int>(it, 0));
+        out.push_back(std::move(item));
+    }
+    std::sort(out.begin(), out.end(), [](const core::Item& a, const core::Item& b) { return a.name < b.name; });
+    clothes = std::move(out);
+    LOG("clothes listed: %d", (int)clothes.size());
+    return !clothes.empty();
+}
+
+bool Wear(const tf::World& w, int id) {
+    Object* pc = lpClothing.Static();
+    if (!un::Alive(pc) || !pcWorn.ok() || !pcAdd.ok() || !cdCombine.ok()) return false;
+    Object* item = cdById.Call(nullptr, {&id});
+    if (!item) return false;
+    mono::Class* lc = mono::FieldClass(pcWorn.f);
+    mono::Method* ctor = lc ? mono::FindMethod(lc, ".ctor", 0) : nullptr;
+    mono::Method* count = lc ? mono::FindMethod(lc, "get_Count", 0) : nullptr;
+    mono::Method* at = lc ? mono::FindMethod(lc, "get_Item", 1) : nullptr;
+    if (!ctor || !count || !at) return false;
+    Object* list = mono::New(lc);
+    bool ok = false;
+    if (list) mono::Invoke(ctor, list, nullptr, &ok);
+    if (!ok || !cdCombine.Bool(nullptr, {list, item})) return false;
+    Object* worn = pcWorn.Ref(pc);
+    if (worn) {
+        Object* r = mono::Invoke(count, worn, nullptr, &ok);
+        int n = ok ? std::clamp(mono::Result<int>(r, 0), 0, 32) : 0;
+        for (int i = 0; i < n; ++i) {
+            void* a1[1] = {&i};
+            Object* v = mono::Invoke(at, worn, a1, &ok);
+            if (!ok) break;
+            int cid = mono::Result<int>(v, -1);
+            if (cid == id) return true;
+            if (cid < 0) continue;
+            Object* other = cdById.Call(nullptr, {&cid});
+            if (other) cdCombine.Call(nullptr, {list, other});
+        }
+    }
+    uint8_t yes = 1;
+    if (!pcAdd.Bool(pc, {list, &yes})) return false;
+    if (pcRefresh.ok()) pcRefresh.Call(pc);
+    if (w.stats && psArms.ok()) psArms.Call(w.stats);
+    return true;
+}
+
+bool BuildProps() {
+    un::Class* zc = un::Cls("GreebleZone");
+    Object* type = zc ? un::TypeOf(zc) : nullptr;
+    Object* arr = type && resFindAll.ok() ? resFindAll.Call(nullptr, {type}) : nullptr;
+    if (!arr) return false;
+    std::vector<std::pair<std::string, Object*>> found;
+    std::unordered_set<int> seenIds;
+    std::unordered_map<std::string, int> seenNames;
+    size_t n = mono::Length(arr);
+    for (size_t i = 0; i < n && i < 40000 && found.size() < 300; ++i) {
+        Object* zone = mono::At(arr, i);
+        if (!zone) continue;
+        Object* defs = gzDefs.Ref(zone);
+        size_t dn = mono::Length(defs);
+        for (size_t d = 0; defs && d < dn && d < 64; ++d) {
+            Object* def = mono::At(defs, d);
+            Object* prefab = def ? gdPrefab.Ref(def) : nullptr;
+            if (!un::Alive(prefab) || !seenIds.insert(un::InstanceId(prefab)).second) continue;
+            std::string name = Pretty(un::Name(prefab));
+            if (name.empty()) continue;
+            int& count = seenNames[name];
+            if (++count > 1) name += " (" + std::to_string(count) + ")";
+            found.push_back({name, prefab});
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    propPrefabs.clear();
+    props.clear();
+    for (auto& f : found) {
+        un::Hold h;
+        h.set(f.second);
+        core::Item item;
+        item.id = std::to_string(propPrefabs.size());
+        item.name = f.first;
+        props.push_back(std::move(item));
+        propPrefabs.push_back(std::move(h));
+    }
+    LOG("props listed: %d", (int)props.size());
+    return !props.empty();
+}
+
+void SpawnProp(const tf::World& w, int index, int slot) {
+    if (index < 0 || index >= (int)propPrefabs.size() || !objInstantiate.ok()) return;
+    Object* prefab = propPrefabs[(size_t)index].get();
+    if (!un::Alive(prefab)) return;
+    Vec3 fwd = w.camForward;
+    fwd.y = 0;
+    fwd = un::Norm(fwd);
+    if (un::Len(fwd) < 0.5f) fwd = {0, 0, 1};
+    Vec3 right = un::Norm(un::Cross({0, 1, 0}, fwd));
+    Vec3 pos = un::Add(un::Add(w.pos, un::Mul(fwd, 3.0f)), un::Mul(right, (float)((slot % 5) - 2) * 1.2f));
+    Vec3 from = {pos.x, pos.y + 3.0f, pos.z};
+    Vec3 down = {0, -1, 0};
+    Hit hit;
+    float dist = 12.0f;
+    int mask = ~(1 << 2);
+    int ignoreTriggers = 1;
+    if (physRay.ok() && physRay.Bool(nullptr, {&from, &down, &hit, &dist, &mask, &ignoreTriggers}) && un::Finite(hit.point))
+        pos = hit.point;
+    else
+        pos.y -= 1.0f;
+    un::Quat rot = un::LookRotation(fwd, {0, 1, 0});
+    objInstantiate.Call(nullptr, {prefab, &pos, &rot});
+}
+
 void SpawnOne(const tf::World& w, int id, int index) {
     if (!spawnItem.ok()) return;
     Vec3 fwd = w.camForward;
@@ -237,11 +474,17 @@ void SpawnOne(const tf::World& w, int id, int index) {
 
 bool Resolve() { return dbItems.ok() && itId.ok() && invAdd.ok(); }
 
-bool Supported(const std::string& id) { return id == "add_items" || id == "spawner" || id == "free_crafting"; }
+bool Supported(const std::string& id) {
+    static const std::unordered_set<std::string> ids = {"add_items",       "spawner",  "free_crafting",  "remove_items",     "clear_inventory",
+                                                        "clothing",        "spawn_props", "crosshair",   "crosshair_size",   "crosshair_opacity"};
+    return ids.count(id) != 0;
+}
 
 bool HostOnly(const std::string&) { return false; }
 
-bool SoloOnly(const std::string&) { return false; }
+bool SoloOnly(const std::string& id) { return id == "spawn_props"; }
+
+bool HudShown() { return hud.load(); }
 
 bool GameFlag(const std::string&) { return false; }
 
@@ -252,12 +495,35 @@ void Tick(const Ctx& c) {
         todo.swap(requests);
     }
     if (!c.ready() || c.w->dead) {
+        hud = false;
         pendingSpawns.clear();
+        pendingProps.clear();
+        pendingWear = -1;
+        if (!owned.empty()) {
+            owned.clear();
+            ownedDirty = true;
+        }
         if (!todo.empty()) c.Note("Load a save first");
         return;
     }
+    hud = !(c.w->inventory && invView.ok() && invView.Val<int>(c.w->inventory, {}, 2) != 2);
     if (!listed && ++listTries % 30 == 1) listed = BuildList(*c.w);
     if (listed && !recipesListed && listTries % 30 == 1) recipesListed = BuildRecipes();
+    if (!clothesListed && clothesTries < 20 && c.now >= nextClothes) {
+        ++clothesTries;
+        nextClothes = c.now + 1.0;
+        clothesListed = BuildClothes();
+    }
+    bool solo = c.w->session == core::Session::Solo;
+    if (c.menuOpen && solo && !propsListed && propTries < 3 && c.now >= nextPropTry) {
+        ++propTries;
+        nextPropTry = c.now + 5.0;
+        propsListed = BuildProps();
+    }
+    if (c.menuOpen && listed && c.now >= nextOwned) {
+        nextOwned = c.now + 1.0;
+        RefreshOwned(c.w->inventory);
+    }
     for (const Request& r : todo) {
         if (r.where == Where::Inventory) {
             int amount = std::clamp(r.amount, 1, 500);
@@ -266,8 +532,39 @@ void Tick(const Ctx& c) {
             auto it = perCraft.find(r.id);
             int amount = std::clamp(r.amount, 1, 50) * (it == perCraft.end() ? 1 : it->second);
             if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("No room for that in your inventory");
+        } else if (r.where == Where::Remove) {
+            int have = AmountOf(c.w->inventory, r.id);
+            if (have <= 0)
+                c.Note("You don't have that anymore");
+            else if (!RemoveFrom(c.w->inventory, r.id, std::min(have, std::clamp(r.amount, 1, 1000))))
+                c.Note("That item can't be removed right now");
+            nextOwned = 0;
+        } else if (r.where == Where::Wear) {
+            pendingWear = r.id;
+        } else if (r.where == Where::Prop) {
+            if (!solo) {
+                c.Note(kSoloNote);
+                continue;
+            }
+            for (int i = 0; i < std::clamp(r.amount, 1, 10) && pendingProps.size() < 30; ++i) pendingProps.push_back(r.id);
         } else {
             for (int i = 0; i < std::clamp(r.amount, 1, 50) && pendingSpawns.size() < 200; ++i) pendingSpawns.push_back({Where::World, r.id, i});
+        }
+    }
+    if (pendingWear >= 0 && c.now >= nextWear) {
+        int id = pendingWear;
+        pendingWear = -1;
+        nextWear = c.now + 0.5;
+        if (!Wear(*c.w, id)) c.Note("Those clothes can't be worn right now");
+    }
+    if (!pendingProps.empty() && c.now >= nextProp) {
+        nextProp = c.now + 0.1;
+        if (!solo) {
+            pendingProps.clear();
+        } else {
+            static int slot = 0;
+            SpawnProp(*c.w, pendingProps.front(), slot++);
+            pendingProps.pop_front();
         }
     }
     if (!pendingSpawns.empty() && c.now >= nextSpawn) {
@@ -283,12 +580,21 @@ void Tick(const Ctx& c) {
 
 void Release(const Ctx& c) {
     (void)c;
+    hud = false;
     pendingSpawns.clear();
+    pendingProps.clear();
+    pendingWear = -1;
 }
 
 void Action(const std::string& id, const Ctx& c) {
-    (void)id;
-    (void)c;
+    if (id != "clear_inventory") return;
+    if (!c.ready() || c.w->dead || !listed) {
+        c.Note("Load a save first");
+        return;
+    }
+    int kinds = ClearInventory(c.w->inventory);
+    nextOwned = 0;
+    c.Note(kinds > 0 ? "Removed " + std::to_string(kinds) + " kinds of items" : "Your inventory is already empty");
 }
 
 void Wire(core::Model& m, std::mutex& lock) {
@@ -318,6 +624,45 @@ void Wire(core::Model& m, std::mutex& lock) {
         if (id > 0) Push({Where::Craft, id, amount});
     };
     m.lists.push_back(std::move(lp));
+    for (const char* page : {kRemovePage, kClothingPage, kPropsPage})
+        m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [page](const core::ListPage& l) { return l.page == page; }), m.lists.end());
+    core::ListPage rm;
+    rm.page = kRemovePage;
+    rm.action = "Remove";
+    rm.icon = ICON_TRASH_2;
+    rm.rowIcon = ICON_TRASH_2;
+    rm.empty = "Your inventory is empty";
+    rm.maxAmount = 100;
+    rm.categories = kCategories;
+    rm.run = [](const core::Item& it, int amount) {
+        int id = ToId(it);
+        if (id > 0) Push({Where::Remove, id, amount});
+    };
+    m.lists.push_back(std::move(rm));
+    core::ListPage cl;
+    cl.page = kClothingPage;
+    cl.action = "Wear";
+    cl.icon = ICON_SHIRT;
+    cl.rowIcon = ICON_SHIRT;
+    cl.empty = "Load a save to see the clothes";
+    cl.categories = {"Hats", "Tops", "Pants", "Full body"};
+    cl.run = [](const core::Item& it, int) {
+        int id = ToId(it);
+        if (id >= 0 && it.id != "") Push({Where::Wear, id, 1});
+    };
+    m.lists.push_back(std::move(cl));
+    core::ListPage pr;
+    pr.page = kPropsPage;
+    pr.action = "Spawn";
+    pr.icon = ICON_BOX;
+    pr.rowIcon = ICON_BOX;
+    pr.empty = "Open this menu in a single player game to see the props";
+    pr.maxAmount = 10;
+    pr.run = [](const core::Item& it, int amount) {
+        int id = ToId(it);
+        if (it.id != "") Push({Where::Prop, id, amount});
+    };
+    m.lists.push_back(std::move(pr));
 }
 
 void Publish(core::Model& m, const tf::World& w) {
@@ -325,6 +670,21 @@ void Publish(core::Model& m, const tf::World& w) {
         for (core::ListPage& lp : m.lists)
             if (lp.page == kRecipePage) lp.items = recipes;
         recipesPublished = true;
+    }
+    if (clothesListed && !clothesPublished) {
+        for (core::ListPage& lp : m.lists)
+            if (lp.page == kClothingPage) lp.items = clothes;
+        clothesPublished = true;
+    }
+    if (propsListed && !propsPublished) {
+        for (core::ListPage& lp : m.lists)
+            if (lp.page == kPropsPage) lp.items = props;
+        propsPublished = true;
+    }
+    if (ownedDirty) {
+        for (core::ListPage& lp : m.lists)
+            if (lp.page == kRemovePage) lp.items = owned;
+        ownedDirty = false;
     }
     if (!listed) return;
     if (published && publishedFor == w.session) return;

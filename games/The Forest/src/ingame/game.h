@@ -18,3 +18,7 @@ void SetFolder(const std::wstring& dir);
 void Note(const std::string& text);
 
 }
+
+namespace tfitems {
+bool HudShown();
+}

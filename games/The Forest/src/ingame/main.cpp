@@ -12,7 +12,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -132,6 +134,31 @@ void LoadSettingsFile() {
     LOG("%s", note.c_str());
 }
 
+void DrawCrosshair() {
+    core::Feature* on = model.find("crosshair");
+    if (!on || !on->on || !on->available || menu->open || !model.inWorld || !tfitems::HudShown()) return;
+    core::Feature* size = model.find("crosshair_size");
+    core::Feature* opacity = model.find("crosshair_opacity");
+    float len = size ? std::clamp(size->value, 2.0f, 40.0f) : 8.0f;
+    float alpha = opacity ? std::clamp(opacity->value / 100.0f, 0.05f, 1.0f) : 0.8f;
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    if (ds.x <= 0 || ds.y <= 0) return;
+    ImVec2 c(std::floor(ds.x * 0.5f) + 0.5f, std::floor(ds.y * 0.5f) + 0.5f);
+    float gap = std::max(2.0f, len * 0.35f);
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImU32 dark = ImGui::GetColorU32(ImVec4(0, 0, 0, alpha * 0.7f));
+    ImU32 light = ImGui::GetColorU32(ImVec4(1, 1, 1, alpha));
+    const ImVec2 dirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const ImVec2& d : dirs) {
+            ImVec2 a(c.x + d.x * gap, c.y + d.y * gap);
+            ImVec2 b(c.x + d.x * (gap + len), c.y + d.y * (gap + len));
+            dl->AddLine(a, b, pass == 0 ? dark : light, pass == 0 ? 4.0f : 2.0f);
+        }
+    }
+    dl->AddCircleFilled(c, 1.5f, light);
+}
+
 void Frame() {
     std::lock_guard<std::mutex> g(modelLock);
     if (!greeted) {
@@ -143,6 +170,7 @@ void Frame() {
         menu->Inform("Settings reset", settingsNote);
         settingsNote.clear();
     }
+    DrawCrosshair();
     menu->Frame();
     model.menuOpen = menu->open;
     tfgame::SetMenu(menu->open, menu->focused);
