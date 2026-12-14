@@ -164,7 +164,7 @@ void BuildFeatures(Model& m) {
     Option(m, Visuals, "ESP", "esp_health", "Health bars", "A bar next to each box that shows how much health is left");
     Option(m, Visuals, "ESP", "esp_distance", "Distance", "How far away each one is, under the box");
     Toggle(m, Visuals, "Players", "tracers", "Tracers", "Draws a line from you to every player and mob ESP shows");
-    Toggle(m, Visuals, "Players", "nametags", "Nametags", "Big name tags over players with their distance and health, also through walls");
+    Toggle(m, Visuals, "Players", "nametags", "Nametags", "Big name tags over players with their distance, health and what they hold, also through walls");
     Toggle(m, Visuals, "Storage ESP", "storage_esp", "StorageESP", "Shows chests and other storage through walls");
     Slider(m, Visuals, "Storage ESP", "storage_range", "Storage ESP range", "", 16.0f, 256.0f, 64.0f, 8.0f, "%.0f blocks");
     Action(m, Visuals, "Storage ESP", "storage_pick", "Storage list", "Pick which kinds of storage StorageESP shows", "Open", false).page = "pick_storage";
@@ -242,9 +242,8 @@ void BuildFeatures(Model& m) {
     Action(m, Hidden, "set_worldedit|Copy and paste", "we_undo", "Undo", "Takes back the last WorldEdit change", "Apply", false);
     Toggle(m, Building, "Brush", "brush", "BrushTool", "Hold a block and right click: a ball of it is painted where you look");
     Slider(m, Building, "Brush", "brush_size", "Brush size", "How many blocks wide the ball is", 1.0f, 10.0f, 3.0f, 1.0f, "%.0f");
-    Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more. It shows as see-through ghost blocks where you look", "Open").page = "set_schematics";
-    for (const schematics::Build& b : schematics::kBuilds)
-        Action(m, Hidden, "set_schematics|Builds", (std::string("schem_") + b.id).c_str(), b.name, b.hint, "Show", false);
+    Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more, with a picture and the size of each. It shows as see-through ghost blocks where you look", "Open").page = "schematic_list";
+    Action(m, Building, "Schematics", "schematic_tools", "Place the build", "Turn it, show one layer at a time, build it all at once or hide the ghost", "Open", false).page = "set_schematics";
     Slider(m, Hidden, "set_schematics|Ghost", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
     Slider(m, Hidden, "set_schematics|Ghost", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 64.0f, 0.0f, 1.0f, "%.0f");
     Action(m, Hidden, "set_schematics|Place it", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Turn", false);
@@ -278,7 +277,7 @@ void BuildFeatures(Model& m) {
                                  "esp", "esp_range", "esp_pick", "esp_health", "esp_distance", "tracers", "nametags", "autosprint",
                                  "walk_speed", "sprint_speed", "fly", "fly_speed", "glide", "speed", "speed_amount", "airjump",
                                  "highjump", "jump_height", "step", "step_height", "jesus", "inventory_move", "xray", "xray_pick",
-                                 "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "goto",
+                                 "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "schematic_tools", "goto",
                                  "timer", "timer_speed", "noclip", "nofall", "nofog", "freecam", "freecam_speed", "noparticles",
                                  "noparticles_pick", "killaura", "killaura_range", "killaura_speed", "triggerbot", "aimassist",
                                  "aimassist_strength", "autoclicker", "autoclicker_speed", "target_players", "target_monsters",

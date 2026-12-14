@@ -224,7 +224,12 @@ DWORD WINAPI MainThread(void*) {
         std::lock_guard<std::mutex> g(modelLock);
         model.iconTexture = tex;
         model.icons.clear();
-        for (const auto& [id, r] : a.rects) model.icons[id.rfind("mob_", 0) == 0 ? "summon " + id.substr(4) : id] = {r.u0, r.v0, r.u1, r.v1};
+        for (const auto& [id, r] : a.rects) {
+            std::string key = id;
+            if (id.rfind("mob_", 0) == 0) key = "summon " + id.substr(4);
+            else if (id.rfind("item_", 0) == 0) key = "minecraft:" + id.substr(5);
+            model.icons[key] = {r.u0, r.v0, r.u1, r.v1};
+        }
     };
     cb.logoReady = [](uint64_t tex) {
         std::lock_guard<std::mutex> g(modelLock);
@@ -238,10 +243,12 @@ DWORD WINAPI MainThread(void*) {
 
     std::atomic<bool> iconStop{false};
     std::vector<std::string> mobIds = game::MobIds();
+    std::vector<mobicons::ItemPic> itemPics = game::ItemPics();
+    std::vector<mobicons::BuildPic> buildPics = game::BuildPics();
     std::wstring iconDir = dir + L"\\mob_icons";
-    std::string iconStamp = game::GameVersion() + " 1";
-    std::future<int> iconJob = std::async(std::launch::async, [&iconStop, mobIds, iconDir, iconStamp] {
-        return mobicons::Make(iconDir, mobicons::GamePacks(), mobIds, iconStamp, iconStop);
+    std::string iconStamp = mobicons::Stamp(game::GameVersion(), mobIds, itemPics, buildPics);
+    std::future<int> iconJob = std::async(std::launch::async, [&iconStop, mobIds, itemPics, buildPics, iconDir, iconStamp] {
+        return mobicons::Make(iconDir, mobicons::GamePacks(), mobIds, itemPics, buildPics, iconStamp, iconStop);
     });
     bool iconsDone = false;
 

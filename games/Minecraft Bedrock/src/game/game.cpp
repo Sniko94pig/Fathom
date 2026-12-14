@@ -12,6 +12,7 @@
 #include "ui/menu.h"
 #include <shlobj.h>
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <atomic>
 #include <cmath>
@@ -204,6 +205,7 @@ std::atomic<float> wheelAcc{0.0f};
 std::atomic<bool> hurtOn{false};
 std::atomic<bool> sprintOn{false};
 std::atomic<bool> wantEnts{false};
+std::atomic<bool> wantHeld{false};
 std::atomic<bool> fightWant{false};
 std::atomic<bool> healthOn{false};
 std::atomic<bool> flyOn{false}, glideOn{false}, airJumpOn{false}, highJumpOn{false}, stepOn{false}, jesusOn{false}, invMoveOn{false};
@@ -328,6 +330,7 @@ struct Ent {
     bool hurt = false;
     char color = 0;
     std::string name;
+    std::string held;
 };
 
 struct Snap {
@@ -392,6 +395,50 @@ std::string NameTagRaw(uintptr_t actor) {
 char TeamColor(const std::string& n) {
     size_t p = n.find("\xc2\xa7");
     return p != std::string::npos && p + 2 < n.size() ? n[p + 2] : 0;
+}
+
+constexpr uintptr_t kPlayerCarried = 0x33905e0;
+constexpr uintptr_t kInventoryGet = 0x3c34410;
+
+std::string ItemFullName(uintptr_t item) {
+    uintptr_t hs = item + 0x128;
+    uint8_t idx = Val<uint8_t>(hs + 0x28, 0xff);
+    uintptr_t p = 0;
+    size_t n = 0;
+    if (idx == 0) {
+        n = Val<size_t>(hs + 0x18);
+        p = Val<size_t>(hs + 0x20) >= 16 ? Val<uintptr_t>(hs + 8) : hs + 8;
+    } else if (idx == 1) {
+        p = Val<uintptr_t>(hs + 8);
+        n = Val<size_t>(hs + 0x10);
+    }
+    if (!p || n == 0 || n > 128) return {};
+    char buf[129];
+    if (!mem::Read(p, buf, n)) return {};
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; ++i) h = (h ^ (uint8_t)buf[i]) * 0x100000001b3ull;
+    if (h != Val<uint64_t>(hs)) return {};
+    return std::string(buf, n);
+}
+
+std::string HeldOf(uintptr_t actor) {
+    uintptr_t vt = Val<uintptr_t>(actor);
+    if (!vt || Val<uintptr_t>(vt + 77 * 8) != base + kPlayerCarried) return {};
+    uintptr_t inv = Val<uintptr_t>(actor + 0x5f8);
+    if (!inv || Val<uint8_t>(inv + 0xb0, 1)) return {};
+    int32_t slot = Val<int32_t>(inv + 0x10, -1);
+    uintptr_t cont = Val<uintptr_t>(inv + 0xb8);
+    if (slot < 0 || slot > 8 || !cont) return {};
+    uintptr_t cvt = Val<uintptr_t>(cont);
+    if (!cvt || Val<uintptr_t>(cvt + 7 * 8) != base + kInventoryGet) return {};
+    uintptr_t b = Val<uintptr_t>(cont + 0x198), e = Val<uintptr_t>(cont + 0x1a0);
+    if (!b || e <= b || (uint64_t)slot >= (e - b) / 0x98) return {};
+    uintptr_t st = b + (uintptr_t)slot * 0x98;
+    if (!Val<uint8_t>(st + 0x22)) return {};
+    uintptr_t w = Val<uintptr_t>(st + 8), item = w ? Val<uintptr_t>(w) : 0;
+    if (!item) return {};
+    std::string n = ItemFullName(item);
+    return n == "minecraft:air" ? std::string() : n;
 }
 
 std::string NameTag(uintptr_t actor) {
@@ -637,6 +684,7 @@ void Collect(uintptr_t lr, uintptr_t actor) {
                             std::string raw = NameTagRaw(a);
                             ent.color = TeamColor(raw);
                             ent.name = NameTag(a);
+                            if (wantHeld.load() && mobs::kPicks[pick].group == mobs::Players) ent.held = HeldOf(a);
                         }
                         if (!ent.name.empty()) ++named;
                     }
@@ -3077,6 +3125,20 @@ void ParseSchematics() {
     }
 }
 
+std::string States(const char* states, int rot) {
+    std::string st = states;
+    size_t at = st.find("{d");
+    while (at != std::string::npos) {
+        size_t end = st.find('}', at);
+        if (end == std::string::npos) break;
+        int base = end > at + 2 ? std::atoi(st.substr(at + 2, end - at - 2).c_str()) : 0;
+        std::string v = std::to_string(((base + rot) % 4 + 4) % 4);
+        st.replace(at, end - at + 1, v);
+        at = st.find("{d", at + v.size());
+    }
+    return st;
+}
+
 void SchemSize(int pick, int rot, int& w, int& d) {
     const mcbe::schematics::Build& b = mcbe::schematics::kBuilds[pick];
     w = (rot & 1) ? b.d : b.w;
@@ -4275,6 +4337,7 @@ void Sync(core::Model& m) {
     hurtOn = On(fHurt);
     sprintOn = On(fSprint);
     wantEnts = On(fEsp) || On(fTracers) || On(fNametags);
+    wantHeld = On(fNametags);
     healthOn = (On(fEsp) && fEspHealth && fEspHealth->on) || On(fNametags);
     flyOn = On(fFly);
     flySpeed = Value(fFlySpeed, 1.0f);
@@ -4422,6 +4485,37 @@ void Label(ImDrawList* dl, ImVec2 center, const std::string& text, ImU32 col, fl
     if (back) dl->AddRectFilled(ImVec2(p.x - 4, p.y - 2), ImVec2(p.x + ts.x + 4, p.y + ts.y + 1), IM_COL32(0, 0, 0, 140), 3.0f);
     else dl->AddText(font, size, ImVec2(p.x + 1, p.y + 1), IM_COL32(0, 0, 0, 200), text.c_str());
     dl->AddText(font, size, p, col, text.c_str());
+}
+
+std::string ItemLabel(const std::string& full) {
+    std::string id = full.rfind("minecraft:", 0) == 0 ? full.substr(10) : full;
+    for (const auto& it : mcbe::items::kItems)
+        if (id == it.id) return it.name;
+    std::string out;
+    for (char c : id) out += c == '_' ? ' ' : c;
+    if (!out.empty()) out[0] = (char)std::toupper((unsigned char)out[0]);
+    return out;
+}
+
+void HeldLabel(ImDrawList* dl, const core::Model& m, ImVec2 center, const std::string& full) {
+    std::string text = ItemLabel(full);
+    if (text.empty()) return;
+    ImFont* font = ImGui::GetFont();
+    float size = 14.0f, pic = 18.0f;
+    auto ic = m.iconTexture ? m.icons.find(full.find(':') == std::string::npos ? "minecraft:" + full : full) : m.icons.end();
+    bool hasPic = ic != m.icons.end();
+    ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str());
+    float w = ts.x + (hasPic ? pic + 4.0f : 0.0f), h = std::max(ts.y, hasPic ? pic : 0.0f);
+    ImVec2 p(std::floor(center.x - w * 0.5f), std::floor(center.y - h));
+    dl->AddRectFilled(ImVec2(p.x - 4, p.y - 2), ImVec2(p.x + w + 4, p.y + h + 1), IM_COL32(0, 0, 0, 140), 3.0f);
+    float tx = p.x;
+    if (hasPic) {
+        const auto& u = ic->second;
+        dl->AddImage((ImTextureID)m.iconTexture, ImVec2(p.x, p.y + (h - pic) * 0.5f), ImVec2(p.x + pic, p.y + (h + pic) * 0.5f), ImVec2(u[0], u[1]),
+                     ImVec2(u[2], u[3]));
+        tx += pic + 4.0f;
+    }
+    dl->AddText(font, size, ImVec2(tx, p.y + (h - ts.y) * 0.5f), IM_COL32(235, 235, 235, 240), text.c_str());
 }
 
 void DrawChunks(ImDrawList* dl, const View& v, const Snap& s) {
@@ -4758,7 +4852,10 @@ void DrawWorld(core::Model& m) {
             }
             float top = e.box ? e.b[4] + 0.35f : e.y + 0.6f;
             ImVec2 at;
-            if (W2S(v, e.x, top, e.z, at)) Label(dl, at, text, IM_COL32(255, 255, 255, 245), 17.0f, true);
+            if (W2S(v, e.x, top, e.z, at)) {
+                Label(dl, at, text, IM_COL32(255, 255, 255, 245), 17.0f, true);
+                if (!e.held.empty()) HeldLabel(dl, m, ImVec2(at.x, at.y + 24.0f), e.held);
+            }
         }
     }
 }
@@ -4820,12 +4917,58 @@ std::string GameVersion() {
 
 constexpr const char* kMobPage = "mob_spawner";
 constexpr const char* kItemPage = "item_spawner";
+constexpr const char* kSchemPage = "schematic_list";
 
 bool Spawnable(const mobs::Pick& p) { return p.group != mobs::Players && p.group != mobs::Items && p.group != mobs::Other && *p.ids; }
 
 std::string MobId(const mobs::Pick& p) {
     std::string id = p.ids;
     return id.substr(0, id.find('|'));
+}
+
+std::vector<mobicons::ItemPic> ItemPics() {
+    std::vector<mobicons::ItemPic> out;
+    for (const auto& it : mcbe::items::kItems) out.push_back({it.id, it.icon ? it.icon : ""});
+    return out;
+}
+
+std::vector<mobicons::BuildPic> BuildPics() {
+    namespace sc = mcbe::schematics;
+    std::vector<mobicons::BuildPic> out;
+    for (const sc::Build& b : sc::kBuilds) {
+        mobicons::BuildPic p;
+        p.id = b.id;
+        p.w = b.w;
+        p.h = b.h;
+        p.d = b.d;
+        int x = 0, y = 0, z = 0;
+        for (const char* c = b.layers; *c; ++c) {
+            if (*c == '|') {
+                ++y;
+                x = z = 0;
+                continue;
+            }
+            if (*c == ' ') {
+                ++z;
+                x = 0;
+                continue;
+            }
+            if (*c != '.')
+                for (const sc::Block& k : sc::kBlocks)
+                    if (k.key == *c) {
+                        std::string id = k.id;
+                        if (id != "air") {
+                            uint8_t a = id.find("water") != std::string::npos ? 170 : id.find("glass") != std::string::npos ? 140 : 255;
+                            p.at.push_back({x, y, z});
+                            p.rgba.push_back({k.r, k.g, k.b, a});
+                        }
+                        break;
+                    }
+            ++x;
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
 }
 
 std::vector<std::string> MobIds() {
@@ -5001,15 +5144,6 @@ void WireWorld(core::Model& m) {
         f.result = "Took back the last change";
     });
     tools::ParseSchematics();
-    for (int i = 0; i < (int)std::size(mcbe::schematics::kBuilds); ++i) {
-        std::string id = std::string("schem_") + mcbe::schematics::kBuilds[i].id;
-        Action(m, id.c_str(), [i](core::Feature& f) {
-            std::lock_guard<std::mutex> l(tools::schemLock);
-            if (tools::schemPick != i) tools::schemHas = false;
-            tools::schemPick = i;
-            f.result = std::string("Showing ") + mcbe::schematics::kBuilds[i].name + ". Look where you want it";
-        });
-    }
     Action(m, "schematic_rotate", [](core::Feature& f) {
         std::lock_guard<std::mutex> l(tools::schemLock);
         if (tools::schemPick < 0) {
@@ -5063,7 +5197,9 @@ void WireWorld(core::Model& m) {
             int a[3], c[3];
             tools::SchemWorld(pick, rot, lo, cells[i], a);
             tools::SchemWorld(pick, rot, lo, cells[j - 1], c);
-            std::string block = mcbe::schematics::kBlocks[cells[i].block].id;
+            const mcbe::schematics::Block& kb = mcbe::schematics::kBlocks[cells[i].block];
+            std::string block = kb.id;
+            if (kb.states && *kb.states) block += " " + tools::States(kb.states, rot);
             std::string line = j - i == 1 ? "setblock " + tools::P(a[0], a[1], a[2]) + " " + block
                                           : "fill " + tools::P(a[0], a[1], a[2]) + " " + tools::P(c[0], c[1], c[2]) + " " + block;
             tools::Queue(line, 0, cmd::Plain, 0, i ? std::string() : fail);
@@ -5167,6 +5303,37 @@ void WireWorld(core::Model& m) {
         Note("Dropping " + std::to_string(std::clamp(n, 1, 64)) + " x " + it.name);
     };
     m.lists.push_back(std::move(ip));
+    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kSchemPage; }), m.lists.end());
+    core::ListPage sp;
+    sp.page = kSchemPage;
+    sp.action = "Show the ghost";
+    sp.icon = ICON_EYE;
+    sp.rowIcon = ICON_HOUSE;
+    sp.maxAmount = 1;
+    sp.empty = "No builds found";
+    for (const auto& b : mcbe::schematics::kBuilds) {
+        core::Item x;
+        x.id = std::string("schem_") + b.id;
+        x.name = b.name;
+        x.category = b.category;
+        x.desc = std::string(b.hint) + "\n\nSize: " + std::to_string(b.w) + " x " + std::to_string(b.d) + " blocks, " + std::to_string(b.h) +
+                 " high";
+        if (std::find(sp.categories.begin(), sp.categories.end(), x.category) == sp.categories.end()) sp.categories.push_back(x.category);
+        sp.items.push_back(std::move(x));
+    }
+    sp.run = [](const core::Item& it, int) {
+        for (int i = 0; i < (int)std::size(mcbe::schematics::kBuilds); ++i) {
+            if (it.id != std::string("schem_") + mcbe::schematics::kBuilds[i].id) continue;
+            {
+                std::lock_guard<std::mutex> l(tools::schemLock);
+                if (tools::schemPick != i) tools::schemHas = false;
+                tools::schemPick = i;
+            }
+            Note("Showing " + it.name + ". Look where you want it, then use Place the build");
+            return;
+        }
+    };
+    m.lists.push_back(std::move(sp));
 }
 
 void Wire(core::Model& m) {
@@ -5314,9 +5481,8 @@ void Wire(core::Model& m) {
     for (core::Feature* f : {fXray, fXrayRange, fXrayOpacity, get("xray_pick"), fStorage, fStorageRange, get("storage_pick")}) ready(f, prep, changed);
     for (core::Feature* f : orePick) ready(f, prep, changed);
     for (core::Feature* f : storePick) ready(f, prep, changed);
-    for (const char* id : {"we_tools", "schematics", "goto"}) ready(get(id), true, changed);
+    for (const char* id : {"we_tools", "schematics", "schematic_tools", "goto"}) ready(get(id), true, changed);
     for (const char* id : {"schematic_opacity", "schematic_layer", "schematic_rotate", "schematic_clear"}) ready(get(id), prep, changed);
-    for (const mcbe::schematics::Build& b : mcbe::schematics::kBuilds) ready(get((std::string("schem_") + b.id).c_str()), prep, changed);
     bool clicks = prep && targets[tFeed].hooked;
     for (core::Feature* f : {fAura, fAuraRange, fAuraSpeed, fTrigger, fAim, fAimStrength, fClicker, fClickerSpeed, fTPlayers, fTMonsters, fTAnimals, fTSkip})
         ready(f, clicks, changed);

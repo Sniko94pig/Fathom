@@ -1,5 +1,6 @@
 #pragma once
 #include "core/model.h"
+#include "game/mobicons.h"
 #include <windows.h>
 #include <string>
 #include <vector>
@@ -14,6 +15,8 @@ bool RightGame(std::string& why);
 bool KnownBuild(std::string& why);
 std::string GameVersion();
 std::vector<std::string> MobIds();
+std::vector<mobicons::ItemPic> ItemPics();
+std::vector<mobicons::BuildPic> BuildPics();
 bool Attach(std::string& why);
 void Wire(core::Model& m);
 void Frame(core::Model& m, ui::Menu& menu);
