@@ -19,6 +19,7 @@ struct Snap {
 
 const char* const kHostOnly = "Only works as host";
 const char* const kHostCheatsOff = "The host has cheats turned off";
+const char* const kSoloOnly = "Only works when you play alone";
 
 namespace {
 
@@ -32,13 +33,14 @@ struct Group {
     bool (*resolve)();
     bool (*supported)(const std::string&);
     bool (*hostOnly)(const std::string&);
+    bool (*soloOnly)(const std::string&);
     bool (*gameFlag)(const std::string&);
     void (*tick)(const Ctx&);
     void (*release)(const Ctx&);
     void (*action)(const std::string&, const Ctx&);
 };
 
-#define TF_SLOT(ns, n, l) {n, l, ns::Resolve, ns::Supported, ns::HostOnly, ns::GameFlag, ns::Tick, ns::Release, ns::Action}
+#define TF_SLOT(ns, n, l) {n, l, ns::Resolve, ns::Supported, ns::HostOnly, ns::SoloOnly, ns::GameFlag, ns::Tick, ns::Release, ns::Action}
 
 const Group kGroups[] = {
     TF_SLOT(tfplayer, "player", "player"),
@@ -62,6 +64,7 @@ struct Slot {
 struct Row {
     int slot = -1;
     bool hostOnly = false;
+    bool soloOnly = false;
     bool flag = false;
 };
 
@@ -239,6 +242,9 @@ void ApplyRows() {
         } else if (guest && r.hostOnly) {
             avail = false;
             why = kHostOnly;
+        } else if (r.soloOnly && world.session != Session::Solo) {
+            avail = false;
+            why = kSoloOnly;
         } else if (guest && r.flag && !world.cheatsAllowed) {
             avail = false;
             why = kHostCheatsOff;
@@ -281,6 +287,7 @@ Ctx MakeCtx(const Snap& s, bool stopping) {
     c.w = &world;
     c.stopping = stopping;
     c.menuOpen = menuOpen.load() && menuFocused.load();
+    c.typing = !stopping && world.ready && chatOpen.ok() && chatOpen.Bool(nullptr);
     float now = un::Realtime();
     float dt = lastRealtime >= 0.0f ? now - lastRealtime : 0.0f;
     if (!(dt >= 0.0f) || dt > 0.25f) dt = un::DeltaTime();
@@ -348,6 +355,10 @@ void RunActions(const std::vector<Job>& todo, const Ctx& c) {
         const Row& r = it->second;
         if (c.guest() && r.hostOnly) {
             Note(kHostOnly);
+            continue;
+        }
+        if (r.soloOnly && world.session != Session::Solo) {
+            Note(kSoloOnly);
             continue;
         }
         if (c.guest() && r.flag && !world.cheatsAllowed) {
@@ -422,7 +433,7 @@ void SetChat(bool on) {
 }
 
 void MenuInput(bool stopping) {
-    bool want = !stopping && menuOpen.load() && menuFocused.load();
+    bool want = !stopping && world.ready && menuOpen.load() && menuFocused.load();
     if (want) {
         if (!inputTaken) {
             inputTaken = true;
@@ -727,6 +738,7 @@ void Wire(core::Model& m, std::mutex& lock) {
             if (GuardBool(sl.g->supported, &f.id)) {
                 r.slot = (int)i;
                 r.hostOnly = GuardBool(sl.g->hostOnly, &f.id);
+                r.soloOnly = GuardBool(sl.g->soloOnly, &f.id);
                 r.flag = GuardBool(sl.g->gameFlag, &f.id);
                 break;
             }

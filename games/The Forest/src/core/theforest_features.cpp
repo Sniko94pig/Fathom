@@ -109,7 +109,15 @@ void BuildFeatures(Model& m) {
     Action(m, Building, "Blueprints", "fill_blueprints", "Fill blueprints", "Finishes every blueprint you have placed", "Apply");
     Toggle(m, Building, "Trees", "one_hit_trees", "One hit trees", "One swing cuts a tree");
 
-    Action(m, World, "Game", "save_game", "Save game", "Saves the game wherever you are", "Apply");
+    Slider(m, World, "Time", "time_hour", "Hour", "Pick an hour, then press Set time", 0.0f, 23.0f, 12.0f, "%.0f:00");
+    Action(m, World, "Time", "set_time", "Set time", "Jumps to the hour picked above", "Apply");
+    Toggle(m, World, "Time", "freeze_time", "Freeze time", "The time of day stays where it is. Sleeping still works");
+    Slider(m, World, "Time", "day_speed", "Day speed", "How fast the days go by", 0.25f, 20.0f, 1.0f);
+    Action(m, World, "Weather", "start_rain", "Start rain", "Clouds come in, then it rains", "Apply");
+    Action(m, World, "Weather", "stop_rain", "Stop rain", "The rain stops", "Apply");
+    Toggle(m, World, "Weather", "no_rain", "No rain", "It never rains");
+    Slider(m, World, "Game", "game_speed", "Game speed", "Everything in the game runs faster or slower", 0.25f, 4.0f, 1.0f);
+    Action(m, World, "Game", "save_game", "Save game", "Opens the game's save slots wherever you are, even without a shelter", "Save");
 
     Action(m, Spawner, "Items", "add_items", "Add items", "Put items in your inventory", "Open");
     Action(m, Spawner, "Items", "spawner", "Spawn items", "Drop items in front of you", "Open");
@@ -117,14 +125,17 @@ void BuildFeatures(Model& m) {
 
     for (const char* id : {"add_items", "spawner", "map"})
         if (Feature* f = m.find(id)) f->page = id;
-    for (const char* id : {"fly_speed", "enemy_range"})
+    for (const char* id : {"fly_speed", "enemy_range", "time_hour"})
         if (Feature* f = m.find(id)) f->counts = false;
+    if (Feature* f = m.find("time_hour")) f->step = 1.0f;
+    if (Feature* f = m.find("save_game")) f->confirm = true;
 
     for (const char* id : {"godmode", "unlimited_health", "unlimited_stamina", "unlimited_energy", "no_hunger", "no_thirst",
                            "stable_body_temp", "unlimited_lung", "restore_health", "restore_hunger", "restore_hydration", "restore_rest",
                            "restore_lung", "restore_temperature", "unbreakable_armor", "unlimited_battery", "unlimited_chainsaw_fuel",
                            "unlimited_hairspray", "noclip", "fly", "fly_speed", "no_fall_damage", "unlimited_jumps", "walk_speed",
-                           "run_speed", "swim_speed", "jump_height"})
+                           "run_speed", "swim_speed", "jump_height", "time_hour", "set_time", "freeze_time", "day_speed",
+                           "start_rain", "stop_rain", "no_rain", "game_speed", "save_game", "add_items", "spawner", "map"})
         if (Feature* f = m.find(id)) f->building = false;
 
     m.warning = "Warning: can get you banned in public lobbies";

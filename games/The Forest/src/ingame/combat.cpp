@@ -11,6 +11,8 @@ bool Supported(const std::string& id) {
 
 bool HostOnly(const std::string&) { return false; }
 
+bool SoloOnly(const std::string&) { return false; }
+
 bool GameFlag(const std::string&) { return false; }
 
 void Tick(const tf::Ctx& c) { (void)c; }

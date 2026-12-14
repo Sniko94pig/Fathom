@@ -41,6 +41,7 @@ struct Ctx {
     const World* w = nullptr;
     bool stopping = false;
     bool menuOpen = false;
+    bool typing = false;
     float dt = 0.0f;
     double now = 0.0;
     int frame = -1;
@@ -60,6 +61,7 @@ bool MenuOpen();
 
 extern const char* const kHostOnly;
 extern const char* const kHostCheatsOff;
+extern const char* const kSoloOnly;
 
 struct Scaled {
     un::Hold obj;

@@ -10,6 +10,7 @@
     bool Resolve();                                                          \
     bool Supported(const std::string& id);                                   \
     bool HostOnly(const std::string& id);                                    \
+    bool SoloOnly(const std::string& id);                                    \
     bool GameFlag(const std::string& id);                                    \
     void Tick(const tf::Ctx& c);                                             \
     void Release(const tf::Ctx& c);                                          \

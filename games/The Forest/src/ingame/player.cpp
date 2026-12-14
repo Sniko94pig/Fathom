@@ -252,10 +252,10 @@ void HoldKinematic(Object* rb) {
     if (!Bool(rbKinematic, rb)) SetKinematic(rb, true);
 }
 
-void DropKinematic() {
+void DropKinematic(bool gameLocked) {
     if (!kin.held) return;
     Object* rb = kin.rb.get();
-    if (un::Alive(rb) && !kin.base && Bool(rbKinematic, rb)) {
+    if (!gameLocked && un::Alive(rb) && !kin.base && Bool(rbKinematic, rb)) {
         SetKinematic(rb, false);
         SetVelocity(rb, Vec3{});
     }
@@ -264,7 +264,7 @@ void DropKinematic() {
 }
 
 Vec3 MoveInput(const Ctx& c) {
-    if (c.menuOpen) return {};
+    if (c.menuOpen || c.typing) return {};
     const tf::World& w = *c.w;
     Vec3 fwd = un::Norm(w.camForward), right = un::Norm(w.camRight);
     Vec3 d{};
@@ -339,7 +339,7 @@ void Movement(const Ctx& c) {
         fallGuardUntil = c.now + 4.0;
     } else if (flying) {
         flying = false;
-        DropKinematic();
+        DropKinematic(locked);
         fallGuardUntil = c.now + 4.0;
     }
     bool grounded = alive && Bool(fpGrounded, fp, true);
@@ -347,7 +347,7 @@ void Movement(const Ctx& c) {
     bool guard = alive && (c.on("no_fall_damage") || c.now < fallGuardUntil);
     tf::SetFlag(fp, fpFallDamage, false, guard, fallFlag);
 
-    bool space = !c.menuOpen && alive && tf::KeyHeld(kSpace);
+    bool space = !c.menuOpen && !c.typing && alive && tf::KeyHeld(kSpace);
     if (alive && !flying && !locked && c.on("unlimited_jumps") && space && !spaceWas && !grounded && fpJumpSpeed.ok()) {
         float vy = fpJumpSpeed.Val<float>(fp, {}, 0.0f);
         if (vy > 0.0f && vy < 200.0f) {
@@ -369,7 +369,7 @@ void ReleaseAll() {
     tf::Unscale(swimS, fpSwim);
     tf::Unscale(jumpS, fpJump);
     tf::Unscale(maxVelS, fpMaxVel);
-    DropKinematic();
+    DropKinematic(false);
     flying = false;
     spaceWas = false;
     fallGuardUntil = 0;
@@ -386,6 +386,8 @@ bool Supported(const std::string& id) {
 }
 
 bool HostOnly(const std::string&) { return false; }
+
+bool SoloOnly(const std::string&) { return false; }
 
 bool GameFlag(const std::string& id) { return id == "godmode"; }
 
