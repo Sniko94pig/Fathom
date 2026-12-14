@@ -11,6 +11,7 @@ add_library(fathom_mcbe SHARED
   ${MCBE_SRC}/game/mem.cpp
   ${MCBE_SRC}/game/game.cpp
   ${MCBE_SRC}/game/mobicons.cpp
+  ${MCBE_SRC}/game/mcstructure.cpp
   ${MCBE_SRC}/core/mcbe_features.cpp
   ${minhook_SOURCE_DIR}/src/buffer.c
   ${minhook_SOURCE_DIR}/src/hook.c

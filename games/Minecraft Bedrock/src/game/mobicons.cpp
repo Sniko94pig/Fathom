@@ -40,13 +40,6 @@ struct Geometry {
     Json bones;
 };
 
-struct Face {
-    int prio = 0;
-    float area = 0;
-    float tw = 0, th = 0;
-    float u = 0, v = 0, w = 0, h = 0;
-};
-
 std::array<int, 3> PackVersion(const std::wstring& name) {
     if (name == L"vanilla") return {0, 0, 0};
     if (name.rfind(L"vanilla_", 0) != 0) return {-1, 0, 0};
@@ -76,7 +69,7 @@ bool IsMap(const std::string& path) {
 
 bool Wanted(const std::string& path) {
     return path.rfind("entity/", 0) == 0 || path.rfind("models/", 0) == 0 || path.rfind("textures/entity/", 0) == 0 ||
-           path.rfind("textures/items/", 0) == 0 || path.rfind("textures/blocks/", 0) == 0 || IsMap(path);
+           path.rfind("textures/items/", 0) == 0 || path.rfind("textures/blocks/", 0) == 0 || path == "materials/entity.material" || IsMap(path);
 }
 
 std::string Narrow(const fs::path& p) {
@@ -113,7 +106,7 @@ void IndexArchive(const fs::path& file, const std::string& folder, std::unordere
         std::memcpy(&off, e + 248, 4);
         std::memcpy(&size, e + 252, 4);
         std::string path = folder.empty() ? name : folder + "/" + name;
-        if (!Wanted(path)) continue;
+        if (size == 0 || !Wanted(path)) continue;
         index[path] = Source{file, base + off, size, true};
         if (IsMap(path)) maps.push_back({path, index[path]});
     }
@@ -209,70 +202,6 @@ bool Nums(const Json& a, size_t n) {
     return true;
 }
 
-void AddCubes(const Json& bone, int prio, const Geometry& g, std::vector<Face>& out) {
-    auto cubes = bone.find("cubes");
-    if (cubes == bone.end() || !cubes->is_array()) return;
-    for (const Json& c : *cubes) {
-        if (!c.is_object()) continue;
-        auto size = c.find("size");
-        if (size == c.end() || !size->is_array() || size->size() != 3 || !Nums(*size, 3)) continue;
-        float w = (*size)[0].get<float>(), h = (*size)[1].get<float>(), d = (*size)[2].get<float>();
-        Face f;
-        auto uv = c.find("uv");
-        if (uv == c.end()) continue;
-        if (Nums(*uv, 2)) {
-            f.u = (*uv)[0].get<float>() + d;
-            f.v = (*uv)[1].get<float>() + d;
-            f.w = w;
-            f.h = h;
-        } else if (uv->is_object()) {
-            auto n = uv->find("north");
-            if (n == uv->end() || !n->is_object()) continue;
-            auto a = n->find("uv"), s = n->find("uv_size");
-            if (a == n->end() || s == n->end() || !a->is_array() || !s->is_array() || a->size() < 2 || s->size() < 2) continue;
-            if (!Nums(*a, 2) || !Nums(*s, 2)) continue;
-            f.u = (*a)[0].get<float>();
-            f.v = (*a)[1].get<float>();
-            f.w = (*s)[0].get<float>();
-            f.h = (*s)[1].get<float>();
-        } else {
-            continue;
-        }
-        auto inf = c.find("inflate");
-        bool inflated = inf != c.end() && inf->is_number() && inf->get<float>() > 0;
-        f.prio = prio + (inflated ? 5 : 0);
-        f.area = std::fabs(f.w * f.h);
-        f.tw = g.tw;
-        f.th = g.th;
-        out.push_back(f);
-    }
-}
-
-void Faces(const std::unordered_map<std::string, Geometry>& geos, const std::string& id, int depth, std::vector<Face>& out) {
-    auto it = geos.find(id);
-    if (it == geos.end() || depth > 6) return;
-    const Geometry& g = it->second;
-    std::vector<const Json*> heads, others;
-    for (const Json& b : g.bones) {
-        if (!b.is_object()) continue;
-        auto n = b.find("name");
-        std::string name = n != b.end() && n->is_string() ? Lower(n->get<std::string>()) : std::string();
-        if (name == "head") heads.push_back(&b);
-        else if (name.find("head") != std::string::npos) others.push_back(&b);
-    }
-    for (const Json* b : heads) AddCubes(*b, depth * 2, g, out);
-    for (const Json* b : others) AddCubes(*b, 10 + depth * 2, g, out);
-    if (!g.parent.empty()) {
-        std::vector<Face> up;
-        Faces(geos, g.parent, depth + 1, up);
-        for (Face& f : up) f.prio += 2;
-        out.insert(out.end(), up.begin(), up.end());
-    }
-    if (depth == 0)
-        for (const Json& b : g.bones)
-            if (b.is_object()) AddCubes(b, 50, g, out);
-}
-
 struct Image {
     int w = 0, h = 0;
     std::vector<uint8_t> px;
@@ -348,30 +277,6 @@ bool LoadTexture(const std::unordered_map<std::string, Source>& index, const std
         return w > 0 && h > 0;
     }
     return false;
-}
-
-bool Crop(const Image& img, const Face& f, std::vector<uint8_t>& cell) {
-    float sx = f.tw > 0 ? img.w / f.tw : 1.0f, sy = f.th > 0 ? img.h / f.th : 1.0f;
-    int x0 = (int)std::lround(f.u * sx), y0 = (int)std::lround(f.v * sy);
-    int x1 = (int)std::lround((f.u + f.w) * sx), y1 = (int)std::lround((f.v + f.h) * sy);
-    if (x0 < 0 || y0 < 0 || x1 > img.w || y1 > img.h || x1 - x0 < 2 || y1 - y0 < 2) return false;
-    int cw = x1 - x0, ch = y1 - y0, solid = 0;
-    for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x)
-            if (img.px[((size_t)y * img.w + x) * 4 + 3] > 0) ++solid;
-    if (solid * 10 < cw * ch * 6) return false;
-    int s = std::max(cw, ch), ox = (s - cw) / 2, oy = (s - ch) / 2;
-    cell.assign((size_t)kCell * kCell * 4, 0);
-    for (int y = 0; y < kCell; ++y)
-        for (int x = 0; x < kCell; ++x) {
-            int qx = x * s / kCell - ox, qy = y * s / kCell - oy;
-            if (qx < 0 || qy < 0 || qx >= cw || qy >= ch) continue;
-            const uint8_t* src = &img.px[((size_t)(y0 + qy) * img.w + x0 + qx) * 4];
-            uint8_t* dst = &cell[((size_t)y * kCell + x) * 4];
-            std::memcpy(dst, src, 3);
-            dst[3] = src[3] ? 255 : 0;
-        }
-    return true;
 }
 
 std::string TextureOf(const Json& desc) {
@@ -598,11 +503,11 @@ bool Cube(const Lookup& l, const std::string keys[3], float w, float h, Cell& ce
     return Box(have[0] ? &img[0] : nullptr, have[1] ? &img[1] : nullptr, have[2] ? &img[2] : nullptr, w, h, cell);
 }
 
-std::vector<std::string> Split(const std::string& s) {
+std::vector<std::string> Split(const std::string& s, char sep = ',') {
     std::vector<std::string> out;
     size_t a = 0;
     while (a <= s.size()) {
-        size_t b = s.find(',', a);
+        size_t b = s.find(sep, a);
         if (b == std::string::npos) b = s.size();
         out.push_back(s.substr(a, b - a));
         a = b + 1;
@@ -709,6 +614,659 @@ bool BuildCell(const BuildPic& b, Cell& cell) {
     return true;
 }
 
+struct V3 {
+    float x = 0, y = 0, z = 0;
+};
+
+V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+V3 operator*(V3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+float Dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 Cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+constexpr float kRad = 3.14159265f / 180.0f;
+
+struct Xf {
+    float m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    V3 t;
+    V3 Dir(V3 p) const {
+        return {m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z, m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z,
+                m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z};
+    }
+    V3 At(V3 p) const { return Dir(p) + t; }
+};
+
+Xf Then(const Xf& outer, const Xf& inner) {
+    Xf r;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) r.m[i][j] = outer.m[i][0] * inner.m[0][j] + outer.m[i][1] * inner.m[1][j] + outer.m[i][2] * inner.m[2][j];
+    r.t = outer.At(inner.t);
+    return r;
+}
+
+Xf Turn(V3 pivot, V3 deg) {
+    Xf r;
+    if (deg.x == 0 && deg.y == 0 && deg.z == 0) return r;
+    float ax = -deg.x * kRad, ay = deg.y * kRad, az = -deg.z * kRad;
+    Xf rx, ry, rz;
+    rx.m[1][1] = rx.m[2][2] = std::cos(ax);
+    rx.m[2][1] = std::sin(ax);
+    rx.m[1][2] = -rx.m[2][1];
+    ry.m[0][0] = ry.m[2][2] = std::cos(ay);
+    ry.m[0][2] = std::sin(ay);
+    ry.m[2][0] = -ry.m[0][2];
+    rz.m[0][0] = rz.m[1][1] = std::cos(az);
+    rz.m[1][0] = std::sin(az);
+    rz.m[0][1] = -rz.m[1][0];
+    r = Then(rz, Then(ry, rx));
+    r.t = pivot - r.Dir(pivot);
+    return r;
+}
+
+bool Vec(const Json& j, const char* key, V3& out) {
+    auto it = j.find(key);
+    if (it == j.end() || !Nums(*it, 3)) return false;
+    out = {(*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>()};
+    return true;
+}
+
+bool Flag(const Json& j, const char* key, bool fallback) {
+    auto it = j.find(key);
+    return it != j.end() && it->is_boolean() ? it->get<bool>() : fallback;
+}
+
+struct Bone {
+    std::string name, parent;
+    V3 pivot, rot, bind, move;
+    bool never = false, mirror = false;
+    float inflate = 0;
+    std::vector<const Json*> cubes;
+    int up = -1;
+    Xf world;
+};
+
+bool Skeleton(const std::unordered_map<std::string, Geometry>& geos, const std::string& id, std::vector<Bone>& bones, float& tw, float& th) {
+    std::vector<const Geometry*> chain;
+    std::string cur = id;
+    while (chain.size() < 8) {
+        auto g = geos.find(cur);
+        if (g == geos.end()) break;
+        chain.push_back(&g->second);
+        if (g->second.parent.empty()) break;
+        cur = g->second.parent;
+    }
+    tw = th = 0;
+    for (const Geometry* g : chain)
+        if (tw <= 0 && g->tw > 0) {
+            tw = g->tw;
+            th = g->th;
+        }
+    std::unordered_map<std::string, size_t> at;
+    for (auto g = chain.rbegin(); g != chain.rend(); ++g)
+        for (const Json& b : (*g)->bones) {
+            if (!b.is_object()) continue;
+            auto name = b.find("name");
+            if (name == b.end() || !name->is_string()) continue;
+            Bone n;
+            n.name = Lower(name->get<std::string>());
+            auto par = b.find("parent");
+            if (par != b.end() && par->is_string()) n.parent = Lower(par->get<std::string>());
+            Vec(b, "pivot", n.pivot);
+            Vec(b, "rotation", n.rot);
+            Vec(b, "bind_pose_rotation", n.bind);
+            n.never = Flag(b, "neverRender", false);
+            n.mirror = Flag(b, "mirror", false);
+            n.inflate = Num(b, "inflate");
+            auto cubes = b.find("cubes");
+            if (cubes != b.end() && cubes->is_array()) n.cubes.push_back(&*cubes);
+            auto f = at.find(n.name);
+            if (f != at.end()) {
+                std::vector<const Json*> kept = std::move(bones[f->second].cubes);
+                kept.insert(kept.end(), n.cubes.begin(), n.cubes.end());
+                n.cubes = std::move(kept);
+                bones[f->second] = std::move(n);
+            } else {
+                at[n.name] = bones.size();
+                bones.push_back(std::move(n));
+            }
+        }
+    return !bones.empty();
+}
+
+void Place(std::vector<Bone>& bones, std::vector<int>& state, int i, int depth) {
+    if (state[i] == 2) return;
+    state[i] = 1;
+    Xf local = Turn(bones[i].pivot, bones[i].rot);
+    local.t = local.t + bones[i].move;
+    int up = bones[i].up;
+    if (up >= 0 && depth < 64 && state[up] != 1) {
+        Place(bones, state, up, depth + 1);
+        bones[i].world = Then(bones[up].world, local);
+    } else {
+        bones[i].world = local;
+        bones[i].up = -1;
+    }
+    state[i] = 2;
+}
+
+void Pose(std::vector<Bone>& bones) {
+    std::unordered_map<std::string, int> at;
+    for (size_t i = 0; i < bones.size(); ++i) at[bones[i].name] = static_cast<int>(i);
+    for (Bone& b : bones) {
+        auto f = b.parent.empty() ? at.end() : at.find(b.parent);
+        b.up = f != at.end() ? f->second : -1;
+    }
+    std::vector<int> state(bones.size(), 0);
+    for (size_t i = 0; i < bones.size(); ++i) Place(bones, state, static_cast<int>(i), 0);
+}
+
+bool Glob(const char* p, const char* s) {
+    for (; *p; ++p, ++s) {
+        if (*p == '*') {
+            for (;; ++s) {
+                if (Glob(p + 1, s)) return true;
+                if (!*s) return false;
+            }
+        }
+        if (*s != *p) return false;
+    }
+    return !*s;
+}
+
+bool Shown(const std::vector<Bone>& bones, int i, int root, const std::vector<std::string>& hide) {
+    if (bones[i].never) return false;
+    for (int k = i, n = 0; k >= 0 && n < 64; k = bones[k].up, ++n) {
+        for (const std::string& p : hide)
+            if (!p.empty() && Glob(p.c_str(), bones[k].name.c_str())) return false;
+        if (k == root) return true;
+    }
+    return root < 0;
+}
+
+struct Quad {
+    V3 p, a, b, n;
+    float u = 0, v = 0, du = 0, dv = 0;
+    int layer = 0;
+};
+
+struct Layer {
+    Image img, over;
+    uint32_t tint = 0, overTint = 0;
+    int mode = 1, cut = 128;
+    bool cull = false;
+    float tw = 0, th = 0;
+};
+
+void Shapes(const Bone& b, const Json& list, int layer, std::vector<Quad>& out) {
+    static const char* const kSide[6] = {"north", "south", "east", "west", "up", "down"};
+    Xf base = Then(b.world, Turn(b.pivot, b.bind));
+    for (const Json& c : list) {
+        if (!c.is_object()) continue;
+        V3 o, s;
+        if (!Vec(c, "origin", o) || !Vec(c, "size", s)) continue;
+        auto uv = c.find("uv");
+        if (uv == c.end()) continue;
+        auto inf = c.find("inflate");
+        float g = inf != c.end() && inf->is_number() ? inf->get<float>() : b.inflate;
+        V3 lo = o - V3{g, g, g}, hi = o + s + V3{g, g, g};
+        Xf xf = base;
+        V3 rot;
+        if (Vec(c, "rotation", rot)) {
+            V3 pivot = o + s * 0.5f;
+            Vec(c, "pivot", pivot);
+            xf = Then(base, Turn(pivot, rot));
+        }
+        bool mirror = Flag(c, "mirror", b.mirror);
+        float reg[6][4] = {};
+        bool has[6] = {};
+        if (Nums(*uv, 2)) {
+            float u = (*uv)[0].get<float>(), v = (*uv)[1].get<float>();
+            float w = std::floor(s.x + 0.001f), h = std::floor(s.y + 0.001f), d = std::floor(s.z + 0.001f);
+            const float box[6][4] = {{u + d, v + d, w, h}, {u + d + d + w, v + d, w, h}, {u, v + d, d, h},
+                                     {u + d + w, v + d, d, h}, {u + d, v, w, d},         {u + d + w, v + d, w, -d}};
+            for (int f = 0; f < 6; ++f) {
+                int from = mirror && f == 2 ? 3 : mirror && f == 3 ? 2 : f;
+                std::memcpy(reg[f], box[from], sizeof(reg[f]));
+                if (mirror) {
+                    reg[f][0] += reg[f][2];
+                    reg[f][2] = -reg[f][2];
+                }
+                has[f] = true;
+            }
+        } else if (uv->is_object()) {
+            const float natural[6][2] = {{s.x, s.y}, {s.x, s.y}, {s.z, s.y}, {s.z, s.y}, {s.x, s.z}, {s.x, s.z}};
+            for (int f = 0; f < 6; ++f) {
+                auto face = uv->find(kSide[f]);
+                if (face == uv->end() || !face->is_object()) continue;
+                auto from = face->find("uv");
+                if (from == face->end() || !Nums(*from, 2)) continue;
+                auto size = face->find("uv_size");
+                bool sized = size != face->end() && Nums(*size, 2);
+                reg[f][0] = (*from)[0].get<float>();
+                reg[f][1] = (*from)[1].get<float>();
+                reg[f][2] = sized ? (*size)[0].get<float>() : natural[f][0];
+                reg[f][3] = sized ? (*size)[1].get<float>() : natural[f][1];
+                has[f] = true;
+            }
+        } else {
+            continue;
+        }
+        const V3 corner[6][4] = {{{hi.x, hi.y, lo.z}, {lo.x - hi.x, 0, 0}, {0, lo.y - hi.y, 0}, {0, 0, -1}},
+                                 {{lo.x, hi.y, hi.z}, {hi.x - lo.x, 0, 0}, {0, lo.y - hi.y, 0}, {0, 0, 1}},
+                                 {{hi.x, hi.y, hi.z}, {0, 0, lo.z - hi.z}, {0, lo.y - hi.y, 0}, {1, 0, 0}},
+                                 {{lo.x, hi.y, lo.z}, {0, 0, hi.z - lo.z}, {0, lo.y - hi.y, 0}, {-1, 0, 0}},
+                                 {{hi.x, hi.y, hi.z}, {lo.x - hi.x, 0, 0}, {0, 0, lo.z - hi.z}, {0, 1, 0}},
+                                 {{hi.x, lo.y, lo.z}, {lo.x - hi.x, 0, 0}, {0, 0, hi.z - lo.z}, {0, -1, 0}}};
+        for (int f = 0; f < 6; ++f) {
+            if (!has[f] || reg[f][2] == 0 || reg[f][3] == 0) continue;
+            Quad q;
+            q.p = xf.At(corner[f][0]);
+            q.a = xf.Dir(corner[f][1]);
+            q.b = xf.Dir(corner[f][2]);
+            q.n = xf.Dir(corner[f][3]);
+            q.u = reg[f][0];
+            q.v = reg[f][1];
+            q.du = reg[f][2];
+            q.dv = reg[f][3];
+            q.layer = layer;
+            out.push_back(q);
+        }
+    }
+}
+
+void Dye(float c[3], uint32_t tint) {
+    if (!tint) return;
+    c[0] *= static_cast<float>((tint >> 16) & 255) / 255.0f;
+    c[1] *= static_cast<float>((tint >> 8) & 255) / 255.0f;
+    c[2] *= static_cast<float>(tint & 255) / 255.0f;
+}
+
+const uint8_t* At(const Image& img, float u, float v) {
+    int x = std::clamp(static_cast<int>(std::floor(u * static_cast<float>(img.w))), 0, img.w - 1);
+    int y = std::clamp(static_cast<int>(std::floor(v * static_cast<float>(img.h))), 0, img.h - 1);
+    return &img.px[(static_cast<size_t>(y) * img.w + x) * 4];
+}
+
+bool Pixel(const Layer& l, float u, float v, float out[4]) {
+    u /= l.tw;
+    v /= l.th;
+    const uint8_t* p = At(l.img, u, v);
+    float c[3] = {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])};
+    float a = static_cast<float>(p[3]);
+    Dye(c, l.tint);
+    if (l.over.w > 0 && l.over.h > 0) {
+        const uint8_t* q = At(l.over, u, v);
+        float k = static_cast<float>(q[3]) / 255.0f;
+        float o[3] = {static_cast<float>(q[0]), static_cast<float>(q[1]), static_cast<float>(q[2])};
+        Dye(o, l.overTint);
+        for (int i = 0; i < 3; ++i) c[i] = c[i] * (1 - k) + o[i] * k;
+        a = std::max(a, static_cast<float>(q[3]));
+    }
+    if (l.mode == 0) {
+        a = 255;
+    } else if (l.mode == 1) {
+        if (a < static_cast<float>(l.cut)) return false;
+        a = 255;
+    } else if (a <= 0) {
+        return false;
+    }
+    out[0] = c[0];
+    out[1] = c[1];
+    out[2] = c[2];
+    out[3] = a / 255.0f;
+    return true;
+}
+
+struct View {
+    V3 r, u, d;
+};
+
+View Camera(float yaw, float pitch) {
+    float a = yaw * kRad, b = pitch * kRad;
+    View v;
+    v.d = {std::sin(a) * std::cos(b), -std::sin(b), std::cos(a) * std::cos(b)};
+    v.r = {-std::cos(a), 0, std::sin(a)};
+    v.u = Cross(v.r, v.d);
+    return v;
+}
+
+float Shade(V3 n) {
+    float y2 = n.y * n.y, z2 = n.z * n.z;
+    return n.x * n.x * 0.7f + (n.y > 0 ? y2 : y2 * 0.5f) + (n.z < 0 ? z2 * 0.92f : z2 * 0.7f);
+}
+
+struct Canvas {
+    int n = 0;
+    std::vector<float> c, z;
+    explicit Canvas(int size) : n(size), c(static_cast<size_t>(size) * size * 4, 0.0f), z(static_cast<size_t>(size) * size, 1e30f) {}
+};
+
+void Render(const std::vector<Quad>& quads, const std::vector<Layer>& layers, const View& v, float k, float ox, float oy, Canvas& cv) {
+    for (int pass = 0; pass < 2; ++pass)
+        for (const Quad& q : quads) {
+            const Layer& l = layers[static_cast<size_t>(q.layer)];
+            float facing = Dot(q.n, v.d);
+            bool back = facing > -0.0001f;
+            if ((l.mode == 2) != (pass == 1) || (back && l.cull)) continue;
+            float px = Dot(q.p, v.r) * k + ox, py = -Dot(q.p, v.u) * k + oy, pz = Dot(q.p, v.d);
+            float ax = Dot(q.a, v.r) * k, ay = -Dot(q.a, v.u) * k, az = Dot(q.a, v.d);
+            float bx = Dot(q.b, v.r) * k, by = -Dot(q.b, v.u) * k, bz = Dot(q.b, v.d);
+            float det = ax * by - ay * bx;
+            if (std::fabs(det) < 1e-6f) continue;
+            int x0 = std::max(0, static_cast<int>(std::floor(std::min({px, px + ax, px + bx, px + ax + bx}))));
+            int x1 = std::min(cv.n - 1, static_cast<int>(std::ceil(std::max({px, px + ax, px + bx, px + ax + bx}))));
+            int y0 = std::max(0, static_cast<int>(std::floor(std::min({py, py + ay, py + by, py + ay + by}))));
+            int y1 = std::min(cv.n - 1, static_cast<int>(std::ceil(std::max({py, py + ay, py + by, py + ay + by}))));
+            float shade = Shade(back ? q.n * -1.0f : q.n), bias = back ? 0.01f : 0.0f;
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    float qx = static_cast<float>(x) + 0.5f - px, qy = static_cast<float>(y) + 0.5f - py;
+                    float s = (qx * by - qy * bx) / det, t = (ax * qy - ay * qx) / det;
+                    if (s < 0 || s > 1 || t < 0 || t > 1) continue;
+                    float depth = pz + s * az + t * bz + bias;
+                    size_t i = static_cast<size_t>(y) * cv.n + x;
+                    if (depth >= cv.z[i]) continue;
+                    float tex[4];
+                    s = std::clamp(s, 0.001f, 0.999f);
+                    t = std::clamp(t, 0.001f, 0.999f);
+                    if (!Pixel(l, q.u + q.du * s, q.v + q.dv * t, tex)) continue;
+                    float* d = &cv.c[i * 4];
+                    if (pass == 0) {
+                        cv.z[i] = depth;
+                        for (int ch = 0; ch < 3; ++ch) d[ch] = tex[ch] * shade;
+                        d[3] = 1;
+                    } else {
+                        for (int ch = 0; ch < 3; ++ch) d[ch] = tex[ch] * shade * tex[3] + d[ch] * (1 - tex[3]);
+                        d[3] = tex[3] + d[3] * (1 - tex[3]);
+                    }
+                }
+        }
+}
+
+bool Draw(const std::vector<Quad>& quads, const std::vector<Layer>& layers, const View& v, Cell& cell) {
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    for (const Quad& q : quads) {
+        const V3 pts[4] = {q.p, q.p + q.a, q.p + q.b, q.p + q.a + q.b};
+        for (const V3& p : pts) {
+            float sx = Dot(p, v.r), sy = -Dot(p, v.u);
+            x0 = std::min(x0, sx);
+            x1 = std::max(x1, sx);
+            y0 = std::min(y0, sy);
+            y1 = std::max(y1, sy);
+        }
+    }
+    float span = std::max(x1 - x0, y1 - y0);
+    if (!(span > 0.001f)) return false;
+    constexpr int kProbe = 192;
+    float k = (kProbe - 4) / span, ox = 2 - x0 * k, oy = 2 - y0 * k;
+    Canvas probe(kProbe);
+    Render(quads, layers, v, k, ox, oy, probe);
+    int bx0 = kProbe, by0 = kProbe, bx1 = -1, by1 = -1;
+    for (int y = 0; y < kProbe; ++y)
+        for (int x = 0; x < kProbe; ++x)
+            if (probe.c[(static_cast<size_t>(y) * kProbe + x) * 4 + 3] > 0) {
+                bx0 = std::min(bx0, x);
+                bx1 = std::max(bx1, x);
+                by0 = std::min(by0, y);
+                by1 = std::max(by1, y);
+            }
+    if (bx1 < 0) return false;
+    float fx0 = (static_cast<float>(bx0) - ox) / k, fx1 = (static_cast<float>(bx1 + 1) - ox) / k;
+    float fy0 = (static_cast<float>(by0) - oy) / k, fy1 = (static_cast<float>(by1 + 1) - oy) / k;
+    constexpr int kSuper = 4, kSize = kCell * kSuper, kRoom = (kCell - 4) * kSuper;
+    float k2 = static_cast<float>(kRoom) / std::max(fx1 - fx0, fy1 - fy0);
+    Canvas big(kSize);
+    Render(quads, layers, v, k2, kSize * 0.5f - (fx0 + fx1) * 0.5f * k2, kSize * 0.5f - (fy0 + fy1) * 0.5f * k2, big);
+    cell.assign(static_cast<size_t>(kCell) * kCell * 4, 0);
+    for (int y = 0; y < kCell; ++y)
+        for (int x = 0; x < kCell; ++x) {
+            float sum[4] = {};
+            for (int j = 0; j < kSuper; ++j)
+                for (int i = 0; i < kSuper; ++i) {
+                    const float* s = &big.c[((static_cast<size_t>(y) * kSuper + j) * kSize + static_cast<size_t>(x) * kSuper + i) * 4];
+                    for (int ch = 0; ch < 4; ++ch) sum[ch] += s[ch];
+                }
+            if (sum[3] <= 0) continue;
+            uint8_t* d = &cell[(static_cast<size_t>(y) * kCell + x) * 4];
+            for (int ch = 0; ch < 3; ++ch) d[ch] = static_cast<uint8_t>(std::min(255.0f, sum[ch] / sum[3] + 0.5f));
+            d[3] = static_cast<uint8_t>(std::min(255.0f, sum[3] * 255.0f / (kSuper * kSuper) + 0.5f));
+        }
+    return true;
+}
+
+struct Mat {
+    std::string parent;
+    bool test = false, glow = false, blend = false, nocull = false;
+};
+
+using Mats = std::unordered_map<std::string, Mat>;
+
+void ReadMats(const std::string& text, Mats& mats) {
+    Json j = Parse(text);
+    if (!j.is_object()) return;
+    auto all = j.find("materials");
+    if (all == j.end() || !all->is_object()) return;
+    for (auto it = all->begin(); it != all->end(); ++it) {
+        if (!it->is_object()) continue;
+        const std::string& key = it.key();
+        size_t colon = key.find(':');
+        Mat m;
+        if (colon != std::string::npos) m.parent = key.substr(colon + 1);
+        for (const char* field : {"+defines", "defines", "+states", "states"}) {
+            auto list = it->find(field);
+            if (list == it->end() || !list->is_array()) continue;
+            for (const Json& e : *list) {
+                if (!e.is_string()) continue;
+                const std::string& w = e.get_ref<const std::string&>();
+                if (w == "ALPHA_TEST") m.test = true;
+                else if (w == "USE_EMISSIVE") m.glow = true;
+                else if (w == "Blending") m.blend = true;
+                else if (w == "DisableCulling") m.nocull = true;
+            }
+        }
+        mats[key.substr(0, colon)] = m;
+    }
+}
+
+void Mode(const Mats& mats, std::string name, Layer& l) {
+    bool test = false, glow = false, blend = false, nocull = false, found = false;
+    for (int i = 0; i < 16 && !name.empty(); ++i) {
+        auto f = mats.find(name);
+        if (f == mats.end()) break;
+        found = true;
+        test = test || f->second.test;
+        glow = glow || f->second.glow;
+        blend = blend || f->second.blend;
+        nocull = nocull || f->second.nocull;
+        name = f->second.parent;
+    }
+    l.cut = glow ? 1 : 128;
+    l.mode = !found ? 1 : blend ? 2 : test ? 1 : 0;
+    l.cull = found && !nocull;
+}
+
+struct Look {
+    const char* id = "";
+    const char* root = "head";
+    const char* tex = "";
+    const char* geo = "";
+    const char* hide = "";
+    float yaw = 32;
+    float pitch = 24;
+    uint32_t tint = 0;
+    const char* over = "";
+    uint32_t overTint = 0;
+    const char* extra = "";
+    const char* pose = "";
+    bool level = false;
+    const char* mat = "";
+};
+
+const Look kLooks[] = {
+    {.id = "horse", .hide = "muleear*", .level = true},
+    {.id = "skeleton_horse", .hide = "muleear*", .level = true},
+    {.id = "zombie_horse", .hide = "muleear*", .level = true},
+    {.id = "donkey", .hide = "ear*", .level = true},
+    {.id = "mule", .hide = "ear*", .level = true},
+    {.id = "cat", .tex = "tabby"},
+    {.id = "axolotl", .tex = "lucy"},
+    {.id = "enderman", .hide = "hat"},
+    {.id = "hoglin", .yaw = 24, .pitch = 8},
+    {.id = "zoglin", .yaw = 24, .pitch = 8},
+    {.id = "goat", .root = "*", .yaw = 40},
+    {.id = "frog", .root = "*", .tex = "temperate"},
+    {.id = "parrot", .root = "*", .tex = "red_blue"},
+    {.id = "elder_guardian", .root = "*", .tex = "elder", .hide = "spike*,tail*", .pose = "eye=0,0,-8.5"},
+    {.id = "guardian", .root = "*", .hide = "spike*,tail*", .pose = "eye=0,0,-8.5"},
+    {.id = "happy_ghast", .root = "*", .tex = "happy_ghast"},
+    {.id = "ghast", .root = "*"},
+    {.id = "slime", .root = "*", .extra = "armor,default,outer"},
+    {.id = "magma_cube", .root = "*"},
+    {.id = "cod", .root = "*", .yaw = 60},
+    {.id = "salmon", .root = "*", .yaw = 60},
+    {.id = "pufferfish", .root = "*"},
+    {.id = "tropicalfish", .root = "*", .yaw = 60, .tint = 0xF9801D, .over = "aPattern1", .overTint = 0xF9FFFE},
+    {.id = "tadpole", .root = "*", .yaw = 60},
+    {.id = "squid", .root = "*"},
+    {.id = "glow_squid", .root = "*"},
+    {.id = "dolphin", .root = "*", .yaw = 60},
+    {.id = "turtle", .root = "*", .yaw = 45},
+    {.id = "phantom", .root = "*", .hide = "wingtip*", .pitch = 30},
+    {.id = "bat", .root = "*"},
+    {.id = "silverfish", .root = "*", .yaw = 60, .mat = "body_layer"},
+    {.id = "endermite", .root = "*", .yaw = 60},
+    {.id = "shulker", .root = "*"},
+    {.id = "wither", .root = "*"},
+    {.id = "vex", .root = "*"},
+    {.id = "allay", .root = "*"},
+    {.id = "bee", .root = "*"},
+    {.id = "breeze", .root = "*"},
+    {.id = "armadillo", .root = "*", .yaw = 55},
+    {.id = "strider", .root = "*"},
+    {.id = "snow_golem", .root = "*"},
+};
+
+const Look& LookOf(const std::string& id) {
+    static const Look kPlain{};
+    for (const Look& l : kLooks)
+        if (id == l.id) return l;
+    return kPlain;
+}
+
+std::string Named(const Json& desc, const char* field, const std::string& key) {
+    auto t = desc.find(field);
+    if (key.empty() || t == desc.end() || !t->is_object()) return {};
+    auto k = t->find(key);
+    return k != t->end() && k->is_string() ? k->get<std::string>() : std::string();
+}
+
+std::string MaterialOf(const Json& desc, const std::string& key) {
+    auto m = desc.find("materials");
+    if (m == desc.end() || !m->is_object() || m->empty()) return {};
+    std::string name = Named(desc, "materials", key);
+    if (name.empty()) name = Named(desc, "materials", "default");
+    if (name.empty() && m->begin()->is_string()) name = m->begin()->get<std::string>();
+    return name;
+}
+
+std::array<int, 3> Engine(const Json& desc) {
+    std::array<int, 3> v{0, 0, 0};
+    auto e = desc.find("min_engine_version");
+    if (e == desc.end() || !e->is_string()) return v;
+    size_t part = 0;
+    for (char ch : e->get<std::string>()) {
+        if (ch == '.') {
+            if (++part > 2) break;
+        } else if (ch >= '0' && ch <= '9' && v[part] < 100000) {
+            v[part] = v[part] * 10 + (ch - '0');
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+struct Scene {
+    const std::unordered_map<std::string, Source>* index = nullptr;
+    const std::unordered_map<std::string, Geometry>* geos = nullptr;
+    const Mats* mats = nullptr;
+};
+
+bool AddLayer(const Scene& sc, const Look& look, const std::string& geo, const std::string& tex, const std::string& mat, uint32_t tint,
+              const std::string& over, uint32_t overTint, std::vector<Layer>& layers, std::vector<Quad>& quads) {
+    std::vector<Bone> bones;
+    Layer l;
+    if (geo.empty() || tex.empty() || !Skeleton(*sc.geos, geo, bones, l.tw, l.th)) return false;
+    if (!LoadTexture(*sc.index, tex, l.img) || l.img.w <= 0 || l.img.h <= 0) return false;
+    if (l.tw <= 0) l.tw = 64;
+    if (l.th <= 0) l.th = l.tw * static_cast<float>(l.img.h) / static_cast<float>(l.img.w);
+    l.tint = tint;
+    l.overTint = overTint;
+    Mode(*sc.mats, mat, l);
+    if (!over.empty() && !LoadTexture(*sc.index, over, l.over)) l.over = Image();
+    for (const std::string& entry : Split(look.pose, ';')) {
+        size_t eq = entry.find('=');
+        if (eq == std::string::npos) continue;
+        std::string name = Lower(entry.substr(0, eq));
+        float v[6] = {};
+        const char* at = entry.c_str() + eq + 1;
+        for (int i = 0; i < 6 && *at; ++i) {
+            char* end = nullptr;
+            v[i] = std::strtof(at, &end);
+            if (end == at) break;
+            at = *end == ',' ? end + 1 : end;
+        }
+        for (Bone& b : bones)
+            if (b.name == name) {
+                b.move = {v[0], v[1], v[2]};
+                b.rot = b.rot + V3{v[3], v[4], v[5]};
+            }
+    }
+    Pose(bones);
+    int root = -1;
+    std::string want = Lower(look.root);
+    for (size_t i = 0; i < bones.size() && want != "*"; ++i)
+        if (bones[i].name == want) root = static_cast<int>(i);
+    std::vector<std::string> hide = Split("*saddle*,bridle*,reins*,bit*,bag*,chest*,*rolled_up*,*sleeping*,croaking*,tongue*");
+    for (const std::string& h : Split(look.hide)) hide.push_back(Lower(h));
+    size_t before = quads.size();
+    int layer = static_cast<int>(layers.size());
+    for (size_t i = 0; i < bones.size(); ++i)
+        if (Shown(bones, static_cast<int>(i), root, hide))
+            for (const Json* list : bones[i].cubes) Shapes(bones[i], *list, layer, quads);
+    if (quads.size() == before) return false;
+    if (look.level && root >= 0) {
+        Xf flat;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) flat.m[i][j] = bones[static_cast<size_t>(root)].world.m[j][i];
+        for (size_t i = before; i < quads.size(); ++i) {
+            Quad& q = quads[i];
+            q.p = flat.Dir(q.p);
+            q.a = flat.Dir(q.a);
+            q.b = flat.Dir(q.b);
+            q.n = flat.Dir(q.n);
+        }
+    }
+    layers.push_back(std::move(l));
+    return true;
+}
+
+bool MobCell(const Scene& sc, const std::string& id, const Json& desc, Cell& cell) {
+    const Look& look = LookOf(id);
+    std::string geo = Named(desc, "geometry", look.geo), tex = Named(desc, "textures", look.tex);
+    if (geo.empty()) geo = GeometryOf(desc);
+    if (tex.empty()) tex = TextureOf(desc);
+    std::vector<Layer> layers;
+    std::vector<Quad> quads;
+    if (!AddLayer(sc, look, geo, tex, MaterialOf(desc, look.mat), look.tint, Named(desc, "textures", look.over), look.overTint, layers, quads))
+        return false;
+    std::vector<std::string> extra = Split(look.extra);
+    if (extra.size() == 3)
+        AddLayer(sc, look, Named(desc, "geometry", extra[0]), Named(desc, "textures", extra[1]), MaterialOf(desc, extra[2]), 0, {}, 0, layers,
+                 quads);
+    return Draw(quads, layers, Camera(look.yaw, look.pitch), cell);
+}
+
 bool Save(const fs::path& file, const Cell& cell) {
     std::vector<uint8_t> png;
     if (!stbi_write_png_to_func(&Sink, &png, kCell, kCell, 4, cell.data(), kCell * 4) || png.empty()) return false;
@@ -753,7 +1311,7 @@ std::string Stamp(const std::string& version, const std::vector<std::string>& mo
     }
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)h);
-    return version + " 2 " + buf;
+    return version + " 3 " + buf;
 }
 
 int Make(const std::wstring& outDir, const std::wstring& packDir, const std::vector<std::string>& ids, const std::vector<ItemPic>& items,
@@ -813,6 +1371,13 @@ int Make(const std::wstring& outDir, const std::wstring& packDir, const std::vec
         Lookup look;
         look.index = &index;
         ReadMaps(maps, look, stop);
+        Mats mats;
+        auto matFile = index.find("materials/entity.material");
+        if (matFile != index.end()) ReadMats(ReadSource(matFile->second), mats);
+        Scene scene;
+        scene.index = &index;
+        scene.geos = &geos;
+        scene.mats = &mats;
         fs::create_directories(out, ec);
         for (fs::directory_iterator it(out, ec), end; !ec && it != end; it.increment(ec))
             if (it->path().extension() == L".png") fs::remove(it->path(), ec);
@@ -823,6 +1388,8 @@ int Make(const std::wstring& outDir, const std::wstring& packDir, const std::vec
             if (e == ents.end()) continue;
             auto& defs = e->second;
             std::stable_sort(defs.begin(), defs.end(), [](const auto& a, const auto& b) {
+                std::array<int, 3> va = Engine(a.second), vb = Engine(b.second);
+                if (va != vb) return va > vb;
                 bool oa = a.first.find(".v1") != std::string::npos, ob = b.first.find(".v1") != std::string::npos;
                 return oa != ob ? !oa : a.first < b.first;
             });
@@ -830,19 +1397,7 @@ int Make(const std::wstring& outDir, const std::wstring& packDir, const std::vec
             bool found = false;
             for (const auto& def : defs) {
                 try {
-                    std::string tex = TextureOf(def.second), geo = GeometryOf(def.second);
-                    if (tex.empty() || geo.empty()) continue;
-                    std::vector<Face> faces;
-                    Faces(geos, geo, 0, faces);
-                    std::stable_sort(faces.begin(), faces.end(),
-                                     [](const Face& a, const Face& b) { return a.prio != b.prio ? a.prio < b.prio : a.area > b.area; });
-                    Image img;
-                    if (faces.empty() || !LoadTexture(index, tex, img)) continue;
-                    for (const Face& f : faces)
-                        if (Crop(img, f, cell)) {
-                            found = true;
-                            break;
-                        }
+                    found = MobCell(scene, id, def.second, cell);
                 } catch (...) {
                     found = false;
                 }

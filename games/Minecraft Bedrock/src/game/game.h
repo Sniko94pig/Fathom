@@ -23,6 +23,7 @@ void Frame(core::Model& m, ui::Menu& menu);
 void SetMenuState(bool open, bool focused);
 bool Filter(UINT msg, WPARAM w, LPARAM l);
 std::vector<std::string> TakeNotes();
+void SetFolder(const std::wstring& folder);
 void LoadKept(core::Model& m, const std::wstring& folder);
 bool HasKept();
 void KeptView(core::Model& m);

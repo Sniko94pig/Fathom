@@ -199,6 +199,7 @@ DWORD WINAPI MainThread(void*) {
         model.settingsPath = Utf8(dir + L"\\settings.json");
         model.backupSaves = [] { return BackupWorlds(); };
         model.openFolder = [] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+        game::SetFolder(dir);
         game::Wire(model);
         LoadSettingsFile();
         game::LoadKept(model, dir);
