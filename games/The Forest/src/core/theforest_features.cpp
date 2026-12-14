@@ -95,8 +95,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without waiting for the reload");
     Toggle(m, Combat, "Weapons", "no_recoil", "No weapon recoil", "The Forest has no weapon recoil, so there is nothing to turn off");
     Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "Faster swings, faster bow draw and shorter waits between shots", 1.0f, 5.0f, 1.0f);
-    Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "Melee weapons, arrows and bullets hit harder", 1.0f, 10.0f, 1.0f);
-    Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies and animals die from one hit");
+    Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "Enemies near you take more damage from every hit. Buildings and players are not affected", 1.0f, 10.0f, 1.0f);
+    Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies near you die from one hit. Buildings and players are not affected");
     Toggle(m, Combat, "Enemies", "block_every_hit", "Block every hit", "Hold block and face the enemy: every hit is fully blocked");
     Slider(m, Combat, "Enemies", "enemy_range", "Range", "For the buttons below", 5.0f, 200.0f, 50.0f, "%.0f m");
     Action(m, Combat, "Enemies", "kill_in_range", "Kill enemies in range", "Kills every enemy within the range", "Apply");
@@ -108,7 +108,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Building, "Building", "free_building", "Free building", "Build without logs, sticks, rocks or other materials");
     Action(m, Building, "Crafting", "free_crafting", "Free crafting", "Pick anything you can craft and get it without the items", "Open");
     Action(m, Building, "Blueprints", "fill_blueprints", "Fill blueprints",
-           "Finishes every blueprint you have placed. As a guest it uses your own items unless Free building is on", "Apply");
+           "Finishes the blueprints within 40 m of you. As a guest it uses your own items unless Free building is on", "Apply");
     Toggle(m, Building, "Trees", "one_hit_trees", "One hit trees", "Two swings fell any tree: the first starts the cut, the second drops it");
 
     Slider(m, World, "Time", "time_hour", "Hour", "Pick an hour, then press Set time", 0.0f, 23.0f, 12.0f, "%.0f:00");

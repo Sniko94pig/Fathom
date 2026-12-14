@@ -28,21 +28,10 @@ un::Fd itId("TheForest.Items.Item", "_id");
 un::Fd itAmmo("TheForest.Items.Item", "_ammoItemId");
 un::Fd itReload("TheForest.Items.Item", "_reloadDuration");
 un::Fd itCharge("TheForest.Items.Item", "_projectileMaxChargeDuration");
-un::Fd itPrefabs("TheForest.Items.Item", "_ammoPrefabs");
-un::Fd ipDefault("TheForest.Items.Item/ItemPrefabs", "_default");
-un::Fd ipList("TheForest.Items.Item/ItemPrefabs", "_prefabs");
-un::Fd ppPrefab("TheForest.Items.Item/PrefabPerBonus", "_prefab");
-un::Fn dbValid("TheForest.Items.ItemDatabase", "IsItemidValid", 1);
-un::Fn dbById("TheForest.Items.ItemDatabase", "ItemById", 1);
-un::Fd wiDamage("weaponInfo", "weaponDamage");
-un::Fd wiMain("weaponInfo", "mainTriggerScript");
 un::Fd wiAnim("weaponInfo", "animSpeed");
 un::Fd wiAnimTired("weaponInfo", "animTiredSpeed");
-un::Fn wiGetDamage("weaponInfo", "get_WeaponDamage", 0);
 un::Fd psBlock("PlayerStats", "blockDamagePercent");
-un::Fd adDamage("ArrowDamage", "damage");
 un::Fd cbAmmo("crossbowController", "_ammoId");
-un::Fd cbBolt("crossbowController", "_boltProjectile");
 un::Fd bcAmmo("TheForest.Items.World.BowController", "_ammoItemId");
 un::Fd bcReArm("TheForest.Items.World.BowController", "_reArmDelay");
 un::Fd lpScript("TheForest.Utils.LocalPlayer", "ScriptSetup");
@@ -64,6 +53,11 @@ un::Fd ehHealth("EnemyHealth", "Health");
 un::Fd ehDead("EnemyHealth", "deadBlock");
 un::Fd ehExplodeBlock("EnemyHealth", "explodeBlock");
 un::Fd ehAi("EnemyHealth", "ai");
+un::Fd ehMult("EnemyHealth", "damageMult");
+un::Fn ehHitReal("EnemyHealth", "HitReal", 1);
+un::Fd lpAnim("TheForest.Utils.LocalPlayer", "AnimControl");
+un::Fd pacTiredCheck("playerAnimatorControl", "tiredCheck");
+un::Fd pacTempTired("playerAnimatorControl", "tempTired");
 un::Fd aiMale("mutantAI", "male");
 un::Fd aiFemale("mutantAI", "female");
 un::Fn pheCreate("PlayerHitEnemy", "Create", {"Bolt.GlobalTargets"});
@@ -74,7 +68,9 @@ un::Fn pheType("PlayerHitEnemy", "set_getAttackerType", 1);
 un::Fn pheCombo("PlayerHitEnemy", "set_getCombo", 1);
 un::Fn evSend("Bolt.Event", "Send", 0);
 
-const float kOneHit = 10000.0f;
+const int kOneHit = 10000;
+const int kOneHitMult = 5000;
+const float kFoeRange = 60.0f;
 
 struct Held {
     Object* view = nullptr;
@@ -90,6 +86,7 @@ struct Gear {
 } gear;
 
 std::unordered_map<int, int> keep;
+std::unordered_map<int, double> waitUntil;
 double nextTop = 0;
 
 tf::Scaled reloadS, chargeS, reArmS, blockS;
@@ -100,19 +97,16 @@ struct Swing {
     double nextLookup = 0, nextSend = 0;
 } swing;
 
-struct Melee {
-    un::Hold main;
-    bool held = false;
-    float base = 0, written = 0;
-} melee;
-
-struct Arrow {
-    un::Hold obj;
-    int base = 0, written = 0;
+struct Foe {
+    un::Hold eh, go;
+    bool human = false;
+    bool multHeld = false;
+    int base = 1, written = 1;
+    int lastHealth = 0;
+    bool seen = false;
 };
-std::vector<Arrow> arrows;
-std::unordered_set<int> scannedAmmo;
-un::Hold scannedBolt;
+std::unordered_map<Object*, Foe> foes;
+double nextFoeScan = 0;
 
 struct Invis {
     un::Hold go;
@@ -197,17 +191,20 @@ bool AddAmmo(Object* inv, int id, int amount) {
     if (invWoosh.ok()) invWoosh.Call(inv, {&yes});
     bool ok = false;
     Object* r = invAdd.Call(inv, {&id, &amount, &yes, &no, nullptr}, &ok);
-    return ok && mono::Result<uint8_t>(r, 0) != 0;
+    bool added = ok && mono::Result<uint8_t>(r, 0) != 0;
+    if (!added && invWoosh.ok()) invWoosh.Call(inv, {&no});
+    return added;
 }
 
 void Ammo(const Ctx& c) {
     if (!c.on("unlimited_ammo") || c.w->dead) {
         keep.clear();
+        waitUntil.clear();
         return;
     }
-    if (c.now < nextTop || !invAmount.ok()) return;
-    nextTop = c.now + 0.1;
     Object* inv = c.w->inventory;
+    if (!inv || c.now < nextTop || !invAmount.ok()) return;
+    nextTop = c.now + 0.1;
     for (int id : AmmoIds()) {
         uint8_t no = 0;
         int n = invAmount.Val<int>(inv, {&id, &no}, -1);
@@ -219,7 +216,7 @@ void Ammo(const Ctx& c) {
             continue;
         }
         if (n > it->second) it->second = n;
-        else if (n < it->second) AddAmmo(inv, id, it->second - n);
+        else if (n < it->second && c.now >= waitUntil[id] && !AddAmmo(inv, id, it->second - n)) waitUntil[id] = c.now + 2.0;
     }
 }
 
@@ -271,7 +268,11 @@ void ReleaseSwing(const Held* h, double now) {
     swing.written = false;
     Object* fsm = swing.fsm.get();
     if (!un::Alive(fsm) || !h || !h->weapon) return;
-    WriteSwing(fsm, wiAnim.Get<float>(h->weapon, 0.0f), wiAnimTired.Get<float>(h->weapon, 0.0f), now, true);
+    float a = wiAnim.Get<float>(h->weapon, 0.0f), b = wiAnimTired.Get<float>(h->weapon, 0.0f);
+    if (!(a > 0.0f) || !(b > 0.0f)) return;
+    WriteSwing(fsm, a, b, now, true);
+    Object* anim = lpAnim.Static();
+    if (un::Alive(anim) && pacTiredCheck.Get<uint8_t>(anim, 0)) pacTempTired.Set<float>(anim, a);
 }
 
 void FireRate(const Ctx& c, const Held& h) {
@@ -294,99 +295,109 @@ void FireRate(const Ctx& c, const Held& h) {
     swing.written = true;
 }
 
-void ReleaseMelee() {
-    if (!melee.held) return;
-    Object* main = melee.main.get();
-    if (un::Alive(main) && wiDamage.Get<float>(main) == melee.written) wiDamage.Set<float>(main, melee.base);
-    melee.main.reset();
-    melee.held = false;
+std::vector<Object*> EnemyObjects(Object* mc, bool guest) {
+    std::vector<Object*> out;
+    std::unordered_set<Object*> seen;
+    auto scan = [&](un::Fd& list) {
+        for (Object* go : un::ListItems(list.Ref(mc)))
+            if (un::Alive(go) && seen.insert(go).second && un::ActiveInHierarchy(go)) out.push_back(go);
+    };
+    if (guest) scan(mcNet);
+    else
+        for (un::Fd& list : mcLists) scan(list);
+    return out;
 }
 
-void MeleeDamage(const Held& h, bool on, float mult, bool oneHit) {
-    Object* main = h.weapon ? tf::FieldObj(h.weapon, wiMain) : nullptr;
-    if (melee.held && (melee.main.get() != main || !on)) ReleaseMelee();
-    if (!on || !main || !wiGetDamage.ok()) return;
-    float base = wiGetDamage.Val<float>(h.weapon, {}, 0.0f);
-    if (!(base > 0.0f) || !std::isfinite(base)) return;
-    float want = oneHit ? kOneHit : std::min(base * mult, 100000.0f);
-    if (wiDamage.Get<float>(main) != want) wiDamage.Set<float>(main, want);
-    if (!melee.held) melee.main.set(main);
-    melee.held = true;
-    melee.base = base;
-    melee.written = want;
+void LetGo(Foe& f) {
+    Object* eh = f.eh.get();
+    if (f.multHeld && un::Alive(eh) && ehMult.Get<int>(eh, 0) == f.written) ehMult.Set<int>(eh, f.base);
+    f.multHeld = false;
 }
 
-void AddArrowComps(Object* root) {
-    un::Class* c = Cls("ArrowDamage");
-    if (!un::Alive(root) || !c) return;
-    for (Object* comp : un::ComponentsInChildren(root, c, true)) {
-        bool seen = false;
-        for (const Arrow& a : arrows)
-            if (a.obj.get() == comp) seen = true;
-        if (seen || arrows.size() >= 64) continue;
-        Arrow a;
-        a.obj.set(comp);
-        a.base = adDamage.Get<int>(comp, 0);
-        a.written = a.base;
-        arrows.push_back(std::move(a));
+void ReleaseFoes() {
+    for (auto& [key, f] : foes) LetGo(f);
+    foes.clear();
+}
+
+void ScanFoes(const Ctx& c) {
+    Object* mc = scMutants.Static();
+    for (auto& [key, f] : foes) f.seen = false;
+    if (un::Alive(mc)) {
+        for (Object* go : EnemyObjects(mc, false)) {
+            if (un::Dist(un::Position(go), c.w->pos) > kFoeRange) continue;
+            Object* eh = First(go, "EnemyHealth");
+            if (!eh) continue;
+            auto it = foes.find(eh);
+            if (it == foes.end()) {
+                if (foes.size() >= 128) continue;
+                Foe f;
+                f.eh.set(eh);
+                f.go.set(go);
+                Object* ai = tf::FieldObj(eh, ehAi);
+                f.human = ai && (aiMale.Get<uint8_t>(ai, 0) || aiFemale.Get<uint8_t>(ai, 0));
+                f.lastHealth = ehHealth.Get<int>(eh, 0);
+                it = foes.emplace(eh, std::move(f)).first;
+            }
+            it->second.seen = true;
+        }
     }
-}
-
-void CollectArrows() {
-    for (int id : AmmoIds()) {
-        if (!scannedAmmo.insert(id).second) continue;
-        if (!dbValid.ok() || !dbById.ok() || !dbValid.Bool(nullptr, {&id})) continue;
-        Object* item = dbById.Call(nullptr, {&id});
-        Object* prefabs = item ? itPrefabs.Ref(item) : nullptr;
-        if (!prefabs) continue;
-        AddArrowComps(ipDefault.Ref(prefabs));
-        for (Object* pp : un::ArrayItems(ipList.Ref(prefabs)))
-            if (pp) AddArrowComps(ppPrefab.Ref(pp));
-    }
-    Object* cross = gear.crossbow.get();
-    if (un::Alive(cross)) {
-        Object* bolt = cbBolt.Ref(cross);
-        if (un::Alive(bolt) && scannedBolt.get() != bolt) {
-            scannedBolt.set(bolt);
-            AddArrowComps(bolt);
+    for (auto it = foes.begin(); it != foes.end();) {
+        if (!it->second.seen) {
+            LetGo(it->second);
+            it = foes.erase(it);
+        } else {
+            ++it;
         }
     }
 }
 
-void ReleaseArrows() {
-    for (Arrow& a : arrows) {
-        Object* o = a.obj.get();
-        if (un::Alive(o) && adDamage.Get<int>(o, 0) == a.written) adDamage.Set<int>(o, a.base);
-    }
-    arrows.clear();
-    scannedAmmo.clear();
-    scannedBolt.reset();
-}
-
-void RangedDamage(bool on, float mult, bool oneHit) {
+void Damage(const Ctx& c) {
+    float mult = std::clamp(c.value("weapon_damage", 1.0f), 1.0f, 10.0f);
+    bool oneHit = c.on("one_hit_kill");
+    bool on = (oneHit || mult > 1.001f) && !c.guest() && !c.w->dead;
     if (!on) {
-        if (!arrows.empty()) ReleaseArrows();
+        if (!foes.empty()) ReleaseFoes();
         return;
     }
-    CollectArrows();
-    for (Arrow& a : arrows) {
-        Object* o = a.obj.get();
-        if (!un::Alive(o)) continue;
-        int cur = adDamage.Get<int>(o, 0);
-        if (cur != a.written) a.base = cur;
-        double want = oneHit ? (double)kOneHit : std::min((double)a.base * mult, 100000.0);
-        int w = std::max(a.base, (int)want);
-        if (cur != w) adDamage.Set<int>(o, w);
-        a.written = w;
+    if (c.now >= nextFoeScan) {
+        nextFoeScan = c.now + 0.5;
+        ScanFoes(c);
     }
-}
-
-void Damage(const Ctx& c, const Held& h) {
-    float mult = std::clamp(c.value("weapon_damage", 1.0f), 1.0f, 1000.0f);
-    bool oneHit = c.on("one_hit_kill");
-    bool on = (oneHit || mult > 1.001f) && !c.w->dead;
-    MeleeDamage(h, on, mult, oneHit);
-    RangedDamage(on, mult, oneHit);
+    for (auto it = foes.begin(); it != foes.end();) {
+        Foe& f = it->second;
+        Object* eh = f.eh.get();
+        if (!un::Alive(eh)) {
+            it = foes.erase(it);
+            continue;
+        }
+        if (f.human) {
+            int cur = ehMult.Get<int>(eh, 1);
+            if (!f.multHeld) {
+                f.multHeld = true;
+                f.base = cur;
+            } else if (cur != f.written) {
+                f.base = cur;
+            }
+            if (f.base <= 0) {
+                f.written = cur;
+                ++it;
+                continue;
+            }
+            int want = oneHit ? kOneHitMult : (int)std::lround(f.base * mult);
+            if (cur != want) ehMult.Set<int>(eh, want);
+            f.written = want;
+        } else {
+            int health = ehHealth.Get<int>(eh, 0);
+            bool dead = ehDead.Get<uint8_t>(eh, 0) != 0;
+            if (health < f.lastHealth && health >= 1 && !dead && ehHitReal.ok()) {
+                int extra = oneHit ? kOneHit : (int)std::lround((f.lastHealth - health) * (mult - 1.0f));
+                extra = std::clamp(extra, 0, kOneHit);
+                if (extra > 0) ehHitReal.Call(eh, {&extra});
+            }
+            f.lastHealth = ehHealth.Get<int>(eh, 0);
+        }
+        ++it;
+    }
 }
 
 void Block(const Ctx& c) {
@@ -429,19 +440,12 @@ void Queue(const Ctx& c, Job job) {
     float range = std::clamp(c.value("enemy_range", 50.0f), 1.0f, 500.0f);
     Vec3 me = c.w->pos;
     std::vector<std::pair<float, Object*>> found;
-    std::unordered_set<Object*> seen;
-    auto scan = [&](un::Fd& list) {
-        for (Object* go : un::ListItems(list.Ref(mc))) {
-            if (!un::Alive(go) || !seen.insert(go).second || !un::ActiveInHierarchy(go)) continue;
-            float d = un::Dist(un::Position(go), me);
-            if (!(d <= range)) continue;
-            if (!c.guest() && Dead(EnemyHealthOf(go))) continue;
-            found.push_back({d, go});
-        }
-    };
-    if (c.guest()) scan(mcNet);
-    else
-        for (un::Fd& list : mcLists) scan(list);
+    for (Object* go : EnemyObjects(mc, c.guest())) {
+        float d = un::Dist(un::Position(go), me);
+        if (!(d <= range)) continue;
+        if (!c.guest() && Dead(EnemyHealthOf(go))) continue;
+        found.push_back({d, go});
+    }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     targets.clear();
     for (const auto& f : found) {
@@ -466,7 +470,7 @@ void GuestKill(Object* go) {
     int targetsOnlyServer = 6;
     Object* ev = pheCreate.Call(nullptr, {&targetsOnlyServer});
     if (!ev) return;
-    int hit = (int)kOneHit, zero = 0;
+    int hit = kOneHit, zero = 0;
     pheTarget.Call(ev, {be});
     pheHit.Call(ev, {&hit});
     if (pheDir.ok()) pheDir.Call(ev, {&zero});
@@ -508,13 +512,13 @@ void Work(const Ctx& c) {
 
 void ReleaseAll(const Held* h, double now) {
     keep.clear();
+    waitUntil.clear();
     tf::Unscale(reloadS, itReload);
     tf::Unscale(chargeS, itCharge);
     tf::Unscale(reArmS, bcReArm);
     tf::Unscale(blockS, psBlock);
     ReleaseSwing(h, now);
-    ReleaseMelee();
-    ReleaseArrows();
+    ReleaseFoes();
     ReleaseInvis();
     targets.clear();
     gear = Gear();
@@ -522,7 +526,7 @@ void ReleaseAll(const Held* h, double now) {
 
 }
 
-bool Resolve() { return invSlots.ok() && wiDamage.ok(); }
+bool Resolve() { return invSlots.ok() && ehHealth.ok(); }
 
 bool Supported(const std::string& id) {
     static const char* const rows[] = {"unlimited_ammo", "no_reload",   "fire_rate",          "weapon_damage",      "one_hit_kill",
@@ -533,7 +537,9 @@ bool Supported(const std::string& id) {
     return false;
 }
 
-bool HostOnly(const std::string& id) { return id == "dismember_in_range" || id == "knockdown_in_range" || id == "invisibility"; }
+bool HostOnly(const std::string& id) {
+    return id == "weapon_damage" || id == "one_hit_kill" || id == "dismember_in_range" || id == "knockdown_in_range" || id == "invisibility";
+}
 
 bool SoloOnly(const std::string&) { return false; }
 
@@ -549,7 +555,7 @@ void Tick(const Ctx& c) {
     Ammo(c);
     NoReload(c);
     FireRate(c, h);
-    Damage(c, h);
+    Damage(c);
     Block(c);
     Invisibility(c);
     Work(c);

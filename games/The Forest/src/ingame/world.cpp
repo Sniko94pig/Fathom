@@ -218,9 +218,10 @@ void DoTeleport(const Ctx& c, const Teleport& t) {
     if (!un::Finite(target) || std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return;
     bool ok = false;
     float ground = Ground(target, ok);
-    bool toCave = false;
+    bool toCave = !ok && hereCave;
+    float caveDepth = hereCave ? 3.0f : 6.0f;
     if (!t.useZ) target.y = ok ? ground + 1.2f : std::max(here.y, 60.0f) + 2.0f;
-    else if (ok && ground - target.y > 6.0f) {
+    else if (ok && ground - target.y > caveDepth) {
         toCave = true;
         target.y += 1.0f;
     } else if (ok && target.y < ground + 0.3f) target.y = ground + 1.2f;

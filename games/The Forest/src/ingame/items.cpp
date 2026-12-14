@@ -271,8 +271,9 @@ void Tick(const Ctx& c) {
         }
     }
     if (!pendingSpawns.empty() && c.now >= nextSpawn) {
-        nextSpawn = c.now + 0.05;
-        for (int i = 0; i < 3 && !pendingSpawns.empty(); ++i) {
+        bool mp = c.w->session != core::Session::Solo;
+        nextSpawn = c.now + (mp ? 0.1 : 0.05);
+        for (int i = 0; i < (mp ? 1 : 3) && !pendingSpawns.empty(); ++i) {
             Request r = pendingSpawns.front();
             pendingSpawns.pop_front();
             SpawnOne(*c.w, r.id, r.amount);

@@ -43,6 +43,8 @@ struct Fill {
 };
 std::deque<Fill> fills;
 int fillCalls = 0;
+double nextGuestFill = 0;
+const float kFillRange = 40.0f;
 
 std::unordered_set<int> felled;
 double nextTree = 0;
@@ -68,7 +70,7 @@ void QueueFill(const Ctx& c) {
     int total = 0;
     for (Object* cs : un::FindAll(cls)) {
         if (fills.size() >= 300 || total >= 4000) break;
-        if (!Ready(cs)) continue;
+        if (!Ready(cs) || un::Dist(un::Position(cs), c.w->pos) > kFillRange) continue;
         Object* present = csPresent.Call(cs);
         std::vector<Object*> need = un::ListItems(csRequired.Ref(cs));
         size_t n = std::min(need.size(), (size_t)mono::Length(present));
@@ -86,12 +88,16 @@ void QueueFill(const Ctx& c) {
         f.cs.set(cs);
         fills.push_back(std::move(f));
     }
-    if (fills.empty()) c.Note("No blueprints to fill");
+    if (fills.empty()) c.Note("No blueprints within 40 m");
     else if (c.guest()) c.Note(std::to_string(fills.size()) + " blueprints. As a guest this uses your own items unless Free building is on");
     else c.Note("Filling " + std::to_string(fills.size()) + (fills.size() == 1 ? " blueprint" : " blueprints"));
 }
 
 void WorkFill(const Ctx& c) {
+    if (c.guest()) {
+        if (c.now < nextGuestFill) return;
+        nextGuestFill = c.now + 0.07;
+    }
     int budget = c.guest() ? 1 : 10;
     while (budget > 0 && !fills.empty()) {
         Fill& f = fills.front();
@@ -163,9 +169,10 @@ void Trees(const Ctx& c) {
         if (!un::Alive(chunk) || tcDelay.Get<uint8_t>(chunk, 0) == 0) continue;
         if (un::Dist(un::Position(chunk), c.w->pos) > 12.0f) continue;
         Object* th = TreeOf(chunk);
-        if (!th || !felled.insert(un::InstanceId(th)).second) continue;
+        if (!th || felled.count(un::InstanceId(th))) continue;
         if (c.w->session == core::Session::Solo) {
             if (thSpawned.Get<uint8_t>(th, 0) && thDamage.ok()) {
+                felled.insert(un::InstanceId(th));
                 thHealth.Set<int>(th, 1);
                 thDamage.Call(th);
             }
@@ -173,9 +180,9 @@ void Trees(const Ctx& c) {
         }
         Object* lod = thLod.ok() ? thLod.Call(th) : nullptr;
         if (!un::Alive(lod)) continue;
-        Object* tree = tcTree.Ref(chunk);
+        felled.insert(un::InstanceId(th));
         for (Object* other : chunks) {
-            if (!un::Alive(other) || (other != chunk && tcTree.Ref(other) != tree)) continue;
+            if (!un::Alive(other) || (other != chunk && TreeOf(other) != th)) continue;
             int index = ChunkIndex(other);
             if (index >= 1 && index <= 4) SendChunk(lod, index);
         }
