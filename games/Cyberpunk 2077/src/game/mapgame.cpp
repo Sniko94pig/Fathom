@@ -129,6 +129,20 @@ const char* KindIcon(cpmap::PlaceKind k) {
     case cpmap::PlaceKind::ClothingShop: return PIC_SHIRT;
     case cpmap::PlaceKind::Apartment: return PIC_APARTMENT;
     case cpmap::PlaceKind::Landmark: return PIC_MONUMENT;
+    case cpmap::PlaceKind::Food:
+    case cpmap::PlaceKind::Bar: return PIC_SHOP;
+    case cpmap::PlaceKind::Medpoint: return PIC_HOSPITAL;
+    case cpmap::PlaceKind::JunkShop: return PIC_TOOLBOX;
+    case cpmap::PlaceKind::MeleeShop: return PIC_BLADE;
+    case cpmap::PlaceKind::NetShop: return PIC_TERMINAL;
+    case cpmap::PlaceKind::Glamdoc:
+    case cpmap::PlaceKind::Fixer: return PIC_PERSON;
+    case cpmap::PlaceKind::CarDealer: return PIC_CAR;
+    case cpmap::PlaceKind::Tarot: return PIC_GEM;
+    case cpmap::PlaceKind::Stash: return PIC_CHEST;
+    case cpmap::PlaceKind::Psycho: return PIC_BOSS;
+    case cpmap::PlaceKind::Gig: return PIC_MISSION;
+    case cpmap::PlaceKind::Crime: return PIC_POLICE;
     default: return PIC_PIN;
     }
 }
@@ -138,7 +152,16 @@ core::MarkerType KindMarker(cpmap::PlaceKind k) {
     case cpmap::PlaceKind::FastTravel: return core::MarkerType::Vehicle;
     case cpmap::PlaceKind::Ripperdoc:
     case cpmap::PlaceKind::GunShop:
-    case cpmap::PlaceKind::ClothingShop: return core::MarkerType::Base;
+    case cpmap::PlaceKind::ClothingShop:
+    case cpmap::PlaceKind::Food:
+    case cpmap::PlaceKind::Bar:
+    case cpmap::PlaceKind::Medpoint:
+    case cpmap::PlaceKind::JunkShop:
+    case cpmap::PlaceKind::MeleeShop:
+    case cpmap::PlaceKind::NetShop:
+    case cpmap::PlaceKind::Glamdoc:
+    case cpmap::PlaceKind::Fixer:
+    case cpmap::PlaceKind::CarDealer: return core::MarkerType::Base;
     case cpmap::PlaceKind::Apartment: return core::MarkerType::Beacon;
     default: return core::MarkerType::Place;
     }
@@ -290,9 +313,8 @@ void BuildPlaces() {
         }
     }
     for (cpmap::DistrictArea& d : world.districts) d.name = district(d.name);
-    std::string ripperdoc = TextOr("UI-MappinTypes-RipperdocServicePoint", "Ripperdoc");
-    std::string gun = TextOr("UI-MappinTypes-GunServicePoint", "Gun shop");
-    std::string clothing = TextOr("UI-MappinTypes-ClothingServicePoint", "Clothing shop");
+    std::unordered_map<std::string, std::string> cats;
+    for (const cpmap::VariantInfo& v : cpmap::kVariants) cats[v.variant] = TextOr(v.key, v.fallback);
     std::string apartment = TextOr("UI-MappinTypes-Apartment", "Apartment");
     std::string rent = TextOr("UI-MappinTypes-ApartmentToPurchase", "Apartment for rent");
     std::string ft = TextOr("UI-MappinTypes-FastTravel", "Fast travel");
@@ -335,16 +357,6 @@ void BuildPlaces() {
             anchors.push_back({p.x, p.y, p.z, p.fx, p.fy});
             break;
         }
-        case cpmap::PlaceKind::Ripperdoc:
-        case cpmap::PlaceKind::GunShop:
-        case cpmap::PlaceKind::ClothingShop: {
-            if (closeTo(p, p.kind, 25.0f)) continue;
-            const std::string& cat = p.kind == cpmap::PlaceKind::Ripperdoc ? ripperdoc : p.kind == cpmap::PlaceKind::GunShop ? gun : clothing;
-            pl.name = area.empty() ? cat : cat + " - " + area;
-            pl.kind = p.kind;
-            group = p.kind == cpmap::PlaceKind::Ripperdoc ? 3 : p.kind == cpmap::PlaceKind::GunShop ? 4 : 5;
-            break;
-        }
         case cpmap::PlaceKind::Apartment: {
             if (closeTo(p, cpmap::PlaceKind::Apartment, 40.0f)) continue;
             const std::string& cat = p.variant == "Zzz05_ApartmentToPurchaseVariant" ? rent : apartment;
@@ -353,7 +365,15 @@ void BuildPlaces() {
             group = 2;
             break;
         }
-        default: continue;
+        default: {
+            const cpmap::VariantInfo* v = cpmap::FindVariant(p.variant);
+            if (!v || closeTo(p, p.kind, v->merge)) continue;
+            const std::string& cat = cats[v->variant];
+            pl.name = area.empty() ? cat : cat + " - " + area;
+            pl.kind = p.kind;
+            group = v->group;
+            break;
+        }
         }
         kept.push_back(pp);
         out.push_back({group, pl});
@@ -738,7 +758,7 @@ void MapInit(core::Model& m) {
         return cpmap::TypeKind::Unknown;
     });
     m.mapDrawn = true;
-    m.mapWords.chips = {"Fast travel", "Shops", "V's homes", "Landmarks"};
+    m.mapWords.chips = {"Fast travel", "Shops", "V's homes", "Places"};
     m.mapWords.empty = "Drawing the map from your game...";
     m.mapWords.photos = "";
     m.mapWords.photosMore = "";

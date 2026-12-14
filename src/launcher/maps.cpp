@@ -145,7 +145,14 @@ bool LoadS1(const fs::path& folder, Image& img) {
         std::string tag, kind;
         double px = 0, py = 0, pz = 0;
         if (!(ss >> tag >> kind >> px >> py >> pz) || tag != "place") continue;
-        int k = kind == "yours" ? 0 : kind == "forsale" ? 1 : kind == "building" ? 2 : -1;
+        int k = kind == "yours"      ? 0
+                : kind == "forsale"  ? 1
+                : kind == "building" ? 2
+                : kind == "deaddrop" ? 3
+                : kind == "supplier" ? 4
+                : kind == "atm"      ? 5
+                : kind == "payphone" ? 6
+                                     : -1;
         if (k < 0 || !std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) || std::fabs(px) > 1e6 || std::fabs(py) > 1e6 ||
             std::fabs(pz) > 1e6)
             continue;
@@ -161,7 +168,11 @@ bool LoadS1(const fs::path& folder, Image& img) {
         }
         for (char& ch : name)
             if ((unsigned char)ch < 32) ch = ' ';
-        if (name.empty()) name = k == 0 ? "Your property" : k == 1 ? "Property for sale" : "Building";
+        if (name.empty()) {
+            static const char* const fallback[7] = {"Your property", "Property for sale", "Building", "Dead drop", "Supplier meetup", "ATM",
+                                                    "Pay phone"};
+            name = fallback[k];
+        }
         img.places.push_back({k, name, (float)px, (float)pz, (float)-py});
     }
     return true;
@@ -309,7 +320,7 @@ void Run(Request r) {
             img.stamp = Stamp(g, r.folder[g]);
             if (!r.found[g]) img.note = "Schedule I is not installed on this PC.";
             else if (LoadS1(r.folder[g], img))
-                img.note = img.places.empty() ? "The game's own phone map, saved by the Fathom menu. Start Schedule I with Fathom once and its places, like your properties and the buildings you can go into, show here."
+                img.note = img.places.empty() ? "The game's own phone map, saved by the Fathom menu. Start Schedule I with Fathom once and its places, like your properties, the buildings you can go into, dead drops and ATMs, show here."
                                               : "The game's own phone map, saved by the Fathom menu.";
             else img.note = "Inject the Fathom menu into Schedule I once, and the map shows here.";
         } else if (g == TheForest) {

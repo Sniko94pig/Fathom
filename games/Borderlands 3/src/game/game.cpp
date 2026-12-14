@@ -63,7 +63,7 @@ double Now() {
 void InitScanRoots() {
     const char* names[(int)Scan::Count] = {"OakCharacter",  "OakVehicle",    "InventoryItemPickup", "LootableObject",        "LightProjectile",
                                            "OakActionAbility", "InventoryData", "ItemPoolData",        "ItemPoolExpansionData",
-                                           "InventoryBalanceData"};
+                                           "InventoryBalanceData", "VendingMachine", "QuickChange", "CatchARide", "LostLootMachine"};
     for (int k = 0; k < (int)Scan::Count; ++k) scanRoots[k] = ue::FindClass(names[k]);
 }
 

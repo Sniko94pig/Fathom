@@ -13,11 +13,14 @@ namespace {
 const Kind kSn1Kinds[] = {
     {"Lifepods", PIC_LIFEPOD, 255, 152, 64},     {"Wrecks", PIC_WRECK, 232, 196, 120},        {"Degasi bases", PIC_HABITAT, 120, 220, 140},
     {"Alien sites", PIC_ALIEN, 80, 226, 206},     {"Alien arches", PIC_PORTAL, 176, 142, 255}, {"Landmarks", PIC_FLAG, 255, 104, 124},
+    {"Data boxes", PIC_DATABOX, 90, 196, 255},    {"Cave entrances", PIC_CAVE, 222, 180, 120},
 };
 
 const Kind kSotfKinds[] = {
     {"Caves", PIC_CAVE, 222, 180, 120},              {"Snow caves", PIC_CAVE_SNOW, 190, 226, 255}, {"Bunkers", PIC_BUNKER, 90, 196, 255},
     {"Abandoned villages", PIC_HUTS, 236, 222, 140}, {"Cannibal villages", PIC_EFFIGY, 255, 100, 100},
+    {"Weapons", PIC_GUN, 255, 152, 64},              {"Gear and keycards", PIC_KEYCARD, 120, 226, 150},
+    {"3D printers", PIC_PRINTER, 190, 140, 255},
 };
 
 const Kind kSn2Kinds[] = {
@@ -32,24 +35,36 @@ const Kind kBl3Kinds[] = {
     {bl3map::kKinds[2].name, PIC_PERSON, bl3map::kKinds[2].r, bl3map::kKinds[2].g, bl3map::kKinds[2].b},
     {bl3map::kKinds[3].name, PIC_CHEST, bl3map::kKinds[3].r, bl3map::kKinds[3].g, bl3map::kKinds[3].b},
     {bl3map::kKinds[4].name, PIC_GEM, bl3map::kKinds[4].r, bl3map::kKinds[4].g, bl3map::kKinds[4].b},
+    {bl3map::kKinds[5].name, PIC_DATABOX, bl3map::kKinds[5].r, bl3map::kKinds[5].g, bl3map::kKinds[5].b},
+    {bl3map::kKinds[6].name, PIC_ALIEN, bl3map::kKinds[6].r, bl3map::kKinds[6].g, bl3map::kKinds[6].b},
+    {bl3map::kKinds[7].name, PIC_SIGNAL, bl3map::kKinds[7].r, bl3map::kKinds[7].g, bl3map::kKinds[7].b},
 };
 
 const Kind kGtavKinds[] = {
-    {"Homes", PIC_HOUSE, 120, 220, 140},                 {"Ammu-Nation", PIC_GUN, 255, 104, 124},
-    {"Car shops", PIC_GARAGE, 242, 200, 90},             {"Clothes, barbers and tattoos", PIC_SHIRT, 190, 140, 255},
-    {"Hospitals and police", PIC_EMERGENCY, 90, 196, 255}, {"Airports and docks", PIC_PLANE, 236, 236, 240},
-    {"Landmarks", PIC_MONUMENT, 255, 152, 64},           {"Countryside", PIC_MOUNTAIN, 140, 210, 110},
+    {"Homes", PIC_HOUSE, 120, 220, 140},                   {"Shops", PIC_SHOP, 242, 200, 90},
+    {"Hospitals and police", PIC_EMERGENCY, 90, 196, 255}, {"Landmarks", PIC_MONUMENT, 255, 152, 64},
+    {"Spaceship parts", PIC_ALIEN, 80, 226, 206},          {"Letter scraps", PIC_DATABOX, 236, 236, 240},
+    {"Nuclear waste", PIC_BLACKBOX, 140, 210, 110},        {"Stunt jumps", PIC_CAR, 255, 104, 124},
 };
 
 const Kind kTfKinds[] = {
     {"Caves", PIC_CAVE, 222, 180, 120},
     {"Landmarks", PIC_FLAG, 255, 104, 124},
+    {"Cannibal villages", PIC_EFFIGY, 255, 100, 100},
+    {"Plane crash spots", PIC_PLANE, 236, 236, 240},
+    {"Weapons", PIC_BLADE, 255, 152, 64},
+    {"Key items", PIC_KEYCARD, 90, 196, 255},
+    {"Ropes", PIC_TOOLBOX, 140, 210, 110},
 };
 
 const Kind kS1Kinds[] = {
     {"Your properties", PIC_HOUSE, 120, 220, 140},
     {"For sale", PIC_TAG, 242, 200, 90},
     {"Buildings", PIC_SHOP, 90, 196, 255},
+    {"Dead drops", PIC_CRATE, 255, 152, 64},
+    {"Supplier meetups", PIC_PERSON, 190, 140, 255},
+    {"ATMs", PIC_TERMINAL, 120, 226, 150},
+    {"Pay phones", PIC_SIGNAL, 255, 104, 124},
 };
 
 const Sheet kBl3Sheets[] = {

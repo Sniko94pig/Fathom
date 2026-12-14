@@ -37,8 +37,8 @@ static_assert(sizeof(URect) == 16, "Rect is 16 bytes");
 struct Refs {
     Class *app = nullptr, *mpu = nullptr, *property = nullptr, *building = nullptr, *door = nullptr, *image = nullptr, *sprite = nullptr,
           *texture = nullptr, *rectTransform = nullptr, *renderTexture = nullptr, *graphics = nullptr, *texture2d = nullptr,
-          *imageConversion = nullptr, *application = nullptr;
-    Fld appContent, appBg, appSprite, props, propName, propSpawn, propOwned, bName, bDoors, dAccess, dUsable;
+          *imageConversion = nullptr, *application = nullptr, *deadDrop = nullptr, *atm = nullptr, *payPhone = nullptr, *supplierSpot = nullptr;
+    Fld appContent, appBg, appSprite, props, propName, propSpawn, propOwned, bName, bDoors, dAccess, dUsable, ddList, ddName, ssList, ssName;
     Method *mapPos = nullptr, *imgSprite = nullptr, *spriteTex = nullptr, *spriteRect = nullptr, *texW = nullptr, *texH = nullptr,
            *rtRect = nullptr, *trPoint = nullptr, *trInverse = nullptr, *rtGet = nullptr, *rtRelease = nullptr, *rtActiveGet = nullptr,
            *rtActiveSet = nullptr, *blit = nullptr, *tex2dCtor = nullptr, *readPixels = nullptr, *encodePng = nullptr, *version = nullptr,
@@ -50,6 +50,7 @@ bool canPlaces = false, canBuildings = false, canPicture = false;
 struct Place {
     core::Location loc;
     core::MarkerType type = core::MarkerType::Place;
+    const char* key = "building";
 };
 
 struct Info {
@@ -218,7 +219,7 @@ void SavePlacesFile() {
         std::string name = p.loc.name;
         for (char& ch : name)
             if (ch == '\r' || ch == '\n') ch = ' ';
-        const char* kind = p.type == core::MarkerType::Base ? "yours" : p.type == core::MarkerType::Beacon ? "forsale" : "building";
+        const char* kind = p.type == core::MarkerType::Base ? "yours" : p.type == core::MarkerType::Beacon ? "forsale" : p.key;
         std::snprintf(buf, sizeof(buf), "place %s %.2f %.2f %.2f %s\n", kind, p.loc.x, p.loc.y, p.loc.z, name.c_str());
         text += buf;
     }
@@ -229,7 +230,7 @@ bool SamePlaces(const std::vector<Place>& a, const std::vector<Place>& b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
         const core::Location &x = a[i].loc, &y = b[i].loc;
-        if (a[i].type != b[i].type || x.name != y.name || std::fabs(x.x - y.x) > 0.25f || std::fabs(x.y - y.y) > 0.25f ||
+        if (a[i].type != b[i].type || std::strcmp(a[i].key, b[i].key) != 0 || x.name != y.name || std::fabs(x.x - y.x) > 0.25f || std::fabs(x.y - y.y) > 0.25f ||
             std::fabs(x.z - y.z) > 0.25f)
             return false;
     }
@@ -297,14 +298,54 @@ void BuildPlaces() {
             other.push_back(pl);
         }
     }
+    std::vector<Place> extra;
+    auto add = [&](const std::string& name, Object* o, const char* key, const char* icon) {
+        if (!un::Alive(o)) return;
+        Vec3 pos = un::Position(o);
+        if (!Finite(pos) || (std::fabs(pos.x) < 0.01f && std::fabs(pos.z) < 0.01f)) return;
+        for (const Place& e : extra)
+            if (std::strcmp(e.key, key) == 0 && std::hypot(e.loc.x - pos.x, e.loc.y + pos.z) < 2.0f) return;
+        Place pl;
+        pl.type = core::MarkerType::Place;
+        pl.key = key;
+        pl.loc = Loc(name, pos, icon);
+        extra.push_back(pl);
+    };
+    auto nameOr = [](Object* o, const Fld& f, const char* fallback) {
+        std::string n = Inst(f) ? StrOf(un::Ref(o, f)) : std::string();
+        while (!n.empty() && std::isspace((unsigned char)n.back())) n.pop_back();
+        return n.empty() ? std::string(fallback) : n;
+    };
+    if (R.deadDrop && R.ddList && R.ddList.isStatic)
+        for (Object* d : il2::ListItems(un::Static(R.ddList)))
+            if (un::Alive(d)) add("Dead drop: " + nameOr(d, R.ddName, "dead drop"), d, "deaddrop", PIC_CRATE);
+    if (R.supplierSpot && R.ssList && R.ssList.isStatic)
+        for (Object* l : il2::ListItems(un::Static(R.ssList)))
+            if (un::Alive(l)) add("Supplier meetup: " + nameOr(l, R.ssName, "meeting spot"), l, "supplier", PIC_PERSON);
+    if (R.atm)
+        for (Object* a : un::FindAll(R.atm, false)) add("ATM", a, "atm", PIC_TERMINAL);
+    if (R.payPhone)
+        for (Object* p : un::FindAll(R.payPhone, false)) add("Pay phone", p, "payphone", PIC_SIGNAL);
     auto byName = [](const Place& a, const Place& b) { return a.loc.name < b.loc.name; };
     std::sort(owned.begin(), owned.end(), byName);
     std::sort(sale.begin(), sale.end(), byName);
+    std::stable_sort(extra.begin(), extra.end(), [](const Place& a, const Place& b) {
+        int c = std::strcmp(a.key, b.key);
+        if (c != 0) return c < 0;
+        if (a.loc.name != b.loc.name) return a.loc.name < b.loc.name;
+        if (a.loc.x != b.loc.x) return a.loc.x < b.loc.x;
+        return a.loc.y < b.loc.y;
+    });
+    std::unordered_map<std::string, int> extraCount, extraSeen;
+    for (const Place& pl : extra) ++extraCount[pl.loc.name];
+    for (Place& pl : extra)
+        if (extraCount[pl.loc.name] > 1) pl.loc.name += " " + std::to_string(++extraSeen[pl.loc.name]);
     std::vector<Place> out;
-    out.reserve(owned.size() + sale.size() + other.size());
+    out.reserve(owned.size() + sale.size() + other.size() + extra.size());
     out.insert(out.end(), owned.begin(), owned.end());
     out.insert(out.end(), sale.begin(), sale.end());
     out.insert(out.end(), other.begin(), other.end());
+    out.insert(out.end(), extra.begin(), extra.end());
     shownAny = true;
     if (SamePlaces(out, places)) return;
     places = std::move(out);
@@ -537,6 +578,10 @@ bool Resolve(std::string&) {
     R.texture2d = un::C(kCore, "UnityEngine", "Texture2D");
     R.imageConversion = un::C("UnityEngine.ImageConversionModule", "UnityEngine", "ImageConversion");
     R.application = un::C(kCore, "UnityEngine", "Application");
+    R.deadDrop = un::C(kAsm, "ScheduleOne.Economy", "DeadDrop");
+    R.atm = un::C(kAsm, "ScheduleOne.Money", "ATM");
+    R.payPhone = un::C(kAsm, "ScheduleOne.Calling", "PayPhone");
+    R.supplierSpot = un::C(kAsm, "ScheduleOne.Economy", "SupplierLocation");
 
     R.appContent = un::F(R.app, "ContentRect");
     R.appBg = un::F(R.app, "BackgroundImage");
@@ -549,6 +594,10 @@ bool Resolve(std::string&) {
     R.bDoors = un::F(R.building, "Doors");
     R.dAccess = un::F(R.door, "AccessPoint");
     R.dUsable = un::F(R.door, "Usable");
+    R.ddList = un::F(R.deadDrop, "DeadDrops");
+    R.ddName = un::F(R.deadDrop, "DeadDropName");
+    R.ssList = un::F(R.supplierSpot, "AllLocations");
+    R.ssName = un::F(R.supplierSpot, "LocationName");
 
     R.mapPos = un::M(R.mpu, "GetMapPosition", {"UnityEngine.Vector3"});
     R.imgSprite = un::M(R.image, "get_sprite", 0);
@@ -577,6 +626,8 @@ bool Resolve(std::string&) {
                  R.tex2dCtor && R.readPixels && R.encodePng && un::E.cachedPtr;
     if (!canPlaces) LOG("map: properties were not found");
     if (!canBuildings) LOG("map: buildings were not found");
+    LOG("map: dead drops %s, supplier spots %s, ATMs %s, pay phones %s", R.ddList.isStatic ? "found" : "missing",
+        R.ssList.isStatic ? "found" : "missing", R.atm ? "found" : "missing", R.payPhone ? "found" : "missing");
     if (!canPicture) LOG("map: the phone map picture can't be saved");
     if (!CanTeleport()) LOG("map: teleport is not available");
     return true;

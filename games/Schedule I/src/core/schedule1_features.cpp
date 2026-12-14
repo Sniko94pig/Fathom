@@ -201,7 +201,7 @@ void BuildFeatures(Model& m) {
     m.settingsCard = "Schedule I";
 
     m.mapDrawn = true;
-    m.mapWords.chips = {"Cars", "Your places", "For sale", "Buildings"};
+    m.mapWords.chips = {"Cars", "Your places", "For sale", "Places"};
     m.mapWords.search = "Search places";
 
     m.gameName = "Schedule I";

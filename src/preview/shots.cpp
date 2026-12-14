@@ -353,7 +353,7 @@ void FillShotSheets(core::Model& m, int here) {
             sheets.push_back(ms);
         }
     }
-    static const char* icons[] = {PIC_SIGNPOST, PIC_BOSS, PIC_PERSON, PIC_CHEST, PIC_GEM};
+    static const char* icons[] = {PIC_SIGNPOST, PIC_BOSS, PIC_PERSON, PIC_CHEST, PIC_GEM, PIC_DATABOX, PIC_ALIEN, PIC_SIGNAL};
     m.mapSheets = sheets;
     m.sheetKinds.clear();
     for (int k = 0; k < bl3map::KindCount; ++k) {

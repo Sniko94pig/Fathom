@@ -208,6 +208,38 @@ bool Usable(const ue::FVector& v) {
            std::fabs(v.x) < 2.0e7f && std::fabs(v.y) < 2.0e7f && std::fabs(v.z) < 2.0e7f;
 }
 
+std::string ClassLetters(void* obj) {
+    std::string out;
+    for (char c : ue::Name(ue::ClassOf(obj)))
+        if (std::isalnum((unsigned char)c)) out.push_back((char)std::tolower((unsigned char)c));
+    return out;
+}
+
+struct StationKind {
+    const char* name;
+    const char* icon;
+};
+
+StationKind VendingKind(void* v) {
+    static const StationKind kinds[] = {{"Marcus Munitions", PIC_GUN}, {"Ammo Dump", PIC_CRATE}, {"Zed's Meds", PIC_HOSPITAL}, {"Crazy Earl", PIC_SHOP}};
+    ue::Prop tp = ue::FindProp(ue::ClassOf(v), "VendingMachineType");
+    int t = tp ? ue::At<uint8_t>(v, tp.offset) : -1;
+    if (t >= 0 && t < 4) return kinds[t];
+    std::string s = ClassLetters(v);
+    if (s.find("ammo") != std::string::npos) return kinds[1];
+    if (s.find("health") != std::string::npos || s.find("med") != std::string::npos) return kinds[2];
+    if (s.find("earl") != std::string::npos) return kinds[3];
+    return kinds[0];
+}
+
+std::string OtherChestName(void* c) {
+    if (ClassLetters(c).find("whitechest") != std::string::npos) return "Weapon chest";
+    std::string n = LootableName(c);
+    if (n == "Weapon chest" || n == "Weapon crate") return "Weapon chest";
+    if (n == "Lockbox" || n == "Strongbox" || n == "Safe") return n;
+    return {};
+}
+
 float BelowCeiling(const ue::FVector& p, float up) {
     TraceHitInfo h;
     if (!TraceHit({p.x, p.y, p.z + 10.0f}, {p.x, p.y, p.z + up}, h)) return p.z + up;
@@ -540,6 +572,45 @@ void BuildPlaces() {
         places.push_back({"Red chest", mx, my, w.z / 100.0f + 1.5f});
         fixedMarkers.push_back({core::MarkerType::DataBox, "Red chest", mx, my, w.z / 100.0f, 0, PIC_CHEST});
     }
+    int others = 0;
+    for (void* c : Objects(Scan::Lootables)) {
+        if (others >= 96) break;
+        if (!ue::Alive(c)) continue;
+        std::string n = OtherChestName(c);
+        if (n.empty()) continue;
+        ue::Prop sp = ue::FindProp(ue::ClassOf(c), st.guest ? "RepCurrentInteractiveState" : "CurrentInteractiveState");
+        if (sp && ue::At<uint8_t>(c, sp.offset) != 1) continue;
+        ue::FVector w = Location(c);
+        if (!Usable(w)) continue;
+        ++others;
+        float mx, my;
+        ToMap(w, mx, my);
+        places.push_back({n, mx, my, w.z / 100.0f + 1.5f});
+        fixedMarkers.push_back({core::MarkerType::DataBox, n, mx, my, w.z / 100.0f, 0, n == "Weapon chest" ? PIC_CHEST : PIC_LOCKER});
+    }
+    auto station = [&](Scan kind, int cap, const std::function<StationKind(void*)>& what) {
+        std::vector<ue::FVector> seen;
+        for (void* a : Objects(kind)) {
+            if ((int)seen.size() >= cap) break;
+            if (!ue::Alive(a)) continue;
+            ue::FVector w = Location(a);
+            if (!Usable(w)) continue;
+            bool dup = false;
+            for (const ue::FVector& s : seen)
+                if (std::hypot(s.x - w.x, s.y - w.y) < 200.0f && std::fabs(s.z - w.z) < 300.0f) dup = true;
+            if (dup) continue;
+            seen.push_back(w);
+            StationKind k = what(a);
+            float mx, my;
+            ToMap(w, mx, my);
+            places.push_back({k.name, mx, my, w.z / 100.0f + 1.5f});
+            fixedMarkers.push_back({core::MarkerType::Place, k.name, mx, my, w.z / 100.0f, 0, k.icon});
+        }
+    };
+    station(Scan::Vending, 48, VendingKind);
+    station(Scan::QuickChange, 16, [](void*) { return StationKind{"Quick-Change", PIC_SHIRT}; });
+    station(Scan::CatchARide, 24, [](void*) { return StationKind{"Catch-A-Ride", PIC_GARAGE}; });
+    station(Scan::LostLoot, 4, [](void*) { return StationKind{"Lost Loot machine", PIC_LOCKER}; });
     if (st.alone) {
         if (travels.empty() || (!travelsTagged && dlcDone)) BuildTravels();
         for (size_t i = 0; i < travels.size(); ++i) places.push_back({"Travel to " + travels[i].name, kTravelBase - (float)i * 10.0f, 0.0f, (float)i});

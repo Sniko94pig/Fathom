@@ -32,7 +32,23 @@ struct State {
 
 extern State st;
 
-enum class Scan { Characters, Vehicles, Pickups, Lootables, Projectiles, Abilities, InventoryData, ItemPools, PoolExpansions, Balances, Count };
+enum class Scan {
+    Characters,
+    Vehicles,
+    Pickups,
+    Lootables,
+    Projectiles,
+    Abilities,
+    InventoryData,
+    ItemPools,
+    PoolExpansions,
+    Balances,
+    Vending,
+    QuickChange,
+    CatchARide,
+    LostLoot,
+    Count
+};
 
 bool On(const char* id);
 float Value(const char* id);

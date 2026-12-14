@@ -51,11 +51,9 @@ std::string Lower(std::string s) {
 }
 
 PlaceKind VariantKind(const std::string& v) {
-    if (v == "ServicePointRipperdocVariant") return PlaceKind::Ripperdoc;
-    if (v == "ServicePointGunsVariant") return PlaceKind::GunShop;
-    if (v == "ServicePointClothesVariant") return PlaceKind::ClothingShop;
     if (v == "ApartmentVariant" || v == "Zzz05_ApartmentToPurchaseVariant") return PlaceKind::Apartment;
-    return PlaceKind::Other;
+    const VariantInfo* i = FindVariant(v);
+    return i ? i->kind : PlaceKind::Other;
 }
 
 void Journal(Archives& ar, std::unordered_map<uint32_t, std::string>& variants, const std::atomic<bool>* cancel) {
@@ -289,7 +287,7 @@ bool LoadPins(Archives& ar, std::vector<RawPin>& out, std::string& note, const s
     Journal(ar, variants, cancel);
     int poi = Poi(ar, variants, out);
     int ft = Terminals(ar, out, cancel);
-    note = std::to_string(ft) + " fast travel points, " + std::to_string(poi) + " shops and apartments";
+    note = std::to_string(ft) + " fast travel points, " + std::to_string(poi) + " shops, apartments and activities";
     return !out.empty();
 }
 
