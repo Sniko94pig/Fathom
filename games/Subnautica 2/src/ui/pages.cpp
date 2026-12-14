@@ -943,7 +943,8 @@ void Menu::MapView(ImVec2 b, float W, float H) {
     for (const core::Marker& k : m.markers) {
         if (k.type == MarkerType::Player || !showType[(int)k.type] || !Finds(findWords, k.name)) continue;
         ImVec2 sp = toScreen(k.x, k.y);
-        float d = std::hypot(sp.x - io.MousePos.x, sp.y - io.MousePos.y);
+        ImVec2 hp = MapPinHead(sp, S(12));
+        float d = std::min(std::hypot(sp.x - io.MousePos.x, sp.y - io.MousePos.y), std::hypot(hp.x - io.MousePos.x, hp.y - io.MousePos.y));
         if (hov && d < best) {
             best = d;
             hot = &k;
@@ -954,8 +955,9 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         ImVec2 sp = toScreen(k.x, k.y);
         bool h = hot == &k || (findOn && !mapRowHover.empty() && k.name == mapRowHover);
         const char* mi = MarkerIcon(k);
-        if (h) dl->AddCircle(sp, S(16), Accent(0.95f), 32, S(2));
-        MapBadge(dl, sp, h ? S(13) : S(11.5f), IconTint(mi), mi);
+        float r = h ? S(13.5f) : S(12);
+        if (h) dl->AddCircle(MapPinHead(sp, r), r + S(3.5f), Accent(0.95f), 32, S(2));
+        MapPin(dl, sp, r, IconTint(mi), mi);
     }
     if (me) {
         ImVec2 sp = toScreen(me->x, me->y);
@@ -1274,7 +1276,7 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
         dl->PushClipRect(a, q, true);
         dl->AddImage((ImTextureID)sh.texture, toScreen(0, 0), toScreen(1, 1));
         bool big = sheetRel >= 1.8f, names = sheetRel >= 3.2f;
-        float rad = big ? S(11) : S(5.5f);
+        float rad = big ? S(12) : S(5.5f);
         int hot = -1;
         float best = 1e9f;
         for (int i : onSheet) {
@@ -1282,6 +1284,10 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
             if (!visible(s)) continue;
             ImVec2 p = toScreen(s.u, s.v);
             float d = std::hypot(io.MousePos.x - p.x, io.MousePos.y - p.y);
+            if (big) {
+                ImVec2 hp = MapPinHead(p, rad);
+                d = std::min(d, std::hypot(io.MousePos.x - hp.x, io.MousePos.y - hp.y));
+            }
             if (hov && d < rad + S(4) && d < best) {
                 best = d;
                 hot = i;
@@ -1301,25 +1307,27 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
                 if (front != (pass == 1) || (!visible(s) && i != sheetPick && i != here)) continue;
                 ImVec2 p = toScreen(s.u, s.v);
                 if (!inView(p)) continue;
-                float r = front ? std::max(rad, S(12)) * (i == hot ? 1.12f : 1.0f) : rad;
+                float r = front ? std::max(rad, S(13.5f)) * (i == hot ? 1.1f : 1.0f) : rad;
+                bool pin = r >= S(8);
+                ImVec2 hp = pin ? MapPinHead(p, r) : p;
                 if (i == sheetPick || i == here) {
                     float t = (float)std::fmod(ImGui::GetTime(), 1.4) / 1.4f;
-                    dl->AddCircle(p, r + S(4) + t * S(14), Accent(0.8f * (1.0f - t)), 32, S(2));
-                    dl->AddCircle(p, r + S(3), White(0.95f), 32, S(2));
+                    dl->AddEllipse(p, ImVec2(S(6) + t * S(16), (S(6) + t * S(16)) * 0.42f), Accent(0.9f * (1.0f - t)), 0.0f, 32, S(2));
+                    dl->AddEllipse(p, ImVec2(S(7), S(3)), White(0.9f), 0.0f, 24, S(1.5f));
                 }
-                if (r >= S(8)) MapBadge(dl, p, r, kindTint(s.kind, 1.0f), kindIcon(s.kind));
+                if (pin) MapPin(dl, p, r, kindTint(s.kind, 1.0f), kindIcon(s.kind));
                 else MapPip(dl, p, r, kindTint(s.kind, 1.0f));
                 if (i == here) {
                     const char* yt = "You are in this area";
                     ImVec2 ts = Measure(T().semibold, 11, yt);
-                    ImVec2 pa(std::floor(p.x - ts.x * 0.5f - S(7)), std::floor(p.y - r - S(14) - ts.y - S(6)));
+                    ImVec2 pa(std::floor(p.x - ts.x * 0.5f - S(7)), std::floor(hp.y - r - S(14) - ts.y - S(6)));
                     ImVec2 pz(pa.x + ts.x + S(14), pa.y + ts.y + S(6));
                     dl->AddRectFilled(pa, pz, Accent());
                     Text(dl, T().semibold, 11, ImVec2(pa.x + S(7), pa.y + S(3)), White(), yt);
                 }
                 if (names || front) {
                     ImVec2 ts = Measure(T().medium, 12, s.name.c_str());
-                    ImVec2 tp(std::floor(p.x + r + S(6)), std::floor(p.y - ts.y * 0.5f));
+                    ImVec2 tp(std::floor(p.x + r + S(6)), std::floor(hp.y - ts.y * 0.5f));
                     if (front || room(ImVec2(tp.x - S(2), tp.y), ImVec2(tp.x + ts.x + S(6), tp.y + ts.y))) {
                         if (front) dl->AddRectFilled(ImVec2(tp.x - S(5), tp.y - S(3)), ImVec2(tp.x + ts.x + S(5), tp.y + ts.y + S(3)), Black(0.72f));
                         Text(dl, T().medium, 12, ImVec2(tp.x + 1, tp.y + 1), Black(0.85f), s.name.c_str());
