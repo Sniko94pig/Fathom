@@ -1,4 +1,5 @@
 #include "game/mcstructure.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -26,11 +27,18 @@ struct Tag {
     }
 };
 
+constexpr size_t kMaxTags = 500000;
+
 struct Reader {
     const uint8_t* p;
     size_t n, at = 0;
+    size_t tags = 0;
     bool bad = false;
 
+    bool Count() {
+        if (++tags > kMaxTags) bad = true;
+        return !bad;
+    }
     bool Need(size_t k) {
         if (bad || at + k > n) {
             bad = true;
@@ -71,7 +79,7 @@ struct Reader {
         if (Need(k)) at += k;
     }
 
-    void Payload(Tag& t, int depth) {
+    void Payload(Tag& t, int depth, bool keep) {
         if (depth > 64) {
             bad = true;
             return;
@@ -96,8 +104,10 @@ struct Reader {
                 bad = true;
                 break;
             }
-            t.ints.resize((size_t)len);
-            std::memcpy(t.ints.data(), p + at, (size_t)len * 4);
+            if (keep) {
+                t.ints.resize((size_t)len);
+                std::memcpy(t.ints.data(), p + at, (size_t)len * 4);
+            }
             at += (size_t)len * 4;
             break;
         }
@@ -116,21 +126,24 @@ struct Reader {
             }
             if (t.listType == Int) {
                 if (!Need((size_t)len * 4)) break;
-                t.ints.resize((size_t)len);
-                std::memcpy(t.ints.data(), p + at, (size_t)len * 4);
+                if (keep) {
+                    t.ints.resize((size_t)len);
+                    std::memcpy(t.ints.data(), p + at, (size_t)len * 4);
+                }
                 at += (size_t)len * 4;
                 break;
             }
-            if (len > 1000000) {
+            if (len > 1000000 || (size_t)len > n - at) {
                 bad = true;
                 break;
             }
-            t.kids.reserve((size_t)len);
+            if (keep) t.kids.reserve((std::min)((size_t)len, (size_t)1024));
             for (int32_t i = 0; i < len && !bad; ++i) {
+                if (keep && !Count()) break;
                 Tag k;
                 k.type = t.listType;
-                Payload(k, depth + 1);
-                t.kids.push_back(std::move(k));
+                Payload(k, depth + 1, keep);
+                if (keep) t.kids.push_back(std::move(k));
             }
             break;
         }
@@ -142,11 +155,13 @@ struct Reader {
                     bad = true;
                     break;
                 }
+                if (keep && !Count()) break;
                 Tag k;
                 k.type = ty;
                 k.name = Str();
-                Payload(k, depth + 1);
-                t.kids.push_back(std::move(k));
+                bool kk = keep && k.name != "entities" && k.name != "block_position_data";
+                Payload(k, depth + 1, kk);
+                if (kk) t.kids.push_back(std::move(k));
             }
             break;
         default: bad = true; break;
@@ -232,7 +247,7 @@ bool Load(const std::wstring& path, Structure& out, std::string& why) {
         return false;
     }
     root.name = r.Str();
-    r.Payload(root, 0);
+    r.Payload(root, 0, true);
     if (r.bad) {
         why = "the file is broken";
         return false;

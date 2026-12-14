@@ -3675,54 +3675,59 @@ void ImportFolder(std::vector<RBuild>& list) {
     size_t total = 0;
     for (const fs::path& p : files) {
         std::string name = U8(p.stem().wstring());
-        mcstructure::Structure st;
-        std::string why;
-        if (!mcstructure::Load(p.wstring(), st, why)) {
-            importSkipped.push_back(name + ": " + why);
-            LOG("schematic %s skipped: %s", name.c_str(), why.c_str());
-            continue;
+        try {
+            mcstructure::Structure st;
+            std::string why;
+            if (!mcstructure::Load(p.wstring(), st, why)) {
+                importSkipped.push_back(name + ": " + why);
+                LOG("schematic %s skipped: %s", name.c_str(), why.c_str());
+                continue;
+            }
+            if (total + st.cells.size() > 6000000) {
+                importSkipped.push_back(name + ": too many blocks in all your builds together");
+                LOG("schematic %s skipped: too many blocks together", name.c_str());
+                continue;
+            }
+            RBuild rb;
+            std::string slug;
+            for (char c : name) slug += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
+            if (slug.size() > 40) slug.resize(40);
+            slug = "my_" + slug;
+            std::string base = slug;
+            for (int n = 2; used.count(slug); ++n) slug = base + "_" + std::to_string(n);
+            used.insert(slug);
+            rb.id = slug;
+            rb.name = name.empty() ? std::string("My build") : name;
+            rb.category = "My builds";
+            rb.imported = true;
+            rb.w = st.w;
+            rb.h = st.h;
+            rb.d = st.d;
+            for (const mcstructure::Block& pb : st.palette) {
+                RBlock kb;
+                kb.id = pb.name;
+                kb.states = pb.states;
+                Tint(kb);
+                rb.blocks.push_back(std::move(kb));
+            }
+            size_t solid = 0;
+            for (int y = 0; y < st.h; ++y)
+                for (int z = 0; z < st.d; ++z)
+                    for (int x = 0; x < st.w; ++x) {
+                        int32_t k = st.cells[((size_t)x * st.h + y) * st.d + z];
+                        if (k < 0 || rb.blocks[(size_t)k].id == "minecraft:structure_void") continue;
+                        rb.cells.push_back({x, y, z, k});
+                        if (!rb.blocks[(size_t)k].air) ++solid;
+                    }
+            total += rb.cells.size();
+            rb.hint = "Your own build from the schematics folder, " + std::to_string(solid) + " blocks";
+            LOG("schematic %s loaded: %d x %d x %d, %zu blocks", name.c_str(), st.w, st.h, st.d, solid);
+            list.push_back(std::move(rb));
+            ++importedCount;
+        } catch (...) {
+            importSkipped.push_back(name + ": the file is broken");
+            LOG("schematic %s skipped: the file is broken", name.c_str());
         }
-        if (total + st.cells.size() > 6000000) {
-            importSkipped.push_back(name + ": too many blocks in all your builds together");
-            LOG("schematic %s skipped: too many blocks together", name.c_str());
-            continue;
-        }
-        RBuild rb;
-        std::string slug;
-        for (char c : name) slug += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
-        if (slug.size() > 40) slug.resize(40);
-        slug = "my_" + slug;
-        std::string base = slug;
-        for (int n = 2; used.count(slug); ++n) slug = base + "_" + std::to_string(n);
-        used.insert(slug);
-        rb.id = slug;
-        rb.name = name.empty() ? std::string("My build") : name;
-        rb.category = "My builds";
-        rb.imported = true;
-        rb.w = st.w;
-        rb.h = st.h;
-        rb.d = st.d;
-        for (const mcstructure::Block& pb : st.palette) {
-            RBlock kb;
-            kb.id = pb.name;
-            kb.states = pb.states;
-            Tint(kb);
-            rb.blocks.push_back(std::move(kb));
-        }
-        size_t solid = 0;
-        for (int y = 0; y < st.h; ++y)
-            for (int z = 0; z < st.d; ++z)
-                for (int x = 0; x < st.w; ++x) {
-                    int32_t k = st.cells[((size_t)x * st.h + y) * st.d + z];
-                    if (k < 0 || rb.blocks[(size_t)k].id == "minecraft:structure_void") continue;
-                    rb.cells.push_back({x, y, z, k});
-                    if (!rb.blocks[(size_t)k].air) ++solid;
-                }
-        total += rb.cells.size();
-        rb.hint = "Your own build from the schematics folder, " + std::to_string(solid) + " blocks";
-        LOG("schematic %s loaded: %d x %d x %d, %zu blocks", name.c_str(), st.w, st.h, st.d, solid);
-        list.push_back(std::move(rb));
-        ++importedCount;
     }
 }
 
