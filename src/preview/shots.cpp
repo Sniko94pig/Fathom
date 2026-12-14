@@ -252,6 +252,39 @@ void LoadShotPicture(const std::string& path, launcher::MapPic& pic, const char*
     pic.h = (float)h;
 }
 
+void LoadShotCovers(launcher::Home& home) {
+    static std::unordered_map<long long, launcher::Art> loaded;
+    static bool done = false;
+    if (!done) {
+        done = true;
+        char* dir = nullptr;
+        size_t len = 0;
+        if (_dupenv_s(&dir, &len, "FATHOM_SHOT_ART") || !dir) return;
+        std::string base = dir;
+        free(dir);
+        for (const launcher::GameDef& g : launcher::Games()) {
+            std::string path = base + "/" + std::to_string(g.appId) + "_capsule.jpg";
+            int w = 0, h = 0, n = 0;
+            unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
+            if (!px) continue;
+            ImTextureData* t = IM_NEW(ImTextureData)();
+            t->Format = ImTextureFormat_RGBA32;
+            t->Width = w;
+            t->Height = h;
+            t->BytesPerPixel = 4;
+            t->Pixels = (unsigned char*)IM_ALLOC((size_t)w * h * 4);
+            std::memcpy(t->Pixels, px, (size_t)w * h * 4);
+            stbi_image_free(px);
+            launcher::Art a;
+            a.tex = (ImTextureID)(intptr_t)t;
+            a.w = (float)w;
+            a.h = (float)h;
+            loaded[launcher::ArtKey(g.appId, launcher::art::Capsule)] = a;
+        }
+    }
+    for (const auto& [k, a] : loaded) home.art[k] = a;
+}
+
 void LoadShotMaps(launcher::Home& home) {
     static launcher::MapPic pics[launcher::maps::Count];
     static std::vector<launcher::MapPic> sheets;
@@ -271,6 +304,7 @@ void LoadShotMaps(launcher::Home& home) {
     }
     for (int g = 0; g < launcher::maps::Count; ++g) home.mapPics[g] = pics[g];
     home.mapSheets[launcher::maps::Borderlands3] = sheets;
+    LoadShotCovers(home);
 }
 #endif
 
@@ -1885,7 +1919,17 @@ int main(int argc, char** argv) {
         break;
     }
 
+    std::string only;
+    {
+        char* v = nullptr;
+        size_t len = 0;
+        if (!_dupenv_s(&v, &len, "FATHOM_SHOT_ONLY") && v) {
+            only = v;
+            free(v);
+        }
+    }
     for (const Shot& shot : shots) {
+        if (!only.empty() && only != shot.name) continue;
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;

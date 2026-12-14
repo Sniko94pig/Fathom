@@ -138,7 +138,7 @@ private:
     void ReadFound();
     void SaveFound();
     const Art* Find(int appId, int kind) const;
-    const Art* MapArt(int g) const;
+    const Art* MapArt(int g, int kind) const;
 };
 
 long long ArtKey(int appId, int kind);

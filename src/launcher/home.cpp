@@ -119,11 +119,14 @@ const Art* Home::Find(int appId, int kind) const {
     return it != art.end() && it->second.tex ? &it->second : nullptr;
 }
 
-const Art* Home::MapArt(int g) const {
+int MapGameIndex(int g) {
     static const char* const ids[maps::Count] = {"subnautica", "subnautica2", "sonsoftheforest", "borderlands3", "gtav", "schedule1", "theforest"};
-    if (g < 0 || g >= maps::Count) return nullptr;
-    int i = FindGame(ids[g]);
-    return i >= 0 ? Find(Games()[i].appId, art::Hero) : nullptr;
+    return g < 0 || g >= maps::Count ? -1 : FindGame(ids[g]);
+}
+
+const Art* Home::MapArt(int g, int kind) const {
+    int i = MapGameIndex(g);
+    return i >= 0 ? Find(Games()[i].appId, kind) : nullptr;
 }
 
 void Home::Draw() {
@@ -328,13 +331,14 @@ void Home::DrawMapList() {
     }
     float gap = S(16), top = o.y + S(56);
     int cols = w >= S(600) ? 3 : 2;
-    float cw = std::floor((w - gap * (cols - 1)) / cols), ph = std::floor(cw * 0.66f), ch = ph + S(64);
+    float cw = std::floor((w - gap * (cols - 1)) / cols), ch = std::floor(cw * 0.66f) + S(64), r = S(12);
     if (shown.empty()) Text(dl, T().regular, 13, ImVec2(o.x, top + S(8)), White(0.45f), "No map or place matches your search.");
+    ImVec4 shade = ImGui::ColorConvertU32ToFloat4(Bg(1.0f));
     for (int n = 0; n < (int)shown.size(); ++n) {
         const int g = shown[n];
         const MapPic& pic = mapPics[g];
         int sc = 0;
-        const mapdata::Sheet* sheets = mapdata::Sheets(g, sc);
+        mapdata::Sheets(g, sc);
         ImVec2 a(o.x + (n % cols) * (cw + gap), top + (n / cols) * (ch + gap));
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(g);
@@ -343,57 +347,64 @@ void Home::DrawMapList() {
         float hv = Ease(ImGui::GetID("hover"), hov ? 1.0f : 0.0f, 18.0f);
         ImGui::PopID();
         float lift = std::floor(hv * S(3));
-        ImVec2 pa(a.x, a.y - lift), pb(a.x + cw, a.y + ph - lift);
-        dl->AddRectFilled(pa, pb, sc > 0 && pic.bg ? pic.bg : ImGui::GetColorU32(ImVec4(0.027f, 0.063f, 0.122f, 1.0f)));
-        if (const Art* hero = MapArt(g)) Cover(dl, *hero, pa, pb, 0.0f, White(0.16f));
+        ImVec2 pa(a.x, a.y - lift), pb(a.x + cw, a.y + ch - lift);
+        dl->AddRectFilled(pa, pb, sc > 0 && pic.bg ? pic.bg : ImGui::GetColorU32(ImVec4(0.027f, 0.063f, 0.122f, 1.0f)), r);
         if (pic.tex && pic.w > 0 && pic.h > 0) {
             float zoom = 1.0f + 0.05f * hv;
-            float ar = (pb.x - pa.x) / (pb.y - pa.y), pr = pic.w / pic.h;
+            float ar = cw / ch, pr = pic.w / pic.h;
             float uw = std::min(1.0f, ar / pr) / zoom, vh = std::min(1.0f, pr / ar) / zoom;
-            dl->AddImage(pic.tex, pa, pb, ImVec2(0.5f - uw * 0.5f, 0.5f - vh * 0.5f), ImVec2(0.5f + uw * 0.5f, 0.5f + vh * 0.5f));
+            dl->AddImageRounded(pic.tex, pa, pb, ImVec2(0.5f - uw * 0.5f, 0.5f - vh * 0.5f), ImVec2(0.5f + uw * 0.5f, 0.5f + vh * 0.5f), IM_COL32_WHITE, r);
         } else {
-            Icon(dl, ImVec2((pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f - S(10)), S(34), White(0.18f), ICON_MAP);
+            float my = pa.y + (ch - S(72)) * 0.5f;
+            Icon(dl, ImVec2((pa.x + pb.x) * 0.5f, my - S(10)), S(34), White(0.18f), ICON_MAP);
             const char* msg = !mapStatus[g].empty() ? mapStatus[g].c_str() : pic.loaded ? "Not drawn yet" : "Loading\xe2\x80\xa6";
             ImVec2 ms = Measure(T().regular, 12, msg);
-            Text(dl, T().regular, 12, ImVec2(std::floor((pa.x + pb.x - ms.x) * 0.5f), (pa.y + pb.y) * 0.5f + S(18)), White(0.45f), msg);
+            Text(dl, T().regular, 12, ImVec2(std::floor((pa.x + pb.x - ms.x) * 0.5f), my + S(18)), White(0.45f), msg);
         }
-        dl->AddRectFilledMultiColor(ImVec2(pa.x, pb.y - ph * 0.35f), pb, Bg(0.0f), Bg(0.0f), Bg(0.85f), Bg(0.85f));
-        dl->AddRect(pa, pb, hv > 0.01f ? Mix(ImVec4(1, 1, 1, 0.07f), T().accent, hv, 0.9f) : White(0.07f));
-        dl->AddRectFilled(ImVec2(pa.x, pb.y - S(4)), pb, Accent(0.35f + 0.65f * hv));
-        std::string many = std::to_string(sc) + " maps";
-        const char* badge = !pic.tex ? (pic.loaded ? "Not drawn yet" : "Loading") : sc > 0 ? many.c_str() : pic.partial ? "Partly drawn" : "Full map";
-        ImVec2 bs = MeasureUpper(T().semibold, 10, badge);
-        ImVec2 ba(pa.x + S(10), pa.y + S(10)), bb(ba.x + bs.x + S(18), ba.y + S(20));
-        ImU32 bcol = !pic.tex ? Black(0.72f) : pic.partial ? ImGui::GetColorU32(ImVec4(0.98f, 0.74f, 0.30f, 1.0f)) : Accent();
-        Para(dl, ba, bb, bcol);
-        Upper(dl, T().semibold, 10, ImVec2(ba.x + S(9), ba.y + (S(20) - bs.y) * 0.5f), pic.partial && pic.tex ? Black(0.9f) : White(0.95f), badge);
         {
-            float titleW = cw - S(28), titleSize = 18.0f;
-            while (titleSize > 14.0f && MeasureUpper(T().semibold, titleSize, mapdata::Title(g)).x > titleW) titleSize -= 1.0f;
-            UpperFit(dl, T().semibold, titleSize, ImVec2(pa.x + S(14), pb.y - S(36)), titleW, White(0.98f), mapdata::Title(g));
+            float gy = pb.y - std::floor(ch * 0.6f);
+            int v0 = dl->VtxBuffer.Size;
+            dl->AddRectFilled(ImVec2(pa.x, gy), pb, IM_COL32_WHITE, r, ImDrawFlags_RoundCornersBottom);
+            for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
+                ImDrawVert& v = dl->VtxBuffer[i];
+                float t = std::clamp((v.pos.y - gy) / (pb.y - gy), 0.0f, 1.0f);
+                float al = ((v.col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f * 0.9f * t;
+                v.col = ImGui::ColorConvertFloat4ToU32(ImVec4(shade.x, shade.y, shade.z, al));
+            }
         }
-        int kc = 0, pc = 0;
-        const mapdata::Kind* kinds = mapdata::Kinds(g, kc);
-        const mapdata::Place* places = mapdata::Places(g, pc);
-        std::string line;
-        for (int k = 0; k < kc; ++k) {
-            int n = 0;
-            for (int i = 0; i < pc; ++i) n += places[i].kind == k;
-            if (!line.empty()) line += "  \xc2\xb7  ";
-            line += std::to_string(n) + " " + Lower(kinds[k].name);
+        dl->AddRect(pa, pb, hv > 0.01f ? Mix(ImVec4(1, 1, 1, 0.08f), T().accent, hv, 0.9f) : White(0.08f), r, hv > 0.01f ? S(1.5f) : 1.0f);
+        std::string many = std::to_string(sc) + " maps";
+        const char* badge = !pic.tex ? (pic.loaded ? "Not drawn yet" : "Loading") : sc > 0 ? many.c_str() : pic.partial ? "Partly drawn" : nullptr;
+        if (badge) {
+            ImVec2 bs = MeasureUpper(T().semibold, 10, badge);
+            ImVec2 ba(pa.x + S(12), pa.y + S(12)), bb(ba.x + bs.x + S(14), ba.y + S(19));
+            bool dark = !pic.tex;
+            ImU32 bcol = dark ? Black(0.72f) : pic.partial && sc <= 0 ? ImGui::GetColorU32(ImVec4(0.98f, 0.74f, 0.30f, 1.0f)) : White(0.96f);
+            dl->AddRectFilled(ba, bb, bcol, S(4));
+            Upper(dl, T().semibold, 10, ImVec2(ba.x + S(7), ba.y + (S(19) - bs.y) * 0.5f), dark ? White(0.95f) : IM_COL32(12, 14, 20, 255), badge);
         }
-        if (line.empty())
-            line = pic.partial ? "Shows the places you have been to"
-                 : g == mapdata::ScheduleI ? "Places show after you start the game with Fathom once"
-                                           : "No places marked for this game yet";
-        float ly = a.y + ph + S(12);
-        float x = a.x;
-        for (int k = 0; k < kc && k < 6; ++k) {
-            Icon(dl, ImVec2(x + S(7), ly + S(8)), S(14), IM_COL32(kinds[k].r, kinds[k].g, kinds[k].b, 255), kinds[k].icon);
-            x += S(17);
+        float is = S(44), ir = S(9);
+        ImVec2 ia(pa.x + S(14), pb.y - S(14) - is), ib(ia.x + is, ia.y + is);
+        int gd = MapGameIndex(g);
+        if (const Art* cap = MapArt(g, art::Capsule)) Cover(dl, *cap, ia, ib, ir, IM_COL32_WHITE);
+        else if (gd >= 0) Placeholder(dl, ia, ib, Games()[gd], ir);
+        else {
+            dl->AddRectFilled(ia, ib, White(0.10f), ir);
+            Icon(dl, ImVec2((ia.x + ib.x) * 0.5f, (ia.y + ib.y) * 0.5f), S(20), White(0.6f), ICON_MAP);
         }
-        TextFit(dl, T().regular, 12, ImVec2(x + (kc ? S(4) : 0), ly), a.x + cw - x - S(4), White(0.6f), line.c_str());
-        TextFit(dl, T().regular, 11.5f, ImVec2(a.x, ly + S(22)), cw, White(0.38f), pc ? (std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string()) + ", click to open").c_str() : sc > 0 ? (many + ", click to open").c_str() : "Click to open");
+        dl->AddRect(ia, ib, White(0.16f), ir);
+        int pc = 0;
+        mapdata::Places(g, pc);
+        std::string sub = pc ? std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string())
+                        : pic.partial ? std::string("Shows the places you have been to")
+                        : g == mapdata::ScheduleI ? std::string("Places show after you play once with Fathom")
+                                                  : std::string("No places marked yet");
+        float tx = ib.x + S(12), tw = pb.x - S(14) - tx;
+        ImVec2 ts = Measure(T().semibold, 17, mapdata::Title(g));
+        float th = ts.y + S(2) + S(14);
+        float ty = std::floor((ia.y + ib.y - th) * 0.5f);
+        TextFit(dl, T().semibold, 17, ImVec2(tx, ty), tw, White(0.98f), mapdata::Title(g));
+        TextFit(dl, T().regular, 12, ImVec2(tx, ty + ts.y + S(2)), tw, White(0.62f), sub.c_str());
         if (clicked) {
             mapGame = g;
             mapSearch = q.empty() || Lower(mapdata::Title(g)).find(q) != std::string::npos ? std::string() : mapListSearch;
@@ -738,7 +749,6 @@ void Home::DrawMapView() {
         cv = std::clamp(cv, 0.0f, 1.0f);
         auto toScreen = [&](float u, float v) { return ImVec2(c.x + (u - cu) * pic.w * zoom, c.y + (v - cv) * pic.h * zoom); };
         dl->PushClipRect(a, b, true);
-        if (const Art* hero = MapArt(gi)) Cover(dl, *hero, toScreen(0, 0), toScreen(1, 1), 0.0f, White(0.16f));
         dl->AddImage(pic.tex, toScreen(0, 0), toScreen(1, 1));
         std::vector<ImVec4> used;
         auto room = [&](ImVec2 p0, ImVec2 p1) {
