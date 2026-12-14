@@ -331,7 +331,7 @@ void Home::DrawMapList() {
     }
     float gap = S(16), top = o.y + S(56);
     int cols = w >= S(600) ? 3 : 2;
-    float cw = std::floor((w - gap * (cols - 1)) / cols), ch = std::floor(cw * 0.66f) + S(64), r = S(12);
+    float cw = std::floor((w - gap * (cols - 1)) / cols), ch = std::floor(cw * 0.78f), r = S(12);
     if (shown.empty()) Text(dl, T().regular, 13, ImVec2(o.x, top + S(8)), White(0.45f), "No map or place matches your search.");
     ImVec4 shade = ImGui::ColorConvertU32ToFloat4(Bg(1.0f));
     for (int n = 0; n < (int)shown.size(); ++n) {
@@ -355,7 +355,7 @@ void Home::DrawMapList() {
             float uw = std::min(1.0f, ar / pr) / zoom, vh = std::min(1.0f, pr / ar) / zoom;
             dl->AddImageRounded(pic.tex, pa, pb, ImVec2(0.5f - uw * 0.5f, 0.5f - vh * 0.5f), ImVec2(0.5f + uw * 0.5f, 0.5f + vh * 0.5f), IM_COL32_WHITE, r);
         } else {
-            float my = pa.y + (ch - S(72)) * 0.5f;
+            float my = pa.y + (ch - S(90)) * 0.5f;
             Icon(dl, ImVec2((pa.x + pb.x) * 0.5f, my - S(10)), S(34), White(0.18f), ICON_MAP);
             const char* msg = !mapStatus[g].empty() ? mapStatus[g].c_str() : pic.loaded ? "Not drawn yet" : "Loading\xe2\x80\xa6";
             ImVec2 ms = Measure(T().regular, 12, msg);
@@ -383,8 +383,8 @@ void Home::DrawMapList() {
             dl->AddRectFilled(ba, bb, bcol, S(4));
             Upper(dl, T().semibold, 10, ImVec2(ba.x + S(7), ba.y + (S(19) - bs.y) * 0.5f), dark ? White(0.95f) : IM_COL32(12, 14, 20, 255), badge);
         }
-        float is = S(44), ir = S(9);
-        ImVec2 ia(pa.x + S(14), pb.y - S(14) - is), ib(ia.x + is, ia.y + is);
+        float is = S(58), ir = S(12);
+        ImVec2 ia(pa.x + S(16), pb.y - S(16) - is), ib(ia.x + is, ia.y + is);
         int gd = MapGameIndex(g);
         if (const Art* cap = MapArt(g, art::Capsule)) Cover(dl, *cap, ia, ib, ir, IM_COL32_WHITE);
         else if (gd >= 0) Placeholder(dl, ia, ib, Games()[gd], ir);
@@ -395,16 +395,35 @@ void Home::DrawMapList() {
         dl->AddRect(ia, ib, White(0.16f), ir);
         int pc = 0;
         mapdata::Places(g, pc);
-        std::string sub = pc ? std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string())
-                        : pic.partial ? std::string("Shows the places you have been to")
-                        : g == mapdata::ScheduleI ? std::string("Places show after you play once with Fathom")
-                                                  : std::string("No places marked yet");
-        float tx = ib.x + S(12), tw = pb.x - S(14) - tx;
-        ImVec2 ts = Measure(T().semibold, 17, mapdata::Title(g));
-        float th = ts.y + S(2) + S(14);
+        std::string sub = pc ? std::to_string(pc) + " places" : pic.partial ? std::string("Places you've been") : std::string("No places yet");
+        float tx = ib.x + S(14), tw = pb.x - S(16) - tx;
+        const char* title = mapdata::Title(g);
+        float tsz = 22.0f;
+        while (tsz > 19.0f && Measure(T().semibold, tsz, title).x > tw) tsz -= 1.0f;
+        std::string l1 = title, l2;
+        if (Measure(T().semibold, tsz, title).x > tw) {
+            std::string all = title, cur;
+            size_t at = 0;
+            while (at < all.size()) {
+                size_t sp = all.find(' ', at);
+                std::string word = all.substr(at, sp == std::string::npos ? std::string::npos : sp - at);
+                std::string tryLine = cur.empty() ? word : cur + " " + word;
+                if (!cur.empty() && Measure(T().semibold, tsz, tryLine.c_str()).x > tw) break;
+                cur = tryLine;
+                at = sp == std::string::npos ? all.size() : sp + 1;
+            }
+            l1 = cur;
+            l2 = at < all.size() ? all.substr(at) : std::string();
+        }
+        float lh = Measure(T().semibold, tsz, "Ag").y, sh = Measure(T().regular, 14.5f, "Ag").y;
+        float th = lh * (l2.empty() ? 1.0f : 2.0f) - (l2.empty() ? 0.0f : S(3)) + S(3) + sh;
         float ty = std::floor((ia.y + ib.y - th) * 0.5f);
-        TextFit(dl, T().semibold, 17, ImVec2(tx, ty), tw, White(0.98f), mapdata::Title(g));
-        TextFit(dl, T().regular, 12, ImVec2(tx, ty + ts.y + S(2)), tw, White(0.62f), sub.c_str());
+        TextFit(dl, T().semibold, tsz, ImVec2(tx, ty), tw, White(0.98f), l1.c_str());
+        if (!l2.empty()) {
+            ty += lh - S(3);
+            TextFit(dl, T().semibold, tsz, ImVec2(tx, ty), tw, White(0.98f), l2.c_str());
+        }
+        TextFit(dl, T().regular, 14.5f, ImVec2(tx, ty + lh + S(3)), tw, White(0.66f), sub.c_str());
         if (clicked) {
             mapGame = g;
             mapSearch = q.empty() || Lower(mapdata::Title(g)).find(q) != std::string::npos ? std::string() : mapListSearch;
