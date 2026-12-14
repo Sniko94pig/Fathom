@@ -22,13 +22,26 @@ TF_GROUP(tfcombat)
 TF_GROUP(tfbuild)
 TF_GROUP(tfworld)
 TF_GROUP(tfitems)
+TF_GROUP(tfmore)
+TF_GROUP(tfnpc)
 
 namespace tfitems {
 void Wire(core::Model& m, std::mutex& lock);
 void Publish(core::Model& m, const tf::World& w);
+bool HudShown();
 }
 
 namespace tfworld {
+void Wire(core::Model& m, std::mutex& lock);
+void Publish(core::Model& m, const tf::World& w);
+}
+
+namespace tfmore {
+void Wire(core::Model& m, std::mutex& lock);
+void Publish(core::Model& m, const tf::World& w);
+}
+
+namespace tfnpc {
 void Wire(core::Model& m, std::mutex& lock);
 void Publish(core::Model& m, const tf::World& w);
 }

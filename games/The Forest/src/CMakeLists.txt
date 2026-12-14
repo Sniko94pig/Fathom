@@ -14,6 +14,8 @@ add_library(fathom_theforest SHARED
   ${TF_SRC}/ingame/build.cpp
   ${TF_SRC}/ingame/world.cpp
   ${TF_SRC}/ingame/items.cpp
+  ${TF_SRC}/ingame/more.cpp
+  ${TF_SRC}/ingame/npc.cpp
   ${TF_SRC}/ingame/overlay.cpp
   ${TF_SRC}/ingame/log.cpp
   ${TF_SRC}/core/theforest_features.cpp

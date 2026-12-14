@@ -48,6 +48,8 @@ const Group kGroups[] = {
     TF_SLOT(tfbuild, "building", "building"),
     TF_SLOT(tfworld, "world", "world"),
     TF_SLOT(tfitems, "items", "item"),
+    TF_SLOT(tfmore, "extras", "extra"),
+    TF_SLOT(tfnpc, "creatures", "creature"),
 };
 
 const int kMaxFaults = 25;
@@ -269,6 +271,8 @@ void TakeSnap() {
     }
     tfitems::Publish(*model, world);
     tfworld::Publish(*model, world);
+    tfmore::Publish(*model, world);
+    tfnpc::Publish(*model, world);
 }
 
 Snap OffSnap() {
@@ -818,6 +822,8 @@ void Wire(core::Model& m, std::mutex& lock) {
     }
     tfitems::Wire(m, lock);
     tfworld::Wire(m, lock);
+    tfmore::Wire(m, lock);
+    tfnpc::Wire(m, lock);
 }
 
 bool Start(std::string& err) {
