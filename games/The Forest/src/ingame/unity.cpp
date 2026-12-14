@@ -16,7 +16,7 @@ std::vector<std::string> missing;
 std::unordered_set<std::string> told;
 
 const char* kSearch[] = {"Assembly-CSharp", "Assembly-CSharp-firstpass", "UnityEngine", "UnityEngine.UI",
-                         "bolt",            "bolt.user",                 "Assembly-UnityScript", "System",
+                         "bolt",            "bolt.user",                 "PlayMaker",            "Assembly-UnityScript", "System",
                          "mscorlib"};
 
 mono::Image* Img(const char* assembly) {

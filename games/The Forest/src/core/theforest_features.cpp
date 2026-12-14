@@ -91,18 +91,19 @@ void BuildFeatures(Model& m) {
     Slider(m, Player, "Movement", "swim_speed", "Swimming speed", "", 1.0f, 10.0f, 1.0f);
     Slider(m, Player, "Movement", "jump_height", "Jump height", "", 1.0f, 10.0f, 1.0f);
 
-    Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "The flintlock pistol never runs out of ammo");
-    Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without reloading");
-    Toggle(m, Combat, "Weapons", "no_recoil", "No weapon recoil", "Every shot goes exactly where you aim");
-    Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "", 1.0f, 10.0f, 1.0f);
-    Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "", 1.0f, 10.0f, 1.0f);
-    Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies die from one hit");
-    Toggle(m, Combat, "Enemies", "block_every_hit", "Block every hit", "Every hit on you is blocked");
-    Slider(m, Combat, "Enemies", "enemy_range", "Range", "For the three buttons below", 5.0f, 200.0f, 50.0f, "%.0f m");
+    Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "Guns, bows and the crossbow never run out of ammo");
+    Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without waiting for the reload");
+    Toggle(m, Combat, "Weapons", "no_recoil", "No weapon recoil", "The Forest has no weapon recoil, so there is nothing to turn off");
+    Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "Faster swings, faster bow draw and shorter waits between shots", 1.0f, 5.0f, 1.0f);
+    Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "Melee weapons, arrows and bullets hit harder", 1.0f, 10.0f, 1.0f);
+    Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies and animals die from one hit");
+    Toggle(m, Combat, "Enemies", "block_every_hit", "Block every hit", "Hold block and face the enemy: every hit is fully blocked");
+    Slider(m, Combat, "Enemies", "enemy_range", "Range", "For the buttons below", 5.0f, 200.0f, 50.0f, "%.0f m");
     Action(m, Combat, "Enemies", "kill_in_range", "Kill enemies in range", "Kills every enemy within the range", "Apply");
-    Action(m, Combat, "Enemies", "dismember_in_range", "Dismember enemies in range", "Cuts the limbs off enemies within the range", "Apply");
-    Action(m, Combat, "Enemies", "fling_in_range", "Fling enemies in range", "Throws every enemy within the range away from you", "Apply");
-    Toggle(m, Combat, "Stealth", "invisibility", "Invisibility", "Enemies and animals can't see you");
+    Action(m, Combat, "Enemies", "dismember_in_range", "Dismember enemies in range", "Blows enemies within the range apart", "Apply");
+    Action(m, Combat, "Enemies", "knockdown_in_range", "Knock down enemies in range", "Knocks every enemy within the range to the ground", "Apply");
+    Action(m, Combat, "Enemies", "fling_in_range", "Fling enemies in range", "No safe way to throw enemies was found in this game. Use Knock down instead", "Apply");
+    Toggle(m, Combat, "Stealth", "invisibility", "Invisibility", "Enemies can't see you from far away. Close up they still notice you");
 
     Toggle(m, Building, "Building", "free_building", "Free building", "Build without logs, sticks, rocks or other materials");
     Toggle(m, Building, "Crafting", "free_crafting", "Free crafting", "Craft anything without the items it needs");
@@ -135,7 +136,9 @@ void BuildFeatures(Model& m) {
                            "restore_lung", "restore_temperature", "unbreakable_armor", "unlimited_battery", "unlimited_chainsaw_fuel",
                            "unlimited_hairspray", "noclip", "fly", "fly_speed", "no_fall_damage", "unlimited_jumps", "walk_speed",
                            "run_speed", "swim_speed", "jump_height", "time_hour", "set_time", "freeze_time", "day_speed",
-                           "start_rain", "stop_rain", "no_rain", "game_speed", "save_game", "add_items", "spawner", "map"})
+                           "start_rain", "stop_rain", "no_rain", "game_speed", "save_game", "add_items", "spawner", "map",
+                           "unlimited_ammo", "no_reload", "fire_rate", "weapon_damage", "one_hit_kill", "block_every_hit", "enemy_range",
+                           "kill_in_range", "dismember_in_range", "knockdown_in_range", "invisibility"})
         if (Feature* f = m.find(id)) f->building = false;
 
     m.warning = "Warning: can get you banned in public lobbies";
