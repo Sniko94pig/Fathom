@@ -4,6 +4,8 @@
 #include <cmath>
 #include <deque>
 #include <unordered_map>
+#include <unordered_set>
+#include "ui/icons.h"
 
 namespace tfitems {
 
@@ -26,6 +28,13 @@ un::Fn invAdd("TheForest.Items.Inventory.PlayerInventory", "AddItem",
               {"System.Int32", "System.Int32", "System.Boolean", "System.Boolean", "TheForest.Items.Inventory.ItemProperties"});
 un::Fn invViews("TheForest.Items.Inventory.PlayerInventory", "get_InventoryItemViewsCache", 0);
 un::Fn invWoosh("TheForest.Items.Inventory.PlayerInventory", "set_SkipNextAddItemWoosh", 1);
+un::Fd rdInstance("TheForest.Items.Craft.ReceipeDatabase", "_instance");
+un::Fd rdList("TheForest.Items.Craft.ReceipeDatabase", "_receipes");
+un::Fd rcType("TheForest.Items.Craft.Receipe", "_type");
+un::Fd rcHidden("TheForest.Items.Craft.Receipe", "_hidden");
+un::Fd rcProduct("TheForest.Items.Craft.Receipe", "_productItemID");
+un::Fd rcAmount("TheForest.Items.Craft.Receipe", "_productItemAmount");
+un::Fd rrMin("TheForest.Utils.RandomRange", "_min");
 un::Fn spawnItem("TheForest.Items.Utils.ItemUtils", "SpawnItem", {"System.Int32", "UnityEngine.Vector3", "UnityEngine.Quaternion", "System.Boolean"});
 
 const int kStory = 1024;
@@ -38,18 +47,26 @@ struct Entry {
     bool pickupMp = false;
 };
 
+enum class Where { Inventory, World, Craft };
+
 struct Request {
-    bool world = false;
+    Where where = Where::Inventory;
     int id = 0;
     int amount = 1;
 };
+
+const char* const kRecipePage = "list_recipes";
 
 core::Model* model = nullptr;
 std::mutex qLock;
 std::vector<Request> requests;
 std::deque<Request> pendingSpawns;
 std::vector<Entry> entries;
+std::vector<core::Item> recipes;
+std::unordered_map<int, int> perCraft;
 bool listed = false;
+bool recipesListed = false;
+bool recipesPublished = false;
 bool published = false;
 int listTries = 0;
 core::Session publishedFor = core::Session::Solo;
@@ -130,6 +147,36 @@ bool BuildList(const tf::World& w) {
     return !entries.empty();
 }
 
+bool BuildRecipes() {
+    Object* db = rdInstance.Static();
+    if (!un::Alive(db)) return false;
+    Object* arr = rdList.Ref(db);
+    size_t n = mono::Length(arr);
+    if (!arr || n == 0) return false;
+    std::unordered_map<int, const Entry*> byId;
+    for (const Entry& e : entries) byId[e.id] = &e;
+    std::vector<core::Item> out;
+    std::unordered_set<int> seen;
+    for (size_t i = 0; i < n && i < 4096; ++i) {
+        Object* r = mono::At(arr, i);
+        if (!r || rcType.Get<int>(r, -1) != 0 || rcHidden.Get<uint8_t>(r, 0) != 0) continue;
+        int product = rcProduct.Get<int>(r, 0);
+        auto it = byId.find(product);
+        if (it == byId.end() || !it->second->inventory || !seen.insert(product).second) continue;
+        Object* range = rcAmount.Ref(r);
+        perCraft[product] = std::clamp(range ? rrMin.Get<int>(range, 1) : 1, 1, 100);
+        core::Item item;
+        item.id = std::to_string(product);
+        item.name = it->second->name;
+        item.category = it->second->category;
+        out.push_back(std::move(item));
+    }
+    std::sort(out.begin(), out.end(), [](const core::Item& a, const core::Item& b) { return a.name < b.name; });
+    recipes = std::move(out);
+    LOG("recipes listed: %d", (int)recipes.size());
+    return !recipes.empty();
+}
+
 const std::vector<std::string> kCategories = {"Weapons", "Ammo", "Armor", "Tools", "Materials", "Food", "Plants", "Other"};
 
 void Fill(core::Model& m, core::Session s) {
@@ -190,7 +237,7 @@ void SpawnOne(const tf::World& w, int id, int index) {
 
 bool Resolve() { return dbItems.ok() && itId.ok() && invAdd.ok(); }
 
-bool Supported(const std::string& id) { return id == "add_items" || id == "spawner"; }
+bool Supported(const std::string& id) { return id == "add_items" || id == "spawner" || id == "free_crafting"; }
 
 bool HostOnly(const std::string&) { return false; }
 
@@ -210,12 +257,17 @@ void Tick(const Ctx& c) {
         return;
     }
     if (!listed && ++listTries % 30 == 1) listed = BuildList(*c.w);
+    if (listed && !recipesListed && listTries % 30 == 1) recipesListed = BuildRecipes();
     for (const Request& r : todo) {
-        if (!r.world) {
+        if (r.where == Where::Inventory) {
             int amount = std::clamp(r.amount, 1, 500);
             if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("No room for that in your inventory");
+        } else if (r.where == Where::Craft) {
+            auto it = perCraft.find(r.id);
+            int amount = std::clamp(r.amount, 1, 50) * (it == perCraft.end() ? 1 : it->second);
+            if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("No room for that in your inventory");
         } else {
-            for (int i = 0; i < std::clamp(r.amount, 1, 50) && pendingSpawns.size() < 200; ++i) pendingSpawns.push_back({true, r.id, i});
+            for (int i = 0; i < std::clamp(r.amount, 1, 50) && pendingSpawns.size() < 200; ++i) pendingSpawns.push_back({Where::World, r.id, i});
         }
     }
     if (!pendingSpawns.empty() && c.now >= nextSpawn) {
@@ -245,15 +297,34 @@ void Wire(core::Model& m, std::mutex& lock) {
     m.worldCategories = kCategories;
     m.spawn = [](const core::Item& it, int amount) {
         int id = ToId(it);
-        if (id > 0) Push({false, id, amount});
+        if (id > 0) Push({Where::Inventory, id, amount});
     };
     m.spawnWorld = [](const core::Item& it, int amount) {
         int id = ToId(it);
-        if (id > 0) Push({true, id, amount});
+        if (id > 0) Push({Where::World, id, amount});
     };
+    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kRecipePage; }), m.lists.end());
+    core::ListPage lp;
+    lp.page = kRecipePage;
+    lp.action = "Craft";
+    lp.icon = ICON_HAMMER;
+    lp.rowIcon = ICON_HAMMER;
+    lp.empty = "Load a save to see what you can craft";
+    lp.maxAmount = 10;
+    lp.categories = kCategories;
+    lp.run = [](const core::Item& it, int amount) {
+        int id = ToId(it);
+        if (id > 0) Push({Where::Craft, id, amount});
+    };
+    m.lists.push_back(std::move(lp));
 }
 
 void Publish(core::Model& m, const tf::World& w) {
+    if (recipesListed && !recipesPublished) {
+        for (core::ListPage& lp : m.lists)
+            if (lp.page == kRecipePage) lp.items = recipes;
+        recipesPublished = true;
+    }
     if (!listed) return;
     if (published && publishedFor == w.session) return;
     Fill(m, w.session);

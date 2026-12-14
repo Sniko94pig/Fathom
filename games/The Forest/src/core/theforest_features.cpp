@@ -106,9 +106,10 @@ void BuildFeatures(Model& m) {
     Toggle(m, Combat, "Stealth", "invisibility", "Invisibility", "Enemies can't see you from far away. Close up they still notice you");
 
     Toggle(m, Building, "Building", "free_building", "Free building", "Build without logs, sticks, rocks or other materials");
-    Toggle(m, Building, "Crafting", "free_crafting", "Free crafting", "Craft anything without the items it needs");
-    Action(m, Building, "Blueprints", "fill_blueprints", "Fill blueprints", "Finishes every blueprint you have placed", "Apply");
-    Toggle(m, Building, "Trees", "one_hit_trees", "One hit trees", "One swing cuts a tree");
+    Action(m, Building, "Crafting", "free_crafting", "Free crafting", "Pick anything you can craft and get it without the items", "Open");
+    Action(m, Building, "Blueprints", "fill_blueprints", "Fill blueprints",
+           "Finishes every blueprint you have placed. As a guest it uses your own items unless Free building is on", "Apply");
+    Toggle(m, Building, "Trees", "one_hit_trees", "One hit trees", "Two swings fell any tree: the first starts the cut, the second drops it");
 
     Slider(m, World, "Time", "time_hour", "Hour", "Pick an hour, then press Set time", 0.0f, 23.0f, 12.0f, "%.0f:00");
     Action(m, World, "Time", "set_time", "Set time", "Jumps to the hour picked above", "Apply");
@@ -126,6 +127,7 @@ void BuildFeatures(Model& m) {
 
     for (const char* id : {"add_items", "spawner", "map"})
         if (Feature* f = m.find(id)) f->page = id;
+    if (Feature* f = m.find("free_crafting")) f->page = "list_recipes";
     for (const char* id : {"fly_speed", "enemy_range", "time_hour"})
         if (Feature* f = m.find(id)) f->counts = false;
     if (Feature* f = m.find("time_hour")) f->step = 1.0f;
@@ -138,7 +140,8 @@ void BuildFeatures(Model& m) {
                            "run_speed", "swim_speed", "jump_height", "time_hour", "set_time", "freeze_time", "day_speed",
                            "start_rain", "stop_rain", "no_rain", "game_speed", "save_game", "add_items", "spawner", "map",
                            "unlimited_ammo", "no_reload", "fire_rate", "weapon_damage", "one_hit_kill", "block_every_hit", "enemy_range",
-                           "kill_in_range", "dismember_in_range", "knockdown_in_range", "invisibility"})
+                           "kill_in_range", "dismember_in_range", "knockdown_in_range", "invisibility", "free_building", "free_crafting",
+                           "fill_blueprints", "one_hit_trees"})
         if (Feature* f = m.find(id)) f->building = false;
 
     m.warning = "Warning: can get you banned in public lobbies";
