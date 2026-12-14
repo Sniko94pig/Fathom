@@ -442,6 +442,8 @@ void MenuInput(bool stopping) {
             chatWas = inGetState.ok() && inGetState.Bool(nullptr, {&st});
             if (!chatWas && inSetState.ok()) SetChat(true);
         }
+        int st = kChatState;
+        if (!chatWas && inGetState.ok() && inSetState.ok() && !inGetState.Bool(nullptr, {&st})) SetChat(true);
         if (Flag(inLocked) && inUnlock.ok()) inUnlock.Call(nullptr);
         int none = 0;
         uint8_t yes = 1;
@@ -503,17 +505,6 @@ void Tick() {
     stage = "";
 }
 
-template <class F>
-void Step(F&& fn) {
-    if (broken) return;
-    try {
-        fn();
-    } catch (...) {
-        if (faults++ < 20) LOG("error while switching the modules off");
-        CheckBroken();
-    }
-}
-
 bool Unsubscribe() {
     if (!delegateHandle) return true;
     Object* del = mono::Pinned(delegateHandle);
@@ -527,13 +518,81 @@ bool Unsubscribe() {
     return ok;
 }
 
-void StopFrame() {
+void ReadPart() {
+    try {
+        Read(world);
+    } catch (...) {
+        if (faults++ < 20) LOG("error while switching the modules off");
+    }
+}
+
+void MenuPart() {
+    try {
+        MenuInput(true);
+    } catch (...) {
+        if (faults++ < 20) LOG("error while switching the modules off");
+    }
+}
+
+void CtxPart(const Snap* off, Ctx* c) {
+    try {
+        *c = MakeCtx(*off, true);
+    } catch (...) {
+        if (faults++ < 20) LOG("error while switching the modules off");
+    }
+}
+
+bool SafeReadPart() {
+    __try {
+        ReadPart();
+        return true;
+    } __except (Filter(GetExceptionInformation())) {
+        Faulted();
+        return false;
+    }
+}
+
+bool SafeMenuPart() {
+    __try {
+        MenuPart();
+        return true;
+    } __except (Filter(GetExceptionInformation())) {
+        Faulted();
+        return false;
+    }
+}
+
+bool SafeCtxPart(const Snap* off, Ctx* c) {
+    __try {
+        CtxPart(off, c);
+        return true;
+    } __except (Filter(GetExceptionInformation())) {
+        Faulted();
+        return false;
+    }
+}
+
+bool StopFrame() {
+    bool ok = SafeReadPart();
     Snap off = OffSnap();
-    Step([&] { Read(world); });
     Ctx c;
-    Step([&] { c = MakeCtx(off, true); });
-    Step([&] { MenuInput(true); });
-    Step([&] { ReleaseGroups(c); });
+    c.snap = &off;
+    c.w = &world;
+    c.stopping = true;
+    c.now = GetTickCount64() / 1000.0;
+    c.frame = lastFrame;
+    if (!SafeCtxPart(&off, &c)) ok = false;
+    if (!SafeMenuPart()) ok = false;
+    for (Slot& sl : slots) {
+        if (!sl.ok && !sl.dropped) continue;
+        faultWhere = sl.g->name;
+        if (!GuardRelease(sl.g, &c)) {
+            ok = false;
+            LOG("%s could not switch everything off", sl.g->name);
+        }
+    }
+    faultWhere = "the game update";
+    return ok;
 }
 
 void TickFrame() {
@@ -546,14 +605,6 @@ void TickFrame() {
 void SafeTick() {
     __try {
         TickFrame();
-    } __except (Filter(GetExceptionInformation())) {
-        Faulted();
-    }
-}
-
-void SafeStop() {
-    __try {
-        StopFrame();
     } __except (Filter(GetExceptionInformation())) {
         Faulted();
     }
@@ -611,10 +662,10 @@ void ShowBroken() {
     }
 }
 
-void Detach() {
+void Detach(bool clean) {
     if (SafeUnsubscribe()) {
-        stop = 2;
-        LOG("modules switched off and detached from the game");
+        stop = clean ? 2 : 3;
+        LOG(clean ? "modules switched off and detached from the game" : "detached from the game, but not everything could be switched off");
     } else if (++stopAttempts >= 5) {
         stop = 3;
         LOG("could not detach from the game");
@@ -631,8 +682,8 @@ void __stdcall OnRender() {
         else if (st != 0) stop = 3;
         ShowBroken();
     } else if (st == 1) {
-        SafeStop();
-        Detach();
+        bool clean = StopFrame();
+        Detach(clean && !broken.load());
     } else {
         SafeTick();
     }

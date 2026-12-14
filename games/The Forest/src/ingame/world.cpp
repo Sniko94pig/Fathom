@@ -343,6 +343,14 @@ void Tick(const Ctx& c) {
             places.clear();
             placesDirty = true;
         }
+        if (!markers.empty()) {
+            markers.clear();
+            markersDirty = true;
+        }
+        if (undoSpot.valid) {
+            undoSpot.valid = false;
+            undoDirty = true;
+        }
         placeTries = 0;
         std::lock_guard<std::mutex> g(qLock);
         teleports.clear();

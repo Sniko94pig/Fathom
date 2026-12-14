@@ -12,6 +12,7 @@ using tf::Object;
 using un::Vec3;
 
 un::Fd chGodMode("Cheats", "GodMode");
+un::Fn invView("TheForest.Items.Inventory.PlayerInventory", "get_CurrentView", 0);
 
 un::Fd psHealth("PlayerStats", "Health");
 un::Fd psHealthTarget("PlayerStats", "HealthTarget");
@@ -266,6 +267,7 @@ void DropKinematic(bool gameLocked) {
 Vec3 MoveInput(const Ctx& c) {
     if (c.menuOpen || c.typing) return {};
     const tf::World& w = *c.w;
+    if (w.inventory && invView.ok() && invView.Val<int>(w.inventory, {}, 2) != 2) return {};
     Vec3 fwd = un::Norm(w.camForward), right = un::Norm(w.camRight);
     Vec3 d{};
     if (tf::KeyHeld(kW)) d = un::Add(d, fwd);
@@ -325,7 +327,8 @@ void Movement(const Ctx& c) {
     bool alive = fp && rb && !c.w->dead;
     bool noclip = alive && c.on("noclip");
     bool fly = alive && !noclip && c.on("fly");
-    bool locked = alive && (fpLocked.Get<uint8_t>(fp, 0) != 0 || fpMoveLocked.Get<uint8_t>(fp, 0) != 0);
+    bool gameLocked = fp && (c.w->dead || fpLocked.Get<uint8_t>(fp, 0) != 0 || fpMoveLocked.Get<uint8_t>(fp, 0) != 0);
+    bool locked = alive && gameLocked;
     if (noclip || fly) {
         if (!locked) {
             HoldKinematic(rb);
@@ -339,12 +342,13 @@ void Movement(const Ctx& c) {
         fallGuardUntil = c.now + 4.0;
     } else if (flying) {
         flying = false;
-        DropKinematic(locked);
-        fallGuardUntil = c.now + 4.0;
+        DropKinematic(gameLocked);
+        fallGuardUntil = c.now + 60.0;
     }
     bool grounded = alive && Bool(fpGrounded, fp, true);
     if (alive && !flying && grounded && fallGuardUntil > c.now + 0.5) fallGuardUntil = c.now + 0.5;
     bool guard = alive && (c.on("no_fall_damage") || c.now < fallGuardUntil);
+    if (fallFlag.held) fallFlag.base = false;
     tf::SetFlag(fp, fpFallDamage, false, guard, fallFlag);
 
     bool space = !c.menuOpen && !c.typing && alive && tf::KeyHeld(kSpace);
@@ -359,8 +363,9 @@ void Movement(const Ctx& c) {
     spaceWas = space;
 }
 
-void ReleaseAll() {
+void ReleaseAll(const Ctx* c) {
     tf::Unflag(godFlag, chGodMode);
+    if (fallFlag.held) fallFlag.base = false;
     tf::Unflag(fallFlag, fpFallDamage);
     tf::Unscale(walkS, fpWalk);
     tf::Unscale(strafeS, fpStrafe);
@@ -369,7 +374,9 @@ void ReleaseAll() {
     tf::Unscale(swimS, fpSwim);
     tf::Unscale(jumpS, fpJump);
     tf::Unscale(maxVelS, fpMaxVel);
-    DropKinematic(false);
+    Object* fp = c && c->w && c->w->ready ? c->w->fp : nullptr;
+    bool gameLocked = fp && (c->w->dead || fpLocked.Get<uint8_t>(fp, 0) != 0 || fpMoveLocked.Get<uint8_t>(fp, 0) != 0);
+    DropKinematic(gameLocked);
     flying = false;
     spaceWas = false;
     fallGuardUntil = 0;
@@ -393,7 +400,7 @@ bool GameFlag(const std::string& id) { return id == "godmode"; }
 
 void Tick(const Ctx& c) {
     if (c.stopping) {
-        ReleaseAll();
+        ReleaseAll(&c);
         return;
     }
     Vitals(c);
@@ -401,10 +408,7 @@ void Tick(const Ctx& c) {
     Movement(c);
 }
 
-void Release(const Ctx& c) {
-    (void)c;
-    ReleaseAll();
-}
+void Release(const Ctx& c) { ReleaseAll(&c); }
 
 void Action(const std::string& id, const Ctx& c) {
     Object* st = c.ready() ? c.w->stats : nullptr;
