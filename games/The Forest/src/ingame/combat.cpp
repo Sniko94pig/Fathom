@@ -53,7 +53,12 @@ un::Fd ehHealth("EnemyHealth", "Health");
 un::Fd ehDead("EnemyHealth", "deadBlock");
 un::Fd ehExplodeBlock("EnemyHealth", "explodeBlock");
 un::Fd ehAi("EnemyHealth", "ai");
-un::Fd ehMult("EnemyHealth", "damageMult");
+un::Fd ehHitBlock("EnemyHealth", "hitBlock");
+un::Fd aiCreepy("mutantAI", "creepy");
+un::Fd aiCreepyMale("mutantAI", "creepy_male");
+un::Fd aiCreepyFat("mutantAI", "creepy_fat");
+un::Fd aiCreepyBaby("mutantAI", "creepy_baby");
+un::Fd aiCreepyBoss("mutantAI", "creepy_boss");
 un::Fn ehHitReal("EnemyHealth", "HitReal", 1);
 un::Fd lpAnim("TheForest.Utils.LocalPlayer", "AnimControl");
 un::Fd pacTiredCheck("playerAnimatorControl", "tiredCheck");
@@ -69,7 +74,6 @@ un::Fn pheCombo("PlayerHitEnemy", "set_getCombo", 1);
 un::Fn evSend("Bolt.Event", "Send", 0);
 
 const int kOneHit = 10000;
-const int kOneHitMult = 5000;
 const float kFoeRange = 60.0f;
 
 struct Held {
@@ -99,9 +103,8 @@ struct Swing {
 
 struct Foe {
     un::Hold eh, go;
-    bool human = false;
-    bool multHeld = false;
-    int base = 1, written = 1;
+    bool creepy = false;
+    bool finish = false;
     int lastHealth = 0;
     bool seen = false;
 };
@@ -308,15 +311,13 @@ std::vector<Object*> EnemyObjects(Object* mc, bool guest) {
     return out;
 }
 
-void LetGo(Foe& f) {
-    Object* eh = f.eh.get();
-    if (f.multHeld && un::Alive(eh) && ehMult.Get<int>(eh, 0) == f.written) ehMult.Set<int>(eh, f.base);
-    f.multHeld = false;
-}
+void ReleaseFoes() { foes.clear(); }
 
-void ReleaseFoes() {
-    for (auto& [key, f] : foes) LetGo(f);
-    foes.clear();
+bool IsCreepy(Object* eh) {
+    Object* ai = tf::FieldObj(eh, ehAi);
+    if (!ai) return false;
+    return aiCreepy.Get<uint8_t>(ai, 0) || aiCreepyMale.Get<uint8_t>(ai, 0) || aiCreepyFat.Get<uint8_t>(ai, 0) ||
+           aiCreepyBaby.Get<uint8_t>(ai, 0) || aiCreepyBoss.Get<uint8_t>(ai, 0);
 }
 
 void ScanFoes(const Ctx& c) {
@@ -333,8 +334,7 @@ void ScanFoes(const Ctx& c) {
                 Foe f;
                 f.eh.set(eh);
                 f.go.set(go);
-                Object* ai = tf::FieldObj(eh, ehAi);
-                f.human = ai && (aiMale.Get<uint8_t>(ai, 0) || aiFemale.Get<uint8_t>(ai, 0));
+                f.creepy = IsCreepy(eh);
                 f.lastHealth = ehHealth.Get<int>(eh, 0);
                 it = foes.emplace(eh, std::move(f)).first;
             }
@@ -343,7 +343,6 @@ void ScanFoes(const Ctx& c) {
     }
     for (auto it = foes.begin(); it != foes.end();) {
         if (!it->second.seen) {
-            LetGo(it->second);
             it = foes.erase(it);
         } else {
             ++it;
@@ -370,32 +369,32 @@ void Damage(const Ctx& c) {
             it = foes.erase(it);
             continue;
         }
-        if (f.human) {
-            int cur = ehMult.Get<int>(eh, 1);
-            if (!f.multHeld) {
-                f.multHeld = true;
-                f.base = cur;
-            } else if (cur != f.written) {
-                f.base = cur;
+        int health = ehHealth.Get<int>(eh, 0);
+        bool dead = health < 1 || ehDead.Get<uint8_t>(eh, 0) != 0;
+        if (dead) {
+            f.finish = false;
+        } else if (f.finish) {
+            if (!ehHitBlock.Get<uint8_t>(eh, 0) && ehHitReal.ok()) {
+                int hit = kOneHit;
+                ehHitReal.Call(eh, {&hit});
+                f.finish = false;
             }
-            if (f.base <= 0) {
-                f.written = cur;
-                ++it;
-                continue;
+        } else if (health < f.lastHealth) {
+            int drop = f.lastHealth - health;
+            int extra = oneHit ? kOneHit : (int)std::lround(drop * (mult - 1.0f));
+            extra = std::clamp(extra, 0, kOneHit);
+            if (extra > 0 && (oneHit || drop >= 2)) {
+                if (f.creepy) {
+                    if (ehHitReal.ok()) ehHitReal.Call(eh, {&extra});
+                } else if (health - extra >= 1) {
+                    ehHealth.Set<int>(eh, health - extra);
+                } else {
+                    ehHealth.Set<int>(eh, 1);
+                    f.finish = true;
+                }
             }
-            int want = oneHit ? kOneHitMult : (int)std::lround(f.base * mult);
-            if (cur != want) ehMult.Set<int>(eh, want);
-            f.written = want;
-        } else {
-            int health = ehHealth.Get<int>(eh, 0);
-            bool dead = ehDead.Get<uint8_t>(eh, 0) != 0;
-            if (health < f.lastHealth && health >= 1 && !dead && ehHitReal.ok()) {
-                int extra = oneHit ? kOneHit : (int)std::lround((f.lastHealth - health) * (mult - 1.0f));
-                extra = std::clamp(extra, 0, kOneHit);
-                if (extra > 0) ehHitReal.Call(eh, {&extra});
-            }
-            f.lastHealth = ehHealth.Get<int>(eh, 0);
         }
+        f.lastHealth = ehHealth.Get<int>(eh, 0);
         ++it;
     }
 }
