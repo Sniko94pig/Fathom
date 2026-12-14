@@ -319,7 +319,7 @@ void FillShotSheets(core::Model& m, int here) {
             sheets.push_back(ms);
         }
     }
-    static const char* icons[] = {ICON_MAP_PIN, ICON_SKULL, ICON_USERS, ICON_BOX, ICON_SPARKLES};
+    static const char* icons[] = {PIC_SIGNPOST, PIC_BOSS, PIC_PERSON, PIC_CHEST, PIC_GEM};
     m.mapSheets = sheets;
     m.sheetKinds.clear();
     for (int k = 0; k < bl3map::KindCount; ++k) {
@@ -352,16 +352,16 @@ void FillShotSheets(core::Model& m, int here) {
 void GtavShotMap(core::Model& m) {
     struct P { const char* name; float x, y; const char* icon; bool home; };
     static const P ps[] = {
-        {"Ammu-Nation Pillbox Hill", 20, 1110, ICON_CROSSHAIR, false},
-        {"Ammu-Nation Sandy Shores", 1693, -3760, ICON_CROSSHAIR, false},
-        {"Ammu-Nation Paleto Bay", -330, -6080, ICON_CROSSHAIR, false},
-        {"Michael's house", -815, -178, ICON_HOUSE, true},
-        {"Franklin's house", 7, -536, ICON_HOUSE, true},
-        {"Trevor's trailer", 1974, -3815, ICON_HOUSE, true},
-        {"Los Santos International Airport", -1037, 2737, ICON_LANDMARK, false},
-        {"Mount Chiliad", 501, -5604, ICON_MOUNTAIN, false},
-        {"Vanilla Unicorn", 128, 1290, ICON_MAP_PIN, false},
-        {"Del Perro Pier", -1600, 1050, ICON_ANCHOR, false},
+        {"Ammu-Nation Pillbox Hill", 20, 1110, PIC_GUN, false},
+        {"Ammu-Nation Sandy Shores", 1693, -3760, PIC_GUN, false},
+        {"Ammu-Nation Paleto Bay", -330, -6080, PIC_GUN, false},
+        {"Michael's house", -815, -178, PIC_HOUSE, true},
+        {"Franklin's house", 7, -536, PIC_HOUSE, true},
+        {"Trevor's trailer", 1974, -3815, PIC_HOUSE, true},
+        {"Los Santos International Airport", -1037, 2737, PIC_PLANE, false},
+        {"Mount Chiliad", 501, -5604, PIC_MOUNTAIN, false},
+        {"Vanilla Unicorn", 128, 1290, "\xee\x8b\xa3", false},
+        {"Del Perro Pier", -1600, 1050, PIC_ANCHOR, false},
     };
     m.places.clear();
     m.markers.clear();
@@ -993,15 +993,15 @@ int main(int argc, char** argv) {
                  float x, y, z;
                  bool home;
              };
-             static const P places[] = {{"Franklin's house", ICON_HOUSE, 10.9f, 545.7f, 175.4f, true},
-                                        {"Los Santos airport", ICON_PLANE, -1034.6f, -2733.6f, 13.8f, false},
-                                        {"Sandy Shores airfield", ICON_PLANE, 1747.0f, 3273.7f, 41.1f, false},
-                                        {"Fort Zancudo", ICON_TRIANGLE_ALERT, -2047.4f, 3132.1f, 32.8f, false},
-                                        {"Del Perro Pier", ICON_ANCHOR, -1850.1f, -1231.7f, 13.0f, false},
-                                        {"Paleto Bay pier", ICON_ANCHOR, -275.5f, 6635.8f, 7.4f, false},
-                                        {"Bolingbroke Penitentiary", ICON_LOCK, 1845.9f, 2585.9f, 45.7f, false},
-                                        {"Legion Square", ICON_LANDMARK, 195.2f, -933.8f, 0.0f, false},
-                                        {"Police station, Mission Row", ICON_SHIELD, 425.1f, -979.5f, 30.7f, false}};
+             static const P places[] = {{"Franklin's house", PIC_HOUSE, 10.9f, 545.7f, 175.4f, true},
+                                        {"Los Santos airport", PIC_PLANE, -1034.6f, -2733.6f, 13.8f, false},
+                                        {"Sandy Shores airfield", PIC_PLANE, 1747.0f, 3273.7f, 41.1f, false},
+                                        {"Fort Zancudo", PIC_MILITARY, -2047.4f, 3132.1f, 32.8f, false},
+                                        {"Del Perro Pier", PIC_ANCHOR, -1850.1f, -1231.7f, 13.0f, false},
+                                        {"Paleto Bay pier", PIC_ANCHOR, -275.5f, 6635.8f, 7.4f, false},
+                                        {"Bolingbroke Penitentiary", PIC_PRISON, 1845.9f, 2585.9f, 45.7f, false},
+                                        {"Legion Square", PIC_MONUMENT, 195.2f, -933.8f, 0.0f, false},
+                                        {"Police station, Mission Row", PIC_POLICE, 425.1f, -979.5f, 30.7f, false}};
              m.places.clear();
              m.markers.clear();
              core::Marker me;

@@ -11,45 +11,45 @@ namespace launcher::maps {
 namespace {
 
 const Kind kSn1Kinds[] = {
-    {"Lifepods", ICON_LIFE_BUOY, 255, 152, 64},      {"Wrecks", ICON_SHIP, 232, 196, 120},        {"Degasi bases", ICON_HOUSE, 120, 220, 140},
-    {"Alien sites", ICON_PYRAMID, 80, 226, 206},     {"Alien arches", ICON_ORBIT, 176, 142, 255}, {"Landmarks", ICON_MAP_PIN, 255, 104, 124},
+    {"Lifepods", PIC_LIFEPOD, 255, 152, 64},     {"Wrecks", PIC_WRECK, 232, 196, 120},        {"Degasi bases", PIC_HABITAT, 120, 220, 140},
+    {"Alien sites", PIC_ALIEN, 80, 226, 206},     {"Alien arches", PIC_PORTAL, 176, 142, 255}, {"Landmarks", PIC_FLAG, 255, 104, 124},
 };
 
 const Kind kSotfKinds[] = {
-    {"Caves", ICON_MOUNTAIN, 222, 180, 120},        {"Snow caves", ICON_MOUNTAIN_SNOW, 190, 226, 255}, {"Bunkers", ICON_WAREHOUSE, 90, 196, 255},
-    {"Abandoned villages", ICON_TENT, 236, 222, 140}, {"Cannibal villages", ICON_SKULL, 255, 100, 100},
+    {"Caves", PIC_CAVE, 222, 180, 120},              {"Snow caves", PIC_CAVE_SNOW, 190, 226, 255}, {"Bunkers", PIC_BUNKER, 90, 196, 255},
+    {"Abandoned villages", PIC_HUTS, 236, 222, 140}, {"Cannibal villages", PIC_EFFIGY, 255, 100, 100},
 };
 
 const Kind kSn2Kinds[] = {
-    {"Signals", ICON_MAP_PIN, 255, 104, 124},    {"Lifepods", ICON_LIFE_BUOY, 255, 152, 64}, {"Black boxes", ICON_ARCHIVE, 236, 236, 240},
-    {"Supply crates", ICON_BOX, 242, 200, 90},   {"Supply lockers", ICON_LOCK, 90, 196, 255}, {"Quartz chips", ICON_SPARKLES, 190, 140, 255},
-    {"Terminals", ICON_ZAP, 120, 226, 150},
+    {"Signals", PIC_SIGNAL, 255, 104, 124},     {"Lifepods", PIC_LIFEPOD, 255, 152, 64}, {"Black boxes", PIC_BLACKBOX, 236, 236, 240},
+    {"Supply crates", PIC_CRATE, 242, 200, 90}, {"Supply lockers", PIC_LOCKER, 90, 196, 255}, {"Quartz chips", PIC_CRYSTAL, 190, 140, 255},
+    {"Terminals", PIC_TERMINAL, 120, 226, 150},
 };
 
 const Kind kBl3Kinds[] = {
-    {bl3map::kKinds[0].name, ICON_MAP_PIN, bl3map::kKinds[0].r, bl3map::kKinds[0].g, bl3map::kKinds[0].b},
-    {bl3map::kKinds[1].name, ICON_SKULL, bl3map::kKinds[1].r, bl3map::kKinds[1].g, bl3map::kKinds[1].b},
-    {bl3map::kKinds[2].name, ICON_USERS, bl3map::kKinds[2].r, bl3map::kKinds[2].g, bl3map::kKinds[2].b},
-    {bl3map::kKinds[3].name, ICON_BOX, bl3map::kKinds[3].r, bl3map::kKinds[3].g, bl3map::kKinds[3].b},
-    {bl3map::kKinds[4].name, ICON_SPARKLES, bl3map::kKinds[4].r, bl3map::kKinds[4].g, bl3map::kKinds[4].b},
+    {bl3map::kKinds[0].name, PIC_SIGNPOST, bl3map::kKinds[0].r, bl3map::kKinds[0].g, bl3map::kKinds[0].b},
+    {bl3map::kKinds[1].name, PIC_BOSS, bl3map::kKinds[1].r, bl3map::kKinds[1].g, bl3map::kKinds[1].b},
+    {bl3map::kKinds[2].name, PIC_PERSON, bl3map::kKinds[2].r, bl3map::kKinds[2].g, bl3map::kKinds[2].b},
+    {bl3map::kKinds[3].name, PIC_CHEST, bl3map::kKinds[3].r, bl3map::kKinds[3].g, bl3map::kKinds[3].b},
+    {bl3map::kKinds[4].name, PIC_GEM, bl3map::kKinds[4].r, bl3map::kKinds[4].g, bl3map::kKinds[4].b},
 };
 
 const Kind kGtavKinds[] = {
-    {"Homes", ICON_HOUSE, 120, 220, 140},          {"Ammu-Nation", ICON_CROSSHAIR, 255, 104, 124},
-    {"Car shops", ICON_WRENCH, 242, 200, 90},       {"Clothes, barbers and tattoos", ICON_SHIRT, 190, 140, 255},
-    {"Hospitals and police", ICON_SHIELD, 90, 196, 255}, {"Airports and docks", ICON_PLANE, 236, 236, 240},
-    {"Landmarks", ICON_LANDMARK, 255, 152, 64},     {"Countryside", ICON_MOUNTAIN, 140, 210, 110},
+    {"Homes", PIC_HOUSE, 120, 220, 140},                 {"Ammu-Nation", PIC_GUN, 255, 104, 124},
+    {"Car shops", PIC_GARAGE, 242, 200, 90},             {"Clothes, barbers and tattoos", PIC_SHIRT, 190, 140, 255},
+    {"Hospitals and police", PIC_EMERGENCY, 90, 196, 255}, {"Airports and docks", PIC_PLANE, 236, 236, 240},
+    {"Landmarks", PIC_MONUMENT, 255, 152, 64},           {"Countryside", PIC_MOUNTAIN, 140, 210, 110},
 };
 
 const Kind kTfKinds[] = {
-    {"Caves", ICON_MOUNTAIN, 222, 180, 120},
-    {"Landmarks", ICON_MAP_PIN, 255, 104, 124},
+    {"Caves", PIC_CAVE, 222, 180, 120},
+    {"Landmarks", PIC_FLAG, 255, 104, 124},
 };
 
 const Kind kS1Kinds[] = {
-    {"Your properties", ICON_HOUSE, 120, 220, 140},
-    {"For sale", ICON_WAREHOUSE, 242, 200, 90},
-    {"Buildings", ICON_LANDMARK, 90, 196, 255},
+    {"Your properties", PIC_HOUSE, 120, 220, 140},
+    {"For sale", PIC_TAG, 242, 200, 90},
+    {"Buildings", PIC_SHOP, 90, 196, 255},
 };
 
 const Sheet kBl3Sheets[] = {

@@ -101,7 +101,7 @@ bool SheetPixels(int i, std::vector<uint8_t>& px, int& w, int& h) {
 }
 
 void FillSheets(core::Model& m) {
-    static const char* icons[] = {ICON_MAP_PIN, ICON_SKULL, ICON_USERS, ICON_BOX, ICON_SPARKLES};
+    static const char* icons[] = {PIC_SIGNPOST, PIC_BOSS, PIC_PERSON, PIC_CHEST, PIC_GEM};
     m.mapSheets.clear();
     for (const bl3map::SheetInfo& s : bl3map::kSheets) {
         core::MapSheet ms;

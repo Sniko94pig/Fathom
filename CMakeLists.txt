@@ -94,6 +94,7 @@ add_library(fathom_ui STATIC
   ${SN2}/core/model.cpp
   ${SN2}/core/settings.cpp
   src/ui/ui.cpp
+  src/ui/pictos.cpp
   ${SN2}/ui/menu.cpp
   ${SN2}/ui/pages.cpp
   src/ui/loader_page.cpp

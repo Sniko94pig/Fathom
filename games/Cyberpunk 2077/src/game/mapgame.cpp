@@ -122,14 +122,14 @@ Names names;
 
 const char* KindIcon(cpmap::PlaceKind k) {
     switch (k) {
-    case cpmap::PlaceKind::District: return ICON_MAP;
-    case cpmap::PlaceKind::FastTravel: return ICON_NAVIGATION;
-    case cpmap::PlaceKind::Ripperdoc: return ICON_ACTIVITY;
-    case cpmap::PlaceKind::GunShop: return ICON_CROSSHAIR;
-    case cpmap::PlaceKind::ClothingShop: return ICON_PACKAGE;
-    case cpmap::PlaceKind::Apartment: return ICON_HOUSE;
-    case cpmap::PlaceKind::Landmark: return ICON_LANDMARK;
-    default: return ICON_MAP_PIN;
+    case cpmap::PlaceKind::District: return PIC_TOWN;
+    case cpmap::PlaceKind::FastTravel: return PIC_FASTTRAVEL;
+    case cpmap::PlaceKind::Ripperdoc: return PIC_CHIP;
+    case cpmap::PlaceKind::GunShop: return PIC_GUN;
+    case cpmap::PlaceKind::ClothingShop: return PIC_SHIRT;
+    case cpmap::PlaceKind::Apartment: return PIC_APARTMENT;
+    case cpmap::PlaceKind::Landmark: return PIC_MONUMENT;
+    default: return PIC_PIN;
     }
 }
 

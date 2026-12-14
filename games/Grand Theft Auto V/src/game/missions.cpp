@@ -131,7 +131,7 @@ void Scan() {
                 mk.x = at.x;
                 mk.y = -at.y;
                 mk.z = at.z;
-                mk.icon = ICON_STAR;
+                mk.icon = PIC_MISSION;
                 found.push_back(mk);
             }
         }

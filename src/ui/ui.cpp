@@ -221,6 +221,10 @@ bool TextBox(ImDrawList* dl, ImFont* font, float size, float minSize, ImVec2 a, 
 }
 
 void Icon(ImDrawList* dl, ImVec2 center, float size, ImU32 col, const char* icon) {
+    if (IsPicto(icon)) {
+        Picto(dl, center, size, col, icon);
+        return;
+    }
     ImGui::PushFont(g_theme.icons, size);
     ImVec2 sz = ImGui::CalcTextSize(icon);
     dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), Snap(ImVec2(center.x - sz.x * 0.5f, center.y - sz.y * 0.5f)), col, icon);

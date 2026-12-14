@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 namespace ui {
 
@@ -92,16 +93,63 @@ const core::ListPage* FindList(const core::Model& m, const std::string& page) {
     return nullptr;
 }
 
-const char* MarkerIcon(MarkerType t) {
-    switch (t) {
-    case MarkerType::Vehicle: return ICON_SHIP;
-    case MarkerType::Base: return ICON_HOUSE;
-    case MarkerType::Wreck: return ICON_ANCHOR;
-    case MarkerType::DataBox: return ICON_BOX;
-    case MarkerType::Beacon: return ICON_MAP_PIN;
-    case MarkerType::Place: return ICON_ANCHOR;
-    default: return ICON_NAVIGATION;
+const char* GuessIcon(const std::string& name) {
+    std::string n = Lower(name);
+    auto has =[&](std::initializer_list<const char*> words) {
+        for (const char* w : words)
+            if (n.find(w) != std::string::npos) return true;
+        return false;
+    };
+    if (has({"ice cave", "snow cave", "frozen"})) return PIC_CAVE_SNOW;
+    if (has({"cave", "cavern", "grotto", "tunnel"})) return PIC_CAVE;
+    if (has({"lifepod", "life pod", "escape pod"})) return PIC_LIFEPOD;
+    if (has({"wreck", "aurora", "crash"})) return PIC_WRECK;
+    if (has({"bunker"})) return PIC_BUNKER;
+    if (has({"portal", " arch", "arches"})) return PIC_PORTAL;
+    if (has({"precursor", "alien", "facility", "sanctuary", "temple", "cache"})) return PIC_ALIEN;
+    if (has({"degasi", "habitat", "outpost", "base"})) return PIC_HABITAT;
+    if (has({"black box"})) return PIC_BLACKBOX;
+    if (has({"data box", "databox"})) return PIC_DATABOX;
+    if (has({"signal"})) return PIC_SIGNAL;
+    if (has({"beacon"})) return PIC_BEACON;
+    if (has({"quartz", "crystal"})) return PIC_CRYSTAL;
+    if (has({"terminal"})) return PIC_TERMINAL;
+    if (has({"crate"})) return PIC_CRATE;
+    if (has({"locker"})) return PIC_LOCKER;
+    if (has({"chest"})) return PIC_CHEST;
+    if (has({"mission"})) return PIC_MISSION;
+    if (has({"waypoint"})) return PIC_PIN;
+    if (has({"fast travel", "station"})) return PIC_FASTTRAVEL;
+    if (has({"challenge"})) return PIC_GEM;
+    if (has({"boss"})) return PIC_BOSS;
+    if (has({"seamoth", "cyclops", "prawn", "exosuit", "tadpole", "seaglide", "submarine"})) return PIC_SUB;
+    if (has({"golf cart", "vehicle", "truck"})) return PIC_CAR;
+    if (has({"village"})) return PIC_HUTS;
+    if (has({"camp"})) return PIC_TENT;
+    if (has({"house", "home", "apartment"})) return PIC_HOUSE;
+    if (has({"shop", "store"})) return PIC_SHOP;
+    if (has({"island", "mountain", "volcano", "peak", "cliff"})) return PIC_MOUNTAIN;
+    return nullptr;
+}
+
+const char* MarkerIcon(const core::Marker& k) {
+    if (k.icon) return k.icon;
+    if (const char* g = GuessIcon(k.name)) return g;
+    switch (k.type) {
+    case MarkerType::Vehicle: return PIC_SUB;
+    case MarkerType::Base: return PIC_HABITAT;
+    case MarkerType::Wreck: return PIC_SIGNAL;
+    case MarkerType::DataBox: return PIC_DATABOX;
+    case MarkerType::Beacon: return PIC_BEACON;
+    case MarkerType::Place: return PIC_FLAG;
+    default: return PIC_PIN;
     }
+}
+
+ImVec4 IconTint(const char* icon) {
+    ImVec4 t(0.92f, 0.93f, 0.96f, 1.0f);
+    PictoTint(icon, t);
+    return t;
 }
 
 }
@@ -905,9 +953,9 @@ void Menu::MapView(ImVec2 b, float W, float H) {
         if (k.type == MarkerType::Player || !showType[(int)k.type] || !Finds(findWords, k.name)) continue;
         ImVec2 sp = toScreen(k.x, k.y);
         bool h = hot == &k || (findOn && !mapRowHover.empty() && k.name == mapRowHover);
-        dl->AddCircleFilled(sp, S(12), h ? Accent(0.20f) : Bg(0.85f), 24);
-        dl->AddCircle(sp, S(12), h ? Accent(0.8f) : White(0.14f), 24);
-        Icon(dl, sp, S(13), h ? Accent() : White(0.82f), k.icon ? k.icon : MarkerIcon(k.type));
+        const char* mi = MarkerIcon(k);
+        if (h) dl->AddCircle(sp, S(16), Accent(0.95f), 32, S(2));
+        MapBadge(dl, sp, h ? S(13) : S(11.5f), IconTint(mi), mi);
     }
     if (me) {
         ImVec2 sp = toScreen(me->x, me->y);
@@ -1029,7 +1077,10 @@ void Menu::MapView(ImVec2 b, float W, float H) {
             if (rh) rowHover = l.name;
             float hv = Ease(ImGui::GetID("h"), rh ? 1.0f : 0.0f, 18.0f);
             if (hv > 0.01f) cl->AddRectFilled(p, ImVec2(p.x + rwid, p.y + S(34)), White(0.04f * hv));
-            Icon(cl, ImVec2(p.x + S(16), p.y + S(17)), S(14), Accent(0.9f), l.icon ? l.icon : ICON_NAVIGATION);
+            const char* li = l.icon ? l.icon : GuessIcon(l.name);
+            if (!li) li = PIC_FLAG;
+            ImVec4 lt;
+            Icon(cl, ImVec2(p.x + S(16), p.y + S(17)), S(16), PictoTint(li, lt) ? ImGui::GetColorU32(lt) : Accent(0.9f), li);
             TextFit(cl, T().medium, 12.5f, ImVec2(p.x + S(30), p.y + S(9)), rwid - S(40), White(0.9f), l.name.c_str());
             ImGui::PopID();
             ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(36)));
@@ -1165,7 +1216,11 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
         const core::SheetKind& sk = m.sheetKinds[k];
         return IM_COL32(sk.r, sk.g, sk.b, (int)(alpha * 255.0f));
     };
-    auto kindIcon = [&](int k) { return m.sheetKinds[k].icon ? m.sheetKinds[k].icon : ICON_MAP_PIN; };
+    auto kindIcon = [&](int k) { return m.sheetKinds[k].icon ? m.sheetKinds[k].icon : PIC_PIN; };
+    auto kindTint = [&](int k, float alpha) {
+        const core::SheetKind& sk = m.sheetKinds[k];
+        return ImVec4(sk.r / 255.0f, sk.g / 255.0f, sk.b / 255.0f, alpha);
+    };
     std::vector<int> onSheet;
     for (int i = 0; i < total; ++i)
         if (m.sheetSpots[i].sheet == sheetSel && m.sheetSpots[i].kind >= 0 && m.sheetSpots[i].kind < kc) onSheet.push_back(i);
@@ -1219,7 +1274,7 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
         dl->PushClipRect(a, q, true);
         dl->AddImage((ImTextureID)sh.texture, toScreen(0, 0), toScreen(1, 1));
         bool big = sheetRel >= 1.8f, names = sheetRel >= 3.2f;
-        float rad = big ? S(9) : S(5);
+        float rad = big ? S(11) : S(5.5f);
         int hot = -1;
         float best = 1e9f;
         for (int i : onSheet) {
@@ -1246,16 +1301,14 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
                 if (front != (pass == 1) || (!visible(s) && i != sheetPick && i != here)) continue;
                 ImVec2 p = toScreen(s.u, s.v);
                 if (!inView(p)) continue;
-                float r = front ? std::max(rad, S(9)) * (i == hot ? 1.12f : 1.0f) : rad;
+                float r = front ? std::max(rad, S(12)) * (i == hot ? 1.12f : 1.0f) : rad;
                 if (i == sheetPick || i == here) {
                     float t = (float)std::fmod(ImGui::GetTime(), 1.4) / 1.4f;
                     dl->AddCircle(p, r + S(4) + t * S(14), Accent(0.8f * (1.0f - t)), 32, S(2));
                     dl->AddCircle(p, r + S(3), White(0.95f), 32, S(2));
                 }
-                dl->AddCircleFilled(ImVec2(p.x, p.y + S(1.5f)), r + S(1.5f), Black(0.55f), 24);
-                dl->AddCircleFilled(p, r, kindCol(s.kind, 1.0f), 24);
-                dl->AddCircle(p, r, Black(0.45f), 24, S(1.2f));
-                if (r >= S(8)) Icon(dl, p, r * 1.1f, Black(0.82f), kindIcon(s.kind));
+                if (r >= S(8)) MapBadge(dl, p, r, kindTint(s.kind, 1.0f), kindIcon(s.kind));
+                else MapPip(dl, p, r, kindTint(s.kind, 1.0f));
                 if (i == here) {
                     const char* yt = "You are in this area";
                     ImVec2 ts = Measure(T().semibold, 11, yt);
@@ -1287,8 +1340,9 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
             dl->AddRectFilled(ka, kb, Bg(0.94f));
             dl->AddRect(ka, kb, White(0.10f));
             dl->AddRectFilled(ka, ImVec2(ka.x + S(3), kb.y), kindCol(s.kind, 1.0f));
-            Upper(dl, T().semibold, 10, ImVec2(ka.x + pad, ka.y + pad), kindCol(s.kind, 1.0f), m.sheetKinds[s.kind].name.c_str());
-            TextFit(dl, T().semibold, 15, ImVec2(ka.x + pad, ka.y + pad + S(16)), inner, White(0.97f), s.name.c_str());
+            MapBadge(dl, ImVec2(kb.x - pad - S(15), ka.y + pad + S(15)), S(15), kindTint(s.kind, 1.0f), kindIcon(s.kind));
+            UpperFit(dl, T().semibold, 10, ImVec2(ka.x + pad, ka.y + pad), inner - S(40), kindCol(s.kind, 1.0f), m.sheetKinds[s.kind].name.c_str());
+            TextFit(dl, T().semibold, 15, ImVec2(ka.x + pad, ka.y + pad + S(16)), inner - S(40), White(0.97f), s.name.c_str());
             if (nh > 0.0f) Text(dl, T().regular, 12, ImVec2(ka.x + pad, ka.y + pad + S(40)), White(0.7f), s.note.c_str(), inner);
         }
         TextRight(dl, T().regular, 11, ImVec2(q.x - S(14), q.y - S(24)), White(0.45f), "Drag to move  \xc2\xb7  scroll to zoom  \xc2\xb7  double-click to fit");
@@ -1431,8 +1485,7 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
             bool on = !sheetHidden[k];
             if (kh) cl->AddRectFilled(ra, rb, White(0.04f));
             ImVec2 kp(ra.x + S(16), (ra.y + rb.y) * 0.5f);
-            cl->AddCircleFilled(kp, S(9), kindCol(k, on ? 1.0f : 0.3f), 20);
-            Icon(cl, kp, S(10.5f), Black(0.8f), kindIcon(k));
+            MapBadge(cl, kp, S(10.5f), kindTint(k, on ? 1.0f : 0.35f), kindIcon(k));
             ImVec2 bx(rb.x - S(22), kp.y - S(7)), by(rb.x - S(8), kp.y + S(7));
             int n = 0;
             for (int i : onSheet) n += m.sheetSpots[i].kind == k ? 1 : 0;
@@ -1481,8 +1534,7 @@ void Menu::SheetView(ImVec2 b, float W, float H) {
             cl->AddRectFilled(p, pb, White(0.04f));
         }
         ImVec2 ic(p.x + S(18), p.y + rh * 0.5f);
-        cl->AddCircleFilled(ic, S(9), kindCol(s.kind, 1.0f), 18);
-        Icon(cl, ic, S(10.5f), Black(0.8f), kindIcon(s.kind));
+        MapBadge(cl, ic, S(11), kindTint(s.kind, 1.0f), kindIcon(s.kind));
         float tw = rwid - S(42);
         TextFit(cl, T().medium, 12.5f, ImVec2(p.x + S(34), p.y + S(5)), tw, White(0.92f), s.name.c_str());
         TextFit(cl, T().regular, 11, ImVec2(p.x + S(34), p.y + S(23)), tw, White(0.45f), s.note.empty() ? m.sheetKinds[s.kind].name.c_str() : s.note.c_str());

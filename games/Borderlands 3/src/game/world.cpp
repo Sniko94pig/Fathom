@@ -1,6 +1,7 @@
 #include "game/internal.h"
 #include "ingame/log.h"
 #include "maps/places.h"
+#include "ui/icons.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -474,7 +475,7 @@ void BuildPlaces() {
         float mx, my;
         ToMap(w, mx, my);
         places.push_back({"Station: " + n, mx, my, w.z / 100.0f + 1.5f});
-        fixedMarkers.push_back({core::MarkerType::Base, n, mx, my, w.z / 100.0f, 0});
+        fixedMarkers.push_back({core::MarkerType::Base, n, mx, my, w.z / 100.0f, 0, PIC_FASTTRAVEL});
     }
     void* zone = CurrentZoneMap();
     void* poiStruct = Cls("ZoneMapPOIEntry");
@@ -495,7 +496,7 @@ void BuildPlaces() {
             float mx, my;
             ToMap(w, mx, my);
             places.push_back({n, mx, my, w.z / 100.0f + 1.5f});
-            fixedMarkers.push_back({core::MarkerType::Place, n, mx, my, w.z / 100.0f, 0});
+            fixedMarkers.push_back({core::MarkerType::Place, n, mx, my, w.z / 100.0f, 0, PIC_SIGNPOST});
         }
     }
     std::vector<ue::FVector> challengeSpots;
@@ -518,7 +519,7 @@ void BuildPlaces() {
             float mx, my;
             ToMap(w, mx, my);
             places.push_back({n, mx, my, w.z / 100.0f + 1.5f});
-            fixedMarkers.push_back({core::MarkerType::DataBox, n, mx, my, w.z / 100.0f, 0});
+            fixedMarkers.push_back({core::MarkerType::DataBox, n, mx, my, w.z / 100.0f, 0, PIC_GEM});
         }
     }
     int chests = 0;
@@ -537,7 +538,7 @@ void BuildPlaces() {
         float mx, my;
         ToMap(w, mx, my);
         places.push_back({"Red chest", mx, my, w.z / 100.0f + 1.5f});
-        fixedMarkers.push_back({core::MarkerType::DataBox, "Red chest", mx, my, w.z / 100.0f, 0});
+        fixedMarkers.push_back({core::MarkerType::DataBox, "Red chest", mx, my, w.z / 100.0f, 0, PIC_CHEST});
     }
     if (st.alone) {
         if (travels.empty() || (!travelsTagged && dlcDone)) BuildTravels();
@@ -554,7 +555,7 @@ void PublishMarkers() {
     for (const MissionSpot& s : MissionSpots()) {
         float sx, sy;
         ToMap(s.at, sx, sy);
-        markers.push_back({core::MarkerType::Beacon, "Mission: " + s.label, sx, sy, kMissionZ, 0});
+        markers.push_back({core::MarkerType::Beacon, "Mission: " + s.label, sx, sy, kMissionZ, 0, PIC_MISSION});
     }
     void* me = st.vehicle ? st.vehicle : st.pawn;
     ue::FVector w = Location(me);
@@ -569,7 +570,7 @@ void PublishMarkers() {
         if (Dist(vw, w) > 100000.0f) continue;
         float vx, vy;
         ToMap(vw, vx, vy);
-        markers.push_back({core::MarkerType::Vehicle, "Vehicle", vx, vy, vw.z / 100.0f, 0});
+        markers.push_back({core::MarkerType::Vehicle, "Vehicle", vx, vy, vw.z / 100.0f, 0, PIC_CAR});
     }
     bool undo = haveUndo;
     std::vector<core::Location> rows = MissionRows();

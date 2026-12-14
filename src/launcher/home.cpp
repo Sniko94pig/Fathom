@@ -389,8 +389,8 @@ void Home::DrawMapList() {
         float ly = a.y + ph + S(12);
         float x = a.x;
         for (int k = 0; k < kc && k < 6; ++k) {
-            Diamond(dl, ImVec2(x + S(4), ly + S(8)), S(4), IM_COL32(kinds[k].r, kinds[k].g, kinds[k].b, 255));
-            x += S(11);
+            Icon(dl, ImVec2(x + S(7), ly + S(8)), S(14), IM_COL32(kinds[k].r, kinds[k].g, kinds[k].b, 255), kinds[k].icon);
+            x += S(17);
         }
         TextFit(dl, T().regular, 12, ImVec2(x + (kc ? S(4) : 0), ly), a.x + cw - x - S(4), White(0.6f), line.c_str());
         TextFit(dl, T().regular, 11.5f, ImVec2(a.x, ly + S(22)), cw, White(0.38f), pc ? (std::to_string(pc) + " places" + (sc > 0 ? " on " + many : std::string()) + ", click to open").c_str() : sc > 0 ? (many + ", click to open").c_str() : "Click to open");
@@ -445,6 +445,7 @@ void Home::DrawMapView() {
     bool world = flat || mapdata::World(gi, wx0, wz0, wx1, wz1);
     auto toUv = [&](float x, float z) { return flat ? ImVec2(x, z) : ImVec2((x - wx0) / (wx1 - wx0), (wz1 - z) / (wz1 - wz0)); };
     auto kindCol = [&](int k, float alpha) { return IM_COL32(kinds[k].r, kinds[k].g, kinds[k].b, (int)(alpha * 255)); };
+    auto kindTint = [&](int k) { return ImVec4(kinds[k].r / 255.0f, kinds[k].g / 255.0f, kinds[k].b / 255.0f, 1.0f); };
     auto foundKey = [&](int i) {
         const mapdata::Place& p = places[i];
         std::string k = std::to_string(gi) + "|" + (sc > 0 ? sheets[si].file : "") + "|" + std::to_string((int)std::lround(p.x * 1000)) + "|" +
@@ -539,9 +540,9 @@ void Home::DrawMapView() {
             ImGui::PopID();
             if (rh) dl->AddRectFilled(ra, rb, White(0.04f));
             ImVec2 c(ra.x + S(18), (ra.y + rb.y) * 0.5f);
-            ImU32 col = isArea ? White(on ? 0.85f : 0.3f) : kindCol(r, on ? 1.0f : 0.3f);
-            dl->AddCircleFilled(c, S(10), col, 20);
-            Icon(dl, c, S(11.5f), Black(0.8f), isArea ? ICON_LANDMARK : kinds[r].icon);
+            ImVec4 kt = isArea ? ImVec4(0.92f, 0.93f, 0.96f, 1.0f) : kindTint(r);
+            kt.w = on ? 1.0f : 0.35f;
+            MapBadge(dl, c, S(11), kt, isArea ? ICON_LANDMARK : kinds[r].icon);
             Text(dl, T().medium, 12.5f, ImVec2(ra.x + S(36), ra.y + S(7)), White(on ? 0.92f : 0.4f), isArea ? "Area names" : kinds[r].name);
             ImVec2 bx(rb.x - S(24), c.y - S(8)), by(rb.x - S(8), c.y + S(8));
             dl->AddRect(bx, by, White(on ? 0.0f : 0.25f), 0.0f, S(1.5f));
@@ -590,8 +591,7 @@ void Home::DrawMapView() {
                 else if (hovered) cl->AddRectFilled(ra, rb, White(0.04f));
                 if (sel) cl->AddRectFilled(ra, ImVec2(ra.x + S(3), rb.y), Accent());
                 ImVec2 c(ra.x + S(20), ra.y + rh * 0.5f);
-                cl->AddCircleFilled(c, S(9), kindCol(p.kind, 1.0f), 18);
-                Icon(cl, c, S(10.5f), Black(0.8f), kinds[p.kind].icon);
+                MapBadge(cl, c, S(12), kindTint(p.kind), kinds[p.kind].icon);
                 bool got = isFound(i);
                 float tw = rw - S(44) - (got ? S(22) : 0.0f);
                 TextFit(cl, T().medium, 12.5f, ImVec2(ra.x + S(38), ra.y + S(6)), tw, White(got ? 0.6f : 0.92f), p.name);
@@ -677,7 +677,7 @@ void Home::DrawMapView() {
     };
     const int card = pic.tex && world ? mapPick[gi] : -1;
     float cardW = std::min(S(300), cw - S(80)), pad = S(16), inner = cardW - pad * 2;
-    float bandH = S(84), nameH = 0, noteH = 0, cardH = 0;
+    float bandH = S(96), nameH = 0, noteH = 0, cardH = 0;
     const char* cardNote = "";
     ImVec2 ka, kb;
     if (card >= 0) {
@@ -778,7 +778,7 @@ void Home::DrawMapView() {
         int hot = -1;
         float hotDist = 1e9f;
         bool big = zoom >= fit * 1.8f, names = zoom >= fit * 3.2f;
-        float rad = big ? S(10) : S(5.5f);
+        float rad = big ? S(11.5f) : S(5.5f);
         bool solo = mapSolo[gi] && mapPick[gi] >= 0;
         auto shown = [&](int i) { return solo ? i == mapPick[gi] : visible(i); };
         if (world) {
@@ -802,17 +802,15 @@ void Home::DrawMapView() {
                     ImVec2 uv = toUv(pl.x, pl.z);
                     ImVec2 p = toScreen(uv.x, uv.y);
                     if (!inView(p)) continue;
-                    float r = front ? std::max(rad, S(10)) * (i == hot ? 1.12f : 1.0f) : rad;
+                    float r = front ? std::max(rad, S(12.5f)) * (i == hot ? 1.12f : 1.0f) : rad;
                     if (i == pick) {
                         float t = (float)std::fmod(ImGui::GetTime(), 1.4) / 1.4f;
                         dl->AddCircle(p, r + S(4) + t * S(14), Accent(0.8f * (1.0f - t)), 32, S(2));
                         dl->AddCircle(p, r + S(3), White(0.95f), 32, S(2));
                     }
-                    dl->AddCircleFilled(ImVec2(p.x, p.y + S(1.5f)), r + S(1.5f), Black(0.55f), 24);
                     bool got = isFound(i);
-                    dl->AddCircleFilled(p, r, got && !front ? Mix(ImVec4(kinds[pl.kind].r / 255.0f, kinds[pl.kind].g / 255.0f, kinds[pl.kind].b / 255.0f, 1), ImVec4(0.2f, 0.2f, 0.22f, 1), 0.6f) : kindCol(pl.kind, 1.0f), 24);
-                    dl->AddCircle(p, r, Black(0.45f), 24, S(1.2f));
-                    if (r >= S(9)) Icon(dl, p, r * 1.1f, Black(0.82f), got ? ICON_CHECK : kinds[pl.kind].icon);
+                    if (r >= S(9)) MapBadge(dl, p, r, kindTint(pl.kind), kinds[pl.kind].icon, got && !front ? 1.0f : 0.0f);
+                    else MapPip(dl, p, r, kindTint(pl.kind), got ? 0.8f : 0.0f);
                     if ((names || front) && i != card) {
                         ImVec2 ts = Measure(T().medium, 12, pl.name);
                         ImVec2 tp(std::floor(p.x + r + S(6)), std::floor(p.y - ts.y * 0.5f));
@@ -871,13 +869,16 @@ void Home::DrawMapView() {
             dl->AddRectFilled(ImVec2(ka.x + S(3), ka.y + S(4)), ImVec2(kb.x + S(3), kb.y + S(4)), Black(0.35f));
             dl->AddRectFilled(ka, kb, ImGui::GetColorU32(ImVec4(0.075f, 0.08f, 0.095f, 0.97f)));
             ImVec2 ba(ka.x, ka.y), bb(kb.x, ka.y + bandH);
-            dl->AddRectFilledMultiColor(ba, bb, kindCol(p.kind, 0.62f), kindCol(p.kind, 0.38f), kindCol(p.kind, 0.10f), kindCol(p.kind, 0.18f));
-            Icon(dl, ImVec2(ka.x + cardW * 0.62f, ka.y + bandH * 0.5f), S(64), White(0.16f), k.icon);
-            ImVec2 ic(ka.x + pad + S(22), ka.y + bandH);
-            dl->AddCircleFilled(ImVec2(ic.x, ic.y + S(2)), S(25), Black(0.5f), 32);
-            dl->AddCircleFilled(ic, S(24), kindCol(p.kind, 1.0f), 32);
-            dl->AddCircle(ic, S(24), ImGui::GetColorU32(ImVec4(0.075f, 0.08f, 0.095f, 1)), 32, S(3));
-            Icon(dl, ic, S(24), Black(0.82f), k.icon);
+            dl->AddRectFilledMultiColor(ba, bb, kindCol(p.kind, 0.42f), kindCol(p.kind, 0.14f), kindCol(p.kind, 0.04f), kindCol(p.kind, 0.2f));
+            dl->PushClipRect(ba, bb, true);
+            for (float hx = ba.x - bandH; hx < bb.x; hx += S(10)) dl->AddLine(ImVec2(hx, bb.y), ImVec2(hx + bandH * 0.58f, ba.y), kindCol(p.kind, 0.06f), S(1));
+            ImVec2 hc(ka.x + cardW * 0.7f, ka.y + bandH * 0.52f);
+            for (int g = 7; g >= 1; --g) dl->AddCircleFilled(hc, S(8) + g * S(6), kindCol(p.kind, 0.03f), 40);
+            Icon(dl, hc, S(74), kindCol(p.kind, 1.0f), k.icon);
+            dl->PopClipRect();
+            dl->AddLine(ImVec2(ba.x, bb.y), ImVec2(bb.x, bb.y), kindCol(p.kind, 0.45f), S(1));
+            ImVec2 ic(ka.x + pad + S(24), ka.y + bandH);
+            MapBadge(dl, ic, S(25), kindTint(p.kind), k.icon);
             float cy = ka.y + bandH + S(32);
             Upper(dl, T().semibold, 10.5f, ImVec2(ka.x + pad, cy), kindCol(p.kind, 1.0f), k.name);
             cy += S(20);

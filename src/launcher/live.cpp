@@ -27,7 +27,7 @@ Textures textures;
 const char* Intern(const std::string& icon) {
     static std::set<std::string> pool;
     if (icon.empty() || icon.size() > 8) return ICON_INFO;
-    if (pool.size() > 64 && !pool.count(icon)) return ICON_INFO;
+    if (pool.size() > 256 && !pool.count(icon)) return ICON_INFO;
     return pool.insert(icon).first->c_str();
 }
 

@@ -44,6 +44,11 @@ bool TextFit(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, I
 float FitSize(ImFont* font, float size, const char* text, float maxW, float minSize);
 bool TextBox(ImDrawList* dl, ImFont* font, float size, float minSize, ImVec2 a, ImVec2 b, ImU32 col, const char* text);
 void Icon(ImDrawList* dl, ImVec2 center, float size, ImU32 col, const char* icon);
+bool IsPicto(const char* icon);
+void Picto(ImDrawList* dl, ImVec2 center, float size, ImU32 col, const char* icon);
+bool PictoTint(const char* icon, ImVec4& out);
+void MapPip(ImDrawList* dl, ImVec2 c, float r, const ImVec4& tint, float found = 0.0f);
+void MapBadge(ImDrawList* dl, ImVec2 c, float r, const ImVec4& tint, const char* icon, float found = 0.0f);
 void Glow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, const ImVec4& col, float strength, float spread);
 float Slant(float h);
 void Para(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col);

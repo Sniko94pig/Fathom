@@ -10,17 +10,17 @@ namespace gtav {
 
 namespace {
 
-const char* const kCar = "\xee\x87\x95";
-const char* const kPlane = "\xee\x87\x9e";
+const char* const kCar = PIC_CAR;
+const char* const kPlane = PIC_PLANE;
 const char* const kBoat = "\xee\x8d\xbe";
 const char* const kBike = "\xee\x87\x92";
 const char* const kMartini = "\xee\x8b\xa3";
 const char* const kBeer = "\xee\x8b\x8f";
-const char* const kShirt = "\xee\x87\x8a";
+const char* const kShirt = PIC_SHIRT;
 const char* const kScissors = "\xee\x85\x8e";
-const char* const kWrench = "\xee\x86\xb1";
-const char* const kHospital = "\xee\x97\x98";
-const char* const kShield = "\xee\x85\x98";
+const char* const kWrench = PIC_GARAGE;
+const char* const kHospital = PIC_HOSPITAL;
+const char* const kShield = PIC_POLICE;
 const char* const kPen = "\xee\x84\xb1";
 const char* const kUmbrella = "\xee\x86\x99";
 const char* const kFerris = "\xee\x91\xbf";
@@ -50,29 +50,29 @@ struct Place {
 };
 
 const Place kPlaces[] = {
-    {"Michael's house", nullptr, ICON_HOUSE, -827.1f, 176.4f, 70.5f, true},
-    {"Franklin's house", nullptr, ICON_HOUSE, 10.9f, 545.7f, 175.4f, true},
-    {"Franklin's old house", nullptr, ICON_HOUSE, -18.0f, -1456.9f, 30.5f, true},
-    {"Trevor's trailer", nullptr, ICON_HOUSE, 1982.1f, 3829.4f, 32.4f, true},
-    {"Floyd's apartment", nullptr, ICON_HOUSE, -1157.1f, -1512.7f, 4.2f, true},
-    {"Trevor's office in the strip club", nullptr, ICON_HOUSE, 96.2f, -1290.7f, 29.3f, true},
-    {"Lester's house", nullptr, ICON_HOUSE, 1273.9f, -1719.3f, 54.8f, true},
-    {"Devin Weston's house", nullptr, ICON_HOUSE, -2639.9f, 1866.8f, 160.1f, true},
+    {"Michael's house", nullptr, PIC_HOUSE, -827.1f, 176.4f, 70.5f, true},
+    {"Franklin's house", nullptr, PIC_HOUSE, 10.9f, 545.7f, 175.4f, true},
+    {"Franklin's old house", nullptr, PIC_HOUSE, -18.0f, -1456.9f, 30.5f, true},
+    {"Trevor's trailer", nullptr, PIC_HOUSE, 1982.1f, 3829.4f, 32.4f, true},
+    {"Floyd's apartment", nullptr, PIC_HOUSE, -1157.1f, -1512.7f, 4.2f, true},
+    {"Trevor's office in the strip club", nullptr, PIC_HOUSE, 96.2f, -1290.7f, 29.3f, true},
+    {"Lester's house", nullptr, PIC_HOUSE, 1273.9f, -1719.3f, 54.8f, true},
+    {"Devin Weston's house", nullptr, PIC_HOUSE, -2639.9f, 1866.8f, 160.1f, true},
 
     {"Vanilla Unicorn strip club", nullptr, kMartini, 126.1f, -1278.6f, 29.3f, false},
     {"Yellow Jack Inn", nullptr, kBeer, 1986.2f, 3054.3f, 47.2f, false},
 
-    {"Ammu-Nation", "Little Seoul", ICON_CROSSHAIR, -662.0f, -933.5f, 21.8f, false},
-    {"Ammu-Nation", "Cypress Flats", ICON_CROSSHAIR, 809.7f, -2159.1f, 29.6f, false},
-    {"Ammu-Nation", "Sandy Shores", ICON_CROSSHAIR, 1692.7f, 3761.4f, 34.7f, false},
-    {"Ammu-Nation", "Paleto Bay", ICON_CROSSHAIR, -331.2f, 6085.4f, 31.5f, false},
-    {"Ammu-Nation", "Hawick", ICON_CROSSHAIR, 253.6f, -51.0f, 69.9f, false},
-    {"Ammu-Nation", "Pillbox Hill", ICON_CROSSHAIR, 23.0f, -1105.7f, 29.8f, false},
-    {"Ammu-Nation", "Tataviam Mountains", ICON_CROSSHAIR, 2567.5f, 292.6f, 108.7f, false},
-    {"Ammu-Nation", "Route 68", ICON_CROSSHAIR, -1118.6f, 2700.1f, 18.6f, false},
-    {"Ammu-Nation", "La Mesa", ICON_CROSSHAIR, 841.9f, -1035.3f, 28.2f, false},
-    {"Ammu-Nation", "Morningwood", ICON_CROSSHAIR, -1304.2f, -395.1f, 36.7f, false},
-    {"Ammu-Nation", "Chumash", ICON_CROSSHAIR, -3173.3f, 1088.9f, 20.8f, false},
+    {"Ammu-Nation", "Little Seoul", PIC_GUN, -662.0f, -933.5f, 21.8f, false},
+    {"Ammu-Nation", "Cypress Flats", PIC_GUN, 809.7f, -2159.1f, 29.6f, false},
+    {"Ammu-Nation", "Sandy Shores", PIC_GUN, 1692.7f, 3761.4f, 34.7f, false},
+    {"Ammu-Nation", "Paleto Bay", PIC_GUN, -331.2f, 6085.4f, 31.5f, false},
+    {"Ammu-Nation", "Hawick", PIC_GUN, 253.6f, -51.0f, 69.9f, false},
+    {"Ammu-Nation", "Pillbox Hill", PIC_GUN, 23.0f, -1105.7f, 29.8f, false},
+    {"Ammu-Nation", "Tataviam Mountains", PIC_GUN, 2567.5f, 292.6f, 108.7f, false},
+    {"Ammu-Nation", "Route 68", PIC_GUN, -1118.6f, 2700.1f, 18.6f, false},
+    {"Ammu-Nation", "La Mesa", PIC_GUN, 841.9f, -1035.3f, 28.2f, false},
+    {"Ammu-Nation", "Morningwood", PIC_GUN, -1304.2f, -395.1f, 36.7f, false},
+    {"Ammu-Nation", "Chumash", PIC_GUN, -3173.3f, 1088.9f, 20.8f, false},
 
     {"LS Customs", "Burton", kWrench, -365.4f, -131.8f, 37.9f, false},
     {"LS Customs", "Los Santos airport", kWrench, -1155.5f, -2007.2f, 13.7f, false},
@@ -121,49 +121,49 @@ const Place kPlaces[] = {
     {"Police station", "Mission Row", kShield, 425.1f, -979.5f, 30.7f, false},
     {"Police station", "Sandy Shores", kShield, 1853.2f, 3686.6f, 34.3f, false},
     {"Police station", "Paleto Bay", kShield, -446.1f, 6012.9f, 31.7f, false},
-    {"Bolingbroke Penitentiary", nullptr, ICON_LOCK, 1845.9f, 2585.9f, 45.7f, false},
+    {"Bolingbroke Penitentiary", nullptr, PIC_PRISON, 1845.9f, 2585.9f, 45.7f, false},
 
     {"Los Santos airport", nullptr, kPlane, -1034.6f, -2733.6f, 13.8f, false},
     {"Airport runway", nullptr, kPlane, -1336.0f, -3044.0f, 13.9f, false},
     {"Airport control tower roof", nullptr, kControl, -982.7f, -2638.2f, 89.5f, false},
     {"Sandy Shores airfield", nullptr, kPlane, 1747.0f, 3273.7f, 41.1f, false},
     {"McKenzie airfield", nullptr, kPlane, 2121.7f, 4796.3f, 41.1f, false},
-    {"Fort Zancudo", nullptr, ICON_TRIANGLE_ALERT, -2047.4f, 3132.1f, 32.8f, false},
+    {"Fort Zancudo", nullptr, PIC_MILITARY, -2047.4f, 3132.1f, 32.8f, false},
 
-    {"Del Perro Pier", nullptr, ICON_ANCHOR, -1850.1f, -1231.7f, 13.0f, false},
+    {"Del Perro Pier", nullptr, PIC_ANCHOR, -1850.1f, -1231.7f, 13.0f, false},
     {"Pier ferris wheel", nullptr, kFerris, -1670.7f, -1125.0f, 13.0f, false},
     {"Vespucci Beach", nullptr, kUmbrella, -1385.0f, -1530.0f, 0.0f, false},
-    {"Paleto Bay pier", nullptr, ICON_ANCHOR, -275.5f, 6635.8f, 7.4f, false},
-    {"Chumash pier", nullptr, ICON_ANCHOR, -3426.7f, 967.7f, 8.3f, false},
-    {"Merryweather dock", nullptr, ICON_ANCHOR, 486.4f, -3339.7f, 6.1f, false},
-    {"Cargo ship", nullptr, ICON_SHIP, 899.7f, -2882.2f, 19.0f, false},
-    {"Elysian Island", nullptr, ICON_WAREHOUSE, 338.2f, -2715.9f, 38.5f, false},
-    {"Jetsam terminal", nullptr, ICON_WAREHOUSE, 760.4f, -2943.2f, 5.8f, false},
+    {"Paleto Bay pier", nullptr, PIC_ANCHOR, -275.5f, 6635.8f, 7.4f, false},
+    {"Chumash pier", nullptr, PIC_ANCHOR, -3426.7f, 967.7f, 8.3f, false},
+    {"Merryweather dock", nullptr, PIC_ANCHOR, 486.4f, -3339.7f, 6.1f, false},
+    {"Cargo ship", nullptr, PIC_SHIP, 899.7f, -2882.2f, 19.0f, false},
+    {"Elysian Island", nullptr, PIC_CRANE, 338.2f, -2715.9f, 38.5f, false},
+    {"Jetsam terminal", nullptr, PIC_CRANE, 760.4f, -2943.2f, 5.8f, false},
 
     {"Maze Bank Tower roof", nullptr, kTower, -75.0f, -818.2f, 326.2f, false},
     {"FIB building roof", nullptr, kTower, 150.1f, -754.6f, 262.9f, false},
     {"IAA building roof", nullptr, kTower, 134.1f, -637.9f, 262.9f, false},
-    {"Legion Square", nullptr, ICON_LANDMARK, 195.2f, -933.8f, 0.0f, false},
+    {"Legion Square", nullptr, PIC_MONUMENT, 195.2f, -933.8f, 0.0f, false},
     {"Pacific Standard Bank", nullptr, kVault, 235.0f, 216.4f, 106.3f, false},
     {"Blaine County Savings Bank", nullptr, kVault, -109.3f, 6464.0f, 31.6f, false},
     {"Maze Bank Arena roof", nullptr, kTrophy, -324.3f, -1968.5f, 67.0f, false},
     {"Vinewood sign", nullptr, kStar, 711.4f, 1198.1f, 0.0f, false},
     {"Vinewood Bowl", nullptr, kStage, 686.2f, 578.0f, 130.5f, false},
     {"Galileo Observatory", nullptr, kTelescope, -438.8f, 1076.1f, 352.4f, false},
-    {"Kortz Center", nullptr, ICON_LANDMARK, -2243.8f, 264.0f, 174.6f, false},
+    {"Kortz Center", nullptr, PIC_MONUMENT, -2243.8f, 264.0f, 174.6f, false},
     {"El Burro Heights oil fields", nullptr, kFactory, 1384.0f, -2057.1f, 52.0f, false},
     {"NOOSE headquarters", nullptr, kShield, 2535.2f, -383.8f, 93.0f, false},
 
-    {"Mount Chiliad", nullptr, ICON_MOUNTAIN_SNOW, 450.7f, 5566.6f, 806.2f, false},
-    {"Mount Gordo", nullptr, ICON_MOUNTAIN, 3059.6f, 5564.2f, 197.1f, false},
-    {"God's Thumb", nullptr, ICON_MOUNTAIN, -1006.4f, 6272.4f, 1.5f, false},
-    {"Northern tip", nullptr, ICON_NAVIGATION, 24.8f, 7644.1f, 19.1f, false},
+    {"Mount Chiliad", nullptr, PIC_MOUNTAIN, 450.7f, 5566.6f, 806.2f, false},
+    {"Mount Gordo", nullptr, PIC_MOUNTAIN, 3059.6f, 5564.2f, 197.1f, false},
+    {"God's Thumb", nullptr, PIC_MOUNTAIN, -1006.4f, 6272.4f, 1.5f, false},
+    {"Northern tip", nullptr, PIC_FLAG, 24.8f, 7644.1f, 19.1f, false},
     {"Calafia train bridge", nullptr, kTrain, -517.9f, 4425.3f, 89.8f, false},
-    {"Altruist camp", nullptr, ICON_TENT, -1170.8f, 4926.6f, 224.3f, false},
-    {"Hippy camp", nullptr, ICON_TENT, 2476.7f, 3789.6f, 41.2f, false},
-    {"Stab City", nullptr, ICON_TENT, 127.0f, 3714.4f, 46.8f, false},
-    {"Grapeseed", nullptr, ICON_MAP_PIN, 1680.0f, 4800.0f, 0.0f, false},
-    {"Chumash", nullptr, ICON_MAP_PIN, -3192.6f, 1100.0f, 20.2f, false},
+    {"Altruist camp", nullptr, PIC_TENT, -1170.8f, 4926.6f, 224.3f, false},
+    {"Hippy camp", nullptr, PIC_TENT, 2476.7f, 3789.6f, 41.2f, false},
+    {"Stab City", nullptr, PIC_TENT, 127.0f, 3714.4f, 46.8f, false},
+    {"Grapeseed", nullptr, PIC_TOWN, 1680.0f, 4800.0f, 0.0f, false},
+    {"Chumash", nullptr, PIC_TOWN, -3192.6f, 1100.0f, 20.2f, false},
     {"Marlowe Vineyards", nullptr, kWine, -1869.0f, 2095.7f, 139.1f, false},
     {"Weed farm", nullptr, kTrees, 2208.8f, 5578.2f, 53.7f, false},
     {"Humane Labs", nullptr, kHazard, 3618.5f, 3755.8f, 28.7f, false},

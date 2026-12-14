@@ -1,6 +1,7 @@
 #include "ingame/cheats.h"
 #include "ingame/log.h"
 #include "ingame/patch.h"
+#include "ui/icons.h"
 #include <windows.h>
 #include <algorithm>
 #include <array>
@@ -1103,6 +1104,7 @@ void CarMarkers(std::vector<core::Marker>& out) {
         int k = ++seen[n];
         core::Marker mk;
         mk.type = core::MarkerType::Vehicle;
+        mk.icon = PIC_CAR;
         mk.name = k > 1 ? n + " " + std::to_string(k) : n;
         Vec3 f = un::Forward(car);
         mk.x = p.x;

@@ -187,10 +187,10 @@ core::Location Loc(const std::string& name, Vec3 p, const char* icon) {
 
 const char* BuildingIcon(const std::string& name) {
     std::string n = Lower(name);
-    if (n.find("police") != std::string::npos) return ICON_SHIELD;
+    if (n.find("police") != std::string::npos) return PIC_POLICE;
     if (n.find("hospital") != std::string::npos || n.find("medical") != std::string::npos || n.find("clinic") != std::string::npos)
-        return ICON_HEART_PULSE;
-    return ICON_LANDMARK;
+        return PIC_HOSPITAL;
+    return PIC_SHOP;
 }
 
 Object* DoorSpot(Object* building) {
@@ -256,7 +256,7 @@ void BuildPlaces() {
             bool mine = Inst(R.propOwned) && un::Val<bool>(p, R.propOwned, false);
             Place pl;
             pl.type = mine ? core::MarkerType::Base : core::MarkerType::Beacon;
-            pl.loc = Loc(name, pos, mine ? ICON_HOUSE : ICON_LOCK);
+            pl.loc = Loc(name, pos, mine ? PIC_HOUSE : PIC_TAG);
             taken.push_back({key, pl.loc.x, pl.loc.y});
             (mine ? owned : sale).push_back(pl);
         }

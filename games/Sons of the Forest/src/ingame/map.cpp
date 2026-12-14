@@ -604,27 +604,27 @@ bool EnsureWants() {
         bool unique;
     };
     static const Known kKnown[] = {
-        {"ArtifactPieceA", 662, "Artifact piece A", ICON_SPARKLES, true},
-        {"ArtifactPieceB", 667, "Artifact piece B", ICON_SPARKLES, true},
-        {"ArtifactPieceC", 668, "Artifact piece C", ICON_SPARKLES, true},
-        {"ArtifactPieceD", 669, "Artifact piece D", ICON_SPARKLES, true},
-        {"ArtifactPieceE", 689, "Artifact piece E", ICON_SPARKLES, true},
-        {"ArtifactPieceF", 708, "Artifact piece F", ICON_SPARKLES, true},
-        {"ArtifactPieceG", 712, "Artifact piece G", ICON_SPARKLES, true},
-        {"PistolItemId", 355, "Pistol", ICON_CROSSHAIR, true},
-        {"RevolverItemId", 386, "Revolver", ICON_CROSSHAIR, true},
-        {"ShotgunId", 358, "Shotgun", ICON_CROSSHAIR, true},
-        {"RifleId", 361, "Rifle", ICON_CROSSHAIR, true},
-        {"CrossbowId", 365, "Crossbow", ICON_CROSSHAIR, true},
-        {"StunGunItemId", 353, "Stun gun", ICON_CROSSHAIR, true},
-        {"ChainsawId", 394, "Chainsaw", ICON_CROSSHAIR, true},
-        {"RopegunId", 522, "Rope gun", ICON_WRENCH, true},
-        {"RebreatherId", 444, "Rebreather", ICON_WRENCH, true},
-        {"ShovelId", 485, "Shovel", ICON_WRENCH, true},
-        {"NightVisionGogglesId", 354, "Night vision goggles", ICON_WRENCH, true},
-        {"FlashlightId", 471, "Flashlight", ICON_WRENCH, false},
-        {"GoldenArmourId", 572, "Golden armor", ICON_SHIELD, true},
-        {"GpsLocatorId", 529, "GPS locator", ICON_NAVIGATION, false},
+        {"ArtifactPieceA", 662, "Artifact piece A", PIC_ARTIFACT, true},
+        {"ArtifactPieceB", 667, "Artifact piece B", PIC_ARTIFACT, true},
+        {"ArtifactPieceC", 668, "Artifact piece C", PIC_ARTIFACT, true},
+        {"ArtifactPieceD", 669, "Artifact piece D", PIC_ARTIFACT, true},
+        {"ArtifactPieceE", 689, "Artifact piece E", PIC_ARTIFACT, true},
+        {"ArtifactPieceF", 708, "Artifact piece F", PIC_ARTIFACT, true},
+        {"ArtifactPieceG", 712, "Artifact piece G", PIC_ARTIFACT, true},
+        {"PistolItemId", 355, "Pistol", PIC_GUN, true},
+        {"RevolverItemId", 386, "Revolver", PIC_GUN, true},
+        {"ShotgunId", 358, "Shotgun", PIC_GUN, true},
+        {"RifleId", 361, "Rifle", PIC_GUN, true},
+        {"CrossbowId", 365, "Crossbow", PIC_BOW, true},
+        {"StunGunItemId", 353, "Stun gun", PIC_GUN, true},
+        {"ChainsawId", 394, "Chainsaw", PIC_BLADE, true},
+        {"RopegunId", 522, "Rope gun", PIC_TOOLBOX, true},
+        {"RebreatherId", 444, "Rebreather", PIC_TOOLBOX, true},
+        {"ShovelId", 485, "Shovel", PIC_TOOLBOX, true},
+        {"NightVisionGogglesId", 354, "Night vision goggles", PIC_TOOLBOX, true},
+        {"FlashlightId", 471, "Flashlight", PIC_TOOLBOX, false},
+        {"GoldenArmourId", 572, "Golden armor", PIC_ARMOR, true},
+        {"GpsLocatorId", 529, "GPS locator", PIC_GPS, false},
     };
     for (const Known& k : kKnown) AddWant(Lit(R.database, k.lit, k.id), k.name, k.icon, k.unique);
     for (Object* d : items) {
@@ -635,17 +635,17 @@ bool EnsureWants() {
         std::string name = Squash(raw);
         Class* held = HeldClass(d);
         if (Is(held, R.keyCard) || name.find("keycard") != std::string::npos)
-            AddWant(id, KeycardName(raw, ItemTitle(d)), ICON_LOCK, true);
+            AddWant(id, KeycardName(raw, ItemTitle(d)), PIC_KEYCARD, true);
         else if (Is(held, R.katana) || name == "katana")
-            AddWant(id, "Katana", ICON_CROSSHAIR, true);
+            AddWant(id, "Katana", PIC_BLADE, true);
         else if (Is(held, R.machete) || name == "machete")
-            AddWant(id, "Machete", ICON_CROSSHAIR, true);
+            AddWant(id, "Machete", PIC_BLADE, true);
         else if (Is(held, R.modernAxe) || name == "modernaxe")
-            AddWant(id, "Modern axe", ICON_CROSSHAIR, true);
+            AddWant(id, "Modern axe", PIC_BLADE, true);
         else if (Is(held, R.putter) || name == "putter" || name == "golfputter")
-            AddWant(id, "Putter", ICON_CROSSHAIR, true);
+            AddWant(id, "Putter", PIC_BLADE, true);
         else if (name == "compoundbow" || (Is(held, R.bow) && Squash(raw + " " + ItemTitle(d)).find("compound") != std::string::npos))
-            AddWant(id, "Compound bow", ICON_CROSSHAIR, true);
+            AddWant(id, "Compound bow", PIC_BOW, true);
     }
     wantsReady = true;
     LOG("map: %d item kinds are marked on the map", (int)wants.size());
@@ -695,7 +695,7 @@ void AddEntrances(std::vector<Found>& out) {
         if (NearName(ents, name, p, 12.0f)) continue;
         Found f;
         f.name = name;
-        f.icon = a->bunker ? ICON_WAREHOUSE : ICON_MOUNTAIN;
+        f.icon = a->bunker ? PIC_BUNKER : PIC_CAVE;
         f.kind = Kind::Area;
         f.pos = p;
         f.lift = 1.0f;
@@ -727,7 +727,7 @@ void AddVillages(std::vector<Found>& out) {
         std::string name = Pretty(raw);
         Found v;
         v.name = name.empty() ? "Cannibal village" : Contains(name, "village") ? name : "Village: " + name;
-        v.icon = ICON_TENT;
+        v.icon = PIC_HUTS;
         v.kind = Kind::Village;
         v.pos = p;
         v.ground = true;
@@ -746,7 +746,7 @@ void AddPrinters(std::vector<Found>& out) {
         if (NearName(list, name, p, 5.0f)) continue;
         Found f;
         f.name = name;
-        f.icon = ICON_LAYERS;
+        f.icon = PIC_PRINTER;
         f.kind = Kind::Printer;
         f.pos = p;
         f.lift = 1.2f;
@@ -775,7 +775,7 @@ void AddPickups(std::vector<Found>& out, std::vector<Found>& gone, Owned& own, V
 
 void AddArmour(std::vector<Found>& out, std::vector<Found>& gone, Owned& own, Vec3 me) {
     if (!R.goldenArmour || !R.pickup || !R.puItem) return;
-    Want w{"Golden armor", ICON_SHIELD, true};
+    Want w{"Golden armor", PIC_ARMOR, true};
     for (Object* g : un::FindAll(R.goldenArmour, true)) {
         Object* p = un::Comp(g, R.pickup);
         if (!p) p = un::CompInChildren(g, R.pickup, true);
@@ -896,7 +896,7 @@ void AddGps(std::vector<Found>& out, std::vector<Found>& gone, Vec3 me) {
         if (!link.empty()) {
             Found f;
             f.name = PoiName(link);
-            f.icon = ICON_MAP_PIN;
+            f.icon = PIC_PIN;
             f.kind = Kind::Poi;
             f.pos = p;
             f.lift = 1.0f;
@@ -911,7 +911,7 @@ void AddGps(std::vector<Found>& out, std::vector<Found>& gone, Vec3 me) {
         int letters = 0;
         for (char ch : text) letters += std::isalpha((unsigned char)ch) ? 1 : 0;
         f.name = letters >= 3 && !LooksLikeKey(text) && text.size() <= 40 ? text : "GPS signal";
-        f.icon = ICON_NAVIGATION;
+        f.icon = PIC_GPS;
         f.kind = Kind::Signal;
         f.pos = p;
         f.lift = 1.0f;
@@ -1037,7 +1037,7 @@ void BuildMarkers(const Ctx& c) {
         Object* o = il2::Pinned(h);
         if (!un::Alive(o)) continue;
         Vec3 p = un::Position(o);
-        mk.push_back({core::MarkerType::Vehicle, "Golf cart", p.x, -p.z, p.y, 0});
+        mk.push_back({core::MarkerType::Vehicle, "Golf cart", p.x, -p.z, p.y, 0, PIC_CAR});
     }
     for (const Place& pl : places) mk.push_back({core::MarkerType::Place, pl.loc.name, pl.loc.x, pl.loc.y, pl.loc.z, 0, pl.loc.icon});
     pendMarkers = std::move(mk);
