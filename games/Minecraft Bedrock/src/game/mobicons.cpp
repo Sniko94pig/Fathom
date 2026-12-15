@@ -370,19 +370,25 @@ void Tint(Image& img, const std::string& hex) {
     if (!end || *end) return;
     uint32_t r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
     for (size_t i = 0; i + 3 < img.px.size(); i += 4) {
-        if (img.px[i + 3]) continue;
+        bool paint = img.px[i + 3] != 0;
+        img.px[i + 3] = 255;
+        if (!paint) continue;
         img.px[i] = (uint8_t)(img.px[i] * r / 255);
         img.px[i + 1] = (uint8_t)(img.px[i + 1] * g / 255);
         img.px[i + 2] = (uint8_t)(img.px[i + 2] * b / 255);
-        img.px[i + 3] = 255;
     }
 }
 
 bool Terrain(const Lookup& l, const std::string& key, Image& img) {
-    auto e = l.terrain.find(key);
+    size_t mark = key.find('#');
+    auto e = l.terrain.find(key.substr(0, mark));
     if (e == l.terrain.end()) return false;
+    const Json* from = &e->second;
+    if (mark != std::string::npos && from->is_object() && from->contains("textures")) from = &(*from)["textures"];
+    size_t which = mark == std::string::npos ? 0 : (size_t)std::atoi(key.c_str() + mark + 1);
+    if (which && from->is_array() && which < from->size()) from = &(*from)[which];
     std::string path, color;
-    if (!First(e->second, path, color) || !LoadTexture(*l.index, path, img) || img.w <= 0) return false;
+    if (!First(*from, path, color) || !LoadTexture(*l.index, path, img) || img.w <= 0) return false;
     Square(img);
     if (!color.empty()) Tint(img, color);
     return true;
@@ -515,6 +521,43 @@ std::vector<std::string> Split(const std::string& s, char sep = ',') {
     return out;
 }
 
+bool Parts(const Lookup& l, const std::string& spec, Cell& cell) {
+    cell.assign((size_t)kCell * kCell * 4, 0);
+    std::vector<float> depth((size_t)kCell * kCell, -1e30f);
+    bool any = false;
+    for (const std::string& part : Split(spec, ';')) {
+        std::vector<std::string> p = Split(part, ' ');
+        if (p.size() != 8) return false;
+        float b[6];
+        for (int i = 0; i < 6; ++i) b[i] = std::clamp((float)std::atof(p[(size_t)i + 2].c_str()) / 16.0f, 0.0f, 1.0f);
+        Image top, side;
+        if (!Terrain(l, p[0], top) || !Terrain(l, p[1], side)) return false;
+        constexpr int N = 110;
+        for (int f = 0; f < 3; ++f) {
+            const Image& tex = f == 2 ? top : side;
+            float shade = f == 0 ? 0.82f : f == 1 ? 0.62f : 1.0f;
+            for (int i = 0; i < N; ++i)
+                for (int j = 0; j < N; ++j) {
+                    float s = (i + 0.5f) / N, t = (j + 0.5f) / N, x, y, z, u, v;
+                    if (f == 0) x = b[0] + s * (b[3] - b[0]), y = b[4] - t * (b[4] - b[1]), z = b[5], u = x, v = 1 - y;
+                    else if (f == 1) x = b[3], y = b[4] - t * (b[4] - b[1]), z = b[5] - s * (b[5] - b[2]), u = 1 - z, v = 1 - y;
+                    else x = b[0] + s * (b[3] - b[0]), y = b[4], z = b[2] + t * (b[5] - b[2]), u = x, v = z;
+                    const uint8_t* c = Texel(&tex, u, v);
+                    if (!c || c[3] < 8) continue;
+                    float sx = 32 + (x - z) * 30, sy = 3 + (x + z) * 15 + (1 - y) * 30, ahead = x + y + z;
+                    int px = (int)std::floor(sx), py = (int)std::floor(sy);
+                    if (px < 0 || py < 0 || px >= kCell || py >= kCell) continue;
+                    float& d = depth[(size_t)py * kCell + px];
+                    if (ahead < d) continue;
+                    d = ahead;
+                    Splat(cell, sx, sy, c, shade);
+                    any = true;
+                }
+        }
+    }
+    return any;
+}
+
 bool ItemCell(const Lookup& l, const std::string& id, const std::string& how, Cell& cell) {
     std::string al = how.empty() ? id : how;
     bool flat = al == "flat";
@@ -542,6 +585,7 @@ bool ItemCell(const Lookup& l, const std::string& id, const std::string& how, Ce
         float w = std::clamp((float)std::atof(p[0].c_str()), 0.05f, 1.0f), h = std::clamp((float)std::atof(p[1].c_str()), 0.05f, 1.0f);
         return Cube(l, keys, w, h, cell);
     }
+    if (al.rfind("parts:", 0) == 0) return Parts(l, al.substr(6), cell);
     if (al.rfind("cube:", 0) == 0) {
         std::vector<std::string> p = Split(al.substr(5));
         if (p.size() != 3) return false;
@@ -714,6 +758,11 @@ bool Skeleton(const std::unordered_map<std::string, Geometry>& geos, const std::
             Vec(b, "pivot", n.pivot);
             Vec(b, "rotation", n.rot);
             Vec(b, "bind_pose_rotation", n.bind);
+            n.pivot.x = -n.pivot.x;
+            n.rot.y = -n.rot.y;
+            n.rot.z = -n.rot.z;
+            n.bind.y = -n.bind.y;
+            n.bind.z = -n.bind.z;
             n.never = Flag(b, "neverRender", false);
             n.mirror = Flag(b, "mirror", false);
             n.inflate = Num(b, "inflate");
@@ -804,6 +853,7 @@ void Shapes(const Bone& b, const Json& list, int layer, std::vector<Quad>& out) 
         if (!c.is_object()) continue;
         V3 o, s;
         if (!Vec(c, "origin", o) || !Vec(c, "size", s)) continue;
+        o.x = -(o.x + s.x);
         auto uv = c.find("uv");
         if (uv == c.end()) continue;
         auto inf = c.find("inflate");
@@ -812,8 +862,10 @@ void Shapes(const Bone& b, const Json& list, int layer, std::vector<Quad>& out) 
         Xf xf = base;
         V3 rot;
         if (Vec(c, "rotation", rot)) {
-            V3 pivot = o + s * 0.5f;
-            Vec(c, "pivot", pivot);
+            V3 pivot = o + s * 0.5f, from;
+            if (Vec(c, "pivot", from)) pivot = {-from.x, from.y, from.z};
+            rot.y = -rot.y;
+            rot.z = -rot.z;
             xf = Then(base, Turn(pivot, rot));
         }
         bool mirror = Flag(c, "mirror", b.mirror);
@@ -1143,7 +1195,7 @@ const Look kLooks[] = {
     {.id = "breeze", .root = "*"},
     {.id = "armadillo", .root = "*", .yaw = 55},
     {.id = "strider", .root = "*"},
-    {.id = "snow_golem", .root = "*"},
+    {.id = "snow_golem", .root = "*", .pose = "arm2=0,0,0,0,180,0"},
 };
 
 const Look& LookOf(const std::string& id) {
@@ -1251,6 +1303,36 @@ bool AddLayer(const Scene& sc, const Look& look, const std::string& geo, const s
     return true;
 }
 
+void Pumpkin(const Scene& sc, std::vector<Layer>& layers, std::vector<Quad>& quads) {
+    int at[3];
+    const char* const tex[3] = {"textures/blocks/pumpkin_face_off", "textures/blocks/pumpkin_side", "textures/blocks/pumpkin_top"};
+    for (int i = 0; i < 3; ++i) {
+        Layer l;
+        if (!LoadTexture(*sc.index, tex[i], l.img) || l.img.w <= 0 || l.img.h <= 0) return;
+        l.tw = l.th = 16;
+        l.mode = 0;
+        l.cull = true;
+        at[i] = static_cast<int>(layers.size());
+        layers.push_back(std::move(l));
+    }
+    constexpr float r = 5, lo = 20.5f, hi = 30.5f;
+    auto add = [&](int tx, V3 p, V3 a, V3 b, V3 n) {
+        Quad q;
+        q.p = p;
+        q.a = a;
+        q.b = b;
+        q.n = n;
+        q.u = q.v = 0;
+        q.du = q.dv = 16;
+        q.layer = at[tx];
+        quads.push_back(q);
+    };
+    add(0, {r, hi, -r}, {-2 * r, 0, 0}, {0, lo - hi, 0}, {0, 0, -1});
+    add(1, {r, hi, r}, {0, 0, -2 * r}, {0, lo - hi, 0}, {1, 0, 0});
+    add(1, {-r, hi, -r}, {0, 0, 2 * r}, {0, lo - hi, 0}, {-1, 0, 0});
+    add(2, {r, hi, r}, {-2 * r, 0, 0}, {0, 0, -2 * r}, {0, 1, 0});
+}
+
 bool MobCell(const Scene& sc, const std::string& id, const Json& desc, Cell& cell) {
     const Look& look = LookOf(id);
     std::string geo = Named(desc, "geometry", look.geo), tex = Named(desc, "textures", look.tex);
@@ -1264,6 +1346,7 @@ bool MobCell(const Scene& sc, const std::string& id, const Json& desc, Cell& cel
     if (extra.size() == 3)
         AddLayer(sc, look, Named(desc, "geometry", extra[0]), Named(desc, "textures", extra[1]), MaterialOf(desc, extra[2]), 0, {}, 0, layers,
                  quads);
+    if (id == "snow_golem") Pumpkin(sc, layers, quads);
     return Draw(quads, layers, Camera(look.yaw, look.pitch), cell);
 }
 
@@ -1311,7 +1394,7 @@ std::string Stamp(const std::string& version, const std::vector<std::string>& mo
     }
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)h);
-    return version + " 3 " + buf;
+    return version + " 4 " + buf;
 }
 
 int Make(const std::wstring& outDir, const std::wstring& packDir, const std::vector<std::string>& ids, const std::vector<ItemPic>& items,

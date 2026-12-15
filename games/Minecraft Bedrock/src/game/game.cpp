@@ -93,11 +93,13 @@ enum T {
     tArmorBox,
     tPaipSend,
     tChatMake,
+    tChatBox,
+    tChatModel,
     tTextRecv,
     tStartGame,
     tClouds,
-    tLeaves,
-    tSmooth,
+    tViewDist,
+    tViewApply,
     tClassify,
     tOccluder,
     tChunkReset,
@@ -145,11 +147,14 @@ Target targets[tCount] = {
     {"armor box", 0x33a7c60, "4883ec28488b51088b4110488b4a484c8b42504929c849c1"},
     {"move send", 0x35b2f60, "5541574156415541545657534881ec88010000488dac2480"},
     {"chat make", 0x607e100, "5541574156415541545657534881ec08010000488dac2480"},
+    {"chat box", 0x15ea060,
+     "5541574156415541545657534881ec28030000488dac248000000048c785a0020000feffffff488995880200004889ce488b41484885c00f"},
+    {"chat box owner", 0x15e0bd0, "555657534881ecd8000000488dac248000000048c74550feffffff4889ce488b4210488945c00f10"},
     {"chat receive", 0x79d12f0, "5541574156415541545657534881ec78010000488dac2480"},
     {"start game", 0x3ee5290, "5541574156415541545657534881ec080f0000488dac2480"},
     {"clouds", 0x2a68f70, "4883ec38488b0505c3e5104831e04889442430488b01488b4008488d54242841b88a010000ff"},
-    {"fancy leaves", 0x2a66fe0, "4883ec38488b0595e2e5104831e04889442430488b01488b4008488d54242841b828000000ff"},
-    {"smooth lighting", 0x2a67130, "4883ec38488b0545e1e5104831e04889442430488b01488b4008488d54242841b829000000ff"},
+    {"view distance", 0x3818160, "564883ec304889ce488b0511d10a104831e0488944242848"},
+    {"set view distance", 0x7968190, "56574883ec284889ce488b8160ffffff4881c660ffffff48"},
     {"chunk blocks", 0x7aec340, "5541574156415541545657534881ece8010000488dac2480000000440f29bd50010000440f29b540010000440f29ad30010000440f29a520010000440f299d10010000440f299500010000440f298df0000000440f2985e00000000f29bdd00000000f29b5c000000048c785b8000000feffffff4d89ce4c8985a80000004889d348894d08488b85f0010000488945f0"},
     {"chunk faces", 0x7af18e0, "4157415641554154565755534883ec784c894424284889d74889cb488b057e39"},
     {"chunk redraw", 0x5cc4d90, "41565657534883ec284889ce4883c118e8eb010000488dbea00000004889f9e8"},
@@ -232,6 +237,8 @@ std::atomic<float> flySpeed{1.0f}, speedMul{1.0f}, walkMul{1.0f}, sprintMul{1.0f
 std::atomic<bool> noFallOn{false}, noFogOn{false}, timerOn{false}, npOn{false}, freecamOn{false}, noclipOn{false};
 std::atomic<uint32_t> npMask{0};
 std::atomic<bool> perfOn{false};
+std::atomic<float> perfChunks{10.0f};
+std::atomic<int> viewLimit{0};
 std::atomic<bool> pubJump{false}, pubSneak{false};
 std::atomic<uint32_t> airJumps{0};
 std::atomic<uint64_t> pauseUntil{0};
@@ -245,6 +252,7 @@ std::atomic<int> heldSides{0};
 std::atomic<bool> xrayOn{false}, storageOn{false}, cartsOn{false};
 std::atomic<float> xrayRange{32.0f}, storageRange{64.0f};
 int keyFwd = 'W', keyBack = 'S', keyLeft = 'A', keyRight = 'D', keyJump = VK_SPACE, keySneak = VK_SHIFT, keySprint = VK_CONTROL;
+std::atomic<int> keyUse{VK_RBUTTON}, keyAttack{VK_LBUTTON}, btnUse{2}, btnAttack{1};
 float lastView[16] = {};
 bool lastViewOk = false;
 uint32_t healthId = 0, speedId = 0;
@@ -391,7 +399,9 @@ PrepFn oPrep = nullptr;
 FovFn oFov = nullptr;
 GammaFn oGamma = nullptr;
 BoolFn oHideHand = nullptr;
-BoolFn oClouds = nullptr, oLeaves = nullptr, oSmooth = nullptr;
+BoolFn oClouds = nullptr;
+using IntFn = int(__fastcall*)(void*);
+IntFn oViewDist = nullptr;
 TickFn oSubTick = nullptr;
 AnyFn oRealms = nullptr, oAddress = nullptr, oGame = nullptr, oFriend = nullptr, oNetwork = nullptr, oLeave = nullptr;
 RawFn oRaw = nullptr;
@@ -1902,15 +1912,17 @@ void Rebuild(uintptr_t lr) {
         return;
     }
     int n = 0;
+    std::string types;
     uintptr_t p = Val<uintptr_t>(lr + 0x818), e = Val<uintptr_t>(lr + 0x820);
     for (; p && p < e && n < 16; p += 0x10) {
         uintptr_t cam = Val<uintptr_t>(p);
         uint8_t st = 0;
-        if (!cam || !Get(cam + 0x9b8, st) || st != 2) continue;
+        if (!cam || !Get(cam + 0x9b8, st) || !st) continue;
+        types += " " + std::to_string((int)st);
         uint8_t zero = 0;
         if (mem::Write(cam + 0x9b8, &zero, 1)) ++n;
     }
-    LOG("xray: chunks redrawn (%d views)", n);
+    LOG("xray: chunks redrawn (%d views:%s)", n, types.c_str());
 }
 
 void Tick() {
@@ -1940,6 +1952,39 @@ namespace tools {
 void Frame(uintptr_t actor);
 }
 
+constexpr uintptr_t kViewWatchVtable = 0x105b3e50;
+
+bool ApplyView(uintptr_t ci) {
+    __try {
+        ((void(__fastcall*)(uintptr_t))targets[tViewApply].addr)(ci + 0xa0);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void ViewTick() {
+    static uint64_t at = 0;
+    static int asked = 0;
+    int want = perfOn.load() ? std::clamp((int)std::lround(perfChunks.load()), 4, 32) : 0;
+    if (want == viewLimit.load()) {
+        asked = want;
+        return;
+    }
+    uint64_t now = Now();
+    if (want != asked) {
+        asked = want;
+        at = now;
+    }
+    if (want && now - at < 400) return;
+    if (!targets[tViewDist].hooked || !targets[tViewApply].ok) return;
+    uintptr_t ci = clientCi.load();
+    if (!ci || Val<uintptr_t>(ci + 0xa0) != base + kViewWatchVtable) return;
+    viewLimit = want;
+    bool ok = ApplyView(ci);
+    LOG("performance: render distance %d chunks (%d)", want, (int)ok);
+}
+
 void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
     HookGuard g;
     bool on = active.load();
@@ -1956,6 +2001,7 @@ void __fastcall hkPrep(void* screen, void* ctx, void* lr, void* actor) {
         if (uintptr_t up = ecs::Of(ecs::Storage(reg, kUid), pe, 8)) Get(up, uid);
         clientUid = uid;
         ClientTimer(screen, lr);
+        ViewTick();
         uint64_t now = Now();
         float dt = freecam::lastTick ? std::clamp((float)(now - freecam::lastTick) / 1000.0f, 0.0f, 0.1f) : 0.0f;
         freecam::lastTick = now;
@@ -2056,16 +2102,11 @@ bool __fastcall hkClouds(void* opts) {
     return active.load() && perfOn.load() ? false : v;
 }
 
-bool __fastcall hkLeaves(void* opts) {
+int __fastcall hkViewDist(void* opts) {
     HookGuard g;
-    bool v = oLeaves(opts);
-    return active.load() && perfOn.load() ? false : v;
-}
-
-bool __fastcall hkSmooth(void* opts) {
-    HookGuard g;
-    bool v = oSmooth(opts);
-    return active.load() && perfOn.load() ? false : v;
+    int v = oViewDist(opts);
+    int limit = viewLimit.load();
+    return limit > 0 && v > limit * 16 ? limit * 16 : v;
 }
 
 namespace cmd {
@@ -2128,6 +2169,20 @@ void* __fastcall hkLeave(void* a, void* b, void* c, void* d, void* e, void* f, v
 
 bool Gameplay();
 
+void MapButton(int v, std::atomic<int>& vk, std::atomic<int>& btn) {
+    int b = v < 0 ? v + 100 : 0;
+    if (b != 1 && b != 2 && b != 3 && b != 5 && b != 6) b = 0;
+    btn = b;
+    vk = b ? (b == 3 ? VK_MBUTTON : b) : (v > 0 && v < 256 ? v : 0);
+}
+
+bool KeyHeld(int vk) {
+    if (vk <= 0 || vk > 255 || !(GetAsyncKeyState(vk) & 0x8000)) return false;
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    return fg && GetWindowThreadProcessId(fg, &pid) && pid == GetCurrentProcessId();
+}
+
 float rawRestX = 0, rawRestY = 0;
 float feedRestX = 0, feedRestY = 0;
 bool feedLogged = false;
@@ -2141,6 +2196,7 @@ void Track(char button, char data);
 }
 namespace tools {
 bool OnButton(char button, char data);
+void Weapon();
 }
 
 void __fastcall hkFeed(void* self, char button, char data, short x, short y, short dx, short dy, int id, bool still) {
@@ -2160,8 +2216,11 @@ void __fastcall hkFeed(void* self, char button, char data, short x, short y, sho
             return;
         }
         if (button == 4 && zoomOn.load() && zoomWheel.load() && Gameplay()) return;
-        if (button == 1 && combat::OnButton(button, data)) return;
-        if (button >= 1 && button <= 3 && tools::OnButton(button, data)) return;
+        if (button && button == btnAttack.load()) {
+            if (data && Gameplay()) tools::Weapon();
+            if (combat::OnButton(button, data)) return;
+        }
+        if (button >= 1 && button <= 6 && button != 4 && tools::OnButton(button, data)) return;
         float z = zoomNow.load();
         if (button == 0 && z > 1.01f && (dx || dy)) {
             float fx = dx / z + feedRestX, fy = dy / z + feedRestY;
@@ -2176,6 +2235,7 @@ void __fastcall hkFeed(void* self, char button, char data, short x, short y, sho
 }
 
 LPARAM KeyParam(int vk, bool down);
+bool KeyOk(int vk);
 
 namespace combat {
 
@@ -2205,11 +2265,18 @@ uint64_t critAt = 0;
 bool jumpDown = false;
 bool critHeldAfter = false;
 uintptr_t localActor = 0;
+DWORD frameThread = 0;
 
 void Press(bool down) {
+    if (down) tools::Weapon();
+    int btn = btnAttack.load(), vk = keyAttack.load();
+    if (!btn) {
+        if (KeyOk(vk)) overlay::CallGame(down ? WM_KEYDOWN : WM_KEYUP, (WPARAM)vk, KeyParam(vk, down));
+        return;
+    }
     uintptr_t d = base + kMouseDevice;
     short x = Val<short>(d + 4), y = Val<short>(d + 6);
-    oFeed((void*)d, 1, down ? 1 : 0, x, y, 0, 0, 0, false);
+    oFeed((void*)d, (char)btn, down ? 1 : 0, x, y, 0, 0, 0, false);
 }
 
 uintptr_t HitOf() {
@@ -2334,13 +2401,7 @@ void CritHop() {
     JumpKey(true);
 }
 
-bool LeftHeld() {
-    if (realHeld) return true;
-    if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return false;
-    HWND fg = GetForegroundWindow();
-    DWORD pid = 0;
-    return fg && GetWindowThreadProcessId(fg, &pid) && pid == GetCurrentProcessId();
-}
+bool LeftHeld() { return realHeld || KeyHeld(keyAttack.load()); }
 
 void Hit(const Me& m, bool held) {
     lastClick = Now();
@@ -2358,17 +2419,26 @@ void Hit(const Me& m, bool held) {
 
 bool rightDown = false;
 
+bool PlaceHeld() { return btnUse.load() ? rightDown : KeyHeld(keyUse.load()); }
+
+uint32_t fightId = kNoEnt;
+uint64_t fightAt = 0;
+
 void Track(char button, char data) {
     feedThread = GetCurrentThreadId();
-    if (button == 1 && !data) realHeld = false;
-    if (button == 2) rightDown = data != 0;
+    if (button == btnAttack.load() && !data) realHeld = false;
+    if (button == btnUse.load()) rightDown = data != 0;
 }
 
 bool OnButton(char button, char data) {
-    if (button != 1) return false;
+    if (button != btnAttack.load()) return false;
     if (menuOpen.load() && menuFocused.load()) return false;
     if (data) {
         realHeld = true;
+        if (uint32_t e = Looking(); e != kNoEnt) {
+            fightId = e;
+            fightAt = Now();
+        }
         if (!critOn.load() || !Gameplay() || !localActor) return false;
         Me m = Read(localActor);
         if (!m.ok || !m.ground || Looking() == kNoEnt || critState) return false;
@@ -2391,6 +2461,7 @@ void Reset() {
 
 void Frame(uintptr_t actor) {
     localActor = actor;
+    frameThread = GetCurrentThreadId();
     uint64_t now = Now();
     if (feedThread.load() != GetCurrentThreadId()) {
         if (feedThread.load() && !threadLogged) {
@@ -2467,14 +2538,16 @@ void Frame(uintptr_t actor) {
     char mine = skipTeam.load() ? TeamColor(NameTagRaw(actor)) : 0;
     const Ent* best = nullptr;
     float bestD = 1e9f;
-    float range = aura ? auraRange.load() : 6.0f;
+    float range = aura ? auraRange.load() : 11.0f;
+    bool fighting = !aura && fightId != kNoEnt && now - fightAt < 12000;
     for (const Ent& e : nearby) {
-        if (!IsTarget(e, mine)) continue;
+        bool mineNow = fighting && e.id == fightId && e.pick >= 0;
+        if (!mineNow && !IsTarget(e, mine)) continue;
         float d = Dist(m, e);
         if (d > range) continue;
         float off = aura ? 0.0f : Off(m, e);
         if (!aura && off > 90.0f) continue;
-        float score = aura ? d + (e.hurt ? 2.0f : 0.0f) : off + d * 4.0f;
+        float score = aura ? d + (e.hurt ? 2.0f : 0.0f) : off + d * 3.0f - (mineNow ? 40.0f : 0.0f);
         if (score < bestD) {
             bestD = score;
             best = &e;
@@ -2492,6 +2565,11 @@ void Frame(uintptr_t actor) {
         float want[2];
         Aim(m, *best, want);
         float st = std::clamp(aimStrength.load(), 1.0f, 10.0f);
+        static bool aimLogged = false;
+        if (!aimLogged) {
+            aimLogged = true;
+            LOG("aimassist: turning to a target %.1f blocks away", bestD);
+        }
         if (st >= 9.95f) Turn(m, want, 180.0f, 1.0f);
         else Turn(m, want, 2.0f + st * 140.0f * aimDt, 1.0f - std::exp(-aimDt * st * 3.0f));
     }
@@ -3030,7 +3108,8 @@ std::atomic<bool> fastPlaceOn{false}, fastBreakOn{false}, instaOn{false}, nukerO
 std::atomic<float> fastBreakSpeed{1.5f}, nukerRange{3.0f}, brushSize{3.0f};
 std::atomic<int> wantCorner{0};
 std::atomic<bool> wantBrush{false}, wantTp{false}, wantFarBreak{false}, wantFarPlace{false}, wantPaste{false};
-bool swallowRight = false, swallowMiddle = false;
+std::atomic<bool> swallowRight{false}, swallowMiddle{false}, brushUseHeld{true};
+std::atomic<int> lookKind{3}, brushKey{0};
 std::atomic<bool> holdingBlock{false};
 std::string heldBlock;
 std::mutex heldLock;
@@ -3040,7 +3119,13 @@ std::atomic<float> brushRate{8.0f};
 std::atomic<bool> brushHold{false};
 std::mutex brushLock;
 std::string brushBlock;
-std::vector<std::array<int, 3>> brushUndo;
+struct Stroke {
+    int dim = -1;
+    std::vector<std::pair<int, std::array<int, 3>>> stamps;
+};
+std::vector<Stroke> strokes;
+int brushNext = 0;
+constexpr int kStamps = 1200;
 uint64_t brushAt = 0;
 bool stroking = false, brushWarned = false;
 std::string strokeKind;
@@ -3070,6 +3155,9 @@ struct Land {
     int x = 0, z = 0, dim = 0;
     uint64_t from = 0, until = 0;
     std::string fallback;
+    int cx = 0, cy = 0, cz = 0, tries = 0;
+    uint64_t seen = 0, sent = 0, looked = 0;
+    bool arrived = false;
 };
 Land land;
 struct Back {
@@ -3110,6 +3198,15 @@ std::string BlockId(std::string t) {
         if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == ':' || c == '.') out += c;
     }
     if (out.empty() || out.size() > 64) return {};
+    static const char* const kNames[][2] = {{"bricks", "brick_block"}, {"terracotta", "hardened_clay"}, {"nether_bricks", "nether_brick"},
+                                            {"red_nether_bricks", "red_nether_brick"}, {"snow_block", "snow"}, {"end_stone_bricks", "end_bricks"},
+                                            {"jack_o_lantern", "lit_pumpkin"}, {"melon", "melon_block"}, {"cobweb", "web"}, {"note_block", "noteblock"},
+                                            {"magma_block", "magma"}, {"slime_block", "slime"}, {"spawner", "mob_spawner"}, {"grass", "grass_block"}};
+    for (const auto& n : kNames)
+        if (out == n[0]) {
+            out = n[1];
+            break;
+        }
     if (out.find(':') == std::string::npos) out = "minecraft:" + out;
     return out;
 }
@@ -3157,6 +3254,41 @@ int Bad(uintptr_t b) {
     return k;
 }
 
+std::unordered_map<uintptr_t, int8_t> openOf;
+
+bool Open(uintptr_t b) {
+    int k = SolidKind(b);
+    if (k <= 0) return k == 0;
+    auto it = openOf.find(b);
+    if (it != openOf.end()) return it->second != 0;
+    if (openOf.size() > 20000) openOf.clear();
+    std::string n = BlockName(b);
+    bool full = false, open = false;
+    for (const char* w : {"grass_block", "grass_path", "mushroom_block", "_stem", "chorus", "potted", "flower_pot", "seagrass", "kelp", "mangrove_roots"})
+        if (n.find(w) != std::string::npos) full = true;
+    for (const char* w : {"grass", "flower", "fern", "dandelion", "poppy", "tulip", "orchid", "allium", "bluet", "daisy", "lily_of", "torch", "snow_layer",
+                          "carpet", "sapling", "bush", "_roots", "sprouts", "fungus", "mushroom", "vine", "lichen", "rail", "button", "lever",
+                          "pressure_plate", "petals", "leaf_litter", "redstone_wire", "lilac", "peony", "rose", "sign", "tripwire", "trip_wire"})
+        if (n.find(w) != std::string::npos) open = true;
+    open = open && !full;
+    openOf[b] = open ? 1 : 0;
+    return open;
+}
+
+bool Stand(int x, int y, int z) {
+    uintptr_t ft = BlockAt(x, y, z), hd = BlockAt(x, y + 1, z);
+    return ft && hd && Open(ft) && Open(hd) && Bad(ft) == 0 && Bad(hd) == 0;
+}
+
+bool Roomy(int x, int y, int z) {
+    if (!Open(BlockAt(x, y + 2, z))) return false;
+    int n = 0;
+    for (int dx = -1; dx <= 1; ++dx)
+        for (int dz = -1; dz <= 1; ++dz)
+            if ((dx || dz) && Stand(x + dx, y, z + dz)) ++n;
+    return n >= 4;
+}
+
 int DimOf() {
     int16_t hy[2] = {};
     if (!bs || !mem::Read(bs + 0x38, hy, sizeof(hy)) || hy[0] <= hy[1]) return -1;
@@ -3166,19 +3298,32 @@ int DimOf() {
 
 const char* DimName(int d) { return d == 1 ? "nether" : d == 2 ? "the_end" : "overworld"; }
 
-int Spot(int x, int z, int dim, bool water) {
+constexpr int kNotThere = -1000, kNoSpot = -999;
+
+int Spot(int x, int z, int dim, int pass) {
     int16_t hy[2] = {};
-    if (!mem::Read(bs + 0x38, hy, sizeof(hy))) return -2;
-    int top = dim == 1 ? 120 : hy[0] - 2, bottom = hy[1] + 1;
+    if (!mem::Read(bs + 0x38, hy, sizeof(hy))) return kNotThere;
+    int top = dim == 1 ? 118 : hy[0] - 3, bottom = hy[1] + 1;
+    uintptr_t hd = BlockAt(x, top + 1, z), ft = BlockAt(x, top, z);
+    if (SolidKind(hd) < 0 || SolidKind(ft) < 0) return kNotThere;
     for (int y = top; y > bottom; --y) {
-        uintptr_t fl = BlockAt(x, y - 1, z), ft = BlockAt(x, y, z), hd = BlockAt(x, y + 1, z);
-        int kf = SolidKind(fl), kt = SolidKind(ft), kh = SolidKind(hd);
-        if (kf < 0 || kt < 0 || kh < 0) return -2;
-        if (kt != 0 || kh != 0 || Bad(ft) != 0 || Bad(hd) != 0) continue;
-        if (kf == 1 && Bad(fl) == 0) return y;
-        if (water && kf == 0 && Bad(fl) == 1 && BlockName(fl).find("water") != std::string::npos) return y;
+        uintptr_t fl = BlockAt(x, y - 1, z);
+        int kf = SolidKind(fl), bf = Bad(fl);
+        if (kf < 0 || bf < 0) return kNotThere;
+        if (kf != 0 || bf != 0) {
+            bool room = Open(ft) && Open(hd) && Bad(ft) == 0 && Bad(hd) == 0;
+            if (kf == 1 && bf == 0 && !Open(fl)) {
+                if (room && (pass > 0 || Roomy(x, y, z))) return y;
+                if (dim != 1) return kNoSpot;
+            } else if (kf == 0) {
+                if (room && pass == 2 && BlockName(fl).find("water") != std::string::npos) return y;
+                if (dim != 1) return kNoSpot;
+            }
+        }
+        hd = ft;
+        ft = fl;
     }
-    return -1;
+    return kNoSpot;
 }
 
 void LandTick() {
@@ -3189,33 +3334,75 @@ void LandTick() {
         l = land;
     }
     uint64_t now = Now();
-    if (now < l.from) return;
-    auto done = [] {
+    if (now < l.from || now - l.looked < 250) return;
+    l.looked = now;
+    auto done = [&] {
         std::lock_guard<std::mutex> g(landLock);
-        land.on = false;
+        if (land.from == l.from) land.on = false;
     };
+    auto keep = [&] {
+        std::lock_guard<std::mutex> g(landLock);
+        if (land.on && land.from == l.from) land = l;
+    };
+    if (l.sent) {
+        uint64_t since = now - l.sent;
+        if (since > 5000) return done();
+        if (since < 400 || !bs || DimOf() != l.dim || !feetOk) return keep();
+        bool there = std::fabs(feet[0] - (l.cx + 0.5f)) < 0.45f && std::fabs(feet[2] - (l.cz + 0.5f)) < 0.45f && std::fabs(feet[1] - l.cy) < 2.5f;
+        if (!there) {
+            if (l.arrived) return done();
+            return keep();
+        }
+        l.arrived = true;
+        if (!Stand(l.cx, (int)std::floor(feet[1] + 0.55f), l.cz) && l.tries < 5) {
+            LOG("go to: the spot was not free after all, looking for another one");
+            ++l.tries;
+            l.sent = l.seen = 0;
+            l.arrived = false;
+            l.until = now + 15000;
+        }
+        return keep();
+    }
     if (now > l.until) {
         done();
         if (!l.fallback.empty()) Queue(l.fallback);
         return;
     }
-    if (!bs || DimOf() != l.dim || !posOk || std::fabs(pos[0] - (l.x + 0.5f)) > 24.0f || std::fabs(pos[2] - (l.z + 0.5f)) > 24.0f) return;
-    for (int pass = 0; pass < 2; ++pass)
-        for (int r = 0; r <= 12; r += 2)
-            for (int dx = -r; dx <= r; dx += 2)
-                for (int dz = -r; dz <= r; dz += 2) {
+    if (!bs || DimOf() != l.dim || !posOk || std::fabs(pos[0] - (l.x + 0.5f)) > 24.0f || std::fabs(pos[2] - (l.z + 0.5f)) > 24.0f) return keep();
+    for (int pass = 0; pass < 3; ++pass)
+        for (int r = 0; r <= 32; r += r < 12 ? 2 : 4) {
+            int step = r <= 12 ? 2 : 4;
+            for (int dx = -r; dx <= r; dx += step)
+                for (int dz = -r; dz <= r; dz += step) {
                     if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
-                    int y = Spot(l.x + dx, l.z + dz, l.dim, pass == 1);
-                    if (y == -2) return;
-                    if (y < 0) continue;
-                    done();
-                    Queue("tp @s " + std::to_string(l.x + dx) + ".5 " + std::to_string(y) + " " + std::to_string(l.z + dz) + ".5");
+                    int x = l.x + dx, z = l.z + dz, y = Spot(x, z, l.dim, pass);
+                    if (y == kNoSpot || (y == kNotThere && r > 12)) continue;
+                    if (y == kNotThere) {
+                        l.seen = 0;
+                        return keep();
+                    }
+                    if (!l.seen || l.cx != x || l.cy != y || l.cz != z) {
+                        l.cx = x;
+                        l.cy = y;
+                        l.cz = z;
+                        l.seen = now;
+                        return keep();
+                    }
+                    if (now - l.seen < 500) return keep();
+                    l.sent = now;
+                    l.arrived = false;
+                    keep();
+                    Queue("tp @s " + std::to_string(x) + ".5 " + std::to_string(y) + " " + std::to_string(z) + ".5");
                     return;
                 }
+        }
+    l.seen = 0;
+    keep();
 }
 
 void LandAt(int x, int z, int dim, const std::string& fallback) {
     std::lock_guard<std::mutex> g(landLock);
+    land = Land();
     land.on = true;
     land.x = x;
     land.z = z;
@@ -3339,11 +3526,9 @@ std::string HeldNow() {
 }
 
 std::string BrushBlockNow() {
-    {
-        std::lock_guard<std::mutex> l(brushLock);
-        if (!brushBlock.empty()) return brushBlock;
-    }
-    return heldBlock;
+    if (brushUseHeld.load()) return heldBlock;
+    std::lock_guard<std::mutex> l(brushLock);
+    return brushBlock;
 }
 
 int Span(int r, int a) {
@@ -3358,7 +3543,7 @@ bool Stamp(const int c[3]) {
     if (b.empty() && mode != 4) {
         if (!brushWarned) {
             brushWarned = true;
-            Note("Pick a block for the brush first, or hold one");
+            Note(brushUseHeld.load() ? "Hold a block first, or pick one for the brush" : "Pick a block for the brush first");
         }
         return false;
     }
@@ -3367,11 +3552,21 @@ bool Stamp(const int c[3]) {
     if (mode == 3) hi[1] += 1;
     {
         std::lock_guard<std::mutex> l(brushLock);
-        if (brushUndo.size() < 48) {
-            int n = (int)brushUndo.size();
-            brushUndo.push_back({lo[0], lo[1], lo[2]});
-            Queue("structure save fathom_b" + std::to_string(n) + " " + P(lo[0], lo[1], lo[2]) + " " + P(hi[0], hi[1], hi[2]) + " false memory true");
+        size_t all = 0;
+        for (const Stroke& k : strokes) all += k.stamps.size();
+        while (all >= (size_t)kStamps && !strokes.empty()) {
+            std::vector<std::pair<int, std::array<int, 3>>>& old = strokes.front().stamps;
+            if (old.empty()) {
+                strokes.erase(strokes.begin());
+                continue;
+            }
+            old.erase(old.begin());
+            --all;
         }
+        if (strokes.empty()) strokes.push_back({curDim.load(), {}});
+        int n = brushNext++ % kStamps;
+        strokes.back().stamps.push_back({n, {lo[0], lo[1], lo[2]}});
+        Queue("structure save fathom_b" + std::to_string(n) + " " + P(lo[0], lo[1], lo[2]) + " " + P(hi[0], hi[1], hi[2]) + " false memory true");
     }
     std::string tail = b;
     if (mode == 1) tail += " keep";
@@ -3433,7 +3628,7 @@ bool Stamp(const int c[3]) {
 }
 
 void BrushTick(uintptr_t actor, bool live) {
-    if (brushHold.load() && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) brushHold = false;
+    if (brushHold.load() && !KeyHeld(brushKey.load())) brushHold = false;
     if (!brushOn.load() || !brushHold.load() || !live) {
         stroking = false;
         return;
@@ -3447,7 +3642,8 @@ void BrushTick(uintptr_t actor, bool live) {
         brushWarned = false;
         {
             std::lock_guard<std::mutex> l(brushLock);
-            brushUndo.clear();
+            while (!strokes.empty() && strokes.back().stamps.empty()) strokes.pop_back();
+            strokes.push_back({curDim.load(), {}});
         }
         strokeKind = BlockName(BlockAt(hit[0], hit[1], hit[2]));
         strokeLast[0] = hit[0] + 1000;
@@ -3531,20 +3727,97 @@ void AutoTool(uintptr_t actor, const int p[3]) {
     }
 }
 
-void Breaking(uintptr_t actor, uintptr_t gm) {
+int WeaponScore(const std::string& n) {
+    static const char* const kTier[] = {"wooden", "golden", "stone", "copper", "iron", "diamond", "netherite"};
+    auto ends = [&](const char* w) {
+        size_t k = std::strlen(w);
+        return n.size() >= k && n.compare(n.size() - k, k, w) == 0;
+    };
+    int tier = 0;
+    for (int i = 0; i < (int)std::size(kTier); ++i)
+        if (n.find(kTier[i]) != std::string::npos) tier = i + 1;
+    if (ends("_sword")) return 100 + tier;
+    if (ends("trident")) return 60;
+    if (ends("mace")) return 55;
+    if (ends("_axe")) return 40 + tier;
+    if (ends("_spear")) return 20 + tier;
+    return 0;
+}
+
+void Arm(uintptr_t actor) {
+    if (!targets[tSelectSlot].ok) return;
+    uintptr_t sup = Val<uintptr_t>(actor + 0x5f8), cont = sup ? Val<uintptr_t>(sup + 0xb8) : 0;
+    uintptr_t from = cont ? Val<uintptr_t>(cont + 0x198) : 0, to = cont ? Val<uintptr_t>(cont + 0x1a0) : 0;
+    int32_t cur = -1;
+    if (!from || to - from != 36 * 0x98 || !Get(sup + 0x10, cur) || cur < 0 || cur > 8) return;
+    auto score = [&](int i) {
+        uintptr_t st = from + (uintptr_t)i * 0x98, box = Val<uintptr_t>(st + 8), item = box ? Val<uintptr_t>(box) : 0;
+        return Val<uint8_t>(st + 0x22) && item ? WeaponScore(ItemFullName(item)) : 0;
+    };
+    int bi = cur, best = score(cur);
+    for (int i = 0; i < 9; ++i)
+        if (int v = i == cur ? 0 : score(i); v > best) {
+            best = v;
+            bi = i;
+        }
+    if (bi == cur) return;
+    bool ok = CallSelect(sup, bi);
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LOG("autotool: weapon in slot %d (%d)", bi + 1, (int)ok);
+    }
+}
+
+void PickNow(uintptr_t actor, bool press) {
+    static uint64_t armAt = 0;
+    static uintptr_t toolBlock = 0;
+    int look = combat::LookType();
+    if (look == 1) {
+        toolKey = ~0ull;
+        uint64_t now = Now();
+        if (!press && now - armAt < 150) return;
+        armAt = now;
+        Arm(actor);
+        return;
+    }
+    if (look != 0 || !bs) {
+        toolKey = ~0ull;
+        return;
+    }
+    uintptr_t hr = combat::HitOf();
+    int p[3];
+    if (!hr || !mem::Read(hr + 0x20, p, sizeof(p))) return;
+    uintptr_t b = BlockAt(p[0], p[1], p[2]);
+    uint64_t key = ((uint64_t)(uint32_t)p[0] << 40) ^ ((uint64_t)(uint32_t)p[1] << 20) ^ (uint64_t)(uint32_t)p[2];
+    if (!press && key == toolKey && b == toolBlock) return;
+    toolKey = key;
+    toolBlock = b;
+    AutoTool(actor, p);
+}
+
+void Weapon() {
+    if (!autoToolOn.load() || !combat::localActor || combat::frameThread != GetCurrentThreadId() || !Gameplay()) return;
+    PickNow(combat::localActor, true);
+}
+
+void ToolTick(uintptr_t actor, bool live) {
+    if (!autoToolOn.load() || !live || !combat::LeftHeld()) {
+        toolKey = ~0ull;
+        return;
+    }
+    PickNow(actor, false);
+}
+
+void Breaking(uintptr_t gm) {
     int p[3];
     float prog = 0;
     if (!mem::Read(gm + 0x10, p, sizeof(p)) || !Get(gm + 0x24, prog) || !std::isfinite(prog)) return;
     if (prog <= 0.0f || prog > 1.5f) {
         brokeKey = ~0ull;
-        if (prog <= 0.0f) toolKey = ~0ull;
         return;
     }
     uint64_t key = ((uint64_t)(uint32_t)p[0] << 40) ^ ((uint64_t)(uint32_t)p[1] << 20) ^ (uint64_t)(uint32_t)p[2];
-    if (autoToolOn.load() && key != toolKey) {
-        toolKey = key;
-        AutoTool(actor, p);
-    }
     if (ownWorld.load() && (instaOn.load() || fastBreakOn.load()) && key != brokeKey) {
         float need = instaOn.load() ? 0.0f : 1.0f / std::max(1.0f, fastBreakSpeed.load());
         if (prog >= need && Queue("setblock " + P(p[0], p[1], p[2]) + " air destroy")) brokeKey = key;
@@ -3665,7 +3938,7 @@ void Scaffold(uintptr_t actor, uintptr_t gm) {
 }
 
 void FastPlace(uintptr_t gm, uint64_t now) {
-    if (!combat::rightDown || swallowRight || !holdingBlock.load()) {
+    if (!combat::PlaceHeld() || swallowRight.load() || !holdingBlock.load()) {
         fastFrom = 0;
         return;
     }
@@ -3687,7 +3960,10 @@ void FastPlace(uintptr_t gm, uint64_t now) {
 }
 
 void AirPlace(uintptr_t actor, uintptr_t gm, bool live, uint64_t now) {
-    if (airHold.load() && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) airHold = false;
+    static uint64_t heldFrom = 0;
+    if (airHold.load() && !KeyHeld(keyUse.load())) airHold = false;
+    if (!combat::PlaceHeld() || brushOn.load() || swallowRight.load()) heldFrom = 0;
+    else if (!heldFrom) heldFrom = now;
     float o[3], d[3];
     bool has = false;
     int c[3] = {};
@@ -3703,7 +3979,8 @@ void AirPlace(uintptr_t actor, uintptr_t gm, bool live, uint64_t now) {
         std::memcpy(airCell, c, sizeof(c));
     }
     airHas = has;
-    if (!has || !airHold.load() || !gm || now - airAt < (fastPlaceOn.load() ? 60u : 200u)) return;
+    bool hold = airHold.load() || (heldFrom && now - heldFrom > 250);
+    if (!has || !hold || !gm || now - airAt < (fastPlaceOn.load() ? 60u : 200u)) return;
     airAt = now;
     bool ok = Put(gm, c, 1) && Solid(c[0], c[1], c[2]);
     if (!ok) Queue("setblock " + P(c[0], c[1], c[2]) + " " + heldBlock + " keep");
@@ -4074,12 +4351,34 @@ void Requests(uintptr_t actor) {
     int hit[3], face = -1;
     if (wantTp.exchange(false)) {
         if (Ray(actor, 256.0f, hit, face)) {
-            char t[96];
-            std::snprintf(t, sizeof(t), "tp @s %.1f %d %.1f", hit[0] + 0.5, hit[1] + 1, hit[2] + 0.5);
-            Queue(t);
-        }
-        else
+            int at[3] = {hit[0], hit[1] + 1, hit[2]};
+            bool ok = false;
+            for (int up = 0; up < 3 && !ok; ++up)
+                if (Stand(hit[0], hit[1] + 1 + up, hit[2])) {
+                    at[1] = hit[1] + 1 + up;
+                    ok = true;
+                }
+            if (!ok && face >= 0) {
+                int n[3] = {hit[0], hit[1], hit[2]};
+                Side(face, n);
+                for (int down : {0, 1}) {
+                    if (ok || !Stand(n[0], n[1] - down, n[2])) continue;
+                    at[0] = n[0];
+                    at[1] = n[1] - down;
+                    at[2] = n[2];
+                    ok = true;
+                }
+            }
+            if (ok) {
+                char t[96];
+                std::snprintf(t, sizeof(t), "tp @s %.1f %d %.1f", at[0] + 0.5, at[1], at[2] + 0.5);
+                Queue(t);
+            } else {
+                Note("There is no room to stand there");
+            }
+        } else {
             Note("No block in sight to teleport to");
+        }
     }
     if (wantFarBreak.exchange(false) && Ray(actor, 160.0f, hit, face)) Queue("setblock " + P(hit[0], hit[1], hit[2]) + " air destroy");
     if (wantFarPlace.exchange(false) && !heldBlock.empty() && Ray(actor, 160.0f, hit, face) && face >= 0) {
@@ -4137,6 +4436,7 @@ void Frame(uintptr_t actor) {
         seenBs = bs;
         solidOf.clear();
         badOf.clear();
+        openOf.clear();
         factsOf.clear();
         judged.clear();
         int16_t hy[2] = {};
@@ -4178,11 +4478,13 @@ void Frame(uintptr_t actor) {
         if (heldShared != heldBlock) heldShared = heldBlock;
     }
     bool live = Gameplay();
+    lookKind = combat::LookType();
     uintptr_t gm = Val<uintptr_t>(actor + 0xae0);
     uintptr_t gvt = gm ? Val<uintptr_t>(gm) : 0;
     bool gmOk = gvt && (gvt == base + kGameModeVt[0] || gvt == base + kGameModeVt[1]);
     if (gmOk && live && bs && fastPlaceOn.load()) FastPlace(gm, now);
-    if (gmOk && live) Breaking(actor, gm);
+    ToolTick(actor, live);
+    if (gmOk && live) Breaking(gm);
     if (gmOk && live && scaffoldOn.load() && bs) Scaffold(actor, gm);
     if (bs) {
         MarkCorner(actor);
@@ -4217,23 +4519,52 @@ void Frame(uintptr_t actor) {
     if (live) Nuke(now);
 }
 
+int UseMode() {
+    if (!Gameplay()) return 0;
+    if (schemEasy.load() && easyHas.load()) return 1;
+    if (!ownWorld.load()) return 0;
+    if (brushOn.load()) return 2;
+    if (airPlaceOn.load() && airHas.load()) return 3;
+    if (holdingBlock.load() && infReachOn.load() && lookKind.load() == 3) return 4;
+    return 0;
+}
+
+bool UseDown() {
+    switch (UseMode()) {
+    case 1: easyHold = true; break;
+    case 2:
+        brushKey = keyUse.load();
+        brushHold = true;
+        break;
+    case 3:
+        airAt = 0;
+        airHold = true;
+        break;
+    case 4: wantFarPlace = true; break;
+    default: return false;
+    }
+    swallowRight = true;
+    return true;
+}
+
+bool UseUp() {
+    brushHold = easyHold = airHold = false;
+    return swallowRight.exchange(false);
+}
+
 bool OnButton(char button, char data) {
     if (menuOpen.load() && menuFocused.load()) return false;
-    if (button == 2 && !data) brushHold = easyHold = airHold = false;
-    if (button == 2 && !data && swallowRight) {
-        swallowRight = false;
+    bool use = button == btnUse.load(), alt = !use && button == 2 && btnAttack.load() != 2;
+    static bool altDown = false;
+    if (use && !data && UseUp()) return true;
+    if (alt && !data && altDown) {
+        altDown = false;
+        brushHold = false;
         return true;
     }
-    if (button == 3 && !data && swallowMiddle) {
-        swallowMiddle = false;
-        return true;
-    }
+    if (button == 3 && !data && swallowMiddle.exchange(false)) return true;
     if (!data || !Gameplay()) return false;
-    if (button == 2 && schemEasy.load() && easyHas.load()) {
-        easyHold = true;
-        swallowRight = true;
-        return true;
-    }
+    if (use && UseDown()) return true;
     if (button == 3 && schemEasy.load() && easyHas.load()) {
         wantPickBlock = true;
         swallowMiddle = true;
@@ -4245,23 +4576,13 @@ bool OnButton(char button, char data) {
         swallowMiddle = true;
         return true;
     }
-    if (button == 2 && brushOn.load()) {
+    if (alt && brushOn.load()) {
+        altDown = true;
+        brushKey = VK_RBUTTON;
         brushHold = true;
-        swallowRight = true;
         return true;
     }
-    if (button == 2 && airPlaceOn.load() && airHas.load()) {
-        airHold = true;
-        airAt = 0;
-        swallowRight = true;
-        return true;
-    }
-    if (button == 2 && holdingBlock.load() && infReachOn.load() && combat::LookType() == 3) {
-        wantFarPlace = true;
-        swallowRight = true;
-        return true;
-    }
-    if (button == 1 && infReachOn.load() && combat::LookType() == 3) wantFarBreak = true;
+    if (button == btnAttack.load() && infReachOn.load() && lookKind.load() == 3) wantFarBreak = true;
     return false;
 }
 
@@ -4281,10 +4602,10 @@ const Place kPlaces[] = {{"village", "village", false},           {"mansion", "w
                          {"fortress", "Nether fortress", true},   {"bastion_remnant", "bastion", true},
                          {"end_city", "End city", false}};
 
-void Arrive(int x, int y, int z, bool nether) {
+void Arrive(int x, int z, bool nether) {
     std::string xz = std::to_string(x) + " " + std::to_string(z);
     tools::Queue("effect @s resistance 30 255 true");
-    tools::Queue("tp @s " + std::to_string(x) + " " + std::to_string(nether ? std::clamp(y, 32, 100) : 260) + " " + std::to_string(z));
+    tools::Queue("tp @s " + std::to_string(x) + " " + std::to_string(nether ? 129 : 260) + " " + std::to_string(z));
     int d = tools::curDim.load();
     tools::LandAt(x, z, d >= 0 ? d : (nether ? 1 : 0), "spreadplayers " + xz + " 0 1 @s" + std::string(nether ? " 110" : ""));
 }
@@ -4307,7 +4628,7 @@ void Finish(const Job& j, uintptr_t level) {
         const Place& pl = kPlaces[std::clamp(j.tag, 0, (int)std::size(kPlaces) - 1)];
         if (capGot) {
             Note("Going to the nearest " + std::string(pl.name) + " at " + std::to_string(capPos[0]) + ", " + std::to_string(capPos[2]));
-            Arrive(capPos[0], capPos[1], capPos[2], pl.nether);
+            Arrive(capPos[0], capPos[2], pl.nether);
         } else {
             Note(std::string("No ") + pl.name + " found near you" + (pl.nether ? ". Go to the Nether first" : ""));
         }
@@ -4390,6 +4711,14 @@ void WorldLeft() {
     tools::schemMark = false;
     tools::airHas = false;
     tools::creative = -1;
+    {
+        std::lock_guard<std::mutex> l(tools::brushLock);
+        tools::strokes.clear();
+    }
+    {
+        std::lock_guard<std::mutex> l(tools::landLock);
+        tools::land.on = false;
+    }
     std::lock_guard<std::mutex> l(tools::boxLock);
     tools::hasCorner[0] = tools::hasCorner[1] = false;
 }
@@ -4726,6 +5055,69 @@ int ChatRaw(uintptr_t ci, uintptr_t lp, const std::string& text) {
     }
 }
 
+constexpr uintptr_t kModelVtable = 0x10311cf0;
+constexpr size_t kModelSize = 0x1b0;
+using ModelFn = uintptr_t(__fastcall*)(uintptr_t, uintptr_t);
+ModelFn oModel = nullptr;
+std::mutex modelLock;
+alignas(16) uint8_t model[kModelSize] = {};
+alignas(16) uint8_t modelUse[kModelSize] = {};
+bool modelHas = false;
+std::atomic<uintptr_t> startMcc{0};
+
+template <class T>
+T& Part(uint8_t* m, size_t at) {
+    return *(T*)(m + at);
+}
+
+void ModelTake(uintptr_t m) {
+    __try {
+        if (*(uintptr_t*)m != base + kModelVtable || !*(uintptr_t*)(m + 0x58)) return;
+        bool same = modelHas;
+        for (size_t at : {(size_t)0x48, (size_t)0x50, (size_t)0x58, (size_t)0x198, (size_t)0x1a0, (size_t)0x1a8})
+            same = same && *(uintptr_t*)(m + at) == Part<uintptr_t>(model, at);
+        if (same) return;
+        for (size_t at : {(size_t)0x50, (size_t)0x1a0})
+            if (uintptr_t rc = *(uintptr_t*)(m + at)) _InterlockedIncrement((volatile long*)(rc + 8));
+        std::memcpy(model, (const void*)m, kModelSize);
+        modelHas = true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        modelHas = false;
+    }
+}
+
+uintptr_t __fastcall hkModel(uintptr_t m, uintptr_t args) {
+    HookGuard hg;
+    uintptr_t r = oModel(m, args);
+    if (active.load()) {
+        std::lock_guard<std::mutex> l(modelLock);
+        bool had = modelHas;
+        ModelTake(m);
+        if (modelHas && !had) LOG("chat: the chat box was found");
+    }
+    return r;
+}
+
+bool ModelReady(uintptr_t ci) {
+    std::lock_guard<std::mutex> l(modelLock);
+    if (!modelHas || !targets[tChatBox].ok || Part<uintptr_t>(model, 0x58) != ci) return false;
+    uintptr_t alive = Part<uintptr_t>(model, 0x48), alive2 = Part<uintptr_t>(model, 0x198), mcc = Part<uintptr_t>(model, 0x1a8);
+    if (!alive || !Val<uint8_t>(alive)) return false;
+    if (managedChat.load() && mcc != startMcc.load()) return false;
+    if (mcc && (!alive2 || !Val<uint8_t>(alive2))) return false;
+    std::memcpy(modelUse, model, kModelSize);
+    return true;
+}
+
+int BoxRaw(const std::string* text) {
+    __try {
+        ((void(__fastcall*)(uintptr_t, const std::string*))targets[tChatBox].addr)((uintptr_t)modelUse, text);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 void SpamTick(uintptr_t lp, uint64_t now) {
     if (!spamOn.load() || spamBlocked.load() || stopping.load()) {
         spamAt = 0;
@@ -4733,7 +5125,6 @@ void SpamTick(uintptr_t lp, uint64_t now) {
         spamSent = 0;
         return;
     }
-    if (managedChat.load()) return StopSpam("Chat spammer can't send here: this server uses signed chat");
     if (spamWhy < 0) {
         spamWhy = 0;
         LOG("chat spammer: on, every %.0f s", std::max(3.0f, spamDelay.load()));
@@ -4752,10 +5143,16 @@ void SpamTick(uintptr_t lp, uint64_t now) {
     uintptr_t line = Val<uintptr_t>(ci + 0x200);
     if (!line || line != Val<uintptr_t>(lp + 0x838)) return SpamWait(2, "the connection was not found yet");
     if (mem::Str(lp + 0xc00).empty()) return SpamWait(3, "your name was not found yet");
-    if (!cmd::SlotIs(ci, 153, kCiUser) || !cmd::SlotIs(ci, 119, kCiPlatform) || !cmd::SlotIs(ci, 264, kCiSender))
+    bool box = ModelReady(ci);
+    if (!box && managedChat.load()) {
+        if (!targets[tChatBox].ok || !targets[tChatModel].hooked) return StopSpam("Chat spammer can't send in this version");
+        if (spamWhy != 4) Note("Open the chat once and close it again, then Chat spammer starts");
+        return SpamWait(4, "the chat has to be opened once");
+    }
+    if (!box && (!targets[tChatMake].ok || !cmd::SlotIs(ci, 153, kCiUser) || !cmd::SlotIs(ci, 119, kCiPlatform) || !cmd::SlotIs(ci, 264, kCiSender)))
         return StopSpam("Chat spammer can't send in this version");
     spamAt = now;
-    int r = ChatRaw(ci, lp, text);
+    int r = box ? BoxRaw(&text) : ChatRaw(ci, lp, text);
     if (r != 1) {
         LOG("chat spammer: send failed %d", r);
         StopSpam("Chat spammer could not send");
@@ -4825,8 +5222,9 @@ void __fastcall hkStart(uintptr_t h, uintptr_t id, uintptr_t p) {
     oStart(h, id, p);
     uintptr_t mcc = Val<uintptr_t>(h + 0x2b8);
     bool on = mcc && Val<uint8_t>(mcc + 0x200) == 1;
+    startMcc = on ? mcc : 0;
     managedChat = on;
-    if (on) LOG("server uses signed chat");
+    if (on) LOG("this world uses signed chat");
 }
 
 void __fastcall hkPaip(uintptr_t lp) {
@@ -4864,6 +5262,7 @@ void __fastcall hkPaip(uintptr_t lp) {
 
 void Left() {
     managedChat = false;
+    startMcc = 0;
     spamAt = 0;
     if (spamOn.load()) StopSpam("Chat spammer stopped: you left the world");
     if (blinkOn.load()) StopBlink("Blink is off: you left the world");
@@ -4911,7 +5310,8 @@ std::atomic<bool> sprintUsed{false};
 uint64_t sprintPulse = 0;
 bool forwardDown = false;
 
-void ReadKeys() {
+void ReadKeys(bool again = false) {
+    static fs::file_time_type seen{};
     PWSTR p = nullptr;
     fs::path roaming;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p)) && p) roaming = p;
@@ -4930,6 +5330,9 @@ void ReadKeys() {
             bestTime = t;
         }
     }
+    if (again && (best.empty() || bestTime == seen)) return;
+    seen = bestTime;
+    int use0 = -98, use1 = -98, hit0 = -99, hit1 = -99;
     int sprint0 = 17, sprint1 = 17, fwd0 = 'W', fwd1 = 'W';
     int k0[5] = {'S', 'A', 'D', VK_SPACE, VK_SHIFT}, k1[5] = {'S', 'A', 'D', VK_SPACE, VK_SHIFT};
     const char* const names[5] = {"back", "left", "right", "jump", "sneak"};
@@ -4947,6 +5350,10 @@ void ReadKeys() {
             else if (k == "keyboard_type_1_key.sprint") sprint1 = v;
             else if (k == "keyboard_type_0_key.forward") fwd0 = v;
             else if (k == "keyboard_type_1_key.forward") fwd1 = v;
+            else if (k == "keyboard_type_0_key.use") use0 = v;
+            else if (k == "keyboard_type_1_key.use") use1 = v;
+            else if (k == "keyboard_type_0_key.attack") hit0 = v;
+            else if (k == "keyboard_type_1_key.attack") hit1 = v;
             else
                 for (int i = 0; i < 5; ++i) {
                     if (k == std::string("keyboard_type_0_key.") + names[i]) k0[i] = v;
@@ -4964,8 +5371,10 @@ void ReadKeys() {
     keyRight = k[2];
     keyJump = k[3];
     keySneak = k[4];
-    LOG("keys: sprint %d, forward %d, back %d, left %d, right %d, jump %d, sneak %d", sprintKey, forwardKey, keyBack, keyLeft, keyRight, keyJump,
-        keySneak);
+    MapButton(full ? use1 : use0, keyUse, btnUse);
+    MapButton(full ? hit1 : hit0, keyAttack, btnAttack);
+    LOG("keys: sprint %d, forward %d, back %d, left %d, right %d, jump %d, sneak %d, place %d (button %d), attack %d (button %d)", sprintKey, forwardKey,
+        keyBack, keyLeft, keyRight, keyJump, keySneak, keyUse.load(), btnUse.load(), keyAttack.load(), btnAttack.load());
 }
 
 bool KeyOk(int vk) { return vk > 0 && vk < 256; }
@@ -5031,7 +5440,7 @@ core::Feature* fXray = nullptr;
 core::Feature* fXrayRange = nullptr;
 core::Feature* fXrayOpacity = nullptr;
 core::Feature* fXraySee = nullptr;
-core::Feature *fReachShow = nullptr, *fPerf = nullptr, *fBrushRate = nullptr;
+core::Feature *fReachShow = nullptr, *fPerf = nullptr, *fPerfChunks = nullptr, *fBrushRate = nullptr, *fBrushHeld = nullptr;
 core::Feature* fStorage = nullptr;
 core::Feature* fStorageRange = nullptr;
 core::Feature* fNoclip = nullptr;
@@ -5269,6 +5678,11 @@ void Decide(core::Model& m, World w) {
 void UpdateWorld(core::Model& m, ui::Menu& menu) {
     if (unloading.load()) return;
     uint64_t now = Now();
+    static uint64_t keysAt = now;
+    if (now - keysAt > 5000) {
+        keysAt = now;
+        ReadKeys(true);
+    }
     uint64_t p = prepAt.load();
     bool live = p && now - p < 1500;
     uintptr_t player = 0, reg = 0;
@@ -5337,6 +5751,31 @@ void UpdateWorld(core::Model& m, ui::Menu& menu) {
 bool On(const core::Feature* f) { return f && f->on && f->available && !f->building; }
 float Value(const core::Feature* f, float fallback) { return f ? f->value : fallback; }
 
+void BrushLabel(core::Model& m) {
+    core::Feature* f = m.find("brush_pick");
+    if (!f) return;
+    std::string b;
+    {
+        std::lock_guard<std::mutex> l(tools::brushLock);
+        b = tools::brushBlock;
+    }
+    size_t at = b.find(':');
+    if (at != std::string::npos) b = b.substr(at + 1);
+    std::replace(b.begin(), b.end(), '_', ' ');
+    if (tools::brushUseHeld.load()) f->hint = "Now: the block in your hand";
+    else f->hint = b.empty() ? std::string("Nothing picked yet") : "Now: " + b;
+}
+
+void BrushPick(core::Model& m, const std::string& id) {
+    {
+        std::lock_guard<std::mutex> l(tools::brushLock);
+        tools::brushBlock = id;
+    }
+    if (core::Feature* f = m.find("brush_use_held"); f && f->on) core::SetFeature(m, *f, false);
+    tools::brushUseHeld = false;
+    BrushLabel(m);
+}
+
 void Sync(core::Model& m) {
     fbOn = On(fFullbright);
     fbGamma = 1.0f + Value(fBright, 100.0f) * 0.11f;
@@ -5381,6 +5820,7 @@ void Sync(core::Model& m) {
     freecamOn = On(fFreecam);
     freecamSpeed = Value(fFreecamSpeed, 1.0f);
     perfOn = On(fPerf);
+    perfChunks = Value(fPerfChunks, 10.0f);
     npOn = On(fParticles) || perfOn.load();
     uint32_t mask = 0;
     for (size_t i = 0; i < partPick.size() && i < 32; ++i)
@@ -5419,6 +5859,12 @@ void Sync(core::Model& m) {
     fightWant = combat::auraOn.load() || combat::triggerOn.load() || combat::aimOn.load() || hitboxOn.load();
     tools::scaffoldOn = On(fScaffold);
     tools::brushRate = Value(fBrushRate, 8.0f);
+    tools::brushUseHeld = !fBrushHeld || fBrushHeld->on;
+    static int heldWas = -1;
+    if (int held = tools::brushUseHeld.load() ? 1 : 0; held != heldWas) {
+        heldWas = held;
+        BrushLabel(m);
+    }
     tools::airPlaceOn = On(fAirPlace);
     tools::fastPlaceOn = On(fFastPlace);
     tools::fastBreakOn = On(fFastBreak);
@@ -6167,8 +6613,7 @@ bool Attach(std::string& why) {
     Hook(tGamma, (void*)&hkGamma, (void**)&oGamma);
     Hook(tHideHand, (void*)&hkHideHand, (void**)&oHideHand);
     Hook(tClouds, (void*)&hkClouds, (void**)&oClouds);
-    Hook(tLeaves, (void*)&hkLeaves, (void**)&oLeaves);
-    Hook(tSmooth, (void*)&hkSmooth, (void**)&oSmooth);
+    Hook(tViewDist, (void*)&hkViewDist, (void**)&oViewDist);
     Hook(tSubTick, (void*)&hkSubTick, (void**)&oSubTick);
     Hook(tRealms, (void*)&hkRealms, (void**)&oRealms);
     Hook(tAddress, (void*)&hkAddress, (void**)&oAddress);
@@ -6191,6 +6636,7 @@ bool Attach(std::string& why) {
     Hook(tPaipSend, (void*)&net::hkPaip, (void**)&net::oPaip);
     Hook(tTextRecv, (void*)&net::hkText, (void**)&net::oText);
     Hook(tStartGame, (void*)&net::hkStart, (void**)&net::oStart);
+    Hook(tChatModel, (void*)&net::hkModel, (void**)&net::oModel);
     if (targets[tReachCap].ok && !reach::Patch()) LOG("reach: could not change the hit distance");
     bool raw = HookIat();
     LOG("mouse hook %s", raw ? "installed" : "not found");
@@ -6440,37 +6886,43 @@ void WireWorld(core::Model& m) {
         tools::brushMode = (tools::brushMode.load() + 1) % 6;
         show();
     });
-    Action(m, "brush_block", [](core::Feature& f) {
-        std::string typed = f.inputs.empty() ? std::string() : f.inputs[0];
-        std::string b = tools::BlockId(typed);
-        {
-            std::lock_guard<std::mutex> l(tools::brushLock);
-            tools::brushBlock = b;
-        }
-        f.result = b.empty() ? "The brush uses the block in your hand" : "The brush paints with " + b.substr(b.find(':') + 1);
-    });
-    Action(m, "brush_use_held", [](core::Feature& f) {
-        {
-            std::lock_guard<std::mutex> l(tools::brushLock);
-            tools::brushBlock.clear();
-        }
-        f.result = "The brush uses the block in your hand";
-    });
-    Action(m, "brush_undo", [](core::Feature& f) {
-        std::vector<std::array<int, 3>> list;
-        {
-            std::lock_guard<std::mutex> l(tools::brushLock);
-            list.swap(tools::brushUndo);
-        }
-        if (list.empty()) {
-            f.result = "Nothing to undo";
+    Action(m, "brush_block", [mp](core::Feature& f) {
+        std::string b = tools::BlockId(f.inputs.empty() ? std::string() : f.inputs[0]);
+        if (b.empty()) {
+            f.result = "Type a block name first, like stone";
             return;
         }
-        if (tools::Me().empty()) return NeedName(f);
-        for (int i = (int)list.size() - 1; i >= 0; --i)
-            tools::Queue("structure load fathom_b" + std::to_string(i) + " " + tools::P(list[i][0], list[i][1], list[i][2]));
-        f.result = "Took back your last brush stroke";
+        BrushPick(*mp, b);
+        f.result = "The brush paints with " + b.substr(b.find(':') + 1);
     });
+    for (bool all : {false, true})
+        Action(m, all ? "brush_undo_all" : "brush_undo", [all](core::Feature& f) {
+            if (tools::Me().empty()) return NeedName(f);
+            std::vector<std::pair<int, std::array<int, 3>>> back;
+            int dim = tools::curDim.load(), n = 0, other = 0;
+            {
+                std::lock_guard<std::mutex> l(tools::brushLock);
+                for (size_t i = tools::strokes.size(); i-- > 0;) {
+                    tools::Stroke& k = tools::strokes[i];
+                    if (k.stamps.empty()) continue;
+                    if (k.dim != dim) {
+                        ++other;
+                        continue;
+                    }
+                    back.insert(back.end(), k.stamps.rbegin(), k.stamps.rend());
+                    tools::strokes.erase(tools::strokes.begin() + (ptrdiff_t)i);
+                    ++n;
+                    if (!all) break;
+                }
+            }
+            if (!n) {
+                f.result = other ? "You painted that in another dimension, go there first" : "Nothing to undo";
+                return;
+            }
+            for (const auto& k : back)
+                tools::Queue("structure load fathom_b" + std::to_string(k.first) + " " + tools::P(k.second[0], k.second[1], k.second[2]));
+            f.result = all ? "Took back " + std::to_string(n) + (n == 1 ? " brush stroke" : " brush strokes") : std::string("Took back your last brush stroke");
+        });
     tools::ParseSchematics();
     Action(m, "schematic_folder", [](core::Feature& f) {
         std::error_code ec;
@@ -6639,7 +7091,7 @@ void WireWorld(core::Model& m) {
             z = 0;
             tools::Queue("execute in the_end run tp @s 60 90 0");
         } else {
-            tools::Queue(std::string("execute in ") + tools::DimName(dim) + " run tp @s ~ " + (dim == 1 ? "100" : "260") + " ~");
+            tools::Queue(std::string("execute in ") + tools::DimName(dim) + " run tp @s ~ " + (dim == 1 ? "129" : "260") + " ~");
         }
         tools::LandAt(x, z, dim, "spreadplayers " + std::to_string(x) + " " + std::to_string(z) + " 0 3 @s" + (dim == 1 ? " 110" : ""));
         f.result = std::string("Going to ") + (dim == 1 ? "the Nether" : dim == 2 ? "the End" : "the Overworld") + ". Go back takes you back";
@@ -6700,9 +7152,9 @@ void WireWorld(core::Model& m) {
     core::ListPage lp;
     lp.page = kMobPage;
     lp.action = "Spawn";
-    lp.icon = ICON_SKULL;
+    lp.icon = ICON_PACKAGE;
     lp.rowIcon = ICON_SKULL;
-    lp.maxAmount = 64;
+    lp.maxAmount = 50;
     lp.guarded = true;
     lp.empty = "No mobs found";
     for (const mobs::Pick& p : mobs::kPicks) {
@@ -6717,15 +7169,17 @@ void WireWorld(core::Model& m) {
     lp.run = [](const core::Item& it, int n) {
         if (!ownWorld.load()) return Note("Only works in your own world");
         if (it.id.size() <= 7 || it.id.rfind("summon ", 0) != 0) return;
-        int count = std::clamp(n, 1, 64);
+        int count = std::clamp(n, 1, 50);
+        std::string id = it.id;
+        if (id.size() > 3 && id.compare(id.size() - 3, 3, "_v2") == 0) id.resize(id.size() - 3);
         for (int i = 0; i < count; ++i) {
             int ring = i / 8, slot = i % 8;
             float side = count == 1 ? 0.0f : (float)(slot - 3.5f) * 0.6f;
             char at[64];
             std::snprintf(at, sizeof(at), " ^%.1f ^ ^%.1f", side, 3.0f + ring * 1.2f);
-            tools::Queue(it.id + at, 0, cmd::Plain, 0, i ? std::string() : "Could not spawn " + it.name);
+            tools::Queue(id + at, 0, cmd::Plain, 0, i ? std::string() : "Could not spawn " + it.name);
         }
-        Note("Spawning " + std::to_string(count) + " x " + it.name);
+        Note("Spawned " + std::to_string(count) + " x " + it.name);
     };
     m.lists.push_back(std::move(lp));
     m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kItemPage; }), m.lists.end());
@@ -6778,12 +7232,9 @@ void WireWorld(core::Model& m) {
         bp.run = std::move(run);
         m.lists.push_back(std::move(bp));
     };
-    blockList(kBrushPage, "Brush with this", "Paints nothing: the brush removes blocks", [](const core::Item& it, int) {
-        {
-            std::lock_guard<std::mutex> l(tools::brushLock);
-            tools::brushBlock = it.id;
-        }
-        Note("The brush paints with " + it.name + ". Turn on BrushTool and hold right click");
+    blockList(kBrushPage, "Brush with this", "Paints nothing: the brush removes blocks", [mp](const core::Item& it, int) {
+        BrushPick(*mp, it.id);
+        Note("The brush paints with " + it.name + ". Turn on BrushTool and hold your place button");
     });
     blockList(kFillPage, "Fill the box", "Clears the box", [](const core::Item& it, int) {
         if (!ownWorld.load()) return Note("Only works in your own world");
@@ -6839,7 +7290,9 @@ void Wire(core::Model& m) {
     fXraySee = get("xray_see");
     fReachShow = get("infinite_reach_show");
     fPerf = get("performance");
+    fPerfChunks = get("performance_chunks");
     fBrushRate = get("brush_rate");
+    fBrushHeld = get("brush_use_held");
     fStorage = get("storage_esp");
     fStorageRange = get("storage_range");
     fNoclip = get("noclip");
@@ -6857,7 +7310,7 @@ void Wire(core::Model& m) {
     fAim = get("aimassist");
     fAimStrength = get("aimassist_strength");
     fClicker = get("autoclicker");
-    fClickerSpeed = get("autoclicker_speed");
+    fClickerSpeed = get("autoclicker_cps");
     fTPlayers = get("target_players");
     fTMonsters = get("target_monsters");
     fTAnimals = get("target_animals");
@@ -6975,6 +7428,7 @@ void Wire(core::Model& m) {
     ready(fTrigSpeed, clicks, changed);
     ready(fHitboxShow, prep && targets[tPickRadius].hooked, changed);
     ready(fPerf, prep, changed);
+    ready(fPerfChunks, prep && targets[tViewDist].hooked && targets[tViewApply].ok, changed);
     ready(fReach, prep && reach::patched, changed);
     ready(fReachDist, prep && reach::patched, changed);
     ready(fHitbox, prep && targets[tPickRadius].hooked, changed);
@@ -6989,7 +7443,7 @@ void Wire(core::Model& m) {
     const char* noRunner = "The game's command code changed, so this can't work in this version yet";
     for (core::Feature* f : {fAirPlace, fFastBreak, fFastBreakSpeed, fInsta, fNuker, fNukerRange, fInfReach, fWorldEdit, fBrush, fBrushSize, fTpClick, fBrushRate})
         ready(f, runner, noRunner);
-    for (const char* id : {"we_fill_held", "we_walls", "we_hollow", "we_clear", "we_pick", "brush_pick", "brush_undo", "brush_block", "brush_use_held", "brush_shape", "brush_mode"})
+    for (const char* id : {"we_fill_held", "we_walls", "we_hollow", "we_clear", "we_pick", "brush_pick", "brush_undo", "brush_undo_all", "brush_block", "brush_use_held", "brush_shape", "brush_mode"})
         ready(get(id), runner, noRunner);
     for (const char* id : {"we_corner1", "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste", "we_undo", "gamemode_survival", "gamemode_creative",
                            "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end"})
@@ -7008,7 +7462,7 @@ void Wire(core::Model& m) {
     ready(fArmor, stacks && targets[tArmorSlot].ok && targets[tArmorBox].ok, noRunner);
     ready(get("spawn_items"), stacks && targets[tStackMake].ok, noRunner);
     ready(fBlink, targets[tPaipSend].hooked && Val<uintptr_t>(base + net::kPaipVtable) == base + net::kPaipFree, changed);
-    bool chat = targets[tPaipSend].hooked && targets[tChatMake].ok && targets[tTextRecv].hooked;
+    bool chat = targets[tPaipSend].hooked && targets[tTextRecv].hooked && (targets[tChatMake].ok || (targets[tChatBox].ok && targets[tChatModel].hooked));
     ready(fSpam, chat, changed);
     ready(fSpamMsg, chat, changed);
     ready(fSpamDelay, chat, changed);
@@ -7044,6 +7498,16 @@ bool Filter(UINT msg, WPARAM w, LPARAM l) {
         }
         break;
     case WM_KEYDOWN:
+        if (!btnUse.load() && (int)w == keyUse.load()) {
+            if (l & (1 << 30)) {
+                if (tools::swallowRight.load()) return true;
+            } else if (tools::UseDown()) {
+                return true;
+            }
+        }
+        if (!btnAttack.load() && (int)w == keyAttack.load() && !(l & (1 << 30)) && tools::infReachOn.load() && ownWorld.load() &&
+            tools::lookKind.load() == 3 && Gameplay())
+            tools::wantFarBreak = true;
         if ((int)w == forwardKey) {
             bool first = !forwardDown || !(l & (1 << 30));
             forwardDown = true;
@@ -7056,6 +7520,7 @@ bool Filter(UINT msg, WPARAM w, LPARAM l) {
         }
         break;
     case WM_KEYUP:
+        if (!btnUse.load() && (int)w == keyUse.load() && tools::UseUp()) return true;
         if ((int)w == forwardKey) {
             forwardDown = false;
             SprintUp();
@@ -7065,6 +7530,8 @@ bool Filter(UINT msg, WPARAM w, LPARAM l) {
     case WM_ACTIVATEAPP:
         forwardDown = false;
         SprintUp();
+        tools::UseUp();
+        combat::rightDown = false;
         break;
     }
     return false;
@@ -7118,6 +7585,8 @@ bool Shutdown() {
     reach::Set(false, 3.0f);
     for (int i = 0; i < 50 && (heldSides.load() || serverTimerWritten.load() != 0 || combat::busy.load()) && Now() - prepAt.load() < 500; ++i) Sleep(10);
     for (int i = 0; i < 20 && timerWritten != 0 && Now() - prepAt.load() < 500; ++i) Sleep(10);
+    perfOn = false;
+    for (int i = 0; i < 50 && viewLimit.load() != 0 && Now() - prepAt.load() < 500; ++i) Sleep(10);
     seethru::want = false;
     if (seethru::on.exchange(false)) {
         seethru::rebuild = true;

@@ -27,7 +27,7 @@ const Tab Hidden = Tab::Legit;
 const char* const kOwnWorld[] = {
     "nuker", "nuker_range", "infinite_reach", "worldedit", "we_corner1",
     "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste",
-    "we_undo", "brush", "brush_size", "brush_rate", "brush_pick", "brush_undo", "brush_shape", "brush_mode", "brush_block", "brush_use_held", "we_fill_held", "we_walls", "we_hollow", "we_clear",
+    "we_undo", "brush", "brush_size", "brush_rate", "brush_pick", "brush_undo", "brush_undo_all", "brush_shape", "brush_mode", "brush_block", "brush_use_held", "we_fill_held", "we_walls", "we_hollow", "we_clear",
     "we_pick", "schematic_paste", "gamemode_survival",
     "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_items",
     "item_duper", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end",
@@ -118,10 +118,10 @@ void BuildFeatures(Model& m) {
     Slider(m, Combat, "Aura", "killaura_speed", "Killaura hits per second", "", 1.0f, 20.0f, 10.0f, 1.0f, "%.0f");
     Toggle(m, Combat, "Aim", "triggerbot", "TriggerBot", "Hits as soon as your crosshair is on a target");
     Slider(m, Combat, "Aim", "triggerbot_speed", "TriggerBot hits per second", "", 1.0f, 20.0f, 12.0f, 1.0f, "%.0f");
-    Toggle(m, Combat, "Aim", "aimassist", "AimAssist", "Turns your aim onto the target closest to your crosshair");
+    Toggle(m, Combat, "Aim", "aimassist", "AimAssist", "Turns your aim onto the target closest to your crosshair, and onto the mob you just hit");
     Slider(m, Combat, "Aim", "aimassist_strength", "AimAssist strength", "Higher turns faster. 10 locks right on", 1.0f, 10.0f, 5.0f, 1.0f, "%.0f");
     Toggle(m, Combat, "Aim", "autoclicker", "AutoClicker", "Clicks for you while you hold the attack button (not while mining)");
-    Slider(m, Combat, "Aim", "autoclicker_speed", "Clicks per second", "", 1.0f, 20.0f, 12.0f, 1.0f, "%.0f");
+    Slider(m, Combat, "Aim", "autoclicker_cps", "Clicks per second", "", 5.0f, 20.0f, 12.0f, 1.0f, "%.0f");
     Option(m, Combat, "Targets", "target_players", "Target players", "Killaura, TriggerBot and AimAssist go for players");
     Option(m, Combat, "Targets", "target_monsters", "Target hostile mobs", "Zombies, skeletons, creepers, spiders and the like");
     Option(m, Combat, "Targets", "target_animals", "Target animals", "Cows, pigs, sheep, chickens and other friendly mobs").on = false;
@@ -217,19 +217,20 @@ void BuildFeatures(Model& m) {
     Slider(m, Visuals, "Camera", "zoom_amount", "Zoom amount", "", 1.0f, 10.0f, 4.0f, 0.5f, "%.1fx");
     Option(m, Visuals, "Camera", "zoom_wheel", "Mouse wheel zooms", "While Zoom is on, the mouse wheel changes the zoom instead of your hotbar slot");
     Toggle(m, Visuals, "Camera", "nohurtcam", "NoHurtCam", "The screen doesn't shake when you get hurt");
-    Toggle(m, Visuals, "Performance", "performance", "Performance mode", "More FPS: no particles or clouds, fast leaves and simple lighting on chunks that load next, and lighter menu work");
+    Toggle(m, Visuals, "Performance", "performance", "Performance mode", "More FPS: the game loads fewer chunks, and no particles or clouds");
+    Slider(m, Visuals, "Performance", "performance_chunks", "Render distance", "How far you see while Performance mode is on. Lower gives more FPS", 4.0f, 32.0f, 10.0f, 1.0f, "%.0f chunks");
 
     Toggle(m, World, "Placing", "scaffold", "Scaffold", "Always puts blocks under you, also while you sprint, turn or jump. Jump on the spot to build up");
-    Toggle(m, World, "Placing", "airplace", "AirPlace", "Hold right click to place blocks in mid-air. The blue outline shows where the block goes");
-    Toggle(m, World, "Placing", "fastplace", "FastPlace", "Hold right click to place blocks very fast");
+    Toggle(m, World, "Placing", "airplace", "AirPlace", "Hold your place button to place blocks in mid-air. The blue outline shows where the block goes");
+    Toggle(m, World, "Placing", "fastplace", "FastPlace", "Hold your place button to place blocks very fast");
     Toggle(m, World, "Breaking", "fastbreak", "FastBreak", "Break blocks faster");
     Slider(m, World, "Breaking", "fastbreak_speed", "FastBreak speed", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
     Toggle(m, World, "Breaking", "instabreak", "InstaBreak", "Break any block with one hit");
     Toggle(m, World, "Breaking", "nuker", "Nuker", "Clears every block around you, but not the floor you stand on. The blocks drop nothing, so it doesn't lag");
     Slider(m, World, "Breaking", "nuker_range", "Nuker range", "How many blocks around you are broken", 1.0f, 6.0f, 3.0f, 1.0f, "%.0f");
-    Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Break and place blocks far away: left click breaks, right click with a block places");
+    Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Break and place blocks far away with your own break and place buttons");
     Option(m, World, "Breaking", "infinite_reach_show", "Show the far block", "Outlines the far block you look at");
-    Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break");
+    Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break, and your best sword when you hit a mob or player");
     Toggle(m, World, "Inventory", "cheststealer", "ChestStealer", "Takes everything out of a chest as soon as you open it");
     Toggle(m, World, "Chat", "chat_spammer", "Chat spammer",
            "Sends your message in chat again and again. Stops by itself when the server warns or mutes you")
@@ -242,7 +243,7 @@ void BuildFeatures(Model& m) {
            "Open").page = "set_schematics";
     Action(m, Building, "Building", "we_tools", "WorldEdit", "Mark a box with two corners, then fill, replace, clear, copy or paste everything in it", "Open").page =
         "set_worldedit";
-    Action(m, Building, "Building", "brush_tools", "BrushTool", "Hold right click to paint blocks where you look. Pick the block, shape, mode and size inside", "Open").page =
+    Action(m, Building, "Building", "brush_tools", "BrushTool", "Hold your place button or right click to paint blocks where you look. Pick the block, shape, mode and size inside", "Open").page =
         "set_brush";
 
     Action(m, Hidden, "set_worldedit|1. Mark the box", "we_corner1", "Corner 1", "Look at a block and press Set", "Set", false);
@@ -259,15 +260,16 @@ void BuildFeatures(Model& m) {
     Action(m, Hidden, "set_worldedit|3. Copy and paste", "we_paste", "Paste", "Pastes the copy on the block you look at", "Paste", false);
     Action(m, Hidden, "set_worldedit|3. Copy and paste", "we_undo", "Undo", "Takes back the last WorldEdit change", "Undo", false);
 
-    Toggle(m, Hidden, "set_brush|Brush", "brush", "Brush on", "Hold right click to paint where you look");
+    Toggle(m, Hidden, "set_brush|Brush", "brush", "Brush on", "Hold your place button to paint where you look");
     Action(m, Hidden, "set_brush|Brush", "brush_shape", "Shape", "Press for the next shape", "Ball", false);
     Action(m, Hidden, "set_brush|Brush", "brush_mode", "Mode", "Press for the next one", "Paint", false);
     Slider(m, Hidden, "set_brush|Brush", "brush_size", "Brush size", "How many blocks wide the shape is", 1.0f, 15.0f, 3.0f, 1.0f, "%.0f");
-    Slider(m, Hidden, "set_brush|Brush", "brush_rate", "Paint speed", "How many times a second the brush paints while you hold right click", 2.0f, 20.0f, 8.0f, 1.0f, "%.0f");
-    Action(m, Hidden, "set_brush|Brush", "brush_undo", "Undo brush", "Takes back your last brush stroke", "Undo", false);
+    Slider(m, Hidden, "set_brush|Brush", "brush_rate", "Paint speed", "How many times a second the brush paints while you hold the button", 2.0f, 20.0f, 8.0f, 1.0f, "%.0f");
+    Action(m, Hidden, "set_brush|Brush", "brush_undo", "Undo brush", "Takes back your last stroke, one by one", "Undo", false);
+    Action(m, Hidden, "set_brush|Brush", "brush_undo_all", "Undo all", "Takes back everything you painted", "Undo all", false);
     Action(m, Hidden, "set_brush|Block", "brush_pick", "Pick a block", "Every block with its picture, air too", "Open", false).page = "list_brush";
-    Action(m, Hidden, "set_brush|Block", "brush_use_held", "Use the block I hold", "Paints with the block in your hand", "Use", false);
-    Input(m, Hidden, "set_brush|Block", "brush_block", "Type a block", "Like stone or air. Leave it empty to paint with the block you hold", {"Block"}, "Set");
+    Option(m, Hidden, "set_brush|Block", "brush_use_held", "Use the block I hold", "Off paints with the block you picked");
+    Input(m, Hidden, "set_brush|Block", "brush_block", "Type a block", "Like stone or air", {"Block"}, "Set");
 
     Action(m, Hidden, "set_schematics|1. Pick a build", "schematic_pick", "All builds", "Every build with a picture, its size and what it is", "Open", false).page =
         "list_schematics";
@@ -286,7 +288,7 @@ void BuildFeatures(Model& m) {
     Action(m, Hidden, "set_schematics|Move it one block", "schematic_left", "Left", "", "Move", false);
     Action(m, Hidden, "set_schematics|Move it one block", "schematic_right", "Right", "", "Move", false);
     Toggle(m, Hidden, "set_schematics|3. Build it", "schematic_easy", "Easy place",
-           "Hold right click on a ghost block and the right block goes there, out of your own items. Middle click picks that block in your hotbar");
+           "Hold your place button on a ghost block and the right block goes there, out of your own items. Middle click picks that block in your hotbar");
     Toggle(m, Hidden, "set_schematics|3. Build it", "schematic_auto", "Auto build",
            "Walk near the ghost and it places the missing blocks around you, out of your own items. On servers the blocks have to be in your hotbar, and you turn yourself for stairs and chests");
     Slider(m, Hidden, "set_schematics|3. Build it", "schematic_speed", "Auto build speed", "Blocks a second. On servers it never goes above 6", 1.0f, 20.0f, 6.0f, 1.0f, "%.0f");
@@ -308,7 +310,7 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Items", "spawn_items", "Spawn items", "Drop any item in front of you", "Open");
     Action(m, Spawner, "Items", "item_duper", "ItemDuper", "Copies the stack you hold into a free slot in your inventory", "Apply");
     Action(m, Spawner, "Mobs", "spawn_mobs", "Spawn mobs", "Spawn any mob in front of you", "Open");
-    Toggle(m, Spawner, "Teleport", "teleport_click", "Teleport click", "Press the middle mouse button to teleport to the block you look at");
+    Toggle(m, Spawner, "Teleport", "teleport_click", "Teleport click", "Press the middle mouse button to teleport onto the block you look at");
     Action(m, Spawner, "Go to", "goto", "Go to", "One click takes you to another dimension or the nearest village, stronghold and more", "Open", false).page = "set_goto";
     Action(m, Hidden, "set_goto|Go back", "goto_back", "Go back", "Takes you back to where you were before the last Go to. Press again to return", "Back", false);
     Action(m, Hidden, "set_goto|Dimensions", "goto_overworld", "Overworld", "Takes you there with one click, on safe ground", "Go");

@@ -624,7 +624,7 @@ void SaveBuildNow(const std::string& name) {
 
 void SchemTick(uintptr_t actor, uintptr_t gm, bool live) {
     uint64_t now = Now();
-    if (easyHold.load() && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) easyHold = false;
+    if (easyHold.load() && !KeyHeld(keyUse.load())) easyHold = false;
     lookNow = LookCard(actor);
     std::string save;
     {
