@@ -77,7 +77,7 @@ private:
         std::unordered_map<std::string, std::array<float, 4>> icons;
     };
 
-    void AllOff();
+    void AllOff(bool on);
     void Queue(core::Feature& f, const char* op, uint64_t now);
     bool Asks(const core::Feature& f) const;
     bool AsksId(const std::string& key) const;
@@ -102,7 +102,8 @@ private:
     std::unordered_map<std::string, Sent> pending;
     std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> sliders;
     std::string state;
-    long long seq = 0, ack = 0;
+    long long seq = 0, ack = 0, offSeq = 0;
+    uint64_t offAt = 0;
     uint64_t retry = 0, beat = 0, since = 0, seen = 0, mirrored = 0;
     bool linked = false, fresh = false, unloadable = false;
     int mode = -1;

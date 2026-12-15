@@ -149,7 +149,7 @@ Game::Game(core::Model& model, const wchar_t* name, const wchar_t* name2) : m(mo
             }
             Queue(x, x.kind == core::Kind::Toggle ? "on" : "run", now);
         };
-    m.allOff = [this] { AllOff(); };
+    m.allOff = [this](bool on) { AllOff(on); };
     Offline(0);
 }
 
@@ -194,22 +194,29 @@ void Game::Queue(core::Feature& f, const char* op, uint64_t now) {
     if (s && (f.kind == core::Kind::Toggle || f.kind == core::Kind::Slider)) pending[f.id] = {s, now, f.on};
 }
 
-void Game::AllOff() {
-    long long s = Send({{"op", "alloff"}});
+void Game::AllOff(bool on) {
+    long long s = Send({{"op", "alloff"}, {"v", on}});
     if (!s) return;
     uint64_t now = flink::Now();
+    m.unselected = on;
+    offSeq = s;
+    offAt = now;
     for (core::Feature& f : m.features) {
-        if (!f.counts) continue;
-        if (f.kind == core::Kind::Toggle) f.on = false;
-        else if (f.kind == core::Kind::Slider) f.value = f.def;
-        else continue;
+        if (!f.counts || (f.kind != core::Kind::Toggle && f.kind != core::Kind::Slider)) continue;
         sliders.erase(f.id);
+        if (!on) {
+            pending.erase(f.id);
+            continue;
+        }
+        if (f.kind == core::Kind::Toggle) f.on = false;
+        else f.value = f.def;
         pending[f.id] = {s, now, false};
     }
 }
 
 void Game::Drop() {
     pending.clear();
+    offAt = 0;
     sliders.clear();
     outbox.clear();
     state.clear();
@@ -325,6 +332,8 @@ void Game::Offline(int next) {
         if (f.counts && f.kind == core::Kind::Slider) f.value = f.def;
     }
     m.inWorld = false;
+    m.unselected = false;
+    m.heldCount = 0;
     unloadable = false;
     m.session = core::Session::Solo;
     m.guestCheats = false;
@@ -1041,6 +1050,14 @@ void Game::Mirror(uint64_t now) {
     m.legit = Flag(j, "legit", false);
     m.askTeleport = Flag(j, "at", false);
     m.legitTier = std::clamp((int)Whole(j, "tier", 0), 0, 3);
+    auto off = j.find("off");
+    bool held = off != j.end() && off->is_array() && off->size() == 2 && (*off)[0].is_boolean() && (*off)[1].is_number_integer();
+    bool unselected = held && (*off)[0].get<bool>();
+    if (!offAt || now >= offAt + kToggleHold || (offSeq <= ack && unselected == m.unselected)) {
+        offAt = 0;
+        m.unselected = unselected;
+        m.heldCount = held ? std::clamp((*off)[1].get<int>(), 0, 10000) : 0;
+    }
     auto fs = j.find("f");
     bool list = fs != j.end() && fs->is_object();
     for (core::Feature& f : m.features) {

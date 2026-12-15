@@ -281,7 +281,10 @@ struct Model {
     bool inGameMenu = true;
     int keyUnload = 0;
     std::function<std::string()> backupSaves;
-    std::function<void()> allOff;
+    std::function<void(bool)> allOff;
+    bool unselected = false;
+    std::vector<std::pair<std::string, float>> held;
+    int heldCount = 0;
     std::string lastBackup;
     std::string settingsPath = "fathom_settings.json";
     bool keepMods = true;
@@ -296,6 +299,7 @@ struct Model {
 
     Feature* find(const std::string& id);
     int activeCount() const;
+    int waitCount() const { return held.empty() ? heldCount : (int)held.size(); }
     bool cheatsAllowed() const { return session != Session::Client || guestCheats; }
     float sliderMax(const Feature& f) const;
     const Marker* player() const;
@@ -305,6 +309,9 @@ void BuildFeatures(Model& m);
 void SetFeature(Model& m, Feature& f, bool on);
 void SetValue(Model& m, Feature& f, float v);
 void DisableAll(Model& m);
+void UnselectAll(Model& m, bool on);
+void Reselect(Model& m);
+std::string UnselectHint(const Model& m);
 
 bool Implemented(const std::string& id);
 const char* NotYetReason(const std::string& id);

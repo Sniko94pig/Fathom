@@ -74,12 +74,23 @@ std::string SettingsText(const Model& m, bool live) {
         json e;
         if (f.kind == Kind::Toggle && live) e["on"] = f.on;
         if (f.kind == Kind::Slider && live) e["value"] = f.value;
+        if (live && !m.unselected)
+            for (const auto& h : m.held) {
+                if (h.first != f.id) continue;
+                if (f.kind == Kind::Toggle) e["on"] = true;
+                if (f.kind == Kind::Slider) e["value"] = h.second;
+            }
         if (f.kind == Kind::Input && std::any_of(f.inputs.begin(), f.inputs.end(), [](const std::string& s) { return !s.empty(); }))
             e["inputs"] = f.inputs;
         if (f.key) e["key"] = KeyName(f.key);
         if (!e.empty()) feats[f.id] = e;
     }
     j["features"] = feats;
+    if (live && m.unselected) {
+        json held = json::array();
+        for (const auto& h : m.held) held.push_back({{"id", h.first}, {"value", h.second}});
+        j["unselected"] = held;
+    }
     json locs = json::array();
     for (const Location& l : m.locations) locs.push_back({{"name", l.name}, {"x", l.x}, {"y", l.y}, {"z", l.z}});
     j["locations"] = locs;
@@ -110,6 +121,8 @@ static std::string WithFileMods(const Model& m, const std::string& text) {
         for (const char* k : {"on", "value"})
             if (e.contains(k)) j["features"][id][k] = e[k];
     }
+    if (old.contains("unselected")) j["unselected"] = old["unselected"];
+    else j.erase("unselected");
     return j.dump(2, ' ', false, json::error_handler_t::replace);
 }
 
@@ -140,6 +153,22 @@ static void RestoreModsFrom(Model& m, const json& feats) {
             float x = v->get<float>();
             if (std::isfinite(x)) f.value = std::clamp(x, std::min(f.min, f.def), f.max);
         }
+    }
+}
+
+static void RestoreHeld(Model& m, const json& j) {
+    auto list = j.find("unselected");
+    if (list == j.end() || !list->is_array()) return;
+    m.unselected = true;
+    m.held.clear();
+    for (const json& e : *list) {
+        if (!e.is_object()) continue;
+        auto id = e.find("id"), v = e.find("value");
+        if (id == e.end() || !id->is_string()) continue;
+        const Feature* f = m.find(id->get<std::string>());
+        if (!f || !f->keep || !f->counts || f->building || f->id.rfind("unlock_", 0) == 0) continue;
+        float x = v != e.end() && v->is_number() ? v->get<float>() : f->def;
+        if (std::isfinite(x)) m.held.push_back({f->id, x});
     }
 }
 
@@ -206,6 +235,7 @@ static void ApplySettings(Model& m, const json& j) {
         }
         if (m.keepMods && !m.modsRestored) RestoreModsFrom(m, j["features"]);
     }
+    if (!m.modsRestored) RestoreHeld(m, j);
 }
 
 enum class SettingsFile { Missing, Loaded, Damaged };
@@ -272,6 +302,7 @@ std::string LoadSettingsChecked(Model& m) {
 }
 
 void ResetSettings(Model& m) {
+    m.unselected = false;
     DisableAll(m);
     for (Feature& f : m.features) {
         f.key = 0;

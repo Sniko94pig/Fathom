@@ -191,6 +191,7 @@ void Menu::Frame() {
     PumpBackup();
     if (!embedded) {
         Live();
+        core::Reselect(m);
         if (open && !InGameAllowed()) open = false;
     }
     float scale = uiScale > 0.0f ? uiScale : m.menuScale;

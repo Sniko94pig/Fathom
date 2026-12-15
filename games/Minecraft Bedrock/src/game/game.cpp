@@ -5204,6 +5204,30 @@ void KeepLoad(core::Model& m) {
     }
 }
 
+bool wasUnselected = false;
+
+void KeepUnselected(core::Model& m) {
+    auto into = [](std::vector<std::pair<std::string, float>>& list, const std::string& id, float v) {
+        if (std::none_of(list.begin(), list.end(), [&](const auto& r) { return r.first == id; })) list.push_back({id, v});
+    };
+    if (m.unselected && !wasUnselected) {
+        for (const std::string& id : remembered) into(m.held, id, 0.0f);
+        for (const auto& [id, v] : rememberedValues) into(m.held, id, v);
+        remembered.clear();
+        rememberedValues.clear();
+        fromFileIds.clear();
+    }
+    wasUnselected = m.unselected;
+    if (m.unselected || m.held.empty()) return;
+    for (const auto& [id, v] : m.held) {
+        const core::Feature* f = m.find(id);
+        if (!f) continue;
+        if (f->kind == core::Kind::Slider) into(rememberedValues, id, v);
+        else if (std::find(remembered.begin(), remembered.end(), id) == remembered.end()) remembered.push_back(id);
+    }
+    m.held.clear();
+}
+
 bool KeepAny() { return !remembered.empty() || !rememberedValues.empty(); }
 
 void KeepView(core::Model& m) {
@@ -6992,6 +7016,7 @@ void Wire(core::Model& m) {
 
 void Frame(core::Model& m, ui::Menu& menu) {
     if (keptCheckAt && Now() - keptCheckAt > 60000) KeptCheckClear();
+    KeepUnselected(m);
     UpdateWorld(m, menu);
     Sync(m);
     if (tools::schemReload.exchange(false)) ReloadBuilds(m);
@@ -7050,6 +7075,7 @@ void SetFolder(const std::wstring& folder) { tools::schemDir = folder.empty() ? 
 void LoadKept(core::Model& m, const std::wstring& folder) {
     keptCheck = folder.empty() ? std::wstring() : folder + L"\\kept_check.txt";
     KeepLoad(m);
+    wasUnselected = m.unselected;
 }
 
 bool HasKept() { return KeepAny(); }

@@ -289,6 +289,7 @@ std::string Menu::LiveState(long long ack) const {
               {"at", m.askTeleport},
               {"f", fs},
               {"pg", 1},
+              {"off", json::array({m.unselected, m.waitCount()})},
               {"ul", true}};
     const LiveHost* L = live.get();
     if (L && L->catGen) j["cat"] = json::array({L->catGen, L->catSize});
@@ -631,7 +632,7 @@ void Menu::RemoteCommand(const std::string& line) {
     }
     echo = true;
     if (op == "alloff") {
-        AllOff();
+        AllOff(flag("v", true));
         echo = false;
         return;
     }

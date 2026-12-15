@@ -168,6 +168,7 @@ void SetValue(Model& m, Feature& f, float v) {
 }
 
 void DisableAll(Model& m) {
+    if (!m.unselected) m.held.clear();
     for (Feature& f : m.features) {
         if (!f.counts) continue;
         if (f.kind == Kind::Toggle && f.on) {
@@ -179,6 +180,54 @@ void DisableAll(Model& m) {
             if (f.apply) f.apply(f);
         }
     }
+}
+
+void UnselectAll(Model& m, bool on) {
+    if (!on) {
+        m.unselected = false;
+        Reselect(m);
+        return;
+    }
+    for (const Feature& f : m.features) {
+        if (!f.counts) continue;
+        bool used = f.kind == Kind::Toggle ? f.on : f.kind == Kind::Slider && std::fabs(f.value - f.def) > 0.001f;
+        if (!used) continue;
+        auto it = std::find_if(m.held.begin(), m.held.end(), [&](const auto& h) { return h.first == f.id; });
+        if (it == m.held.end()) m.held.push_back({f.id, f.value});
+        else it->second = f.value;
+    }
+    m.unselected = true;
+    DisableAll(m);
+}
+
+void Reselect(Model& m) {
+    if (m.unselected || m.held.empty() || !m.cheatsAllowed()) return;
+    std::vector<std::pair<std::string, float>> list, left;
+    list.swap(m.held);
+    for (const auto& h : list) {
+        Feature* f = m.find(h.first);
+        if (!f || f->building) continue;
+        if (!f->available) {
+            if (h.first.rfind("unlock_", 0) != 0) left.push_back(h);
+            continue;
+        }
+        if (f->kind == Kind::Toggle) SetFeature(m, *f, true);
+        else if (std::fabs(f->value - f->def) <= 0.001f) SetValue(m, *f, h.second);
+    }
+    m.held.insert(m.held.begin(), left.begin(), left.end());
+}
+
+std::string UnselectHint(const Model& m) {
+    int waits = m.waitCount();
+    std::string n = std::to_string(waits);
+    if (m.unselected) {
+        if (!waits) return "Everything is off";
+        return n + (waits == 1 ? " waiting. Turn this off to get it back" : " waiting. Turn this off to get them back");
+    }
+    if (waits) return n + (waits == 1 ? " turns back on when the game is ready" : " turn back on when the game is ready");
+    int on = m.activeCount();
+    if (!on) return "Turns everything off and remembers it";
+    return on == 1 ? "Turns off the 1 that is on and remembers it" : "Turns off all " + std::to_string(on) + " and remembers them";
 }
 
 }

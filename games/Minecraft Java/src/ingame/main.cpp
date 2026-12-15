@@ -217,13 +217,20 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
             if (f.kind == core::Kind::Toggle) pending[f.id] = t;
         };
     }
-    model.allOff = [] {
+    model.allOff = [](bool on) {
         ULONGLONG t = GetTickCount64();
-        Send({{"op", "alloff"}});
+        Send({{"op", "alloff"}, {"on", on}});
+        model.unselected = on;
+        pending["alloff"] = t;
+        if (!on && model.inWorld) model.heldCount = 0;
         for (core::Feature& f : model.features) {
-            if (!f.counts || f.kind != core::Kind::Toggle || !f.on) continue;
-            f.on = false;
-            pending[f.id] = t;
+            if (!f.counts || f.kind != core::Kind::Toggle) continue;
+            if (!on) {
+                pending.erase(f.id);
+            } else if (f.on) {
+                f.on = false;
+                pending[f.id] = t;
+            }
         }
     };
     if (core::Feature* f = model.find("b_goto")) gotoHint = f->hint;

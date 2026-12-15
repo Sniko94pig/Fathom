@@ -280,15 +280,24 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 mcPending[f.id] = { seq, t };
         };
     }
-    mcModel.allOff = [&mcModel, &mcPending] {
+    mcModel.allOff = [&mcModel, &mcPending](bool on) {
         ULONGLONG t = GetTickCount64();
-        long long seq = launcher::mclink::Send({ { "op", "alloff" } });
+        long long seq = launcher::mclink::Send({ { "op", "alloff" }, { "on", on } });
+        mcModel.unselected = on;
+        mcPending["alloff"] = { seq, t };
+        if (!on && mcModel.inWorld)
+            mcModel.heldCount = 0;
         for (core::Feature& f : mcModel.features)
         {
-            if (!f.counts || f.kind != core::Kind::Toggle || !f.on)
+            if (!f.counts || f.kind != core::Kind::Toggle)
                 continue;
-            f.on = false;
-            mcPending[f.id] = { seq, t };
+            if (!on)
+                mcPending.erase(f.id);
+            else if (f.on)
+            {
+                f.on = false;
+                mcPending[f.id] = { seq, t };
+            }
         }
     };
     const std::string gotoHint = mcModel.find("b_goto") ? mcModel.find("b_goto")->hint : std::string();

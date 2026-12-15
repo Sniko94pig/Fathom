@@ -473,6 +473,22 @@ void FatCell(const char* id, ImVec2 a, ImVec2 b, const char* label, const char* 
     go = c.pressed;
 }
 
+void AllOffCell(ImVec2 a, ImVec2 b) {
+    bool on = model->unselected;
+    Cell c = CellFrame("alloff", a, b, true, on, false, true);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cy = (a.y + b.y) * 0.5f;
+    BarText(dl, a, b, S(110), "Unselect all", core::UnselectHint(*model).c_str(), White(), White(on ? 0.88f : 0.5f));
+    if (on) RightTag(dl, b, cy, "On", ICON_CHECK, White(), false);
+    else RightTag(dl, b, cy, "Off", nullptr, White(0.38f), false);
+    if (!c.pressed) return;
+    bool any = model->waitCount() > 0;
+    core::UnselectAll(*model, !on);
+    if (!on) Notify("Everything is off", ICON_X);
+    else if (!any) Notify("Unselect all is off", ICON_CHECK);
+    else Notify(model->waitCount() ? "The rest turns back on when the game is ready" : "Your modules are back on", ICON_CHECK);
+}
+
 struct Slot {
     ImVec2 a, b;
 };
@@ -551,11 +567,7 @@ void SettingsGrid() {
         FeatureCell(*f, slots[k].a, slots[k].b);
         ++k;
     }
-    FatCell("alloff", slots[k].a, slots[k].b, "Unselect all", "Turns every module off at once", ICON_X, false, go);
-    if (go) {
-        core::DisableAll(*model);
-        Notify("Everything switched off", ICON_X);
-    }
+    AllOffCell(slots[k].a, slots[k].b);
     ++k;
     double now = Seconds();
     bool armed = now - unloadArmed < 3.0;

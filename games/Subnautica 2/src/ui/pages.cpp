@@ -1805,33 +1805,52 @@ void Menu::LegitPage() {
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(av);
 }
-void Menu::AllOff() {
-    if (unlockPending) unlockCancel = true;
-    if (m.allOff) m.allOff();
-    else core::DisableAll(m);
-    if (!remote) Notify("Everything is off", ICON_X);
+void Menu::AllOff(bool on) {
+    auto run = [this, on] {
+        Feature* cam = m.find("free_camera");
+        bool was = cam && cam->on;
+        bool any = m.waitCount() > 0;
+        if (m.allOff) m.allOff(on);
+        else core::UnselectAll(m, on);
+        if (!remote) {
+            if (on) Notify("Everything is off", ICON_X);
+            else if (!any) Notify("Unselect all is off", ICON_CHECK);
+            else Notify(m.waitCount() ? "Your modules turn back on when the game is ready" : "Your modules are back on", ICON_CHECK);
+        }
+        if (cam && cam->on && !was && !embedded) Unfocus();
+    };
+    if (on) {
+        if (unlockPending) unlockCancel = true;
+        run();
+        return;
+    }
+    for (const auto& h : m.held) {
+        const Feature* f = m.find(h.first);
+        if (!f || !f->available || h.first.rfind("unlock_", 0) != 0) continue;
+        WithBackup(run);
+        return;
+    }
+    run();
 }
 
 void Menu::AllOffCard(Masonry& ms) {
-    bool any = false, usable = false, on = false;
+    const Feature* first = nullptr;
+    bool usable = false;
     for (const Feature& f : m.features) {
         if (!f.counts || f.building || (f.kind != Kind::Toggle && f.kind != Kind::Slider)) continue;
-        any = true;
+        if (!first) first = &f;
         usable = usable || f.available;
-        on = on || (f.kind == Kind::Toggle ? f.on : std::fabs(f.value - f.def) > 0.001f);
     }
-    if (!any) return;
+    if (!first) return;
     float w = ms.colW;
-    float h = S(38) + S(36) + S(42);
+    float h = S(38) + S(52) + S(8);
     ImVec2 p = ms.Place(h);
     float y = CardBegin(p, w, h, "Modules");
-    if (Button("alloff", "Unselect all", ImVec2(p.x + S(16), y), ImVec2(w - S(32), S(36)), Btn::Act, ICON_X, on)) AllOff();
-    int n = m.activeCount();
-    std::string line = on && n > 0    ? std::to_string(n) + " on right now. Sliders go back to normal, your keys stay the same."
-                       : on           ? "Turns every module off. Sliders go back to normal, your keys stay the same."
-                       : embedded && !usable ? "Start the game and press Inject to use this here"
-                                             : "Nothing is on right now";
-    TextFit(ImGui::GetWindowDrawList(), T().regular, 11.5f, ImVec2(p.x + S(16), y + S(46)), w - S(32), White(0.48f), line.c_str());
+    bool enabled = !embedded || remote || usable || m.unselected;
+    std::string hint = enabled ? core::UnselectHint(m) : first->missing;
+    bool v = m.unselected;
+    if (ToggleRow("alloff", ImVec2(p.x + S(8), y), w - S(16), "Unselect all", hint.c_str(), &v, enabled, enabled ? nullptr : hint.c_str(), !enabled))
+        AllOff(v);
 }
 
 void Menu::SettingsPage() {

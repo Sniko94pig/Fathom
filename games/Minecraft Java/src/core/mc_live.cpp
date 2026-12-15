@@ -1,4 +1,5 @@
 #include "core/mc_features.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -56,6 +57,8 @@ bool ParseLive(const std::string& text, Live& out) {
     out.baritone = Bool(j, "baritone", false);
     out.pathing = Bool(j, "pathing", false);
     out.menu = Bool(j, "menu", false);
+    out.unselected = Bool(j, "unselected", false);
+    out.held = (int)std::clamp<long long>(Int(j, "held", 0), 0, 10000);
     out.task = Str(j, "task");
     out.goal = Str(j, "goal");
     out.eta = Int(j, "eta", -1);
@@ -103,6 +106,13 @@ json SliderCommand(const core::Feature& f) {
 
 void ApplyLive(core::Model& m, bool linked, const Live& st, const std::function<bool(const std::string&)>& hold, const std::string& gotoHint) {
     const char* offline = "Start Minecraft from Fathom to use this";
+    if (!linked) {
+        m.unselected = false;
+        m.heldCount = 0;
+    } else if (!hold("alloff")) {
+        m.unselected = st.unselected;
+        m.heldCount = st.held;
+    }
     for (core::Feature& f : m.features) {
         if (IsHack(f)) {
             auto it = st.hacks.find(f.id);

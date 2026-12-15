@@ -15,6 +15,8 @@ struct Live {
     bool pathing = false;
     bool hasPos = false;
     bool menu = false;
+    bool unselected = false;
+    int held = 0;
     long long ack = 0;
     long long eta = -1;
     int pos[3] = {0, 0, 0};

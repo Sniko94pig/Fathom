@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
@@ -40,10 +41,12 @@ final class Link implements Runnable {
     private final Path control;
     private final Path state;
     private final Path log;
+    private final Path unselectedFile;
     private final ClassLoader loader = Link.class.getClassLoader();
     private final Map<String, Method> methods = new ConcurrentHashMap<>();
     private final Map<String, Object> hacks = new TreeMap<>();
     private final Set<String> logged = new HashSet<>();
+    private final Set<String> held = new TreeSet<>();
 
     private Object mc;
     private Executor client;
@@ -62,6 +65,7 @@ final class Link implements Runnable {
     private long seq;
     private volatile long ack;
     private volatile String snapshot;
+    private boolean unselected;
     private long lastState;
 
     static void start() {
@@ -78,6 +82,8 @@ final class Link implements Runnable {
         control = dir.resolve("control.json");
         state = dir.resolve("state.json");
         log = dir.resolve("mod-log.txt");
+        unselectedFile = dir.resolve("unselected.json");
+        loadHeld();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
                 Files.deleteIfExists(state);
@@ -291,7 +297,10 @@ final class Link implements Runnable {
         String op = String.valueOf(c.get("op"));
         try {
             if (op.equals("hack")) setHack(String.valueOf(c.get("name")), Boolean.TRUE.equals(c.get("on")));
-            else if (op.equals("alloff")) allOff();
+            else if (op.equals("alloff")) {
+                if (Boolean.FALSE.equals(c.get("on"))) allOn();
+                else allOff();
+            }
             else if (op.equals("baritone")) baritoneCommand(String.valueOf(c.get("text")));
             else if (op.equals("bset")) baritoneSet(String.valueOf(c.get("name")), String.valueOf(c.get("value")));
         } catch (Throwable t) {
@@ -300,6 +309,7 @@ final class Link implements Runnable {
     }
 
     private void capture() {
+        reselect();
         String s = build();
         if (s != null) snapshot = s;
     }
@@ -316,6 +326,7 @@ final class Link implements Runnable {
             }
             b.append(",\"world\":").append(player() != null);
             b.append(",\"menu\":").append(Overlay.isRendering());
+            b.append(",\"unselected\":").append(unselected).append(",\"held\":").append(held.size());
             b.append(",\"hacks\":{");
             Method enabled = night != null ? method(HACK, "isEnabled") : null;
             boolean first = true;
@@ -360,8 +371,74 @@ final class Link implements Runnable {
     private void allOff() throws Exception {
         Method is = method(HACK, "isEnabled");
         Method set = method(HACK, "setEnabled", boolean.class);
-        for (Object h : new ArrayList<>(hackMap().values()))
-            if (Boolean.TRUE.equals(is.invoke(h))) set.invoke(h, false);
+        for (Map.Entry<String, Object> e : new ArrayList<>(hackMap().entrySet())) {
+            try {
+                if (!Boolean.TRUE.equals(is.invoke(e.getValue()))) continue;
+                held.add(e.getKey());
+                set.invoke(e.getValue(), false);
+            } catch (Throwable t) {
+                problem(t);
+            }
+        }
+        unselected = true;
+        saveHeld();
+    }
+
+    private void allOn() {
+        unselected = false;
+        reselect();
+        saveHeld();
+    }
+
+    private void reselect() {
+        if (unselected || held.isEmpty() || night == null || player() == null) return;
+        try {
+            if (!Boolean.TRUE.equals(method(NIGHT, "isEnabled").invoke(night))) return;
+        } catch (Throwable t) {
+            problem(t);
+            return;
+        }
+        List<String> names = new ArrayList<>(held);
+        held.clear();
+        for (String name : names) {
+            try {
+                setHack(name, true);
+            } catch (Throwable t) {
+                problem(t);
+            }
+        }
+        saveHeld();
+    }
+
+    private void loadHeld() {
+        try {
+            Object root = Json.parse(new String(Files.readAllBytes(unselectedFile), StandardCharsets.UTF_8));
+            if (!(root instanceof Map)) return;
+            Map<?, ?> m = (Map<?, ?>) root;
+            unselected = Boolean.TRUE.equals(m.get("on"));
+            if (m.get("held") instanceof List)
+                for (Object o : (List<?>) m.get("held"))
+                    if (o instanceof String) held.add((String) o);
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    private void saveHeld() {
+        if (!unselected && held.isEmpty()) {
+            try {
+                Files.deleteIfExists(unselectedFile);
+            } catch (IOException ignored) {
+            }
+            return;
+        }
+        StringBuilder b = new StringBuilder("{\"on\":").append(unselected).append(",\"held\":[");
+        boolean first = true;
+        for (String name : held) {
+            if (!first) b.append(',');
+            first = false;
+            b.append(Json.quote(name));
+        }
+        write(unselectedFile, b.append("]}").toString());
     }
 
     private Object baritone() throws Exception {
