@@ -77,6 +77,7 @@ private:
         std::unordered_map<std::string, std::array<float, 4>> icons;
     };
 
+    void AllOff();
     void Queue(core::Feature& f, const char* op, uint64_t now);
     bool Asks(const core::Feature& f) const;
     bool AsksId(const std::string& key) const;

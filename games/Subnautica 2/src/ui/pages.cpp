@@ -1805,11 +1805,41 @@ void Menu::LegitPage() {
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(av);
 }
+void Menu::AllOff() {
+    if (unlockPending) unlockCancel = true;
+    if (m.allOff) m.allOff();
+    else core::DisableAll(m);
+    if (!remote) Notify("Everything is off", ICON_X);
+}
+
+void Menu::AllOffCard(Masonry& ms) {
+    bool any = false, usable = false, on = false;
+    for (const Feature& f : m.features) {
+        if (!f.counts || f.building || (f.kind != Kind::Toggle && f.kind != Kind::Slider)) continue;
+        any = true;
+        usable = usable || f.available;
+        on = on || (f.kind == Kind::Toggle ? f.on : std::fabs(f.value - f.def) > 0.001f);
+    }
+    if (!any) return;
+    float w = ms.colW;
+    float h = S(38) + S(36) + S(42);
+    ImVec2 p = ms.Place(h);
+    float y = CardBegin(p, w, h, "Modules");
+    if (Button("alloff", "Unselect all", ImVec2(p.x + S(16), y), ImVec2(w - S(32), S(36)), Btn::Act, ICON_X, on)) AllOff();
+    int n = m.activeCount();
+    std::string line = on && n > 0    ? std::to_string(n) + " on right now. Sliders go back to normal, your keys stay the same."
+                       : on           ? "Turns every module off. Sliders go back to normal, your keys stay the same."
+                       : embedded && !usable ? "Start the game and press Inject to use this here"
+                                             : "Nothing is on right now";
+    TextFit(ImGui::GetWindowDrawList(), T().regular, 11.5f, ImVec2(p.x + S(16), y + S(46)), w - S(32), White(0.48f), line.c_str());
+}
+
 void Menu::SettingsPage() {
     Masonry ms = BeginMasonry();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ms.colW;
 
+    AllOffCard(ms);
     {
         float h = S(38) + S(44) * 2 + S(8);
         ImVec2 p = ms.Place(h);

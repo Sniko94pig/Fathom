@@ -45,6 +45,7 @@ void Menu::LoaderPage() {
     float w = ms.colW;
     float bh = S(36);
 
+    if (showGameTabs) AllOffCard(ms);
     {
         float h = S(38) + S(52) * 5 + S(8);
         ImVec2 p = ms.Place(h);

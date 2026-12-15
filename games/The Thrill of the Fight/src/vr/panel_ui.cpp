@@ -551,7 +551,7 @@ void SettingsGrid() {
         FeatureCell(*f, slots[k].a, slots[k].b);
         ++k;
     }
-    FatCell("alloff", slots[k].a, slots[k].b, "Turn everything off", "Switches every module off at once", ICON_X, false, go);
+    FatCell("alloff", slots[k].a, slots[k].b, "Unselect all", "Turns every module off at once", ICON_X, false, go);
     if (go) {
         core::DisableAll(*model);
         Notify("Everything switched off", ICON_X);

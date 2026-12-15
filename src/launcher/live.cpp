@@ -149,6 +149,7 @@ Game::Game(core::Model& model, const wchar_t* name, const wchar_t* name2) : m(mo
             }
             Queue(x, x.kind == core::Kind::Toggle ? "on" : "run", now);
         };
+    m.allOff = [this] { AllOff(); };
     Offline(0);
 }
 
@@ -191,6 +192,20 @@ void Game::Queue(core::Feature& f, const char* op, uint64_t now) {
     else c["in"] = f.inputs;
     long long s = Send(std::move(c));
     if (s && (f.kind == core::Kind::Toggle || f.kind == core::Kind::Slider)) pending[f.id] = {s, now, f.on};
+}
+
+void Game::AllOff() {
+    long long s = Send({{"op", "alloff"}});
+    if (!s) return;
+    uint64_t now = flink::Now();
+    for (core::Feature& f : m.features) {
+        if (!f.counts) continue;
+        if (f.kind == core::Kind::Toggle) f.on = false;
+        else if (f.kind == core::Kind::Slider) f.value = f.def;
+        else continue;
+        sliders.erase(f.id);
+        pending[f.id] = {s, now, false};
+    }
 }
 
 void Game::Drop() {

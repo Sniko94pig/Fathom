@@ -281,6 +281,7 @@ struct Model {
     bool inGameMenu = true;
     int keyUnload = 0;
     std::function<std::string()> backupSaves;
+    std::function<void()> allOff;
     std::string lastBackup;
     std::string settingsPath = "fathom_settings.json";
     bool keepMods = true;

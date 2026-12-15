@@ -1403,6 +1403,30 @@ int main(int argc, char** argv) {
              u.status = "Linked to the game";
              u.statusGood = true;
          }, ImVec2(0, 0), nullptr},
+        {"106-launcher-theforest-settings", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             theforest::BuildFeatures(m);
+             Live(m, {"unlimited_ammo", "one_hit_kill"}, {});
+             home.game = launcher::FindGame("theforest");
+             home.forestState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "The Forest";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Settings;
+             static ui::Loader shotLoader;
+             u.loader = &shotLoader;
+             u.showGameTabs = true;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
         {"89-launcher-fnaf1", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);

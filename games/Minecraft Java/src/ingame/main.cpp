@@ -217,6 +217,15 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
             if (f.kind == core::Kind::Toggle) pending[f.id] = t;
         };
     }
+    model.allOff = [] {
+        ULONGLONG t = GetTickCount64();
+        Send({{"op", "alloff"}});
+        for (core::Feature& f : model.features) {
+            if (!f.counts || f.kind != core::Kind::Toggle || !f.on) continue;
+            f.on = false;
+            pending[f.id] = t;
+        }
+    };
     if (core::Feature* f = model.find("b_goto")) gotoHint = f->hint;
     LoadSettingsFile();
     lastText = core::SettingsText(model);
