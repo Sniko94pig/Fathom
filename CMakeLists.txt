@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.48.23)
+set(FATHOM_VERSION 1.48.24)
+set(FATHOM_MC_VERSION 1.48.24)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +10,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 if(MSVC)
-  add_compile_options(/utf-8 /MP /W3)
+  add_compile_options(/utf-8 /MP /W3 /Brepro)
+  add_link_options(/Brepro)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 

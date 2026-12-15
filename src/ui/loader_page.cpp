@@ -151,7 +151,7 @@ void Menu::LoaderPage() {
             l.checkUpdates();
         if (Button("update", "Update now", ImVec2(p.x + S(24) + bw, y), ImVec2(bw, bh), Btn::Primary, ICON_DOWNLOAD,
                    l.updateReady && !l.updateBusy && (bool)l.installUpdate))
-            Ask("Update Fathom?", "Fathom downloads the newest installer, closes, and opens the installer. Press Install there.", "Update",
+            Ask("Update Fathom?", "Fathom closes and opens the installer. Press Update there. Only the files that changed are downloaded.", "Update",
                 [this] {
                     loader->installUpdate();
                     Notify("Downloading the installer\xe2\x80\xa6", ICON_DOWNLOAD);

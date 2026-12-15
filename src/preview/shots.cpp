@@ -1258,6 +1258,44 @@ int main(int argc, char** argv) {
              u.tab = core::Tab::BaseHub;
              u.status = "Game not running";
              u.statusGood = false;
+         }, ImVec2(320, 150), nullptr},
+        {"104-launcher-mcbe-schematics", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             mcbe::BuildFeatures(m);
+             Live(m, {"brush"}, {});
+             home.game = launcher::FindGame("minecraftbedrock");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Minecraft: Bedrock Edition";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::BaseHub;
+             u.page = "set_schematics";
+             u.status = "Game not running";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
+        {"105-launcher-mcbe-brush", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             mcbe::BuildFeatures(m);
+             Live(m, {"brush"}, {});
+             home.game = launcher::FindGame("minecraftbedrock");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Minecraft: Bedrock Edition";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::BaseHub;
+             u.page = "set_brush";
+             u.status = "Game not running";
+             u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
         {"88-launcher-schedule1-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;

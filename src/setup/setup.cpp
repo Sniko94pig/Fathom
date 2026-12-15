@@ -37,9 +37,9 @@ const wchar_t* kUninstaller = L"Uninstall Fathom.exe";
 const wchar_t* kSetup = L"FathomSetup.exe";
 const wchar_t* kGameExes[] = {L"Subnautica2-Win64-Shipping.exe", L"Subnautica.exe", L"SonsOfTheForest.exe", L"ULTRAKILL.exe", L"GeometryDash.exe", L"Borderlands3.exe",
                               L"GTA5_Enhanced.exe", L"Cyberpunk2077.exe", L"FiveNightsatFreddys.exe", L"Gorilla Tag.exe", L"totf_oculus.exe",
-                              L"The Thrill of the Fight.exe", L"Schedule I.exe", L"Cookie Clicker.exe", L"Minecraft.Windows.exe"};
+                              L"The Thrill of the Fight.exe", L"Schedule I.exe", L"Cookie Clicker.exe", L"Minecraft.Windows.exe", L"TheForest.exe"};
 const wchar_t* kSteamMenus[] = {L"Subnautica2/Subnautica2/Binaries/Win64", L"Subnautica", L"Sons Of The Forest", L"ULTRAKILL", L"Geometry Dash",
-                                L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64", L"Cookie Clicker"};
+                                L"Borderlands 3/OakGame/Binaries/Win64", L"Cyberpunk 2077/bin/x64", L"Cookie Clicker", L"The Forest"};
 const wchar_t* kMenuList = L"menu-folders.txt";
 const wchar_t* kLocalMenus[] = {L"Grand Theft Auto V", L"Gorilla Tag", L"The Thrill of the Fight", L"Schedule I"};
 const UINT WM_REFRESH = WM_APP + 1;
@@ -270,7 +270,7 @@ void TrimOldBuilds(const fs::path& root, size_t keep) {
 
 class Callback : public IBindStatusCallback {
 public:
-    int index = 0, count = 1;
+    uint64_t before = 0, size = 1, all = 1;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         if (riid == IID_IUnknown || riid == IID_IBindStatusCallback) {
             *out = this;
@@ -286,7 +286,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnLowResource(DWORD) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnProgress(ULONG done, ULONG total, ULONG, LPCWSTR) override {
         if (total > 0) {
-            progress = (index + (float)done / (float)total) / (float)count;
+            progress = (float)(((double)before + (double)done / (double)total * (double)size) / (double)all);
             if (wnd) PostMessageW(wnd, WM_REFRESH, 0, 0);
         }
         return S_OK;
@@ -307,6 +307,17 @@ bool LooksRight(const fs::path& file, const wchar_t* name) {
     char head[2] = {};
     in.read(head, 2);
     return jar ? head[0] == 'P' && head[1] == 'K' : head[0] == 'M' && head[1] == 'Z';
+}
+
+bool Same(const fs::path& file, const fathomsign::Entry& entry) {
+    std::error_code ec;
+    uintmax_t size = fs::file_size(file, ec);
+    return !ec && size == entry.size && fathomsign::FileMatches(file, entry);
+}
+
+std::wstring Megabytes(uint64_t bytes) {
+    uint64_t mb = (bytes + 500000) / 1000000;
+    return mb ? std::to_wstring(mb) + L" MB" : L"less than 1 MB";
 }
 
 bool Replace(const fs::path& from, const fs::path& to) {
@@ -465,13 +476,25 @@ bool Install() {
             Show(Failed, L"Fathom's files could not be checked", std::wstring(f) + L" is missing from the signed file list, so nothing was installed.");
             return false;
         }
+    Show(Working, L"Checking your files...", L"Looking for the files that changed");
+    std::vector<const wchar_t*> changed;
+    uint64_t bytes = 0;
+    for (const wchar_t* f : kFiles) {
+        const fathomsign::Entry& entry = release.files[Narrow(f)];
+        if (Same(dir / f, entry)) continue;
+        changed.push_back(f);
+        bytes += entry.size;
+    }
+    const size_t total = sizeof(kFiles) / sizeof(kFiles[0]);
+    const bool some = changed.size() < total;
+    Log(std::to_wstring(changed.size()) + L" of " + std::to_wstring(total) + L" files to download, " + Megabytes(bytes));
     auto dropParts = [&] {
         for (const wchar_t* f : kFiles) {
             std::error_code de;
             fs::remove(dir / (std::wstring(f) + L".download"), de);
         }
     };
-    for (const wchar_t* f : kFiles) {
+    for (const wchar_t* f : changed) {
         fs::path target = dir / f;
         if (!fs::exists(target, ec)) continue;
         DWORD err = 0;
@@ -496,16 +519,19 @@ bool Install() {
     }
     std::wstring base = std::wstring(kTagged) + Wide(release.version) + L"/";
     Callback cb;
-    cb.count = (int)(sizeof(kFiles) / sizeof(kFiles[0]));
-    for (int i = 0; i < cb.count; ++i) {
-        const fathomsign::Entry& entry = release.files[Narrow(kFiles[i])];
-        std::wstring url = base + kFiles[i];
-        fs::path part = dir / (std::wstring(kFiles[i]) + L".download");
-        Show(Working, L"Downloading Fathom...", std::wstring(L"Getting ") + kFiles[i] + L" from GitHub");
+    cb.all = std::max<uint64_t>(bytes, 1);
+    for (size_t i = 0; i < changed.size(); ++i) {
+        const wchar_t* f = changed[i];
+        const fathomsign::Entry& entry = release.files[Narrow(f)];
+        std::wstring url = base + f;
+        fs::path part = dir / (std::wstring(f) + L".download");
+        Show(Working, some ? L"Updating Fathom..." : L"Downloading Fathom...",
+             std::wstring(L"Getting ") + f + L" from GitHub, " + std::to_wstring(i + 1) + L" of " + std::to_wstring(changed.size()) +
+                 (some ? L". Only what changed is downloaded: " + Megabytes(bytes) : std::wstring()));
         DeleteUrlCacheEntryW(url.c_str());
-        cb.index = i;
+        cb.size = entry.size;
         HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), part.c_str(), 0, &cb);
-        if (FAILED(hr) || !LooksRight(part, kFiles[i])) {
+        if (FAILED(hr) || !LooksRight(part, f)) {
             dropParts();
             Show(Failed, L"The download did not work",
                  L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
@@ -513,16 +539,17 @@ bool Install() {
         }
         if (!fathomsign::FileMatches(part, entry)) {
             dropParts();
-            Log(std::wstring(L"checksum mismatch: ") + kFiles[i]);
-            Show(Failed, L"A download did not match", std::wstring(kFiles[i]) + L" is not the file Fathom signed, so nothing was installed. Press Try again.");
+            Log(std::wstring(L"checksum mismatch: ") + f);
+            Show(Failed, L"A download did not match", std::wstring(f) + L" is not the file Fathom signed, so nothing was installed. Press Try again.");
             return false;
         }
+        cb.before += entry.size;
     }
     progress = 1.0f;
     Show(Working, L"Setting up...", L"Putting the files in place");
     fs::create_directories(dir / L"save-backups", ec);
     fs::create_directories(dir / L"old-builds", ec);
-    if (fs::exists(dir / L"Fathom.exe", ec)) {
+    if (!changed.empty() && fs::exists(dir / L"Fathom.exe", ec)) {
         SYSTEMTIME t;
         GetLocalTime(&t);
         wchar_t stamp[64];
@@ -532,7 +559,7 @@ bool Install() {
         for (const wchar_t* f : kFiles) CopyFileW((dir / f).c_str(), (keep / f).c_str(), FALSE);
         TrimOldBuilds(dir / L"old-builds", 5);
     }
-    for (const wchar_t* f : kFiles)
+    for (const wchar_t* f : changed)
         if (!Replace(dir / (std::wstring(f) + L".download"), dir / f)) {
             dropParts();
             Show(Failed, L"Could not replace the old files", L"Close Fathom and your games, then press Try again.");
@@ -961,7 +988,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     alreadyInstalled = fs::exists(fs::path(opt.dir) / L"Fathom.exe", ec);
     if (opt.mode == Mode::Install)
         Show(Ready, alreadyInstalled ? L"Update Fathom" : L"Install Fathom",
-             L"Fathom goes into " + opt.dir + L" and gets a shortcut on your desktop. The files come from github.com/Sniko94pig/Fathom.");
+             alreadyInstalled ? L"Fathom is in " + opt.dir + L". Only the files that changed are downloaded, from github.com/Sniko94pig/Fathom."
+                              : L"Fathom goes into " + opt.dir + L" and gets a shortcut on your desktop. The files come from github.com/Sniko94pig/Fathom.");
     else
         Show(Ready, L"Remove Fathom", L"This removes Fathom from " + opt.dir + L" and the desktop shortcut. Your save backups stay.");
 

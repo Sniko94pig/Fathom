@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "fathom",
-  "version": "@FATHOM_VERSION@",
+  "version": "@FATHOM_MC_VERSION@",
   "name": "Fathom",
   "description": "Fathom for Minecraft. Press Right Shift while playing to open the Fathom menu.",
   "authors": ["Sniko94pig"],
