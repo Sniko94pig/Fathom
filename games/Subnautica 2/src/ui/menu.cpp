@@ -45,9 +45,17 @@ const char* TabIcon(const core::Model& m, Tab t) {
 bool Plain(const core::Model& m, Tab t) { return std::find(m.plainTabs.begin(), m.plainTabs.end(), t) != m.plainTabs.end(); }
 
 bool PageOn(const core::Model& m, Tab t, const std::string& page) {
-    if (page.empty()) return false;
-    for (const Feature& f : m.features)
-        if (f.page == page) return f.tab == t;
+    std::string at = page;
+    for (int deep = 0; deep < 4 && !at.empty(); ++deep) {
+        std::string up;
+        for (const Feature& f : m.features) {
+            if (f.page != at) continue;
+            if (f.tab == t) return true;
+            up = ParentPage(m, at);
+            break;
+        }
+        at = up;
+    }
     return false;
 }
 
@@ -68,6 +76,15 @@ float Pill(ImDrawList* dl, ImVec2 rightCenter, const char* icon, const char* tex
     return w;
 }
 
+}
+
+std::string ParentPage(const core::Model& m, const std::string& page) {
+    for (const Feature& f : m.features) {
+        if (f.page != page) continue;
+        if (f.tab != m.pickTab || f.group.rfind("set_", 0) != 0) return {};
+        return f.group.substr(0, f.group.find('|'));
+    }
+    return {};
 }
 
 Menu::Menu(core::Model& model) : m(model) {
@@ -494,14 +511,21 @@ bool Menu::RowBase(const char* id, ImVec2 pos, float w, float h, const char* lab
     }
     float dim = enabled ? 1.0f : 0.38f;
     float tw = w - S(16) - reserveRight;
+    bool cutName = false, cutHint = false;
     if (hint && hint[0]) {
-        TextFit(dl, T().medium, 13.5f, ImVec2(pos.x + S(8), pos.y + S(9)), tw, White(0.95f * dim), label);
-        TextFit(dl, T().regular, 12, ImVec2(pos.x + S(8), pos.y + S(28)), tw, White(0.48f * dim), hint);
+        cutName = TextFit(dl, T().medium, 13.5f, ImVec2(pos.x + S(8), pos.y + S(9)), tw, White(0.95f * dim), label);
+        cutHint = TextFit(dl, T().regular, 12, ImVec2(pos.x + S(8), pos.y + S(28)), tw, White(0.48f * dim), hint);
     } else {
         ImVec2 ts = Measure(T().medium, 13.5f, label);
-        TextFit(dl, T().medium, 13.5f, ImVec2(pos.x + S(8), pos.y + (h - ts.y) * 0.5f), tw, White(0.95f * dim), label);
+        cutName = TextFit(dl, T().medium, 13.5f, ImVec2(pos.x + S(8), pos.y + (h - ts.y) * 0.5f), tw, White(0.95f * dim), label);
     }
-    if (hov && tip) Tip(tip);
+    if (hov && (tip || cutName || cutHint)) {
+        std::string full;
+        if (cutName) full = label;
+        if (cutHint) full += (full.empty() ? "" : "\n") + std::string(hint);
+        if (tip) full += (full.empty() ? "" : "\n\n") + std::string(tip);
+        Tip(full.c_str());
+    }
     return pressed && enabled;
 }
 
@@ -717,7 +741,9 @@ void Menu::FeatureRow(Feature& f, ImVec2 pos, float w) {
         float cap = m.legit ? m.sliderMax(f) : 0.0f;
         if (SliderRow(f.id.c_str(), pos, w, f.label.c_str(), &v, f.min, f.max, f.def, f.step, f.fmt.c_str(), 1.0f, enabled, cap))
             core::SetValue(m, f, v);
-        if (tip && ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + w, pos.y + S(60)))) Tip(tip);
+        if ((tip || !f.hint.empty()) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+            ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + w, pos.y + (tip ? S(60) : S(30)))))
+            Tip(((f.hint.empty() ? std::string() : f.hint) + (tip && !f.hint.empty() ? "\n\n" : "") + (tip ? tip : "")).c_str());
     } else if (f.kind == Kind::Input) {
         float top = f.hint.empty() ? S(40) : S(52);
         RowBase(f.id.c_str(), pos, w, top, f.label.c_str(), f.hint.c_str(), enabled, tip, 0.0f);

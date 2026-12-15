@@ -11,6 +11,8 @@
 
 namespace ui {
 
+std::string ParentPage(const core::Model& m, const std::string& page);
+
 class Menu {
 public:
     explicit Menu(core::Model& model);

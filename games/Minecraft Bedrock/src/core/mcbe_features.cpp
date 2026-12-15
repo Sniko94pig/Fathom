@@ -27,7 +27,7 @@ const Tab Hidden = Tab::Legit;
 const char* const kOwnWorld[] = {
     "nuker", "nuker_range", "infinite_reach", "worldedit", "we_corner1",
     "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste",
-    "we_undo", "brush", "brush_size", "brush_rate", "brush_pick", "brush_tools", "brush_undo", "we_fill_held", "we_walls", "we_hollow", "we_clear",
+    "we_undo", "brush", "brush_size", "brush_rate", "brush_pick", "brush_undo", "brush_shape", "brush_mode", "brush_block", "brush_use_held", "we_fill_held", "we_walls", "we_hollow", "we_clear",
     "we_pick", "schematic_paste", "gamemode_survival",
     "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_items",
     "item_duper", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end",
@@ -219,16 +219,16 @@ void BuildFeatures(Model& m) {
     Toggle(m, Visuals, "Camera", "nohurtcam", "NoHurtCam", "The screen doesn't shake when you get hurt");
     Toggle(m, Visuals, "Performance", "performance", "Performance mode", "More FPS: no particles or clouds, fast leaves and simple lighting on chunks that load next, and lighter menu work");
 
-    Toggle(m, World, "Placing", "scaffold", "Scaffold", "Puts blocks under your feet as you walk, so you never fall");
-    Toggle(m, World, "Placing", "airplace", "AirPlace", "Place blocks in mid-air, with nothing next to them");
-    Toggle(m, World, "Placing", "fastplace", "FastPlace", "Place blocks with no wait between them");
+    Toggle(m, World, "Placing", "scaffold", "Scaffold", "Always puts blocks under you, also while you sprint, turn or jump. Jump on the spot to build up");
+    Toggle(m, World, "Placing", "airplace", "AirPlace", "Hold right click to place blocks in mid-air. The blue outline shows where the block goes");
+    Toggle(m, World, "Placing", "fastplace", "FastPlace", "Hold right click to place blocks very fast");
     Toggle(m, World, "Breaking", "fastbreak", "FastBreak", "Break blocks faster");
     Slider(m, World, "Breaking", "fastbreak_speed", "FastBreak speed", "", 1.0f, 5.0f, 1.5f, 0.1f, "%.1fx");
     Toggle(m, World, "Breaking", "instabreak", "InstaBreak", "Break any block with one hit");
-    Toggle(m, World, "Breaking", "nuker", "Nuker", "Breaks every block around you, but not the floor you stand on");
+    Toggle(m, World, "Breaking", "nuker", "Nuker", "Clears every block around you, but not the floor you stand on. The blocks drop nothing, so it doesn't lag");
     Slider(m, World, "Breaking", "nuker_range", "Nuker range", "How many blocks around you are broken", 1.0f, 6.0f, 3.0f, 1.0f, "%.0f");
     Toggle(m, World, "Breaking", "infinite_reach", "InfiniteReach", "Break and place blocks far away: left click breaks, right click with a block places");
-    Option(m, World, "Breaking", "infinite_reach_show", "Show the far block", "Outlines the far block InfiniteReach breaks, and where a block you hold goes");
+    Option(m, World, "Breaking", "infinite_reach_show", "Show the far block", "Outlines the far block you look at");
     Toggle(m, World, "Breaking", "autotool", "AutoTool", "Picks the best tool in your hotbar for the block you break");
     Toggle(m, World, "Inventory", "cheststealer", "ChestStealer", "Takes everything out of a chest as soon as you open it");
     Toggle(m, World, "Chat", "chat_spammer", "Chat spammer",
@@ -237,48 +237,68 @@ void BuildFeatures(Model& m) {
     Input(m, World, "Chat", "chat_message", "Message", "What Chat spammer sends", {"Message"}, "Set");
     Slider(m, World, "Chat", "chat_delay", "Time between messages", "", 3.0f, 60.0f, 5.0f, 1.0f, "%.0f s");
 
-    Toggle(m, Building, "WorldEdit", "worldedit", "WorldEdit", "Shows the box between your two corners");
-    Action(m, Building, "WorldEdit", "we_tools", "WorldEdit tools", "Mark a box with two corners, then change it", "Open", false).page = "set_worldedit";
-    Action(m, Building, "WorldEdit", "we_pick", "Fill from a list", "Fill the box with any block, air too", "Open", false).page = "we_blocks";
+    Action(m, Building, "Building", "schematics", "Schematics",
+           "Ready-made houses, farms and more as a see-through ghost. Put it down, then build it with your own blocks, also in Survival and on servers. The list on screen shows what is left",
+           "Open").page = "set_schematics";
+    Action(m, Building, "Building", "we_tools", "WorldEdit", "Mark a box with two corners, then fill, replace, clear, copy or paste everything in it", "Open").page =
+        "set_worldedit";
+    Action(m, Building, "Building", "brush_tools", "BrushTool", "Hold right click to paint blocks where you look. Pick the block, shape, mode and size inside", "Open").page =
+        "set_brush";
+
     Action(m, Hidden, "set_worldedit|1. Mark the box", "we_corner1", "Corner 1", "Look at a block and press Set", "Set", false);
     Action(m, Hidden, "set_worldedit|1. Mark the box", "we_corner2", "Corner 2", "Look at the opposite corner and press Set", "Set", false);
+    Option(m, Hidden, "set_worldedit|1. Mark the box", "worldedit", "Show the box", "Shows the box between your two corners");
+    Action(m, Hidden, "set_worldedit|2. Change the box", "we_pick", "Fill from a list", "Fill the box with any block, air too", "Open", false).page = "list_worldedit";
     Action(m, Hidden, "set_worldedit|2. Change the box", "we_fill_held", "Fill", "Hold a block: the whole box becomes it", "Fill", false);
     Action(m, Hidden, "set_worldedit|2. Change the box", "we_clear", "Clear", "Removes every block in the box", "Clear", false);
     Action(m, Hidden, "set_worldedit|2. Change the box", "we_walls", "Walls", "Four side walls with the block you hold", "Build", false);
     Action(m, Hidden, "set_worldedit|2. Change the box", "we_hollow", "Hollow box", "Walls, floor and roof, empty inside", "Build", false);
-    Input(m, Hidden, "set_worldedit|2. Change the box", "we_replace", "Replace", "Swaps blocks. Empty With uses your block", {"Replace", "With"}, "Replace");
+    Input(m, Hidden, "set_worldedit|2. Change the box", "we_replace", "Replace", "Swaps blocks. Empty With uses the block you hold", {"Replace", "With"}, "Replace");
     Input(m, Hidden, "set_worldedit|2. Change the box", "we_fill", "Fill with a typed block", "Type a block name, like stone or glass", {"Block"}, "Fill");
     Action(m, Hidden, "set_worldedit|3. Copy and paste", "we_copy", "Copy", "Copies everything in the box", "Copy", false);
     Action(m, Hidden, "set_worldedit|3. Copy and paste", "we_paste", "Paste", "Pastes the copy on the block you look at", "Paste", false);
     Action(m, Hidden, "set_worldedit|3. Copy and paste", "we_undo", "Undo", "Takes back the last WorldEdit change", "Undo", false);
-    Toggle(m, Building, "Brush", "brush", "BrushTool", "Hold right click to paint where you look");
-    Action(m, Building, "Brush", "brush_pick", "Brush block", "Pick the brush block, air too", "Open", false).page = "brush_blocks";
-    Action(m, Building, "Brush", "brush_tools", "Brush settings", "Shape, mode, size and speed of the brush", "Open", false).page = "set_brush";
-    Action(m, Building, "Brush", "brush_undo", "Undo brush", "Takes back your last brush stroke", "Undo", false);
-    Input(m, Hidden, "set_brush|Block", "brush_block", "Type a block", "Like stone or air. Leave it empty to paint with the block you hold", {"Block"}, "Set");
+
+    Toggle(m, Hidden, "set_brush|Brush", "brush", "Brush on", "Hold right click to paint where you look");
+    Action(m, Hidden, "set_brush|Brush", "brush_shape", "Shape", "Press for the next shape", "Ball", false);
+    Action(m, Hidden, "set_brush|Brush", "brush_mode", "Mode", "Press for the next one", "Paint", false);
+    Slider(m, Hidden, "set_brush|Brush", "brush_size", "Brush size", "How many blocks wide the shape is", 1.0f, 15.0f, 3.0f, 1.0f, "%.0f");
+    Slider(m, Hidden, "set_brush|Brush", "brush_rate", "Paint speed", "How many times a second the brush paints while you hold right click", 2.0f, 20.0f, 8.0f, 1.0f, "%.0f");
+    Action(m, Hidden, "set_brush|Brush", "brush_undo", "Undo brush", "Takes back your last brush stroke", "Undo", false);
+    Action(m, Hidden, "set_brush|Block", "brush_pick", "Pick a block", "Every block with its picture, air too", "Open", false).page = "list_brush";
     Action(m, Hidden, "set_brush|Block", "brush_use_held", "Use the block I hold", "Paints with the block in your hand", "Use", false);
-    Action(m, Hidden, "set_brush|Shape", "brush_ball", "Ball", "A round ball", "Use", false);
-    Action(m, Hidden, "set_brush|Shape", "brush_cube", "Cube", "A square block", "Use", false);
-    Action(m, Hidden, "set_brush|Shape", "brush_cylinder", "Cylinder", "A round pillar as tall as it is wide", "Use", false);
-    Action(m, Hidden, "set_brush|Shape", "brush_disc", "Flat circle", "One block thick, good for floors and paths", "Use", false);
-    Action(m, Hidden, "set_brush|Mode", "brush_paint", "Paint", "Puts the block everywhere in the shape", "Use", false);
-    Action(m, Hidden, "set_brush|Mode", "brush_add", "Fill air only", "Never replaces blocks", "Use", false);
-    Action(m, Hidden, "set_brush|Mode", "brush_replace", "Replace", "Only the block you start on", "Use", false);
-    Action(m, Hidden, "set_brush|Mode", "brush_cover", "Cover the ground", "Lays it on top, like snow", "Use", false);
-    Action(m, Hidden, "set_brush|Mode", "brush_flatten", "Flatten", "Clears above, fills below", "Use", false);
-    Action(m, Hidden, "set_brush|Mode", "brush_erase", "Erase", "Removes the blocks", "Use", false);
-    Slider(m, Hidden, "set_brush|Size and speed", "brush_size", "Brush size", "How many blocks wide the shape is", 1.0f, 15.0f, 3.0f, 1.0f, "%.0f");
-    Slider(m, Hidden, "set_brush|Size and speed", "brush_rate", "Paint speed", "How many times a second the brush paints while you hold right click", 2.0f, 20.0f, 8.0f, 1.0f, "%.0f");
-    Action(m, Building, "Schematics", "schematics", "Schematics", "Pick a ready-made house, farm and more, with a picture and the size of each. It shows as see-through ghost blocks where you look", "Open").page = "schematic_list";
-    Action(m, Building, "Schematics", "schematic_tools", "Place the build", "Turn it, show one layer at a time, build it all at once or hide the ghost", "Open", false).page = "set_schematics";
-    Action(m, Building, "Schematics", "schematic_hide", "Hide the ghost", "Hides the see-through build", "Hide", false);
-    Action(m, Building, "Schematics", "schematic_folder", "My builds folder", "Put your .mcstructure files here", "Open", false);
-    Action(m, Building, "Schematics", "schematic_reload", "Load my builds", "Shows them under My builds", "Load", false);
-    Slider(m, Hidden, "set_schematics|Ghost", "schematic_opacity", "Ghost opacity", "", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
-    Slider(m, Hidden, "set_schematics|Ghost", "schematic_layer", "Show layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 128.0f, 0.0f, 1.0f, "%.0f");
-    Action(m, Hidden, "set_schematics|Place it", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Turn", false);
-    Action(m, Hidden, "set_schematics|Place it", "schematic_paste", "Paste instantly", "Builds the whole build at once. WorldEdit Undo takes it back", "Build", false);
-    Action(m, Hidden, "set_schematics|Place it", "schematic_clear", "Hide the ghost", "Hides the see-through build", "Hide", false);
+    Input(m, Hidden, "set_brush|Block", "brush_block", "Type a block", "Like stone or air. Leave it empty to paint with the block you hold", {"Block"}, "Set");
+
+    Action(m, Hidden, "set_schematics|1. Pick a build", "schematic_pick", "All builds", "Every build with a picture, its size and what it is", "Open", false).page =
+        "list_schematics";
+    Action(m, Hidden, "set_schematics|1. Pick a build", "schematic_folder", "My builds folder", "Put your own .mcstructure files here", "Open", false);
+    Action(m, Hidden, "set_schematics|1. Pick a build", "schematic_reload", "Load my builds", "Press this after you add files. They show under My builds", "Load", false);
+    Action(m, Hidden, "set_schematics|2. Put it down", "schematic_lock", "Place the ghost", "The ghost follows where you look until you put it down", "Put it here", false);
+    Action(m, Hidden, "set_schematics|2. Put it down", "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Turn", false);
+    Action(m, Hidden, "set_schematics|2. Put it down", "schematic_mirror", "Mirror", "Flips the build, so left becomes right", "Flip", false);
+    Action(m, Hidden, "set_schematics|2. Put it down", "schematic_back", "Put it back", "Brings back the last ghost you put down, in the same place, after you closed the game or left the world",
+           "Bring back", false);
+    Action(m, Hidden, "set_schematics|2. Put it down", "schematic_clear", "Hide the ghost", "Hides the see-through build", "Hide", false);
+    Action(m, Hidden, "set_schematics|Move it one block", "schematic_up", "Up", "", "Move", false);
+    Action(m, Hidden, "set_schematics|Move it one block", "schematic_down", "Down", "", "Move", false);
+    Action(m, Hidden, "set_schematics|Move it one block", "schematic_away", "Away from me", "", "Move", false);
+    Action(m, Hidden, "set_schematics|Move it one block", "schematic_closer", "Closer to me", "", "Move", false);
+    Action(m, Hidden, "set_schematics|Move it one block", "schematic_left", "Left", "", "Move", false);
+    Action(m, Hidden, "set_schematics|Move it one block", "schematic_right", "Right", "", "Move", false);
+    Toggle(m, Hidden, "set_schematics|3. Build it", "schematic_easy", "Easy place",
+           "Hold right click on a ghost block and the right block goes there, out of your own items. Middle click picks that block in your hotbar");
+    Toggle(m, Hidden, "set_schematics|3. Build it", "schematic_auto", "Auto build",
+           "Walk near the ghost and it places the missing blocks around you, out of your own items. On servers the blocks have to be in your hotbar, and you turn yourself for stairs and chests");
+    Slider(m, Hidden, "set_schematics|3. Build it", "schematic_speed", "Auto build speed", "Blocks a second. On servers it never goes above 6", 1.0f, 20.0f, 6.0f, 1.0f, "%.0f");
+    Action(m, Hidden, "set_schematics|3. Build it", "schematic_paste", "Paste instantly", "Builds everything at once without using your items. WorldEdit Undo takes it back", "Build", false);
+    Option(m, Hidden, "set_schematics|4. See what is left", "schematic_hud", "List on screen", "Shows how far you are and which blocks you still need");
+    Option(m, Hidden, "set_schematics|4. See what is left", "schematic_check", "Show mistakes", "Red is the wrong block, orange faces the wrong way, pink is in the way");
+    Option(m, Hidden, "set_schematics|4. See what is left", "schematic_step", "Layer by layer", "Only shows the layer you are working on. The next one comes when it is done").on = false;
+    Slider(m, Hidden, "set_schematics|4. See what is left", "schematic_layer", "Show one layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 128.0f, 0.0f, 1.0f, "%.0f");
+    Slider(m, Hidden, "set_schematics|4. See what is left", "schematic_opacity", "Ghost opacity", "How see-through the ghost is", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
+    Action(m, Hidden, "set_schematics|Save your own build", "schem_corner1", "Corner 1", "Look at a block and press Set", "Set", false);
+    Action(m, Hidden, "set_schematics|Save your own build", "schem_corner2", "Corner 2", "Look at the opposite corner and press Set", "Set", false);
+    Input(m, Hidden, "set_schematics|Save your own build", "schematic_save", "Save the box", "Saves everything between the two corners under My builds", {"Name"}, "Save");
 
     Action(m, Spawner, "Gamemode", "gamemode_survival", "Survival", "Switch gamemode without turning on cheats, so achievements stay on", "Apply");
     Action(m, Spawner, "Gamemode", "gamemode_creative", "Creative", "", "Apply", false);

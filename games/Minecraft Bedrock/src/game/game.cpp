@@ -5,12 +5,16 @@
 #include "core/mcbe_schematics.h"
 #include "core/mcbe_items.h"
 #include "game/mcstructure.h"
+#include "game/schemrules.h"
 #include "imgui.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
 #include "MinHook.h"
 #include "ui/icons.h"
 #include "ui/menu.h"
+#include <memory>
+#include <climits>
+#include <map>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -2646,7 +2650,7 @@ struct MsStr {
     uint64_t cap;
 };
 
-enum Kind { Plain, Locate, UndoSave, CopySave, Dupe, Spawn };
+enum Kind { Plain, Locate, UndoSave, CopySave, Dupe, Spawn, SchemPut, ModeTest };
 
 struct Job {
     std::string text;
@@ -3025,7 +3029,7 @@ std::atomic<bool> fastPlaceOn{false}, fastBreakOn{false}, instaOn{false}, nukerO
     airPlaceOn{false}, brushOn{false}, tpClickOn{false}, boxOn{false}, phaseOn{false}, reachShow{true};
 std::atomic<float> fastBreakSpeed{1.5f}, nukerRange{3.0f}, brushSize{3.0f};
 std::atomic<int> wantCorner{0};
-std::atomic<bool> wantBrush{false}, wantTp{false}, wantFarBreak{false}, wantFarPlace{false}, wantAirPlace{false}, wantPaste{false};
+std::atomic<bool> wantBrush{false}, wantTp{false}, wantFarBreak{false}, wantFarPlace{false}, wantPaste{false};
 bool swallowRight = false, swallowMiddle = false;
 std::atomic<bool> holdingBlock{false};
 std::string heldBlock;
@@ -3045,6 +3049,10 @@ std::mutex boxLock;
 int corner[2][3] = {};
 bool hasCorner[2] = {false, false};
 int lastBox[6] = {};
+std::mutex airLock;
+int airCell[3] = {};
+std::atomic<bool> airHas{false}, airHold{false};
+uint64_t airAt = 0, fastAt = 0, fastFrom = 0, heldSeen = 0;
 int copySize[3] = {};
 std::mutex nameLock;
 std::string myName;
@@ -3073,8 +3081,8 @@ Back back;
 float feet[3] = {};
 bool feetOk = false;
 std::mutex reachLock;
-int reachHit[3] = {}, reachSide[3] = {};
-bool reachHas = false, reachPlace = false;
+int reachHit[3] = {};
+bool reachHas = false;
 
 std::string Me() {
     std::lock_guard<std::mutex> l(nameLock);
@@ -3543,31 +3551,187 @@ void Breaking(uintptr_t actor, uintptr_t gm) {
     }
 }
 
-void Scaffold(uintptr_t actor, uintptr_t gm) {
-    uint64_t now = Now();
-    if (now - scaffoldAt < 120 || !holdingBlock.load() || !targets[tStartBuild].ok || !targets[tStopBuild].ok) return;
-    uintptr_t reg = Val<uintptr_t>(actor + 0x10);
-    uint32_t id = Val<uint32_t>(actor + 0x18);
-    float b[6];
-    uintptr_t bx = ecs::Of(ecs::Storage(reg, kAabb), id, 32);
-    if (!bx || !mem::Read(bx, b, sizeof(b)) || !Finite(b, 6)) return;
-    int cx = (int)std::floor((b[0] + b[3]) * 0.5f), cy = (int)std::floor(b[1] - 0.01f), cz = (int)std::floor((b[2] + b[5]) * 0.5f);
-    int k = SolidKind(BlockAt(cx, cy, cz));
-    if (k != 0) return;
-    const int cand[5][4] = {{cx, cy - 1, cz, 1}, {cx - 1, cy, cz, 5}, {cx + 1, cy, cz, 4}, {cx, cy, cz - 1, 3}, {cx, cy, cz + 1, 2}};
+bool Put(uintptr_t gm, const int p[3], int face) {
     uintptr_t vt = Val<uintptr_t>(gm);
     uintptr_t start = Val<uintptr_t>(vt + 5 * 8), stop = Val<uintptr_t>(vt + 8 * 8);
-    if (start != base + 0x3a77140 || stop != base + 0x3a782c0) return;
-    for (const auto& c : cand) {
-        if (!Solid(c[0], c[1], c[2])) continue;
-        scaffoldAt = now;
-        bool ok = CallBuild(start, gm, c, c[3]) && CallStop(stop, gm);
-        if (!loggedScaffold) {
-            loggedScaffold = true;
-            LOG("scaffold: placed a block under you (%d)", (int)ok);
+    if (!targets[tStartBuild].ok || !targets[tStopBuild].ok || start != base + 0x3a77140 || stop != base + 0x3a782c0) return false;
+    return CallBuild(start, gm, p, face) && CallStop(stop, gm);
+}
+
+int Support(int x, int y, int z) {
+    for (int f : {1, 5, 4, 3, 2}) {
+        int n[3] = {x, y, z};
+        Side(f ^ 1, n);
+        if (Solid(n[0], n[1], n[2])) return f;
+    }
+    return -1;
+}
+
+bool Bridge(uintptr_t gm, int x, int y, int z) {
+    struct Step {
+        int x, z, deep;
+    };
+    static const int kSide[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    Step q[64] = {{x, z, 0}};
+    int n = 1;
+    for (int i = 0; i < n; ++i) {
+        Step s = q[i];
+        int f = Support(s.x, y, s.z);
+        if (f >= 0) {
+            int c[3] = {s.x, y, s.z};
+            Side(f ^ 1, c);
+            bool ok = Put(gm, c, f);
+            if (!loggedScaffold) {
+                loggedScaffold = true;
+                LOG("scaffold: placed a block under you (%d)", (int)ok);
+            }
+            return ok && Solid(s.x, y, s.z);
         }
+        if (s.deep >= 4) continue;
+        for (const auto& o : kSide) {
+            int nx = s.x + o[0], nz = s.z + o[1];
+            bool seen = false;
+            for (int k = 0; k < n && !seen; ++k) seen = q[k].x == nx && q[k].z == nz;
+            if (!seen && n < 64 && SolidKind(BlockAt(nx, y, nz)) == 0) q[n++] = {nx, nz, s.deep + 1};
+        }
+    }
+    return false;
+}
+
+void Refill(uintptr_t actor, uint64_t now) {
+    if (holdingBlock.load()) {
+        heldSeen = now;
         return;
     }
+    if (now - heldSeen > 1500 || !targets[tSelectSlot].ok) return;
+    uintptr_t sup = Val<uintptr_t>(actor + 0x5f8), cont = sup ? Val<uintptr_t>(sup + 0xb8) : 0;
+    uintptr_t from = cont ? Val<uintptr_t>(cont + 0x198) : 0, to = cont ? Val<uintptr_t>(cont + 0x1a0) : 0;
+    int32_t cur = -1;
+    if (!from || to - from != 36 * 0x98 || !Get(sup + 0x10, cur) || cur < 0 || cur > 8 || Val<uint8_t>(from + (uintptr_t)cur * 0x98 + 0x22)) return;
+    for (int i = 0; i < 9; ++i) {
+        uintptr_t st = from + (uintptr_t)i * 0x98, b = Val<uintptr_t>(st + 0x18);
+        if (!Val<uint8_t>(st + 0x22) || SolidKind(b) != 1) continue;
+        CallSelect(sup, i);
+        heldSeen = 0;
+        return;
+    }
+}
+
+void Scaffold(uintptr_t actor, uintptr_t gm) {
+    static float last[3] = {}, vel[2] = {};
+    static uint64_t lastAt = 0, seenAt = 0;
+    static int keep = 0;
+    uint64_t now = Now();
+    combat::Me me = combat::Read(actor);
+    if (!me.ok) return;
+    float at[3] = {me.eye[0], me.eye[1] - 1.62f, me.eye[2]};
+    int under = (int)std::floor(at[1] + 0.01f) - 1;
+    bool fresh = now - seenAt > 400;
+    seenAt = now;
+    if (fresh || std::fabs(at[0] - last[0]) > 4.0f || std::fabs(at[2] - last[2]) > 4.0f) {
+        std::memcpy(last, at, sizeof(last));
+        vel[0] = vel[1] = 0;
+        lastAt = now;
+        keep = under;
+    }
+    if (now - lastAt >= 30) {
+        float dt = (now - lastAt) / 1000.0f;
+        vel[0] = (at[0] - last[0]) / dt;
+        vel[1] = (at[2] - last[2]) / dt;
+        std::memcpy(last, at, sizeof(last));
+        lastAt = now;
+    }
+    if (me.ground) keep = under;
+    Refill(actor, now);
+    if (now < scaffoldAt || !holdingBlock.load()) return;
+    float speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1]);
+    int y = speed > 1.0f ? std::min(under, keep) : under;
+    if (y < under - 3) y = under;
+    float ahead = std::min(speed * 0.22f, 1.6f);
+    int put = 0;
+    for (int i = 0; i <= 4 && put < 3; ++i) {
+        float t = speed > 0.5f ? ahead * i / 4.0f / speed : 0.0f;
+        int x = (int)std::floor(at[0] + vel[0] * t), z = (int)std::floor(at[2] + vel[1] * t);
+        for (int go = 0; go < 4 && put < 3 && SolidKind(BlockAt(x, y, z)) == 0; ++go) {
+            if (!Bridge(gm, x, y, z)) {
+                scaffoldAt = now + 60;
+                return;
+            }
+            ++put;
+        }
+        if (speed <= 0.5f) break;
+    }
+    if (put) scaffoldAt = now + 35;
+}
+
+void FastPlace(uintptr_t gm, uint64_t now) {
+    if (!combat::rightDown || swallowRight || !holdingBlock.load()) {
+        fastFrom = 0;
+        return;
+    }
+    if (!fastFrom) fastFrom = now;
+    if (now - fastFrom < 120 || now - fastAt < 50 || combat::LookType() != 0) return;
+    uintptr_t hr = combat::HitOf();
+    int p[3];
+    uint8_t face = 0xff;
+    if (!hr || !Get(hr + 0x1c, face) || face > 5 || !mem::Read(hr + 0x20, p, sizeof(p))) return;
+    uintptr_t b = BlockAt(p[0], p[1], p[2]);
+    if (SolidKind(b) != 1 || schemrules::Opens(BlockName(b))) return;
+    fastAt = now;
+    bool ok = Put(gm, p, face);
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LOG("fastplace: placed a block (%d)", (int)ok);
+    }
+}
+
+void AirPlace(uintptr_t actor, uintptr_t gm, bool live, uint64_t now) {
+    if (airHold.load() && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) airHold = false;
+    float o[3], d[3];
+    bool has = false;
+    int c[3] = {};
+    int lt = combat::LookType();
+    if (airPlaceOn.load() && live && bs && holdingBlock.load() && lt != 0 && lt != 1 && Eye(actor, o, d))
+        for (float t = 3.5f; t >= 2.0f && !has; t -= 0.5f) {
+            for (int a = 0; a < 3; ++a) c[a] = (int)std::floor(o[a] + d[a] * t);
+            bool body = std::fabs(c[0] + 0.5f - o[0]) < 0.8f && std::fabs(c[2] + 0.5f - o[2]) < 0.8f && c[1] + 1.0f > o[1] - 1.61f && c[1] < o[1] + 0.18f;
+            has = !body && SolidKind(BlockAt(c[0], c[1], c[2])) == 0;
+        }
+    {
+        std::lock_guard<std::mutex> l(airLock);
+        std::memcpy(airCell, c, sizeof(c));
+    }
+    airHas = has;
+    if (!has || !airHold.load() || !gm || now - airAt < (fastPlaceOn.load() ? 60u : 200u)) return;
+    airAt = now;
+    bool ok = Put(gm, c, 1) && Solid(c[0], c[1], c[2]);
+    if (!ok) Queue("setblock " + P(c[0], c[1], c[2]) + " " + heldBlock + " keep");
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LOG("airplace: placed at %d %d %d (%d)", c[0], c[1], c[2], (int)ok);
+    }
+}
+
+void Nuke(uint64_t now) {
+    if (!nukerOn.load() || !bs || !feetOk || now - nukeAt < 100 || cmd::Pending() > 60) return;
+    nukeAt = now;
+    int r = std::clamp((int)std::round(nukerRange.load()), 1, 6);
+    int c[3] = {(int)std::floor(feet[0]), (int)std::floor(feet[1]), (int)std::floor(feet[2])};
+    int lo[3] = {INT_MAX, INT_MAX, INT_MAX}, hi[3] = {INT_MIN, INT_MIN, INT_MIN};
+    for (int y = c[1]; y <= c[1] + r; ++y)
+        for (int z = c[2] - r; z <= c[2] + r; ++z)
+            for (int x = c[0] - r; x <= c[0] + r; ++x) {
+                if (!Solid(x, y, z)) continue;
+                const int at[3] = {x, y, z};
+                for (int a = 0; a < 3; ++a) {
+                    lo[a] = std::min(lo[a], at[a]);
+                    hi[a] = std::max(hi[a], at[a]);
+                }
+            }
+    if (lo[0] > hi[0]) return;
+    Queue("fill " + P(lo[0], lo[1], lo[2]) + " " + P(hi[0], hi[1], hi[2]) + " air");
 }
 
 struct SchemCell {
@@ -3577,7 +3741,8 @@ struct SchemCell {
 std::mutex schemLock;
 int schemPick = -1, schemRot = 0;
 int schemLo[3] = {};
-bool schemHas = false;
+bool schemHas = false, schemLocked = false;
+int schemDim = -1;
 struct RBlock {
     std::string id, states;
     uint8_t r = 150, g = 150, b = 150;
@@ -3782,38 +3947,7 @@ void ParseSchematics() {
     }
     std::lock_guard<std::mutex> l(schemLock);
     schemPick = -1;
-    schemHas = false;
-}
-
-std::string States(const char* states, int rot) {
-    static const char* const kCard[4] = {"\"south\"", "\"west\"", "\"north\"", "\"east\""};
-    static const int kWeird[4] = {2, 1, 3, 0};
-    static const int kFacing[4] = {3, 4, 2, 5};
-    std::string st = states;
-    size_t at = st.find('{');
-    while (at != std::string::npos) {
-        size_t end = st.find('}', at);
-        if (end == std::string::npos || end < at + 3) break;
-        char kind = st[at + 1];
-        int n = ((std::atoi(st.substr(at + 2, end - at - 2).c_str()) + rot) % 4 + 4) % 4;
-        std::string v;
-        switch (kind) {
-        case 'd': v = std::to_string(n); break;
-        case 'w': v = std::to_string(kWeird[n]); break;
-        case 'f': v = std::to_string(kFacing[n]); break;
-        case 'c':
-        case 'g': v = kCard[n]; break;
-        case 'a': v = (n & 1) ? "\"z\"" : "\"x\""; break;
-        default: break;
-        }
-        if (v.empty()) {
-            at = st.find('{', at + 1);
-            continue;
-        }
-        st.replace(at, end - at + 1, v);
-        at = st.find('{', at + v.size());
-    }
-    return st;
+    schemHas = schemLocked = false;
 }
 
 void SchemSize(const RBuild& b, int rot, int& w, int& d) {
@@ -3822,11 +3956,12 @@ void SchemSize(const RBuild& b, int rot, int& w, int& d) {
 }
 
 void SchemWorld(const RBuild& b, int rot, const int lo[3], const SchemCell& c, int out[3]) {
-    int rx = c.x, rz = c.z;
+    int mx = (rot & 4) ? b.w - 1 - c.x : c.x;
+    int rx = mx, rz = c.z;
     switch (rot & 3) {
-        case 1: rx = b.d - 1 - c.z, rz = c.x; break;
-        case 2: rx = b.w - 1 - c.x, rz = b.d - 1 - c.z; break;
-        case 3: rx = c.z, rz = b.w - 1 - c.x; break;
+        case 1: rx = b.d - 1 - c.z, rz = mx; break;
+        case 2: rx = b.w - 1 - mx, rz = b.d - 1 - c.z; break;
+        case 3: rx = c.z, rz = b.w - 1 - mx; break;
         default: break;
     }
     out[0] = lo[0] + rx;
@@ -3839,15 +3974,10 @@ std::vector<std::string> SchemLines(const RBuild& b, int rot, const int lo[3]) {
     std::vector<std::string> names(b.blocks.size());
     for (size_t k = 0; k < b.blocks.size(); ++k) {
         names[k] = b.blocks[k].id;
-        if (!b.blocks[k].states.empty()) names[k] += " " + States(b.blocks[k].states.c_str(), rot);
+        if (!b.blocks[k].states.empty()) names[k] += " " + schemrules::Turn(b.blocks[k].states, rot);
     }
     std::vector<char> late(b.blocks.size(), 0);
-    for (size_t k = 0; k < b.blocks.size(); ++k) {
-        const std::string& id = b.blocks[k].id;
-        late[k] = id.find("door") != std::string::npos || id.find("ladder") != std::string::npos || id.find("frame") != std::string::npos ||
-                  id.find("torch") != std::string::npos ||
-                  (id.find("lantern") != std::string::npos && b.blocks[k].states.find("\"hanging\"=true") != std::string::npos);
-    }
+    for (size_t k = 0; k < b.blocks.size(); ++k) late[k] = schemrules::Late(b.blocks[k].id, b.blocks[k].states);
     std::vector<std::vector<int>> layers((size_t)std::max(b.h, 1));
     std::vector<int> after;
     for (int i = 0; i < (int)b.cells.size(); ++i) {
@@ -3914,16 +4044,18 @@ void SchemTrack(uintptr_t actor) {
     int w, d;
     SchemSize((*list)[(size_t)pick], rot, w, d);
     std::lock_guard<std::mutex> l(schemLock);
-    if (schemPick != pick || schemRot != rot) return;
+    if (schemPick != pick || schemRot != rot || schemLocked) return;
     schemLo[0] = hit[0] - w / 2;
     schemLo[1] = hit[1] + 1;
     schemLo[2] = hit[2] - d / 2;
+    schemDim = curDim.load();
     schemHas = true;
 }
 
-void Requests(uintptr_t actor) {
+#include "game/schemwork.inl"
+
+void MarkCorner(uintptr_t actor) {
     int hit[3], face = -1;
-    SchemTrack(actor);
     if (int c = wantCorner.exchange(0)) {
         if (Ray(actor, 256.0f, hit, face)) {
             {
@@ -3936,6 +4068,10 @@ void Requests(uintptr_t actor) {
             Note("Look at a block first");
         }
     }
+}
+
+void Requests(uintptr_t actor) {
+    int hit[3], face = -1;
     if (wantTp.exchange(false)) {
         if (Ray(actor, 256.0f, hit, face)) {
             char t[96];
@@ -3949,13 +4085,6 @@ void Requests(uintptr_t actor) {
     if (wantFarPlace.exchange(false) && !heldBlock.empty() && Ray(actor, 160.0f, hit, face) && face >= 0) {
         Side(face, hit);
         Queue("setblock " + P(hit[0], hit[1], hit[2]) + " " + heldBlock + " keep");
-    }
-    if (wantAirPlace.exchange(false) && !heldBlock.empty()) {
-        float o[3], d[3];
-        if (Eye(actor, o, d)) {
-            int x = (int)std::floor(o[0] + d[0] * 3.5f), y = (int)std::floor(o[1] + d[1] * 3.5f), z = (int)std::floor(o[2] + d[2] * 3.5f);
-            Queue("setblock " + P(x, y, z) + " " + heldBlock + " keep");
-        }
     }
     if (wantPaste.exchange(false) && posOk) {
         int at[3] = {(int)std::floor(pos[0]), (int)std::floor(pos[1]), (int)std::floor(pos[2])};
@@ -4008,6 +4137,8 @@ void Frame(uintptr_t actor) {
         seenBs = bs;
         solidOf.clear();
         badOf.clear();
+        factsOf.clear();
+        judged.clear();
         int16_t hy[2] = {};
         if (bs && mem::Read(bs + 0x38, hy, sizeof(hy))) {
             uintptr_t a = BlockAt(0, hy[0] + 16, 0);
@@ -4050,15 +4181,20 @@ void Frame(uintptr_t actor) {
     uintptr_t gm = Val<uintptr_t>(actor + 0xae0);
     uintptr_t gvt = gm ? Val<uintptr_t>(gm) : 0;
     bool gmOk = gvt && (gvt == base + kGameModeVt[0] || gvt == base + kGameModeVt[1]);
-    if (gmOk && live && fastPlaceOn.load() && combat::rightDown) {
-        int64_t zero = 0;
-        mem::Write(gm + 0x88, &zero, sizeof(zero));
-    }
+    if (gmOk && live && bs && fastPlaceOn.load()) FastPlace(gm, now);
     if (gmOk && live) Breaking(actor, gm);
     if (gmOk && live && scaffoldOn.load() && bs) Scaffold(actor, gm);
+    if (bs) {
+        MarkCorner(actor);
+        SchemTick(actor, gmOk ? gm : 0, live);
+    } else {
+        easyHas = false;
+        easyHold = false;
+    }
     if (!ownWorld.load()) {
-        wantCorner = 0;
-        wantBrush = wantTp = wantFarBreak = wantFarPlace = wantAirPlace = wantPaste = false;
+        wantBrush = wantTp = wantFarBreak = wantFarPlace = wantPaste = false;
+        airHas = airHold = false;
+        creative = -1;
         brushHold = false;
         stroking = false;
         return;
@@ -4069,35 +4205,21 @@ void Frame(uintptr_t actor) {
     else stroking = false;
     {
         int hit[3], face = -1;
-        bool has = false, place = false;
-        int side[3] = {};
+        bool has = false;
         if (infReachOn.load() && reachShow.load() && live && bs && combat::LookType() == 3 && Ray(actor, 160.0f, hit, face)) {
             has = true;
-            if (holdingBlock.load() && face >= 0) {
-                std::memcpy(side, hit, sizeof(side));
-                Side(face, side);
-                place = true;
-            }
         }
         std::lock_guard<std::mutex> g(reachLock);
         reachHas = has;
-        reachPlace = place;
-        if (has) {
-            std::memcpy(reachHit, hit, sizeof(hit));
-            std::memcpy(reachSide, side, sizeof(side));
-        }
+        if (has) std::memcpy(reachHit, hit, sizeof(hit));
     }
-    if (nukerOn.load() && live && now - nukeAt > 300) {
-        nukeAt = now;
-        int r = std::clamp((int)std::round(nukerRange.load()), 1, 6);
-        Queue("fill ~" + std::to_string(-r) + " ~ ~" + std::to_string(-r) + " ~" + std::to_string(r) + " ~" + std::to_string(r) + " ~" + std::to_string(r) +
-              " air destroy");
-    }
+    AirPlace(actor, gmOk ? gm : 0, live, now);
+    if (live) Nuke(now);
 }
 
 bool OnButton(char button, char data) {
     if (menuOpen.load() && menuFocused.load()) return false;
-    if (button == 2 && !data) brushHold = false;
+    if (button == 2 && !data) brushHold = easyHold = airHold = false;
     if (button == 2 && !data && swallowRight) {
         swallowRight = false;
         return true;
@@ -4106,7 +4228,18 @@ bool OnButton(char button, char data) {
         swallowMiddle = false;
         return true;
     }
-    if (!data || !ownWorld.load() || !Gameplay()) return false;
+    if (!data || !Gameplay()) return false;
+    if (button == 2 && schemEasy.load() && easyHas.load()) {
+        easyHold = true;
+        swallowRight = true;
+        return true;
+    }
+    if (button == 3 && schemEasy.load() && easyHas.load()) {
+        wantPickBlock = true;
+        swallowMiddle = true;
+        return true;
+    }
+    if (!ownWorld.load()) return false;
     if (button == 3 && tpClickOn.load()) {
         wantTp = true;
         swallowMiddle = true;
@@ -4117,15 +4250,16 @@ bool OnButton(char button, char data) {
         swallowRight = true;
         return true;
     }
-    if (button == 2 && holdingBlock.load()) {
-        int lt = combat::LookType();
-        bool want = false;
-        if (lt == 3 && infReachOn.load()) want = wantFarPlace = true;
-        else if (lt == 3 && airPlaceOn.load()) want = wantAirPlace = true;
-        if (want) {
-            swallowRight = true;
-            return true;
-        }
+    if (button == 2 && airPlaceOn.load() && airHas.load()) {
+        airHold = true;
+        airAt = 0;
+        swallowRight = true;
+        return true;
+    }
+    if (button == 2 && holdingBlock.load() && infReachOn.load() && combat::LookType() == 3) {
+        wantFarPlace = true;
+        swallowRight = true;
+        return true;
     }
     if (button == 1 && infReachOn.load() && combat::LookType() == 3) wantFarBreak = true;
     return false;
@@ -4203,6 +4337,28 @@ void Finish(const Job& j, uintptr_t level) {
         Note(r == -2 ? j.label + " is not an item in this version" : "Could not drop " + j.label);
         return;
     }
+    case ModeTest:
+        tools::creative = Run(level, j.text, true) == 1 ? 1 : 0;
+        return;
+    case SchemPut: {
+        std::string me = tools::Me();
+        if (me.empty()) return;
+        std::string count = std::to_string(j.tag);
+        bool took = j.tag > 0 && !j.label.empty();
+        if (took && Run(level, "clear " + me + " " + j.label + " -1 " + count, true) != 1) return;
+        bool ok = false;
+        size_t n = 0;
+        for (size_t a = 0; a < j.text.size(); ++n) {
+            size_t e = j.text.find('\n', a);
+            if (e == std::string::npos) e = j.text.size();
+            bool done = Run(level, j.text.substr(a, e - a), true) == 1;
+            if (!n) ok = done;
+            a = e + 1;
+        }
+        if (took && !ok) Run(level, "give " + me + " " + j.label + " " + count, true);
+        else if (took && j.label.size() > 7 && j.label.compare(j.label.size() - 7, 7, "_bucket") == 0) Run(level, "give " + me + " minecraft:bucket 1", true);
+        return;
+    }
     default: {
         int r = Run(level, j.text, true);
         if (r != 1 && !j.label.empty()) Note(j.label);
@@ -4228,8 +4384,12 @@ void WorldLeft() {
     cmd::undoOk = cmd::copyOk = false;
     {
         std::lock_guard<std::mutex> l(tools::schemLock);
-        tools::schemHas = false;
+        if (tools::schemLocked) tools::schemPick = -1;
+        tools::schemHas = tools::schemLocked = false;
     }
+    tools::schemMark = false;
+    tools::airHas = false;
+    tools::creative = -1;
     std::lock_guard<std::mutex> l(tools::boxLock);
     tools::hasCorner[0] = tools::hasCorner[1] = false;
 }
@@ -4589,7 +4749,8 @@ void SpamTick(uintptr_t lp, uint64_t now) {
     if (spamAt && now - spamAt < wait) return;
     uintptr_t ci = clientCi.load();
     if (!ci) return SpamWait(1, "the game screen was not found yet");
-    if (Val<uintptr_t>(ci + 0x278) != lp) return SpamWait(2, "the player does not match the game screen");
+    uintptr_t line = Val<uintptr_t>(ci + 0x200);
+    if (!line || line != Val<uintptr_t>(lp + 0x838)) return SpamWait(2, "the connection was not found yet");
     if (mem::Str(lp + 0xc00).empty()) return SpamWait(3, "your name was not found yet");
     if (!cmd::SlotIs(ci, 153, kCiUser) || !cmd::SlotIs(ci, 119, kCiPlatform) || !cmd::SlotIs(ci, 264, kCiSender))
         return StopSpam("Chat spammer can't send in this version");
@@ -4883,6 +5044,7 @@ core::Feature* fFreecam = nullptr;
 core::Feature* fFreecamSpeed = nullptr;
 core::Feature *fAura = nullptr, *fAuraRange = nullptr, *fAuraSpeed = nullptr, *fTrigger = nullptr, *fAim = nullptr, *fAimStrength = nullptr;
 core::Feature *fClicker = nullptr, *fClickerSpeed = nullptr, *fTPlayers = nullptr, *fTMonsters = nullptr, *fTAnimals = nullptr, *fTSkip = nullptr;
+core::Feature *fSchemEasy = nullptr, *fSchemAuto = nullptr, *fSchemSpeed = nullptr, *fSchemCheck = nullptr, *fSchemHud = nullptr, *fSchemStep = nullptr;
 core::Feature *fScaffold = nullptr, *fAirPlace = nullptr, *fFastPlace = nullptr, *fFastBreak = nullptr, *fFastBreakSpeed = nullptr,
               *fInsta = nullptr, *fNuker = nullptr, *fNukerRange = nullptr, *fInfReach = nullptr, *fAutoTool = nullptr, *fPhase = nullptr,
               *fWorldEdit = nullptr, *fBrush = nullptr, *fBrushSize = nullptr, *fTpClick = nullptr;
@@ -5245,6 +5407,13 @@ void Sync(core::Model& m) {
     tools::autoToolOn = On(fAutoTool);
     phaseOn = On(fPhase);
     tools::boxOn = On(fWorldEdit);
+    tools::schemEasy = On(fSchemEasy);
+    tools::schemAuto = On(fSchemAuto);
+    tools::schemRate = Value(fSchemSpeed, 6.0f);
+    tools::schemCheck = On(fSchemCheck);
+    tools::schemHudOn = On(fSchemHud);
+    tools::schemStep = On(fSchemStep);
+    tools::schemLayer = (int)std::lround(Value(fSchemLayer, 0.0f));
     cmd::stealOn = On(fSteal);
     cmd::armorOn = On(fArmor);
     if (net::spamBlocked.load() && fSpam && fSpam->on) core::SetFeature(m, *fSpam, false);
@@ -5524,89 +5693,181 @@ void DrawBlocks(ImDrawList* dl, const View& v, const Snap& s, bool ores, bool st
         }
 }
 
-void DrawGhost(ImDrawList* dl, const View& v, const Snap& s, int pick, int rot, const int lo[3]) {
-    tools::BuildList list = tools::Builds();
-    if (pick < 0 || pick >= (int)list->size()) return;
-    const tools::RBuild& b = (*list)[(size_t)pick];
+void DrawGhost(ImDrawList* dl, const View& v, const Snap& s, const tools::Plan& p, const int lo[3], bool locked) {
     static const int faces[6][4] = {{0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}};
     static const int normals[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
-    int layer = (int)std::lround(Value(fSchemLayer, 0.0f));
     float op = std::clamp(Value(fSchemOpacity, 50.0f) / 100.0f, 0.05f, 1.0f);
+    bool check = tools::schemCheck.load();
+    int one = tools::schemLayer.load();
+    bool step = locked && tools::schemStep.load(), big = p.solid > 12000;
+    if (big || locked) {
+        float a[3] = {(float)lo[0], (float)lo[1], (float)lo[2]}, z[3] = {(float)(lo[0] + p.w), (float)(lo[1] + p.h), (float)(lo[2] + p.d)};
+        Cube(dl, v, a, z, IM_COL32(0, 0, 0, (int)(op * 110)), 3.0f);
+        Cube(dl, v, a, z, IM_COL32(120, 220, 255, (int)(op * 200)), 1.4f);
+    }
+    int r = big || p.cells > 400000 ? 18 : 96;
+    int c[3] = {(int)std::floor(s.px) - lo[0], (int)std::floor(s.py) - lo[1], (int)std::floor(s.pz) - lo[2]};
+    const int size[3] = {p.w, p.h, p.d};
+    int from[3], to[3];
+    for (int a = 0; a < 3; ++a) {
+        from[a] = std::max(0, c[a] - r);
+        to[a] = std::min(size[a] - 1, c[a] + r);
+    }
+    auto shown = [&](int x, int y, int z) -> int {
+        if (!p.In(x, y, z)) return 0;
+        if (step ? y > tools::stepLayer.load() : (one > 0 && y != one - 1)) return 0;
+        size_t i = p.Idx(x, y, z);
+        int32_t k = p.grid[i];
+        if (k < 0) return 0;
+        bool air = p.kinds[(size_t)k].air;
+        if (!locked) return air ? 0 : 1;
+        switch (p.stat[i].load(std::memory_order_relaxed)) {
+        case tools::csDone: return 0;
+        case tools::csWrong: return check ? 2 : 0;
+        case tools::csTurned: return check ? 3 : 0;
+        case tools::csExtra: return check ? 4 : 0;
+        default: return air ? 0 : 1;
+        }
+    };
     struct Cell {
         int p[3];
-        int block;
+        int kind, look;
         float away;
     };
     std::vector<Cell> cells;
-    std::unordered_set<uint64_t> set;
-    size_t shown = 0;
-    for (const tools::SchemCell& c : b.cells)
-        if (!b.blocks[(size_t)c.block].air && (layer <= 0 || c.y == layer - 1)) ++shown;
-    if (shown > 12000) {
-        int w, d;
-        tools::SchemSize(b, rot, w, d);
-        float a[3] = {(float)lo[0], (float)lo[1], (float)lo[2]}, z[3] = {(float)(lo[0] + w), (float)(lo[1] + b.h), (float)(lo[2] + d)};
-        Cube(dl, v, a, z, IM_COL32(0, 0, 0, (int)(op * 150)), 3.6f);
-        Cube(dl, v, a, z, IM_COL32(120, 220, 255, (int)(op * 255)), 1.8f);
-        if (layer <= 0) return;
-    }
-    for (const tools::SchemCell& c : b.cells) {
-        if (b.blocks[(size_t)c.block].air || (layer > 0 && c.y != layer - 1)) continue;
-        Cell x;
-        tools::SchemWorld(b, rot, lo, c, x.p);
-        x.block = c.block;
-        float dx = x.p[0] + 0.5f - s.px, dy = x.p[1] + 0.5f - s.py, dz = x.p[2] + 0.5f - s.pz;
-        x.away = dx * dx + dy * dy + dz * dz;
-        cells.push_back(x);
-        set.insert(BlockKey(x.p[0], x.p[1], x.p[2], 0));
-    }
+    for (int y = from[1]; y <= to[1]; ++y)
+        for (int z = from[2]; z <= to[2]; ++z)
+            for (int x = from[0]; x <= to[0]; ++x) {
+                int look = shown(x, y, z);
+                if (!look) continue;
+                float dx = lo[0] + x + 0.5f - s.px, dy = lo[1] + y + 0.5f - s.py, dz = lo[2] + z + 0.5f - s.pz;
+                cells.push_back({{x, y, z}, p.grid[p.Idx(x, y, z)], look, dx * dx + dy * dy + dz * dz});
+            }
     std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) { return a.away > b.away; });
-    for (const Cell& c : cells) {
-        const tools::RBlock& bk = b.blocks[(size_t)c.block];
+    for (const Cell& q : cells) {
+        const tools::PKind& bk = p.kinds[(size_t)q.kind];
         ImU32 fill = IM_COL32(bk.r, bk.g, bk.b, (int)(op * 110)), edge = IM_COL32(bk.r, bk.g, bk.b, (int)(op * 235));
-        float q[8][3];
+        if (q.look == 2) fill = IM_COL32(255, 50, 50, 80), edge = IM_COL32(255, 70, 70, 255);
+        if (q.look == 3) fill = IM_COL32(255, 160, 40, 80), edge = IM_COL32(255, 170, 50, 255);
+        if (q.look == 4) fill = IM_COL32(255, 90, 220, 70), edge = IM_COL32(255, 110, 225, 255);
+        float g = q.look > 1 ? 0.01f : 0.0f;
+        float w[8][3];
         for (int i = 0; i < 8; ++i) {
-            q[i][0] = (float)c.p[0] + ((i & 1) ? 1.0f : 0.0f);
-            q[i][1] = (float)c.p[1] + ((i & 4) ? 1.0f : 0.0f);
-            q[i][2] = (float)c.p[2] + ((i & 2) ? 1.0f : 0.0f);
+            w[i][0] = (float)(lo[0] + q.p[0]) + ((i & 1) ? 1.0f + g : -g);
+            w[i][1] = (float)(lo[1] + q.p[1]) + ((i & 4) ? 1.0f + g : -g);
+            w[i][2] = (float)(lo[2] + q.p[2]) + ((i & 2) ? 1.0f + g : -g);
         }
         for (int f = 0; f < 6; ++f) {
             const int* n = normals[f];
-            if (set.count(BlockKey(c.p[0] + n[0], c.p[1] + n[1], c.p[2] + n[2], 0))) continue;
+            if (shown(q.p[0] + n[0], q.p[1] + n[1], q.p[2] + n[2]) == q.look) continue;
             ImVec2 pt[4];
             bool all = true;
-            for (int j = 0; j < 4 && all; ++j) all = W2S(v, q[faces[f][j]][0], q[faces[f][j]][1], q[faces[f][j]][2], pt[j]);
+            for (int j = 0; j < 4 && all; ++j) all = W2S(v, w[faces[f][j]][0], w[faces[f][j]][1], w[faces[f][j]][2], pt[j]);
             if (!all) continue;
             dl->AddQuadFilled(pt[0], pt[1], pt[2], pt[3], fill);
             dl->AddQuad(pt[0], pt[1], pt[2], pt[3], edge, 1.2f);
         }
     }
+    if (locked && tools::schemEasy.load() && tools::easyHas.load()) {
+        float a[3], z[3];
+        for (int i = 0; i < 3; ++i) {
+            a[i] = (float)tools::easyCell[i].load() - 0.005f;
+            z[i] = a[i] + 1.01f;
+        }
+        Cube(dl, v, a, z, IM_COL32(0, 0, 0, 170), 3.8f);
+        Cube(dl, v, a, z, IM_COL32(255, 255, 255, 250), 2.0f);
+    }
+}
+
+void DrawSchemHud(ImDrawList* dl, const core::Model& m) {
+    if (!tools::schemHudOn.load()) return;
+    tools::SchemHud h;
+    {
+        std::lock_guard<std::mutex> l(tools::hudLock);
+        if (!tools::hudNow.on) return;
+        h = tools::hudNow;
+    }
+    ImFont* font = ImGui::GetFont();
+    float k = std::clamp(ImGui::GetIO().DisplaySize.y / 1080.0f, 0.8f, 2.0f);
+    float fs = 15.0f * k, row = 22.0f * k, pad = 10.0f * k, w = 270.0f * k;
+    size_t rows = std::min<size_t>(h.needs.size(), 10);
+    std::vector<std::pair<std::string, ImU32>> notes;
+    if (h.wrong) notes.push_back({std::to_string(h.wrong) + " wrong", IM_COL32(255, 90, 90, 255)});
+    if (h.turned) notes.push_back({std::to_string(h.turned) + " facing the wrong way", IM_COL32(255, 175, 60, 255)});
+    if (h.extra) notes.push_back({std::to_string(h.extra) + " in the way", IM_COL32(255, 120, 225, 255)});
+    if (h.needs.size() > rows) notes.insert(notes.begin(), {"and " + std::to_string(h.needs.size() - rows) + " more kinds", IM_COL32(200, 200, 200, 220)});
+    if (!h.hint.empty()) notes.push_back({h.hint, IM_COL32(255, 235, 130, 255)});
+    float tall = 0;
+    std::vector<float> high;
+    for (const auto& n : notes) {
+        float t = font->CalcTextSizeA(fs * 0.93f, FLT_MAX, w - pad * 2, n.first.c_str()).y + 4.0f * k;
+        high.push_back(t);
+        tall += t;
+    }
+    float all = pad * 2 + row * 2 + 12.0f * k + rows * row + tall;
+    ImVec2 p(18.0f * k, std::floor(ImGui::GetIO().DisplaySize.y * 0.24f));
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + all), IM_COL32(12, 14, 18, 175), 4.0f * k);
+    float x = p.x + pad, y = p.y + pad;
+    dl->PushClipRect(p, ImVec2(p.x + w, p.y + all), true);
+    dl->AddText(font, fs * 1.07f, ImVec2(x, y), IM_COL32(255, 255, 255, 250), h.name.c_str());
+    y += row;
+    int pct = h.total ? (int)(h.done * 100 / h.total) : 0;
+    std::string line = std::to_string(h.done) + " / " + std::to_string(h.total) + " blocks, " + std::to_string(pct) + "%";
+    if (h.layer > 0) line += ", layer " + std::to_string(h.layer);
+    dl->AddText(font, fs * 0.93f, ImVec2(x, y), IM_COL32(205, 210, 215, 240), line.c_str());
+    y += row;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(p.x + w - pad, y + 5.0f * k), IM_COL32(255, 255, 255, 40));
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + (w - pad * 2) * (h.total ? (float)h.done / h.total : 0.0f), y + 5.0f * k), IM_COL32(95, 215, 125, 255));
+    y += 12.0f * k;
+    for (size_t i = 0; i < rows; ++i) {
+        const tools::SchemNeed& n = h.needs[i];
+        float pic = 18.0f * k;
+        auto ic = m.iconTexture ? m.icons.find(n.item) : m.icons.end();
+        if (ic != m.icons.end())
+            dl->AddImage((ImTextureID)m.iconTexture, ImVec2(x, y), ImVec2(x + pic, y + pic), ImVec2(ic->second[0], ic->second[1]), ImVec2(ic->second[2], ic->second[3]));
+        bool enough = n.have >= n.need;
+        std::string amount = std::to_string(n.have) + " / " + std::to_string(n.need);
+        float aw = font->CalcTextSizeA(fs * 0.93f, FLT_MAX, 0.0f, amount.c_str()).x;
+        dl->PushClipRect(ImVec2(x, y), ImVec2(p.x + w - pad * 1.6f - aw, y + row), true);
+        dl->AddText(font, fs * 0.93f, ImVec2(x + pic + 6.0f * k, y + 1.0f * k), IM_COL32(235, 235, 235, 240), ItemLabel(n.item).c_str());
+        dl->PopClipRect();
+        dl->AddText(font, fs * 0.93f, ImVec2(p.x + w - pad - aw, y + 1.0f * k), enough ? IM_COL32(120, 225, 145, 255) : IM_COL32(255, 160, 120, 255), amount.c_str());
+        y += row;
+    }
+    for (size_t i = 0; i < notes.size(); ++i) {
+        dl->AddText(font, fs * 0.93f, ImVec2(x, y), notes[i].second, notes[i].first.c_str(), nullptr, w - pad * 2);
+        y += high[i];
+    }
+    dl->PopClipRect();
 }
 
 void DrawWorld(core::Model& m) {
     bool esp = On(fEsp), tracers = On(fTracers), tags = On(fNametags), chunks = On(fChunks), ores = On(fXray), store = On(fStorage);
     bool editBox = On(fWorldEdit);
-    int ghostPick = -1, ghostRot = 0, ghostLo[3] = {};
+    int ghostLo[3] = {};
+    bool ghostLocked = false;
+    std::shared_ptr<tools::Plan> plan;
     {
         std::lock_guard<std::mutex> l(tools::schemLock);
-        if (tools::schemHas) {
-            ghostPick = tools::schemPick;
-            ghostRot = tools::schemRot;
+        if (tools::schemHas && tools::planNow && tools::planNow->pick == tools::schemPick && tools::planNow->rot == tools::schemRot &&
+            tools::schemDim == tools::curDim.load()) {
+            plan = tools::planNow;
+            ghostLocked = tools::schemLocked;
             std::memcpy(ghostLo, tools::schemLo, sizeof(ghostLo));
         }
     }
-    bool ghost = ghostPick >= 0;
+    bool ghost = plan != nullptr;
+    bool airShow = tools::airPlaceOn.load() && tools::airHas.load();
+    if (tools::schemMark.load()) editBox = true;
     bool hitShow = hitboxOn.load() && fHitboxShow && fHitboxShow->on;
-    int reachAt[3] = {}, reachNext[3] = {};
-    bool reachMark = false, reachPut = false;
+    int reachAt[3] = {};
+    bool reachMark = false;
     {
         std::lock_guard<std::mutex> l(tools::reachLock);
         reachMark = tools::reachHas;
-        reachPut = tools::reachPlace;
         std::memcpy(reachAt, tools::reachHit, sizeof(reachAt));
-        std::memcpy(reachNext, tools::reachSide, sizeof(reachNext));
     }
-    if (!esp && !tracers && !tags && !chunks && !ores && !store && !editBox && !ghost && !hitShow && !reachMark) return;
+    if (!esp && !tracers && !tags && !chunks && !ores && !store && !editBox && !ghost && !hitShow && !reachMark && !airShow) return;
     if (world == World::None) return;
     Snap s;
     {
@@ -5631,7 +5892,8 @@ void DrawWorld(core::Model& m) {
     }
     if (chunks) DrawChunks(dl, v, s);
     if (ores || store) DrawBlocks(dl, v, s, ores, store);
-    if (ghost) DrawGhost(dl, v, s, ghostPick, ghostRot, ghostLo);
+    if (ghost) DrawGhost(dl, v, s, *plan, ghostLo, ghostLocked);
+    if (ghost && ghostLocked) DrawSchemHud(dl, m);
     if (editBox) {
         int c[2][3];
         bool have[2];
@@ -5662,11 +5924,17 @@ void DrawWorld(core::Model& m) {
         float hi[3] = {lo[0] + 1.01f, lo[1] + 1.01f, lo[2] + 1.01f};
         Cube(dl, v, lo, hi, IM_COL32(0, 0, 0, 160), 3.6f);
         Cube(dl, v, lo, hi, IM_COL32(255, 255, 255, 240), 1.8f);
-        if (reachPut) {
-            float pl[3] = {(float)reachNext[0] + 0.1f, (float)reachNext[1] + 0.1f, (float)reachNext[2] + 0.1f};
-            float ph[3] = {pl[0] + 0.8f, pl[1] + 0.8f, pl[2] + 0.8f};
-            Cube(dl, v, pl, ph, IM_COL32(90, 220, 255, 200), 1.4f);
+    }
+    if (airShow) {
+        int c[3];
+        {
+            std::lock_guard<std::mutex> l(tools::airLock);
+            std::memcpy(c, tools::airCell, sizeof(c));
         }
+        float lo[3] = {(float)c[0] + 0.005f, (float)c[1] + 0.005f, (float)c[2] + 0.005f};
+        float hi[3] = {lo[0] + 0.99f, lo[1] + 0.99f, lo[2] + 0.99f};
+        Cube(dl, v, lo, hi, IM_COL32(0, 0, 0, 160), 3.6f);
+        Cube(dl, v, lo, hi, IM_COL32(90, 220, 255, 240), 1.8f);
     }
     if (hitShow) {
         float extra = std::clamp(hitboxSize.load() - 1.0f, 0.0f, 2.0f) * 0.3f;
@@ -5798,9 +6066,9 @@ std::string GameVersion() {
 
 constexpr const char* kMobPage = "mob_spawner";
 constexpr const char* kItemPage = "item_spawner";
-constexpr const char* kSchemPage = "schematic_list";
-constexpr const char* kBrushPage = "brush_blocks";
-constexpr const char* kFillPage = "we_blocks";
+constexpr const char* kSchemPage = "list_schematics";
+constexpr const char* kBrushPage = "list_brush";
+constexpr const char* kFillPage = "list_worldedit";
 
 bool Spawnable(const mobs::Pick& p) { return p.group != mobs::Players && p.group != mobs::Items && p.group != mobs::Other && *p.ids; }
 
@@ -5933,6 +6201,10 @@ bool Corners(core::Feature& f, int lo[3], int hi[3]) {
     return true;
 }
 
+void LockLabel(core::Model& m, bool on) {
+    if (core::Feature* f = m.find("schematic_lock")) f->actionLabel = on ? "Pick it up" : "Put it here";
+}
+
 void SchemList(core::Model& m) {
     m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kSchemPage; }), m.lists.end());
     core::ListPage sp;
@@ -5952,20 +6224,51 @@ void SchemList(core::Model& m) {
         if (std::find(sp.categories.begin(), sp.categories.end(), x.category) == sp.categories.end()) sp.categories.push_back(x.category);
         sp.items.push_back(std::move(x));
     }
-    sp.run = [](const core::Item& it, int) {
+    core::Model* mp = &m;
+    sp.run = [mp](const core::Item& it, int) {
         tools::BuildList list = tools::Builds();
         for (int i = 0; i < (int)list->size(); ++i) {
             if (it.id != "schem_" + (*list)[(size_t)i].id) continue;
             {
                 std::lock_guard<std::mutex> l(tools::schemLock);
-                if (tools::schemPick != i) tools::schemHas = false;
+                tools::schemHas = tools::schemLocked = false;
                 tools::schemPick = i;
             }
-            Note("Showing " + it.name + ". Look where you want it, then use Place the build");
+            LockLabel(*mp, false);
+            Note("Showing " + it.name + ". Look where you want it, then press Put it here");
             return;
         }
     };
     m.lists.push_back(std::move(sp));
+}
+
+void ReloadBuilds(core::Model& m) {
+    std::string id;
+    int rot = 0, lo[3] = {}, dim = -1;
+    bool locked = false;
+    {
+        tools::BuildList list = tools::Builds();
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        if (tools::schemPick >= 0 && tools::schemPick < (int)list->size()) id = (*list)[(size_t)tools::schemPick].id;
+        rot = tools::schemRot;
+        dim = tools::schemDim;
+        locked = tools::schemLocked;
+        std::memcpy(lo, tools::schemLo, sizeof(lo));
+    }
+    tools::ParseSchematics();
+    SchemList(m);
+    if (id.empty()) return;
+    tools::BuildList list = tools::Builds();
+    for (int i = 0; i < (int)list->size(); ++i) {
+        if ((*list)[(size_t)i].id != id) continue;
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        tools::schemPick = i;
+        tools::schemRot = rot;
+        tools::schemDim = dim;
+        tools::schemLocked = tools::schemHas = locked;
+        std::memcpy(tools::schemLo, lo, sizeof(lo));
+        return;
+    }
 }
 
 void WireWorld(core::Model& m) {
@@ -6083,26 +6386,36 @@ void WireWorld(core::Model& m) {
         f.result = "Took back the last change";
     });
     core::Model* mp = &m;
-    static const char* const kShapes[] = {"brush_ball", "brush_cube", "brush_cylinder", "brush_disc"};
-    static const char* const kModes[] = {"brush_paint", "brush_add", "brush_replace", "brush_cover", "brush_flatten", "brush_erase"};
-    auto mark = [mp](const char* const* ids, int n, int pick) {
-        for (int i = 0; i < n; ++i)
-            if (core::Feature* x = mp->find(ids[i])) x->actionLabel = i == pick ? "In use" : "Use";
+    static const char* const kShapes[][2] = {{"Ball", "A round ball"},
+                                             {"Cube", "A square block"},
+                                             {"Cylinder", "A round pillar as tall as it is wide"},
+                                             {"Flat circle", "One block thick, good for floors and paths"}};
+    static const char* const kModes[][2] = {{"Paint", "Puts the block everywhere in the shape"},
+                                            {"Fill air", "Only fills empty space, never replaces blocks"},
+                                            {"Replace", "Only changes the kind of block you start on"},
+                                            {"Cover", "Lays the block on top of the ground, like snow"},
+                                            {"Flatten", "Clears above and fills below, so the ground gets flat"},
+                                            {"Erase", "Removes the blocks"}};
+    auto show = [mp] {
+        int sh = tools::brushShape.load(), mo = tools::brushMode.load();
+        if (core::Feature* x = mp->find("brush_shape")) {
+            x->actionLabel = kShapes[sh][0];
+            x->hint = std::string(kShapes[sh][1]) + ". Press for the next shape";
+        }
+        if (core::Feature* x = mp->find("brush_mode")) {
+            x->actionLabel = kModes[mo][0];
+            x->hint = std::string(kModes[mo][1]) + ". Press for the next one";
+        }
     };
-    mark(kShapes, 4, tools::brushShape.load());
-    mark(kModes, 6, tools::brushMode.load());
-    for (int i = 0; i < 4; ++i)
-        Action(m, kShapes[i], [mark, i](core::Feature& f) {
-            tools::brushShape = i;
-            mark(kShapes, 4, i);
-            f.result = "The brush uses this shape now";
-        });
-    for (int i = 0; i < 6; ++i)
-        Action(m, kModes[i], [mark, i](core::Feature& f) {
-            tools::brushMode = i;
-            mark(kModes, 6, i);
-            f.result = "The brush works like this now";
-        });
+    show();
+    Action(m, "brush_shape", [show](core::Feature&) {
+        tools::brushShape = (tools::brushShape.load() + 1) % 4;
+        show();
+    });
+    Action(m, "brush_mode", [show](core::Feature&) {
+        tools::brushMode = (tools::brushMode.load() + 1) % 6;
+        show();
+    });
     Action(m, "brush_block", [](core::Feature& f) {
         std::string typed = f.inputs.empty() ? std::string() : f.inputs[0];
         std::string b = tools::BlockId(typed);
@@ -6147,8 +6460,7 @@ void WireWorld(core::Model& m) {
     });
     core::Model* mp2 = &m;
     Action(m, "schematic_reload", [mp2](core::Feature& f) {
-        tools::ParseSchematics();
-        SchemList(*mp2);
+        ReloadBuilds(*mp2);
         if (tools::importedCount == 0 && tools::importSkipped.empty()) {
             f.result = "No .mcstructure files in the folder yet";
             return;
@@ -6158,27 +6470,94 @@ void WireWorld(core::Model& m) {
         if (!tools::importSkipped.empty())
             f.result += ". Skipped " + std::to_string(tools::importSkipped.size()) + ": " + tools::importSkipped[0];
     });
-    Action(m, "schematic_rotate", [](core::Feature& f) {
-        std::lock_guard<std::mutex> l(tools::schemLock);
-        if (tools::schemPick < 0) {
-            f.result = "Pick a build first";
-            return;
-        }
-        tools::schemRot = (tools::schemRot + 1) & 3;
-        tools::schemHas = false;
-        f.result = "Turned a quarter turn";
-    });
-    for (const char* id : {"schematic_clear", "schematic_hide"})
-        Action(m, id, [](core::Feature& f) {
+    for (int how : {1, 4})
+        Action(m, how == 1 ? "schematic_rotate" : "schematic_mirror", [how](core::Feature& f) {
+            {
+                std::lock_guard<std::mutex> l(tools::schemLock);
+                if (tools::schemPick < 0) {
+                    f.result = "Pick a build first";
+                    return;
+                }
+                int r = tools::schemRot;
+                tools::schemRot = how == 1 ? (r & 4) | ((r + 1) & 3) : (r ^ 4);
+                if (!tools::schemLocked) tools::schemHas = false;
+                f.result = how == 1 ? "Turned a quarter turn" : "Mirrored";
+            }
+            tools::SavePlace();
+        });
+    Action(m, "schematic_lock", [](core::Feature& f) {
+        {
             std::lock_guard<std::mutex> l(tools::schemLock);
             if (tools::schemPick < 0) {
-                f.result = "No ghost is showing";
+                f.result = "Pick a build first";
                 return;
             }
-            tools::schemPick = -1;
-            tools::schemHas = false;
-            f.result = "Ghost hidden. Pick a build in Schematics to show it again";
+            if (tools::schemLocked) {
+                tools::schemLocked = false;
+                f.result = "Picked up. The ghost follows where you look again";
+                return;
+            }
+            if (!tools::schemHas) {
+                f.result = "Look at a block first, the ghost shows where it goes";
+                return;
+            }
+            tools::schemLocked = true;
+            f.result = "The ghost stays here now. Turn on Easy place or Auto build to build it";
+        }
+        tools::SavePlace();
+    });
+    Action(m, "schematic_back", [](core::Feature& f) {
+        std::string name;
+        f.result = tools::LoadPlace(name) ? name + " is back where you put it last time" : "Put a build down first, then this brings it back next time";
+    });
+    static const char* const kMoves[] = {"schematic_up", "schematic_down", "schematic_away", "schematic_closer", "schematic_left", "schematic_right"};
+    for (int i = 0; i < 6; ++i)
+        Action(m, kMoves[i], [i](core::Feature& f) {
+            static const int kStep[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+            int look = tools::lookNow.load();
+            {
+                std::lock_guard<std::mutex> l(tools::schemLock);
+                if (tools::schemPick < 0 || !tools::schemLocked) {
+                    f.result = "Press Put it here first, then move it";
+                    return;
+                }
+                if (i < 2) tools::schemLo[1] += i ? -1 : 1;
+                else {
+                    int d = i == 2 ? look : i == 3 ? (look + 2) & 3 : i == 4 ? (look + 3) & 3 : (look + 1) & 3;
+                    tools::schemLo[0] += kStep[d][0];
+                    tools::schemLo[2] += kStep[d][1];
+                }
+            }
+            f.result = "Moved one block";
+            tools::SavePlace();
         });
+    Action(m, "schematic_clear", [](core::Feature& f) {
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        if (tools::schemPick < 0) {
+            f.result = "No ghost is showing";
+            return;
+        }
+        tools::schemPick = -1;
+        tools::schemHas = tools::schemLocked = false;
+        f.result = "Ghost hidden. Put it back brings it back";
+    });
+    for (int i = 1; i <= 2; ++i)
+        Action(m, i == 1 ? "schem_corner1" : "schem_corner2", [i](core::Feature&) {
+            tools::schemMark = true;
+            tools::wantCorner = i;
+        });
+    Action(m, "schematic_save", [](core::Feature& f) {
+        {
+            std::lock_guard<std::mutex> l(tools::boxLock);
+            if (!tools::hasCorner[0] || !tools::hasCorner[1]) {
+                f.result = "Set Corner 1 and Corner 2 first";
+                return;
+            }
+        }
+        std::lock_guard<std::mutex> l(tools::saveLock);
+        tools::saveName = f.inputs.empty() || f.inputs[0].empty() ? std::string("My build") : f.inputs[0];
+        f.result = "Saving the box";
+    });
     Action(m, "schematic_paste", [](core::Feature& f) {
         if (!ownWorld.load()) {
             f.result = "Only works in your own world";
@@ -6387,14 +6766,14 @@ void WireWorld(core::Model& m) {
         int lo[3], hi[3];
         {
             std::lock_guard<std::mutex> l(tools::boxLock);
-            if (!tools::hasCorner[0] || !tools::hasCorner[1]) return Note("Set Corner 1 and Corner 2 in WorldEdit tools first");
+            if (!tools::hasCorner[0] || !tools::hasCorner[1]) return Note("Set Corner 1 and Corner 2 first");
         }
         tools::Box(lo, hi);
         if ((int64_t)(hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > 1000000) return Note("The box is too big: at most 1,000,000 blocks");
         if (tools::Me().empty()) return Note("Your name was not found yet, try again in a moment");
         tools::SaveUndo(lo, hi);
         tools::FillBox(lo, hi, it.id);
-        Note("Filling the box with " + it.name + ". Undo in WorldEdit tools takes it back");
+        Note("Filling the box with " + it.name + ". Undo takes it back");
     });
     SchemList(m);
 }
@@ -6482,6 +6861,12 @@ void Wire(core::Model& m) {
     fPhase = get("phase");
     fWorldEdit = get("worldedit");
     fSchemOpacity = get("schematic_opacity");
+    fSchemEasy = get("schematic_easy");
+    fSchemAuto = get("schematic_auto");
+    fSchemSpeed = get("schematic_speed");
+    fSchemCheck = get("schematic_check");
+    fSchemHud = get("schematic_hud");
+    fSchemStep = get("schematic_step");
     fSteal = get("cheststealer");
     fBlink = get("blink");
     fSpam = get("chat_spammer");
@@ -6551,8 +6936,13 @@ void Wire(core::Model& m) {
     for (core::Feature* f : {fXray, fXrayRange, fXrayOpacity, fXraySee, get("xray_pick"), fStorage, fStorageRange, get("storage_pick")}) ready(f, prep, changed);
     for (core::Feature* f : orePick) ready(f, prep, changed);
     for (core::Feature* f : storePick) ready(f, prep, changed);
-    for (const char* id : {"we_tools", "schematics", "schematic_tools", "goto"}) ready(get(id), true, changed);
-    for (const char* id : {"schematic_opacity", "schematic_layer", "schematic_rotate", "schematic_clear", "schematic_hide"}) ready(get(id), prep, changed);
+    for (const char* id : {"we_tools", "schematics", "goto", "brush_tools"}) ready(get(id), true, changed);
+    for (const char* id : {"schematic_pick", "schematic_opacity", "schematic_layer", "schematic_rotate", "schematic_mirror", "schematic_clear", "schematic_lock",
+                           "schematic_back", "schematic_up", "schematic_down", "schematic_away", "schematic_closer", "schematic_left", "schematic_right",
+                           "schematic_check", "schematic_hud", "schematic_step", "schem_corner1", "schem_corner2", "schematic_save"})
+        ready(get(id), prep, changed);
+    for (const char* id : {"schematic_easy", "schematic_auto", "schematic_speed"})
+        ready(get(id), prep && targets[tFeed].hooked && targets[tStartBuild].ok && targets[tStopBuild].ok && targets[tSelectSlot].ok, changed);
     bool clicks = prep && targets[tFeed].hooked;
     for (core::Feature* f : {fAura, fAuraRange, fAuraSpeed, fTrigger, fAim, fAimStrength, fClicker, fClickerSpeed, fTPlayers, fTMonsters, fTAnimals, fTSkip})
         ready(f, clicks, changed);
@@ -6567,7 +6957,7 @@ void Wire(core::Model& m) {
     ready(fHitboxSize, prep && targets[tPickRadius].hooked, changed);
     ready(fVelocity, prep && targets[tKnockback].hooked, changed);
     ready(fVelocityKb, prep && targets[tKnockback].hooked, changed);
-    ready(fFastPlace, prep, changed);
+    ready(fFastPlace, prep && targets[tFeed].hooked && targets[tStartBuild].ok && targets[tStopBuild].ok, changed);
     ready(fScaffold, prep && targets[tStartBuild].ok && targets[tStopBuild].ok, changed);
     ready(fAutoTool, prep && targets[tDestroySpeed].ok && targets[tSelectSlot].ok, changed);
     ready(fPhase, prep && tick && targets[tFetch].hooked, noTick);
@@ -6575,9 +6965,7 @@ void Wire(core::Model& m) {
     const char* noRunner = "The game's command code changed, so this can't work in this version yet";
     for (core::Feature* f : {fAirPlace, fFastBreak, fFastBreakSpeed, fInsta, fNuker, fNukerRange, fInfReach, fWorldEdit, fBrush, fBrushSize, fTpClick, fBrushRate})
         ready(f, runner, noRunner);
-    for (const char* id : {"we_fill_held", "we_walls", "we_hollow", "we_clear", "we_pick", "brush_tools", "brush_pick", "brush_undo", "brush_block", "brush_use_held",
-                           "brush_ball", "brush_cube", "brush_cylinder", "brush_disc", "brush_paint", "brush_add", "brush_replace", "brush_cover",
-                           "brush_flatten", "brush_erase"})
+    for (const char* id : {"we_fill_held", "we_walls", "we_hollow", "we_clear", "we_pick", "brush_pick", "brush_undo", "brush_block", "brush_use_held", "brush_shape", "brush_mode"})
         ready(get(id), runner, noRunner);
     for (const char* id : {"we_corner1", "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste", "we_undo", "gamemode_survival", "gamemode_creative",
                            "gamemode_adventure", "gamemode_spectator", "add_items", "spawn_mobs", "goto_overworld", "goto_nether", "goto_end"})
@@ -6606,6 +6994,11 @@ void Frame(core::Model& m, ui::Menu& menu) {
     if (keptCheckAt && Now() - keptCheckAt > 60000) KeptCheckClear();
     UpdateWorld(m, menu);
     Sync(m);
+    if (tools::schemReload.exchange(false)) ReloadBuilds(m);
+    {
+        std::lock_guard<std::mutex> l(tools::schemLock);
+        LockLabel(m, tools::schemLocked);
+    }
     DrawWorld(m);
 }
 
@@ -6690,6 +7083,7 @@ bool Shutdown() {
     fightWant = false;
     tools::scaffoldOn = tools::airPlaceOn = tools::fastPlaceOn = tools::fastBreakOn = tools::instaOn = tools::nukerOn = tools::infReachOn = false;
     tools::autoToolOn = tools::boxOn = tools::brushOn = tools::tpClickOn = false;
+    tools::schemEasy = tools::schemAuto = false;
     cmd::stealOn = cmd::armorOn = false;
     net::Stop();
     phaseOn = false;

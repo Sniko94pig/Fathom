@@ -481,7 +481,7 @@ void Menu::SubPage() {
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (Button("back", "Back", o, ImVec2(S(96), S(36)), Btn::Ghost, ICON_UNDO_2)) {
-        page.clear();
+        page = ParentPage(m, page);
         ImGui::SetCursorScreenPos(o);
         ImGui::Dummy(av);
         return;
