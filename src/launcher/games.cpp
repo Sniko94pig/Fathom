@@ -64,7 +64,7 @@ const std::vector<GameDef>& Games() {
         {"subnautica", "Subnautica", 264710, "SN", true},
         {"belowzero", "Subnautica: Below Zero", 848450, "BZ", false},
         {"terraria", "Terraria", 105600, "TER", false, true},
-        {"theforest", "The Forest", 242760, "TF", false, true},
+        {"theforest", "The Forest", 242760, "TF", true},
         {"tlou1", "The Last of Us Part I", 1888930, "TLOU", false},
         {"tlou2", "The Last of Us Part II", 2531310, "TLOU2", false},
         {"witcher3", "The Witcher 3: Wild Hunt", 292030, "TW3", false},

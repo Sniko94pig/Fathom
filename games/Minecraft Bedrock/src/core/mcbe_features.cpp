@@ -43,7 +43,6 @@ Feature& Add(Model& m, Tab tab, const char* group, const char* id, const char* l
     f.id = id;
     f.label = label;
     f.hint = hint;
-    f.building = true;
     m.features.push_back(std::move(f));
     return m.features.back();
 }
@@ -304,31 +303,6 @@ void BuildFeatures(Model& m) {
     Action(m, Hidden, "set_goto|Nearest place", "goto_fortress", "Nearest Nether fortress", "", "Go", false);
     Action(m, Hidden, "set_goto|Nearest place", "goto_bastion", "Nearest bastion", "", "Go", false);
     Action(m, Hidden, "set_goto|Nearest place", "goto_end_city", "Nearest End city", "", "Go", false);
-
-    const char* const ready[] = {"fullbright", "fullbright_amount", "zoom", "zoom_amount", "zoom_wheel", "nohurtcam", "chunkborders",
-                                 "esp", "esp_range", "esp_pick", "esp_health", "esp_distance", "tracers", "nametags", "autosprint",
-                                 "walk_speed", "sprint_speed", "fly", "fly_speed", "glide", "speed", "speed_amount", "airjump",
-                                 "highjump", "jump_height", "step", "step_height", "jesus", "inventory_move", "xray", "xray_pick",
-                                 "xray_range", "storage_esp", "storage_range", "storage_pick", "we_tools", "schematics", "schematic_tools", "goto",
-                                 "timer", "timer_speed", "noclip", "nofall", "nofog", "freecam", "freecam_speed", "noparticles",
-                                 "noparticles_pick", "killaura", "killaura_range", "killaura_speed", "triggerbot", "aimassist",
-                                 "aimassist_strength", "autoclicker", "autoclicker_speed", "target_players", "target_monsters",
-                                 "target_animals", "target_skip_team", "reach", "reach_distance", "hitbox", "hitbox_size", "criticals",
-                                 "velocity", "velocity_knockback", "scaffold", "airplace", "fastplace", "fastbreak", "fastbreak_speed",
-                                 "instabreak", "nuker", "nuker_range", "infinite_reach", "autotool", "phase", "worldedit", "we_corner1",
-                                 "we_corner2", "we_fill", "we_replace", "we_copy", "we_paste", "we_undo", "brush", "brush_size",
-                                 "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "add_items",
-                                 "item_duper", "spawn_mobs", "teleport_click", "goto_overworld", "goto_nether", "goto_end", "goto_village",
-                                 "goto_mansion", "goto_stronghold", "goto_monument", "goto_ancient_city", "goto_trial_chambers",
-                                 "goto_fortress", "goto_bastion", "goto_end_city", "triggerbot_speed", "hitbox_show", "criticals_low",
-                                 "xray_dim", "xray_see", "performance", "infinite_reach_show", "goto_back", "schematic_hide", "schematic_folder",
-                                 "schematic_reload", "brush_rate", "brush_pick", "brush_tools", "brush_undo", "brush_block", "brush_use_held",
-                                 "brush_ball", "brush_cube", "brush_cylinder", "brush_disc", "brush_paint", "brush_add", "brush_replace",
-                                 "brush_cover", "brush_flatten", "brush_erase", "we_fill_held", "we_walls", "we_hollow", "we_clear", "we_pick"};
-    for (const char* id : ready)
-        if (Feature* f = m.find(id)) f->building = false;
-    for (Feature& f : m.features)
-        if (f.group == "pick_xray" || f.group == "pick_storage" || f.group == "pick_particles") f.building = false;
 
     m.pickTab = Hidden;
     for (Feature& f : m.features)

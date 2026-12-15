@@ -334,6 +334,10 @@ bool Button(const char* id, const char* label, ImVec2 pos, ImVec2 size, Btn styl
         line = Accent(0.42f * dim);
         fg = Accent(dim);
         break;
+    case Btn::Act:
+        bg = Accent((0.62f + 0.24f * h) * dim * press);
+        fg = White(dim);
+        break;
     case Btn::Danger:
         bg = Danger((0.10f + 0.10f * h) * dim * press);
         line = Danger(0.42f * dim);

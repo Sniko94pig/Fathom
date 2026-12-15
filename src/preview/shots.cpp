@@ -26,6 +26,7 @@
 #include "core/gorillatag_features.h"
 #include "core/thrillofthefight_features.h"
 #include "core/schedule1_features.h"
+#include "core/theforest_features.h"
 #include "core/mcbe_features.h"
 #include "maps/places.h"
 #include "maps/sheets.h"
@@ -191,7 +192,14 @@ struct Shot {
 }
 
 #ifdef FATHOM_LAUNCHER_SHOTS
+void LoadShotCovers(launcher::Home& home);
+
 void LoadShotArt(launcher::Home& home, const std::string& outDir) {
+    size_t set = 0;
+    if (getenv_s(&set, nullptr, 0, "FATHOM_SHOT_ART") == 0 && set > 0) {
+        LoadShotCovers(home);
+        return;
+    }
     static std::vector<std::pair<long long, launcher::Art>> loaded;
     static bool done = false;
     if (!done) {
@@ -1233,6 +1241,24 @@ int main(int argc, char** argv) {
              u.status = "Game not running";
              u.statusGood = false;
          }, ImVec2(0, 0), nullptr},
+        {"101-launcher-mcbe-building", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             mcbe::BuildFeatures(m);
+             Live(m, {"brush"}, {});
+             home.game = launcher::FindGame("minecraftbedrock");
+             u.embedded = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "Minecraft: Bedrock Edition";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::BaseHub;
+             u.status = "Game not running";
+             u.statusGood = false;
+         }, ImVec2(0, 0), nullptr},
         {"88-launcher-schedule1-home", [&](core::Model& m, ui::Menu& u) {
              static launcher::Home home;
              LoadShotArt(home, outDir);
@@ -1283,6 +1309,59 @@ int main(int argc, char** argv) {
              u.homeIcon = ICON_PLAY;
              u.onHome = false;
              u.tab = core::Tab::Survival;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"102-launcher-theforest-home", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             theforest::BuildFeatures(m);
+             Live(m, {}, {});
+             home.game = launcher::FindGame("theforest");
+             home.installed.assign(launcher::Games().size(), false);
+             home.installedWith.assign(launcher::Games().size(), nullptr);
+             home.installed[home.game] = true;
+             home.installedWith[home.game] = "Installed with Steam";
+             home.forestPaths.found = true;
+             home.forestPaths.win64 = L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\The Forest";
+             home.forestPaths.folder = L"C:\\Fathom\\The Forest";
+             home.forestPaths.dll = home.forestPaths.folder + L"\\fathom_theforest.dll";
+             home.forestPaths.settings = home.forestPaths.folder + L"\\settings.json";
+             home.forestPaths.log = home.forestPaths.folder + L"\\fathom.log";
+             home.canUnload = true;
+             home.inGameMenu = true;
+             home.forestState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "The Forest";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = true;
+             u.status = "Linked to the game";
+             u.statusGood = true;
+         }, ImVec2(0, 0), nullptr},
+        {"103-launcher-theforest-combat", [&](core::Model& m, ui::Menu& u) {
+             static launcher::Home home;
+             LoadShotArt(home, outDir);
+             m = core::Model();
+             theforest::BuildFeatures(m);
+             Live(m, {"unlimited_ammo", "one_hit_kill"}, {});
+             home.game = launcher::FindGame("theforest");
+             home.forestState = inject::GameState::Injected;
+             home.liveLinked = true;
+             u.embedded = true;
+             u.remote = true;
+             u.backName = "All games";
+             u.onBack = [] {};
+             u.homeName = "The Forest";
+             u.homePage = [] { home.Draw(); };
+             u.homeIcon = ICON_PLAY;
+             u.onHome = false;
+             u.tab = core::Tab::Biomods;
              u.status = "Linked to the game";
              u.statusGood = true;
          }, ImVec2(0, 0), nullptr},

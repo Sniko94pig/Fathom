@@ -735,7 +735,7 @@ void Menu::FeatureRow(Feature& f, ImVec2 pos, float w) {
             x += iw + gap;
         }
         std::string bid = "act_" + f.id;
-        if (Button(bid.c_str(), f.actionLabel.c_str(), ImVec2(pos.x + w - S(8) - bw, y), ImVec2(bw, S(36)), Btn::Tint, nullptr, enabled)) {
+        if (Button(bid.c_str(), f.actionLabel.c_str(), ImVec2(pos.x + w - S(8) - bw, y), ImVec2(bw, S(36)), Btn::Act, nullptr, enabled)) {
             f.result.clear();
             if (f.apply) f.apply(f);
             if (!remote) Notify(f.result.empty() ? f.label + " sent" : f.result, f.result.empty() ? ICON_CHECK : ICON_INFO);
@@ -745,8 +745,9 @@ void Menu::FeatureRow(Feature& f, ImVec2 pos, float w) {
         float bw = S(84);
         RowBase(f.id.c_str(), pos, w, h, f.label.c_str(), f.hint.c_str(), enabled, tip, bw + S(8));
         std::string bid = "act_" + f.id;
+        bool opens = !f.page.empty() || f.actionLabel == "Open";
         if (Button(bid.c_str(), f.actionLabel.c_str(), ImVec2(pos.x + w - S(8) - bw, pos.y + (h - S(30)) * 0.5f), ImVec2(bw, S(30)),
-                   Btn::Tint, nullptr, enabled || !f.page.empty())) {
+                   opens ? Btn::Tint : Btn::Act, nullptr, enabled || !f.page.empty())) {
             if (!f.page.empty()) {
                 page = f.page;
                 SetAnim(ImGui::GetID("pagefade"), 0.0f);

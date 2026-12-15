@@ -233,6 +233,25 @@ fs::path S1Saves(const inject::Paths&) {
     return fs::path(buf) / L"AppData" / L"LocalLow" / L"TVGS" / L"Schedule I" / L"Saves";
 }
 
+fs::path TheForestSaves(const inject::Paths&) {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH * 2);
+    if (!n || n >= MAX_PATH * 2) return {};
+    return fs::path(buf) / L"AppData" / L"LocalLow" / L"SKS" / L"TheForest";
+}
+
+void CopySaves(const fs::path& src, const fs::path& dst) {
+    fs::create_directories(dst);
+    for (const auto& e : fs::directory_iterator(src)) {
+        fs::path name = e.path().filename();
+        if (e.is_directory()) {
+            if (name != L"Crashes") CopySaves(e.path(), dst / name);
+        } else if (e.is_regular_file() && name != L"output_log.txt") {
+            fs::copy_file(e.path(), dst / name, fs::copy_options::overwrite_existing);
+        }
+    }
+}
+
 fs::path UkSaves(const inject::Paths& p) { return fs::path(p.win64) / L"Saves"; }
 
 fs::path CookieClickerSaves(const inject::Paths& p) { return fs::path(p.win64) / L"resources" / L"app" / L"save"; }
@@ -761,6 +780,8 @@ const Spec kCookieClicker{L"Cookie Clicker.exe", L"Cookie Clicker", L"fathom_coo
                           L"CookieClicker", CookieClickerSaves};
 const Spec kMinecraftBedrock{L"Minecraft.Windows.exe", L"Minecraft for Windows", L"fathom_mcbe.dll", L"fathom_mcbe.run.dll", "Minecraft: Bedrock Edition", 0,
                              L"MinecraftBedrock", MinecraftBedrockSaves, nullptr, nullptr, MinecraftBedrockMenu};
+const Spec kTheForest{L"TheForest.exe", L"The Forest", L"fathom_theforest.dll", L"fathom_theforest.run.dll", "The Forest", 242760, L"TheForest",
+                      TheForestSaves};
 
 bool BattlEyeOn() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -954,7 +975,7 @@ std::string BackupSaves(const Spec& s, const inject::Paths& p) {
                 return {};
             }
         } else {
-            fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+            CopySaves(src, dst);
         }
         return Narrow((root / stamp).wstring());
     } catch (...) {

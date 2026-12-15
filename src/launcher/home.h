@@ -53,6 +53,8 @@ struct Home {
     inject::GameState ccState = inject::GameState::NotRunning;
     inject::Paths bePaths;
     inject::GameState beState = inject::GameState::NotRunning;
+    inject::Paths forestPaths;
+    inject::GameState forestState = inject::GameState::NotRunning;
     bool findHook = false;
     bool busy = false;
     bool injectNow = false;

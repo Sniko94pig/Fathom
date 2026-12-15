@@ -17,7 +17,7 @@ struct Theme {
     ImFont* mono = nullptr;
 };
 
-enum class Btn { Ghost, Primary, Tint, Danger };
+enum class Btn { Ghost, Primary, Tint, Danger, Act };
 
 Theme& T();
 void LoadFonts();

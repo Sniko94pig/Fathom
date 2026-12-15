@@ -332,8 +332,8 @@ void Home::DrawMapList() {
     float gap = S(16), top = o.y + S(56);
     int rcols = std::clamp((int)((w + gap) / (S(320) + gap)), 2, 5);
     float rw = std::floor((w - gap * (rcols - 1)) / rcols);
-    int cols = std::clamp((int)((w + gap) / (S(400) + gap)), 2, 4);
-    float cw = std::floor((w - gap * (cols - 1)) / cols), ch = std::floor(cw * 0.62f), r = S(14);
+    int cols = std::clamp((int)((w + gap) / (S(560) + gap)), 2, 3);
+    float cw = std::floor((w - gap * (cols - 1)) / cols), ch = std::floor(cw * 0.57f), r = S(14);
     float is = std::floor(std::clamp(rw * 0.27f, S(72), S(120))), ir = std::floor(is * 0.2f), m = S(18);
     float tbase = std::clamp(rw / S(1.0f) * 0.09f, 24.0f, 34.0f), ssz = std::clamp(tbase * 0.62f, 16.0f, 22.0f);
     if (shown.empty()) Text(dl, T().regular, 13, ImVec2(o.x, top + S(8)), White(0.45f), "No map or place matches your search.");
@@ -1235,9 +1235,10 @@ void Home::DrawGame() {
     bool s1Game = std::strcmp(g.id, "schedule1") == 0;
     bool ccGame = std::strcmp(g.id, "cookieclicker") == 0;
     bool beGame = std::strcmp(g.id, "minecraftbedrock") == 0;
+    bool forestGame = std::strcmp(g.id, "theforest") == 0;
     bool mc = std::strcmp(g.id, "minecraft") == 0;
-    const inject::Paths& gp = sn1 ? sn1Paths : sotf ? sotfPaths : ukGame ? ukPaths : gdGame ? gdPaths : bl3Game ? bl3Paths : gtavGame ? gtavPaths : cpGame ? cpPaths : fnafGame ? fnafPaths : gtGame ? gtPaths : totfGame ? totfPaths : s1Game ? s1Paths : ccGame ? ccPaths : beGame ? bePaths : paths;
-    inject::GameState gs = sn1 ? sn1State : sotf ? sotfState : ukGame ? ukState : gdGame ? gdState : bl3Game ? bl3State : gtavGame ? gtavState : cpGame ? cpState : fnafGame ? fnafState : gtGame ? gtState : totfGame ? totfState : s1Game ? s1State : ccGame ? ccState : beGame ? beState : state;
+    const inject::Paths& gp = sn1 ? sn1Paths : sotf ? sotfPaths : ukGame ? ukPaths : gdGame ? gdPaths : bl3Game ? bl3Paths : gtavGame ? gtavPaths : cpGame ? cpPaths : fnafGame ? fnafPaths : gtGame ? gtPaths : totfGame ? totfPaths : s1Game ? s1Paths : ccGame ? ccPaths : beGame ? bePaths : forestGame ? forestPaths : paths;
+    inject::GameState gs = sn1 ? sn1State : sotf ? sotfState : ukGame ? ukState : gdGame ? gdState : bl3Game ? bl3State : gtavGame ? gtavState : cpGame ? cpState : fnafGame ? fnafState : gtGame ? gtState : totfGame ? totfState : s1Game ? s1State : ccGame ? ccState : beGame ? beState : forestGame ? forestState : state;
     bool running = gs != inject::GameState::NotRunning;
     bool injected = gs == inject::GameState::Injected;
     std::string line;
@@ -1290,7 +1291,7 @@ void Home::DrawGame() {
     } else if (running) {
         if (Button("main", "Inject", bp, bs, Btn::Primary, ICON_ZAP, gp.found)) {
             injectNow = true;
-            injectGame = sn1 ? 1 : sotf ? 2 : ukGame ? 3 : gdGame ? 4 : bl3Game ? 5 : gtavGame ? 6 : cpGame ? 7 : fnafGame ? 8 : gtGame ? 9 : totfGame ? 10 : s1Game ? 11 : ccGame ? 12 : beGame ? 13 : 0;
+            injectGame = sn1 ? 1 : sotf ? 2 : ukGame ? 3 : gdGame ? 4 : bl3Game ? 5 : gtavGame ? 6 : cpGame ? 7 : fnafGame ? 8 : gtGame ? 9 : totfGame ? 10 : s1Game ? 11 : ccGame ? 12 : beGame ? 13 : forestGame ? 14 : 0;
         }
     } else {
         if (Button("main", "Start game", bp, bs, Btn::Primary, ICON_PLAY, true)) startNow = true;
@@ -1301,11 +1302,11 @@ void Home::DrawGame() {
         DrawMinecraftCards(y, w, o);
         return;
     }
-    if ((sn2 || sn1 || sotf || ukGame || gdGame || bl3Game || gtavGame || cpGame || fnafGame || gtGame || totfGame || s1Game || ccGame || beGame) && g.ready) {
+    if ((sn2 || sn1 || sotf || ukGame || gdGame || bl3Game || gtavGame || cpGame || fnafGame || gtGame || totfGame || s1Game || ccGame || beGame || forestGame) && g.ready) {
         bool steam = Narrow(gp.win64).find("steamapps") != std::string::npos;
         DrawGameCards(y, w, o, gp, gs,
-                      gtGame ? (gp.win64.empty() ? "Gorilla Tag" : steam ? "Gorilla Tag (Steam)" : "Gorilla Tag (Meta)") : totfGame ? (gp.win64.empty() ? "The Thrill of the Fight" : steam ? "The Thrill of the Fight (Steam)" : "The Thrill of the Fight (Meta)") : sn1 ? "Subnautica (Steam)" : sotf ? "Sons Of The Forest (Steam)" : ukGame ? "ULTRAKILL (Steam)" : gdGame ? "Geometry Dash (Steam)" : bl3Game ? "Borderlands 3 (Steam)" : gtavGame ? "Grand Theft Auto V Enhanced" : cpGame ? "Cyberpunk 2077 (Steam)" : fnafGame ? "Five Nights at Freddy's (Steam)" : s1Game ? "Schedule I (Steam)" : ccGame ? "Cookie Clicker (Steam)" : beGame ? "Minecraft for Windows (Xbox app)" : "Subnautica2 (Steam)",
-                      sn1 ? "fathom_sn1.dll" : sotf ? "fathom_sotf.dll" : ukGame ? "fathom_ultrakill.dll" : gdGame ? "fathom_gd.dll" : bl3Game ? "fathom_bl3.dll" : gtavGame ? "fathom_gtav.dll" : cpGame ? "fathom_cyberpunk.dll" : fnafGame ? "fathom_fnaf1.dll" : gtGame ? "fathom_gorillatag.dll" : totfGame ? "fathom_totf.dll" : s1Game ? "fathom_schedule1.dll" : ccGame ? "fathom_cookieclicker.dll" : beGame ? "fathom_mcbe.dll" : "fathom.dll", gtavGame, gtGame ? 1 : totfGame ? 2 : 0);
+                      gtGame ? (gp.win64.empty() ? "Gorilla Tag" : steam ? "Gorilla Tag (Steam)" : "Gorilla Tag (Meta)") : totfGame ? (gp.win64.empty() ? "The Thrill of the Fight" : steam ? "The Thrill of the Fight (Steam)" : "The Thrill of the Fight (Meta)") : sn1 ? "Subnautica (Steam)" : sotf ? "Sons Of The Forest (Steam)" : ukGame ? "ULTRAKILL (Steam)" : gdGame ? "Geometry Dash (Steam)" : bl3Game ? "Borderlands 3 (Steam)" : gtavGame ? "Grand Theft Auto V Enhanced" : cpGame ? "Cyberpunk 2077 (Steam)" : fnafGame ? "Five Nights at Freddy's (Steam)" : s1Game ? "Schedule I (Steam)" : ccGame ? "Cookie Clicker (Steam)" : beGame ? "Minecraft for Windows (Xbox app)" : forestGame ? "The Forest (Steam)" : "Subnautica2 (Steam)",
+                      sn1 ? "fathom_sn1.dll" : sotf ? "fathom_sotf.dll" : ukGame ? "fathom_ultrakill.dll" : gdGame ? "fathom_gd.dll" : bl3Game ? "fathom_bl3.dll" : gtavGame ? "fathom_gtav.dll" : cpGame ? "fathom_cyberpunk.dll" : fnafGame ? "fathom_fnaf1.dll" : gtGame ? "fathom_gorillatag.dll" : totfGame ? "fathom_totf.dll" : s1Game ? "fathom_schedule1.dll" : ccGame ? "fathom_cookieclicker.dll" : beGame ? "fathom_mcbe.dll" : forestGame ? "fathom_theforest.dll" : "fathom.dll", gtavGame, gtGame ? 1 : totfGame ? 2 : 0);
         return;
     }
     float ch = S(132);

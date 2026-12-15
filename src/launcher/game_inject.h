@@ -38,6 +38,7 @@ extern const Spec kThrillOfTheFight;
 extern const Spec kScheduleI;
 extern const Spec kCookieClicker;
 extern const Spec kMinecraftBedrock;
+extern const Spec kTheForest;
 
 bool BattlEyeOn();
 inject::Paths Locate(const Spec& s);
