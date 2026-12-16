@@ -11,9 +11,9 @@ namespace launcher::maps {
 namespace {
 
 const Kind kSn1Kinds[] = {
-    {"Lifepods", PIC_LIFEPOD, 255, 152, 64},     {"Wrecks", PIC_WRECK, 232, 196, 120},        {"Degasi bases", PIC_HABITAT, 120, 220, 140},
-    {"Alien sites", PIC_ALIEN, 80, 226, 206},     {"Alien arches", PIC_PORTAL, 176, 142, 255}, {"Landmarks", PIC_FLAG, 255, 104, 124},
-    {"Data boxes", PIC_DATABOX, 90, 196, 255},    {"Cave entrances", PIC_CAVE, 222, 180, 120},
+    {"Lifepods", PIC_LIFEPOD, 255, 152, 64},   {"Wrecks", PIC_WRECK, 232, 196, 120},     {"Degasi bases", PIC_HABITAT, 120, 220, 140},
+    {"Alien sites and arches", PIC_ALIEN, 80, 226, 206}, {"Landmarks", PIC_FLAG, 255, 104, 124}, {"Data boxes", PIC_DATABOX, 90, 196, 255},
+    {"Cave entrances", PIC_CAVE, 222, 180, 120},
 };
 
 const Kind kSotfKinds[] = {
@@ -41,10 +41,10 @@ const Kind kBl3Kinds[] = {
 };
 
 const Kind kGtavKinds[] = {
-    {"Homes", PIC_HOUSE, 120, 220, 140},                   {"Shops", PIC_SHOP, 242, 200, 90},
-    {"Hospitals and police", PIC_EMERGENCY, 90, 196, 255}, {"Landmarks", PIC_MONUMENT, 255, 152, 64},
-    {"Spaceship parts", PIC_ALIEN, 80, 226, 206},          {"Letter scraps", PIC_DATABOX, 236, 236, 240},
-    {"Nuclear waste", PIC_BLACKBOX, 140, 210, 110},        {"Stunt jumps", PIC_CAR, 255, 104, 124},
+    {"Homes and landmarks", PIC_MONUMENT, 255, 152, 64},  {"Shops and services", PIC_SHOP, 242, 200, 90},
+    {"Spaceship parts", PIC_ALIEN, 80, 226, 206},         {"Letter scraps", PIC_DATABOX, 236, 236, 240},
+    {"Underwater finds", PIC_SUB, 90, 196, 255},          {"Stunt jumps", PIC_CAR, 255, 104, 124},
+    {"Bridge and knife flights", PIC_PLANE, 140, 210, 110}, {"Mosaics and mysteries", PIC_GEM, 190, 140, 255},
 };
 
 const Kind kTfKinds[] = {

@@ -1,4 +1,4 @@
-Fathom uses these free libraries, fonts and icons. Their licenses are below.
+Fathom uses these free libraries, fonts, icons and map data. Their licenses are below.
 
 ========================================================================
 Dear ImGui
@@ -298,3 +298,26 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+========================================================================
+GTA Wiki
+https://gta.wiki
+========================================================================
+
+Positions of the spaceship parts, letter scraps, nuclear waste, submarine
+parts, stunt jumps, bridge and knife flights, monkey mosaics, for sale signs
+and Mount Chiliad mystery spots on the Grand Theft Auto V map were worked out
+from the maps in the GTA Wiki articles, by the GTA Wiki contributors, and
+changed to game coordinates.
+Licensed under CC BY-NC-SA 3.0:
+https://creativecommons.org/licenses/by-nc-sa/3.0/
+
+========================================================================
+Subnautica Wiki
+https://subnautica.fandom.com
+========================================================================
+
+Positions of the data boxes and cave entrances on the Subnautica map come from
+the Subnautica Wiki articles, by the Subnautica Wiki contributors.
+Licensed under CC BY-SA:
+https://www.fandom.com/licensing

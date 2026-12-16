@@ -82,6 +82,21 @@ const Sprite kSprites[] = {
     {269, "Altruist cult", "m_other", Activities},
 };
 
+struct MapSprite {
+    int id;
+    const char* name;
+    const char* icon;
+};
+
+const MapSprite kMapSprites[] = {
+    {36, "Cable car", PIC_FASTTRAVEL}, {90, "Flight school", PIC_PLANE},   {93, "Bar", PIC_SHOP},
+    {94, "Parachute jump", PIC_FLAG},  {377, "Parachute jump", PIC_FLAG},  {100, "Car wash", PIC_CAR},
+    {102, "Comedy club", PIC_SHOP},    {103, "Darts", PIC_FLAG},           {109, "Golf", PIC_FLAG},
+    {122, "Tennis", PIC_FLAG},         {135, "Cinema", PIC_SHOP},          {136, "Live music", PIC_SHOP},
+    {147, "Arms dealing", PIC_CRATE},  {251, "Arms dealing plane", PIC_PLANE}, {197, "Yoga", PIC_PERSON},
+    {266, "Fairground", PIC_FLAG},     {308, "Submarine", PIC_SUB},        {357, "Garage", PIC_GARAGE},
+};
+
 const char* const kGroupNames[4] = {"Story", "Strangers and Freaks", "Heists", "Activities"};
 
 double nextScan = 0;
@@ -132,6 +147,22 @@ void Scan() {
                 mk.y = -at.y;
                 mk.z = at.z;
                 mk.icon = PIC_MISSION;
+                found.push_back(mk);
+            }
+        }
+        for (const MapSprite& s : kMapSprites) {
+            int b = n::GET_FIRST_BLIP_INFO_ID(s.id);
+            for (int guard = 0; guard < 64 && b && n::DOES_BLIP_EXIST(b); ++guard, b = n::GET_NEXT_BLIP_INFO_ID(s.id)) {
+                V3 at = n::GET_BLIP_INFO_ID_COORD(b);
+                if (at.x == 0.0f && at.y == 0.0f) continue;
+                std::string zone = Zone(at);
+                core::Marker mk;
+                mk.type = core::MarkerType::Place;
+                mk.name = zone.empty() ? std::string(s.name) : std::string(s.name) + ", " + zone;
+                mk.x = at.x;
+                mk.y = -at.y;
+                mk.z = at.z;
+                mk.icon = s.icon;
                 found.push_back(mk);
             }
         }

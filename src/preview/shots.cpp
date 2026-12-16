@@ -2113,7 +2113,7 @@ int main(int argc, char** argv) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
         io.DisplaySize = display;
         io.DisplayFramebufferScale = ImVec2(density, density);
         io.DeltaTime = 1.0f / 60.0f;
