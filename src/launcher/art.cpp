@@ -24,6 +24,7 @@ std::thread worker;
 std::atomic<bool> stopping{false};
 std::mutex lock;
 std::deque<Image> ready;
+const size_t kMostWaiting = 32;
 
 class Abort : public IBindStatusCallback {
 public:
@@ -49,18 +50,26 @@ public:
 
 const wchar_t* SteamName(int kind) { return kind == Hero ? L"library_hero.jpg" : L"library_600x900.jpg"; }
 
+bool CopyNew(const fs::path& from, const fs::path& to) {
+    std::error_code a, b, c, d, ec;
+    uintmax_t size = fs::file_size(from, a), have = fs::file_size(to, b);
+    fs::file_time_type time = fs::last_write_time(from, c), haveTime = fs::last_write_time(to, d);
+    if (!a && !b && !c && !d && size == have && time == haveTime) return true;
+    return fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec) && !ec;
+}
+
 bool FromSteam(int appId, int kind, const fs::path& to) {
     std::wstring steam = SteamPath();
     if (steam.empty()) return false;
     fs::path cache = fs::path(steam) / L"appcache" / L"librarycache";
     std::error_code ec;
     fs::path flat = cache / (std::to_wstring(appId) + L"_" + SteamName(kind));
-    if (fs::exists(flat, ec)) return fs::copy_file(flat, to, fs::copy_options::overwrite_existing, ec);
+    if (fs::exists(flat, ec)) return CopyNew(flat, to);
     fs::path dir = cache / std::to_wstring(appId);
     if (!fs::is_directory(dir, ec)) return false;
     for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (it->is_regular_file(ec) && _wcsicmp(it->path().filename().c_str(), SteamName(kind)) == 0)
-            return fs::copy_file(it->path(), to, fs::copy_options::overwrite_existing, ec);
+            return CopyNew(it->path(), to);
     }
     return false;
 }
@@ -89,8 +98,7 @@ fs::path GridFile(int appId, int kind) {
 
 bool FromGrid(int appId, int kind, const fs::path& to) {
     fs::path best = GridFile(appId, kind);
-    std::error_code ec;
-    return !best.empty() && fs::copy_file(best, to, fs::copy_options::overwrite_existing, ec) && !ec;
+    return !best.empty() && CopyNew(best, to);
 }
 
 void ForgetGridCopy(int appId, int kind, const fs::path& file) {
@@ -103,8 +111,7 @@ void ForgetGridCopy(int appId, int kind, const fs::path& file) {
 
 bool FromLocal(int appId, const fs::path& to) {
     std::wstring file = LocalArt(appId);
-    std::error_code ec;
-    return !file.empty() && fs::copy_file(file, to, fs::copy_options::overwrite_existing, ec);
+    return !file.empty() && CopyNew(file, to);
 }
 
 bool Fetch(const std::wstring& url, const fs::path& to, uintmax_t minSize, bool fresh) {
@@ -217,28 +224,21 @@ std::string MojangHero(const fs::path& dir) {
     return {};
 }
 
-bool MinecraftArt(const fs::path& to, bool web) {
+bool NewMinecraftArt(const fs::path& to) {
     std::error_code ec;
     fs::path src = to;
     src += L".src";
-    if (web) {
-        std::string url = MojangHero(to.parent_path());
-        if (!url.empty()) {
-            std::string old;
-            {
-                std::ifstream in(src, std::ios::binary);
-                std::getline(in, old);
-            }
-            if (old == url && fs::exists(to, ec)) return true;
-            if (Fetch(std::wstring(url.begin(), url.end()), to, 1000, false)) {
-                std::ofstream out(src, std::ios::binary | std::ios::trunc);
-                out << url;
-                return true;
-            }
-        }
+    std::string url = MojangHero(to.parent_path()), old;
+    if (url.empty()) return false;
+    {
+        std::ifstream in(src, std::ios::binary);
+        std::getline(in, old);
     }
-    if (fs::exists(to, ec)) return true;
-    return FromLocal(-1, to);
+    if (old == url && fs::exists(to, ec)) return false;
+    if (!Fetch(std::wstring(url.begin(), url.end()), to, 1000, false)) return false;
+    std::ofstream out(src, std::ios::binary | std::ios::trunc);
+    out << url;
+    return true;
 }
 
 bool Load(const fs::path& file, Image& img) {
@@ -295,51 +295,116 @@ void Shrink(Image& img, int maxW) {
     img.height = nh;
 }
 
-void Run(std::vector<std::pair<int, int>> wanted, std::wstring cacheDir, bool web) {
+using Job = std::pair<int, int>;
+
+fs::path FileOf(const fs::path& dir, const Job& j) {
+    const auto& [appId, kind] = j;
+    if (appId == -2) return dir / L"mc_bedrock_art.img";
+    if (appId < 0) return dir / L"mc_java_art.img";
+    return dir / (std::to_wstring(appId) + (kind == Hero ? L"_hero.jpg" : ShotCover(appId) ? L"_cover.jpg" : L"_capsule.jpg"));
+}
+
+bool Saved(const Job& j, const fs::path& file) {
+    const auto& [appId, kind] = j;
+    std::error_code ec;
+    if (appId < 0) return fs::exists(file, ec);
+    if (kind == Capsule) ForgetGridCopy(appId, kind, file);
+    if (kind == Hero && (FromGrid(appId, kind, file) || FromSteam(appId, kind, file))) return true;
+    if (fs::exists(file, ec)) return true;
+    return kind == Capsule && !ShotCover(appId) && FromSteam(appId, kind, file);
+}
+
+void Push(Image&& img) {
+    while (!stopping) {
+        {
+            std::lock_guard<std::mutex> g(lock);
+            if (ready.size() < kMostWaiting) {
+                ready.push_back(std::move(img));
+                return;
+            }
+        }
+        Sleep(2);
+    }
+}
+
+bool Show(const Job& j, const fs::path& file) {
+    Image img;
+    img.appId = j.first;
+    img.kind = j.second;
+    if (!Load(file, img)) {
+        std::error_code ec;
+        fs::remove(file, ec);
+        return false;
+    }
+    if (img.kind == Capsule && img.appId >= 0) CropPortrait(img);
+    Shrink(img, img.kind == Hero || img.appId < 0 ? 1280 : 360);
+    Push(std::move(img));
+    return true;
+}
+
+void Missing(const Job& j) {
+    Image img;
+    img.appId = j.first;
+    img.kind = j.second;
+    Push(std::move(img));
+}
+
+template <class Work>
+void Together(const std::vector<Job>& jobs, size_t most, Work work) {
+    std::atomic<size_t> next{0};
+    auto loop = [&] {
+        bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        for (size_t i = next++; i < jobs.size() && !stopping; i = next++) work(jobs[i]);
+        if (com) CoUninitialize();
+    };
+    std::vector<std::thread> crew;
+    for (size_t i = 0; i < std::min(most, jobs.size()); ++i) crew.emplace_back(loop);
+    for (std::thread& t : crew) t.join();
+}
+
+void Run(std::vector<Job> wanted, std::wstring cacheDir, bool web) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::error_code ec;
-    fs::create_directories(cacheDir, ec);
-    fs::remove(fs::path(cacheDir) / L"-1_hero.jpg", ec);
-    fs::remove(fs::path(cacheDir) / L"-1_capsule.jpg", ec);
-    bool mcChecked = false, mcHave = false, beChecked = false, beHave = false;
-    for (const auto& [appId, kind] : wanted) {
-        if (stopping) break;
-        bool shot = kind == Capsule && ShotCover(appId);
-        fs::path file = appId == -2 ? fs::path(cacheDir) / L"mc_bedrock_art.img"
-                      : appId < 0   ? fs::path(cacheDir) / L"mc_java_art.img"
-                                  : fs::path(cacheDir) / (std::to_wstring(appId) + (kind == Hero ? L"_hero.jpg" : shot ? L"_cover.jpg" : L"_capsule.jpg"));
-        bool have;
-        if (appId == -2) {
-            if (!beChecked) {
-                beChecked = true;
-                beHave = FromLocal(-2, file) || fs::exists(file, ec);
-            }
-            have = beHave;
-        } else if (appId < 0) {
-            if (!mcChecked) {
-                mcChecked = true;
-                mcHave = MinecraftArt(file, web);
-            }
-            have = mcHave;
-        } else {
-            if (kind == Capsule) ForgetGridCopy(appId, kind, file);
-            have = kind == Hero && (FromGrid(appId, kind, file) || FromSteam(appId, kind, file));
-            if (!have) have = fs::exists(file, ec);
-            if (!have) have = (!shot && FromSteam(appId, kind, file)) || (web && FromWeb(appId, kind, file));
+    const fs::path dir = cacheDir;
+    fs::create_directories(dir, ec);
+    fs::remove(dir / L"-1_hero.jpg", ec);
+    fs::remove(dir / L"-1_capsule.jpg", ec);
+    std::vector<Job> minecraft;
+    for (const Job& j : wanted)
+        if (j.first == -1) minecraft.push_back(j);
+    if (!minecraft.empty() && !fs::exists(FileOf(dir, minecraft[0]), ec)) FromLocal(-1, FileOf(dir, minecraft[0]));
+    for (const Job& j : wanted)
+        if (j.first == -2) {
+            FromLocal(-2, FileOf(dir, j));
+            break;
         }
-        if (!have) continue;
-        Image img;
-        img.appId = appId;
-        img.kind = kind;
-        if (!Load(file, img)) {
-            fs::remove(file, ec);
-            continue;
+    std::mutex restLock;
+    std::vector<Job> rest;
+    Together(wanted, std::clamp<size_t>(std::thread::hardware_concurrency() / 2, 2, 6), [&](const Job& j) {
+        fs::path file = FileOf(dir, j);
+        if (Saved(j, file) && Show(j, file)) return;
+        std::lock_guard<std::mutex> g(restLock);
+        rest.push_back(j);
+    });
+    std::sort(rest.begin(), rest.end(), [](const Job& a, const Job& b) { return a.second < b.second; });
+    if (web)
+        Together(rest, 4, [&](const Job& j) {
+            fs::path file = FileOf(dir, j);
+            if (j.first > 0 && FromWeb(j.first, j.second, file) && Show(j, file)) return;
+            if (j.first != -1) Missing(j);
+        });
+    if (!minecraft.empty() && !stopping) {
+        fs::path file = FileOf(dir, minecraft[0]);
+        bool fresh = web && NewMinecraftArt(file);
+        for (const Job& j : minecraft) {
+            bool waits = std::find(rest.begin(), rest.end(), j) != rest.end();
+            if (fresh && Show(j, file)) continue;
+            if (waits) Missing(j);
         }
-        if (kind == Capsule && appId >= 0) CropPortrait(img);
-        Shrink(img, kind == Hero || appId < 0 ? 1280 : 360);
-        std::lock_guard<std::mutex> g(lock);
-        ready.push_back(std::move(img));
     }
+    if (!web)
+        for (const Job& j : rest)
+            if (j.first != -1) Missing(j);
     CoUninitialize();
 }
 

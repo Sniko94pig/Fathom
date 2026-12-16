@@ -971,6 +971,23 @@ const Place kGtavPlaces[] = {
     {7, "UFO", "Shows up after 100% completion, Fort Zancudo", -2057.4f, 0.0f, 3254.3f},
 };
 
+const Place kFnPlaces[] = {
+    {0, "Biters Bay", "On the northwest coast", 0.2115f, 0.0f, 0.2578f},
+    {0, "Bluebell Bluffs", "Between the blue flowers on the south coast", 0.3853f, 0.0f, 0.8318f},
+    {0, "Burdies", "In the southeast, south of the lake", 0.8077f, 0.0f, 0.6514f},
+    {0, "Flaming Fields", "Between the farm fields in the west", 0.1654f, 0.0f, 0.5601f},
+    {0, "Hungry Heights", "In the bend of the river, southwest of the middle", 0.3853f, 0.0f, 0.6092f},
+    {0, "Peely's Point", "By the small lake in the jungle in the west", 0.4128f, 0.0f, 0.3827f},
+    {0, "Pitcher's Pit", "In the red forest in the south", 0.6410f, 0.0f, 0.6798f},
+    {0, "Rifted Relics", "By the river, between the yellow trees", 0.6679f, 0.0f, 0.4798f},
+    {0, "Ripe Retreat", "In the northwest, above the river", 0.3808f, 0.0f, 0.1775f},
+    {0, "Ruins Reef", "On the island in the western lagoon", 0.1846f, 0.0f, 0.3983f},
+    {0, "Signal Summit", "In the snowy mountains in the north", 0.5609f, 0.0f, 0.1116f},
+    {0, "Slurp Station", "On the east side of the blue forest", 0.7622f, 0.0f, 0.2451f},
+    {0, "Wallside Watch", "On the east edge, next to the wall", 0.8647f, 0.0f, 0.4734f},
+    {0, "Weeping Waters", "In the blue forest in the north", 0.6032f, 0.0f, 0.2682f},
+};
+
 std::vector<Place> bl3All;
 std::vector<std::string> s1Names;
 std::vector<Place> s1Places;
@@ -1042,6 +1059,10 @@ const Place* Places(int game, int& count) {
     if (game == TheForest) {
         count = (int)(sizeof(kTfPlaces) / sizeof(kTfPlaces[0]));
         return kTfPlaces;
+    }
+    if (game == Fortnite) {
+        count = (int)(sizeof(kFnPlaces) / sizeof(kFnPlaces[0]));
+        return kFnPlaces;
     }
     if (game == ScheduleI && !s1Places.empty()) {
         count = (int)s1Places.size();

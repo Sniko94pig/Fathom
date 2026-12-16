@@ -56,6 +56,10 @@ const Kind kTfKinds[] = {
     {"Ropes", PIC_TOOLBOX, 140, 210, 110},
 };
 
+const Kind kFnKinds[] = {
+    {"Named places", PIC_SIGNPOST, 255, 206, 72},
+};
+
 const Kind kS1Kinds[] = {
     {"Your properties", PIC_HOUSE, 120, 220, 140},
     {"For sale", PIC_TAG, 242, 200, 90},
@@ -94,7 +98,7 @@ const Sheet* Sheets(int game, int& count) {
 const char* Axis(int game) { return game == Subnautica2 || game == GrandTheftAutoV ? "Y" : "Z"; }
 
 const char* Title(int game) {
-    static const char* names[Count] = {"Subnautica", "Subnautica 2", "Sons of the Forest", "Borderlands 3", "Grand Theft Auto V", "Schedule I", "The Forest"};
+    static const char* names[Count] = {"Subnautica", "Subnautica 2", "Sons of the Forest", "Borderlands 3", "Grand Theft Auto V", "Schedule I", "The Forest", "Fortnite"};
     return game >= 0 && game < Count ? names[game] : "";
 }
 
@@ -122,6 +126,10 @@ const Kind* Kinds(int game, int& count) {
     if (game == TheForest) {
         count = (int)(sizeof(kTfKinds) / sizeof(kTfKinds[0]));
         return kTfKinds;
+    }
+    if (game == Fortnite) {
+        count = (int)(sizeof(kFnKinds) / sizeof(kFnKinds[0]));
+        return kFnKinds;
     }
     if (game == ScheduleI) {
         int pc = 0;
@@ -158,7 +166,7 @@ void SetWorld(int game, float x0, float z0, float x1, float z1) {
     liveSet[game] = x1 != x0 && z1 != z0;
 }
 
-bool Flat(int game) { return game == TheForest; }
+bool Flat(int game) { return game == TheForest || game == Fortnite; }
 
 bool World(int game, float& x0, float& z0, float& x1, float& z1) {
     if (game == ScheduleI) {

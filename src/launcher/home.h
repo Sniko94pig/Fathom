@@ -12,6 +12,7 @@ namespace launcher {
 struct Art {
     ImTextureID tex = 0;
     float w = 0, h = 0;
+    double since = -1;
 };
 
 struct MapPic {
@@ -113,11 +114,11 @@ struct Home {
     bool mapSheetOpen = false;
     std::string mapStatus[maps::Count];
     float mapZoom[maps::Count] = {};
-    float mapCx[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
-    float mapCy[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    float mapCx[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    float mapCy[maps::Count] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
     bool mapHidden[maps::Count][8] = {};
-    bool mapAreaNames[maps::Count] = {true, true, true, true, true, true, true};
-    int mapPick[maps::Count] = {-1, -1, -1, -1, -1, -1, -1};
+    bool mapAreaNames[maps::Count] = {true, true, true, true, true, true, true, true};
+    int mapPick[maps::Count] = {-1, -1, -1, -1, -1, -1, -1, -1};
     float mapFly[maps::Count] = {};
     float mapFlyU[maps::Count] = {};
     float mapFlyV[maps::Count] = {};
@@ -129,6 +130,7 @@ struct Home {
     std::string mapSearch;
     std::string mapListSearch;
     std::unordered_map<long long, Art> art;
+    std::unordered_map<long long, bool> artMissing;
     void Draw();
 
 private:
@@ -143,6 +145,7 @@ private:
     void ReadFound();
     void SaveFound();
     const Art* Find(int appId, int kind) const;
+    bool ArtLoading(int appId, int kind) const;
     const Art* MapArt(int g, int kind) const;
 };
 

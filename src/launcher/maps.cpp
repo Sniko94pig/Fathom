@@ -29,6 +29,7 @@ const int kSubnautica2Picture = 203;
 const int kBorderlands3Pictures = 211;
 const int kGtavPicture = 204;
 const int kTheForestPicture = 205;
+const int kFortnitePicture = 206;
 
 std::thread worker;
 std::atomic<bool> stopping{false};
@@ -325,6 +326,9 @@ void Run(Request r) {
             else img.note = "Inject the Fathom menu into Schedule I once, and the map shows here.";
         } else if (g == TheForest) {
             if (LoadBundled(kTheForestPicture, img)) img.note = "The whole map of The Forest, with every cave.";
+            else img.note = "The map could not be opened.";
+        } else if (g == Fortnite) {
+            if (LoadBundled(kFortnitePicture, img)) img.note = "A map to look at: Fathom has no mods for Fortnite and never touches the game. The island changes often, so yours can look different.";
             else img.note = "The map could not be opened.";
         } else if (g == SonsOfTheForest) {
             if (LoadBundled(kSonsPicture, img)) img.note = "The whole island, drawn from the game's terrain.";

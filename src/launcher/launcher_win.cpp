@@ -699,6 +699,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (const auto& g : games)
         if (g.appId != 0 && std::find(wantedArt.begin(), wantedArt.end(), std::make_pair(g.appId, (int)launcher::art::Hero)) == wantedArt.end())
             wantedArt.push_back({ g.appId, launcher::art::Hero });
+    auto artRank = [&games](const std::pair<int, int>& want)
+    {
+        for (const auto& g : games)
+            if (g.appId == want.first)
+                return want.second * 3 + (g.ready ? 0 : g.building ? 1 : 2);
+        return want.second * 3 + 2;
+    };
+    std::stable_sort(wantedArt.begin(), wantedArt.end(), [&](const auto& a, const auto& b) { return artRank(a) < artRank(b); });
     const std::wstring artDir = (std::filesystem::path(ExeDir()) / L"art").wstring();
     launcher::art::Start(wantedArt, artDir, loader.s.webArt);
     struct ArtTex { ID3D12Resource* tex; D3D12_CPU_DESCRIPTOR_HANDLE cpu; D3D12_GPU_DESCRIPTOR_HANDLE gpu; };
@@ -1227,8 +1235,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 menu.statusGood = true;
             }
             launcher::art::Image img;
-            for (int uploads = 0; uploads < 4 && launcher::art::Take(img); ++uploads)
+            for (ULONGLONG from = GetTickCount64(); GetTickCount64() - from < 16 && launcher::art::Take(img);)
             {
+                if (img.width <= 0)
+                {
+                    home.artMissing[launcher::ArtKey(img.appId, img.kind)] = true;
+                    continue;
+                }
                 D3D12_CPU_DESCRIPTOR_HANDLE cpu;
                 D3D12_GPU_DESCRIPTOR_HANDLE gpu;
                 g_pd3dSrvDescHeapAlloc.Alloc(&cpu, &gpu);
@@ -1239,7 +1252,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                     continue;
                 }
                 artTex.push_back({ tex, cpu, gpu });
-                home.art[launcher::ArtKey(img.appId, img.kind)] = { (ImTextureID)gpu.ptr, (float)img.width, (float)img.height };
+                home.art[launcher::ArtKey(img.appId, img.kind)] = { (ImTextureID)gpu.ptr, (float)img.width, (float)img.height, ImGui::GetTime() };
             }
         }
         if ((home.mapsWanted && !mapsStarted) || (home.mapsReload && !launcher::maps::Busy()))
@@ -1252,7 +1265,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             home.mapsReload = false;
             home.mapsReloadGame = -1;
             static const inject::Paths noPaths;
-            const inject::Paths* gp[launcher::maps::Count] = { &home.sn1Paths, &home.paths, &home.sotfPaths, &home.bl3Paths, &home.gtavPaths, &home.s1Paths, &noPaths };
+            const inject::Paths* gp[launcher::maps::Count] = { &home.sn1Paths, &home.paths, &home.sotfPaths, &home.bl3Paths, &home.gtavPaths, &home.s1Paths, &noPaths, &noPaths };
             for (int g = 0; g < launcher::maps::Count; ++g)
             {
                 r.folder[g] = gp[g]->folder;
@@ -1737,6 +1750,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
             artTex.clear();
             home.art.clear();
+            home.artMissing.clear();
             if (artWipe)
             {
                 std::error_code ec;

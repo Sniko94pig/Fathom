@@ -88,6 +88,12 @@ void Status(ImDrawList* dl, ImVec2 p, bool inst) {
 }
 
 void Cover(ImDrawList* dl, const Art& art, ImVec2 a, ImVec2 b, float rounding, ImU32 tint) {
+    if (art.since >= 0) {
+        float t = std::clamp((float)(ImGui::GetTime() - art.since) / 0.25f, 0.0f, 1.0f);
+        ImVec4 c = ImGui::ColorConvertU32ToFloat4(tint);
+        c.w *= t * t * (3.0f - 2.0f * t);
+        tint = ImGui::ColorConvertFloat4ToU32(c);
+    }
     float ar = art.w / std::max(1.0f, art.h), br = (b.x - a.x) / std::max(1.0f, b.y - a.y);
     ImVec2 uv0(0, 0), uv1(1, 1);
     if (ar > br) {
@@ -100,6 +106,24 @@ void Cover(ImDrawList* dl, const Art& art, ImVec2 a, ImVec2 b, float rounding, I
         uv1.y = 1 - uv0.y;
     }
     dl->AddImageRounded(art.tex, a, b, uv0, uv1, tint, rounding);
+}
+
+void Loading(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding) {
+    const float w = b.x - a.x, h = b.y - a.y;
+    dl->AddRectFilled(a, b, White(0.045f), rounding);
+    if (rounding <= 0.0f) dl->AddRect(a, b, White(0.06f));
+    bool wide = w > S(400) && h > S(120);
+    float r = std::clamp(std::min(w, h) * 0.13f, S(9), S(18)), thick = std::max(S(2), r * 0.17f);
+    ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - (wide ? S(14) : 0.0f));
+    float turn = (float)std::fmod(ImGui::GetTime(), 0.9) / 0.9f * 6.2832f;
+    float open = 1.5f + 0.7f * std::sin((float)std::fmod(ImGui::GetTime(), 1.8) / 1.8f * 6.2832f);
+    dl->AddCircle(c, r, White(0.10f), 40, thick);
+    dl->PathArcTo(c, r, turn, turn + open, 28);
+    dl->PathStroke(Accent(), thick);
+    if (!wide) return;
+    const char* text = "Loading artwork";
+    ImVec2 ts = Measure(T().medium, 12.5f, text);
+    Text(dl, T().medium, 12.5f, ImVec2(std::floor(c.x - ts.x * 0.5f), std::floor(c.y + r + S(12))), White(0.6f), text);
 }
 
 void Placeholder(ImDrawList* dl, ImVec2 a, ImVec2 b, const GameDef& g, float rounding) {
@@ -119,8 +143,10 @@ const Art* Home::Find(int appId, int kind) const {
     return it != art.end() && it->second.tex ? &it->second : nullptr;
 }
 
+bool Home::ArtLoading(int appId, int kind) const { return appId != 0 && !artMissing.count(ArtKey(appId, kind)) && !Find(appId, kind); }
+
 int MapGameIndex(int g) {
-    static const char* const ids[maps::Count] = {"subnautica", "subnautica2", "sonsoftheforest", "borderlands3", "gtav", "schedule1", "theforest"};
+    static const char* const ids[maps::Count] = {"subnautica", "subnautica2", "sonsoftheforest", "borderlands3", "gtav", "schedule1", "theforest", ""};
     return g < 0 || g >= maps::Count ? -1 : FindGame(ids[g]);
 }
 
@@ -390,6 +416,7 @@ void Home::DrawMapList() {
         ImVec2 ia(pa.x + m, pb.y - m - is), ib(ia.x + is, ia.y + is);
         int gd = MapGameIndex(g);
         if (const Art* cap = MapArt(g, art::Capsule)) Cover(dl, *cap, ia, ib, ir, IM_COL32_WHITE);
+        else if (gd >= 0 && ArtLoading(Games()[gd].appId, art::Capsule)) Loading(dl, ia, ib, ir);
         else if (gd >= 0) Placeholder(dl, ia, ib, Games()[gd], ir);
         else {
             dl->AddRectFilled(ia, ib, White(0.10f), ir);
@@ -809,7 +836,7 @@ void Home::DrawMapView() {
         }
         int hot = -1;
         float hotDist = 1e9f;
-        bool big = zoom >= fit * 1.8f, names = zoom >= fit * 3.2f;
+        bool big = zoom >= fit * 1.8f, outline = gi == mapdata::Fortnite, names = outline || zoom >= fit * 3.2f;
         float rad = big ? S(12) : S(5.5f);
         bool solo = mapSolo[gi] && mapPick[gi] >= 0;
         auto shown = [&](int i) { return solo ? i == mapPick[gi] : visible(i); };
@@ -850,12 +877,16 @@ void Home::DrawMapView() {
                     if (pin) MapPin(dl, p, r, kindTint(pl.kind), kinds[pl.kind].icon, got && !front ? 1.0f : 0.0f);
                     else MapPip(dl, p, r, kindTint(pl.kind), got ? 0.8f : 0.0f);
                     if ((names || front) && i != card) {
-                        ImVec2 ts = Measure(T().medium, 12, pl.name);
+                        ImFont* nf = outline ? T().semibold : T().medium;
+                        float ns = outline ? 13.5f : 12.0f;
+                        ImVec2 ts = Measure(nf, ns, pl.name);
                         ImVec2 tp(std::floor(p.x + r + S(6)), std::floor(hp.y - ts.y * 0.5f));
                         if (front || room(ImVec2(tp.x - S(2), tp.y), ImVec2(tp.x + ts.x + lpad, tp.y + ts.y))) {
                             if (front) dl->AddRectFilled(ImVec2(tp.x - S(5), tp.y - S(3)), ImVec2(tp.x + ts.x + S(5), tp.y + ts.y + S(3)), Black(0.72f));
-                            Text(dl, T().medium, 12, ImVec2(tp.x + 1, tp.y + 1), Black(0.85f), pl.name);
-                            Text(dl, T().medium, 12, tp, White(0.96f), pl.name);
+                            if (outline && !front)
+                                for (int k = 0; k < 12; ++k) Text(dl, nf, ns, ImVec2(tp.x + std::cos(k * 0.5236f) * S(1.8f), tp.y + std::sin(k * 0.5236f) * S(1.8f)), Black(0.8f), pl.name);
+                            else Text(dl, nf, ns, ImVec2(tp.x + 1, tp.y + 1), Black(0.85f), pl.name);
+                            Text(dl, nf, ns, tp, White(outline ? 1.0f : 0.96f), pl.name);
                         }
                     }
                 }
@@ -1100,12 +1131,15 @@ void Home::DrawLibrary() {
             ImGui::PopID();
             float shade = 0.8f + 0.2f * hv;
             ImU32 tint = ImGui::GetColorU32(ImVec4(shade, shade, shade, 1));
+            bool loading = ArtLoading(g.appId, art::Hero);
             if (const Art* hero = Find(g.appId, art::Hero)) Cover(dl, *hero, a, b, 0.0f, tint);
+            else if (loading) dl->AddRectFilled(a, b, White(0.045f));
             else if (const Art* cap = Find(g.appId, art::Capsule)) Cover(dl, *cap, a, b, 0.0f, tint);
             else Placeholder(dl, a, b, g, 0.0f);
             float mid = a.x + fw * 0.6f;
             dl->AddRectFilledMultiColor(a, ImVec2(mid, b.y), Bg(0.97f), Bg(0.55f), Bg(0.55f), Bg(0.97f));
             dl->AddRectFilledMultiColor(ImVec2(mid, a.y), b, Bg(0.55f), Bg(0.05f), Bg(0.05f), Bg(0.55f));
+            if (loading) Loading(dl, a, b, 0.0f);
             dl->AddRect(a, b, hv > 0.01f ? Mix(ImVec4(1, 1, 1, 0.07f), T().accent, hv, 0.9f) : White(0.07f));
             dl->AddRectFilled(a, ImVec2(a.x + S(4), b.y), Accent());
             float x = a.x + S(22);
@@ -1182,6 +1216,7 @@ void Home::DrawLibrary() {
         ImVec2 pa(a.x, a.y - lift), pb(a.x + cw, a.y + ph - lift);
         float shade = g.ready || g.building ? 1.0f : 0.5f + 0.35f * hv;
         if (const Art* cap = Find(g.appId, art::Capsule)) Cover(dl, *cap, pa, pb, 0.0f, ImGui::GetColorU32(ImVec4(shade, shade, shade, 1)));
+        else if (ArtLoading(g.appId, art::Capsule)) Loading(dl, pa, pb, 0.0f);
         else Placeholder(dl, pa, pb, g, 0.0f);
         dl->AddRect(pa, pb, hv > 0.01f ? Mix(ImVec4(1, 1, 1, 0.06f), T().accent, hv) : White(0.06f));
         if (g.ready || hv > 0.01f) dl->AddRectFilled(ImVec2(pa.x, pb.y - S(4)), pb, Accent(g.ready ? 1.0f : hv));
@@ -1211,13 +1246,16 @@ void Home::DrawGame() {
     float w = ImGui::GetContentRegionAvail().x;
     float bh = std::min(std::floor(w * 0.28f), S(300));
     ImVec2 a = o, b(o.x + w, o.y + bh);
+    bool loading = ArtLoading(g.appId, art::Hero);
     if (const Art* hero = Find(g.appId, art::Hero)) Cover(dl, *hero, a, b, 0.0f, IM_COL32_WHITE);
+    else if (loading) dl->AddRectFilled(a, b, White(0.045f));
     else if (const Art* cap = Find(g.appId, art::Capsule)) Cover(dl, *cap, a, b, 0.0f, ImGui::GetColorU32(ImVec4(0.55f, 0.55f, 0.55f, 1)));
     else Placeholder(dl, a, b, g, 0.0f);
     float mid = a.x + w * 0.55f;
     dl->AddRectFilledMultiColor(a, ImVec2(mid, b.y), Bg(0.96f), Bg(0.6f), Bg(0.6f), Bg(0.96f));
     dl->AddRectFilledMultiColor(ImVec2(mid, a.y), b, Bg(0.6f), Bg(0.1f), Bg(0.1f), Bg(0.6f));
     dl->AddRectFilledMultiColor(ImVec2(a.x, b.y - bh * 0.35f), b, Bg(0.0f), Bg(0.0f), Bg(0.7f), Bg(0.7f));
+    if (loading) Loading(dl, a, b, 0.0f);
     dl->AddRect(a, b, White(0.07f));
     dl->AddRectFilled(a, ImVec2(a.x + S(4), b.y), Accent());
 

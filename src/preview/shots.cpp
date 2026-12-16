@@ -216,6 +216,10 @@ void LoadShotArt(launcher::Home& home, const std::string& outDir) {
             while (launcher::art::Take(img)) {
                 any = true;
                 ++got;
+                if (img.width <= 0) {
+                    home.artMissing[launcher::ArtKey(img.appId, img.kind)] = true;
+                    continue;
+                }
                 ImTextureData* t = IM_NEW(ImTextureData)();
                 t->Format = ImTextureFormat_RGBA32;
                 t->Width = img.width;
@@ -308,6 +312,7 @@ void LoadShotMaps(launcher::Home& home) {
         LoadShotPicture("assets/maps/sonsoftheforest.jpg", pics[2], "The whole island, drawn from the game's terrain.", false, launcher::maps::SonsOfTheForest);
         LoadShotPicture("assets/maps/subnautica2.jpg", pics[1], "The whole map of Subnautica 2, with the name of every area.", false, launcher::maps::Subnautica2);
         LoadShotPicture("assets/maps/theforest.jpg", pics[launcher::maps::TheForest], "The whole map of The Forest, with every cave.", false, launcher::maps::TheForest);
+        LoadShotPicture("assets/maps/fortnite.jpg", pics[launcher::maps::Fortnite], "A map to look at: Fathom has no mods for Fortnite and never touches the game. The island changes often, so yours can look different.", false, launcher::maps::Fortnite);
         LoadShotPicture("games/Grand Theft Auto V/src/map/map.png", pics[launcher::maps::GrandTheftAutoV], "The whole map of Los Santos and Blaine County, for Story Mode.", false, launcher::maps::GrandTheftAutoV);
     }
     for (int g = 0; g < launcher::maps::Count; ++g) home.mapPics[g] = pics[g];
