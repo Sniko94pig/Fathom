@@ -509,35 +509,51 @@ bool Install() {
                                                                 : L" is in use by another program. Close Fathom and anything else that has it open, then press Try again."));
         return false;
     }
-    uint64_t before = 0;
-    for (size_t i = 0; i < changed.size(); ++i) {
-        const Change& c = changed[i];
-        Show(Working, first ? L"Downloading Fathom..." : L"Updating Fathom...",
-             (changed.size() > 1 ? L"File " + std::to_wstring(i + 1) + L" of " + std::to_wstring(changed.size()) + L", " : std::wstring()) + Megabytes(bytes) + L" in total");
-        fathomsign::Bytes data;
-        bool reached = false;
-        bool ok = fathomsign::GetFile(release, Narrow(c.file), dir / c.file, c.sha, data,
-                                      [&](uint64_t done, uint64_t all) {
-                                          float now = (float)(((double)before + (double)done / (double)std::max<uint64_t>(all, 1) * (double)c.bytes) / (double)std::max<uint64_t>(bytes, 1));
-                                          if (now < progress + 0.004f) return true;
-                                          progress = now;
-                                          if (wnd) PostMessageW(wnd, WM_REFRESH, 0, 0);
-                                          return true;
-                                      },
-                                      &reached);
-        if (!ok) {
-            dropParts();
-            Log(std::wstring(reached ? L"no matching file for " : L"no answer for ") + c.file);
-            if (reached) Show(Failed, L"A download did not match", std::wstring(c.file) + L" is not the file Fathom signed, so nothing was installed. Press Try again.");
-            else Show(Failed, L"The download did not work", L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
-            return false;
+    if (!changed.empty()) Show(Working, first ? L"Downloading Fathom..." : L"Updating Fathom...", Megabytes(bytes) + L" to download");
+    enum Trouble { None, Unreached, Mismatch, Unsaved };
+    std::atomic<int> trouble{None};
+    std::atomic<size_t> next{0};
+    std::mutex sumLock;
+    std::vector<uint64_t> done(changed.size());
+    std::wstring bad;
+    auto fetch = [&] {
+        for (size_t i = next++; i < changed.size() && trouble == None; i = next++) {
+            const Change& c = changed[i];
+            fathomsign::Bytes data;
+            bool reached = false;
+            bool ok = fathomsign::GetFile(release, Narrow(c.file), dir / c.file, c.sha, data,
+                                          [&](uint64_t n, uint64_t all) {
+                                              std::lock_guard<std::mutex> g(sumLock);
+                                              done[i] = (uint64_t)((double)n / (double)std::max<uint64_t>(all, 1) * (double)c.bytes);
+                                              uint64_t sum = 0;
+                                              for (uint64_t v : done) sum += v;
+                                              float now = (float)((double)sum / (double)std::max<uint64_t>(bytes, 1));
+                                              if (now > progress + 0.004f) {
+                                                  progress = now;
+                                                  if (wnd) PostMessageW(wnd, WM_REFRESH, 0, 0);
+                                              }
+                                              return trouble == None;
+                                          },
+                                          &reached);
+            int now = !ok ? (reached ? Mismatch : Unreached) : fathomsign::WriteBytes(dir / (std::wstring(c.file) + L".download"), data) ? None : Unsaved;
+            if (now == None) continue;
+            std::lock_guard<std::mutex> g(sumLock);
+            if (trouble != None) return;
+            trouble = now;
+            bad = c.file;
         }
-        if (!fathomsign::WriteBytes(dir / (std::wstring(c.file) + L".download"), data)) {
-            dropParts();
-            Show(Failed, L"Could not save the download", L"Check that your disk is not full, then press Try again.");
-            return false;
-        }
-        before += c.bytes;
+    };
+    std::vector<std::thread> crew;
+    for (size_t i = 1; i < std::min<size_t>(changed.size(), 6); ++i) crew.emplace_back(fetch);
+    fetch();
+    for (std::thread& t : crew) t.join();
+    if (trouble != None) {
+        dropParts();
+        Log(L"stopped at " + bad);
+        if (trouble == Mismatch) Show(Failed, L"A download did not match", bad + L" is not the file Fathom signed, so nothing was installed. Press Try again.");
+        else if (trouble == Unsaved) Show(Failed, L"Could not save the download", L"Check that your disk is not full, then press Try again.");
+        else Show(Failed, L"The download did not work", L"Check your internet connection and press Try again. If it keeps failing, GitHub may be down for a moment.");
+        return false;
     }
     progress = 1.0f;
     Show(Working, L"Setting up...", L"Putting the files in place");

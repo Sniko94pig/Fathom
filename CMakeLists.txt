@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.48.29)
+set(FATHOM_VERSION 1.48.30)
 set(FATHOM_MC_VERSION 1.48.26)
 
 set(CMAKE_CXX_STANDARD 20)

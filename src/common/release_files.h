@@ -91,6 +91,8 @@ inline bool UsePatch(const Bytes& from, const Bytes& patch, uint64_t size, Bytes
 
 inline HINTERNET Session() {
     static HINTERNET net = [] {
+        DWORD most = 8;
+        InternetSetOptionW(nullptr, INTERNET_OPTION_MAX_CONNS_PER_SERVER, &most, sizeof(most));
         HINTERNET h = InternetOpenW(L"Fathom", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
         DWORD ms = 20000;
         if (h) {
