@@ -8,6 +8,8 @@ namespace launcher::art {
 
 enum Kind { Capsule = 0, Hero = 1 };
 
+const int kFortnite = -3;
+
 struct Image {
     int appId = 0;
     int kind = 0;

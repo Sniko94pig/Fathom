@@ -7,6 +7,7 @@
 #include <wininet.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -241,6 +242,41 @@ bool NewMinecraftArt(const fs::path& to) {
     return true;
 }
 
+bool NewFortniteArt(const fs::path& to) {
+    std::error_code ec, te;
+    fs::path src = to, info = to;
+    src += L".src";
+    info += L".json";
+    bool have = fs::exists(to, ec);
+    fs::file_time_type asked = fs::last_write_time(src, te);
+    if (have && !te && fs::file_time_type::clock::now() - asked < std::chrono::hours(24 * 7)) return false;
+    if (!Fetch(L"https://itunes.apple.com/lookup?id=6483539426", info, 20, true)) return false;
+    std::string url, old;
+    try {
+        std::ifstream in(info, std::ios::binary);
+        nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+        const nlohmann::json& app = j.at("results").at(0);
+        if (app.value("bundleId", std::string()) == "com.epicgames.FortniteGame") url = app.value("artworkUrl512", std::string());
+    } catch (...) {
+        url.clear();
+    }
+    fs::remove(info, ec);
+    size_t host = url.find('/', 8);
+    const std::string site = ".mzstatic.com";
+    if (url.rfind("https://", 0) != 0 || host == std::string::npos || host < 8 + site.size() || url.compare(host - site.size(), site.size(), site) != 0 ||
+        url.find_first_of("\"<> \\@") != std::string::npos)
+        return false;
+    {
+        std::ifstream in(src, std::ios::binary);
+        std::getline(in, old);
+    }
+    bool fresh = !have || old != url;
+    if (fresh && !Fetch(std::wstring(url.begin(), url.end()), to, 1000, false)) return false;
+    std::ofstream out(src, std::ios::binary | std::ios::trunc);
+    out << url;
+    return fresh;
+}
+
 bool Load(const fs::path& file, Image& img) {
     std::ifstream in(file, std::ios::binary);
     std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -299,6 +335,7 @@ using Job = std::pair<int, int>;
 
 fs::path FileOf(const fs::path& dir, const Job& j) {
     const auto& [appId, kind] = j;
+    if (appId == kFortnite) return dir / L"fortnite_icon.img";
     if (appId == -2) return dir / L"mc_bedrock_art.img";
     if (appId < 0) return dir / L"mc_java_art.img";
     return dir / (std::to_wstring(appId) + (kind == Hero ? L"_hero.jpg" : ShotCover(appId) ? L"_cover.jpg" : L"_capsule.jpg"));
@@ -337,7 +374,7 @@ bool Show(const Job& j, const fs::path& file) {
         return false;
     }
     if (img.kind == Capsule && img.appId >= 0) CropPortrait(img);
-    Shrink(img, img.kind == Hero || img.appId < 0 ? 1280 : 360);
+    Shrink(img, img.appId == kFortnite ? 256 : img.kind == Hero || img.appId < 0 ? 1280 : 360);
     Push(std::move(img));
     return true;
 }
@@ -390,9 +427,12 @@ void Run(std::vector<Job> wanted, std::wstring cacheDir, bool web) {
     if (web)
         Together(rest, 4, [&](const Job& j) {
             fs::path file = FileOf(dir, j);
-            if (j.first > 0 && FromWeb(j.first, j.second, file) && Show(j, file)) return;
+            if (j.first == kFortnite ? NewFortniteArt(file) && Show(j, file) : j.first > 0 && FromWeb(j.first, j.second, file) && Show(j, file)) return;
             if (j.first != -1) Missing(j);
         });
+    if (web && !stopping)
+        for (const Job& j : wanted)
+            if (j.first == kFortnite && std::find(rest.begin(), rest.end(), j) == rest.end() && NewFortniteArt(FileOf(dir, j))) Show(j, FileOf(dir, j));
     if (!minecraft.empty() && !stopping) {
         fs::path file = FileOf(dir, minecraft[0]);
         bool fresh = web && NewMinecraftArt(file);

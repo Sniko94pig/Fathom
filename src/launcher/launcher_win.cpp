@@ -699,6 +699,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
     for (const auto& g : games)
         if (g.appId != 0 && std::find(wantedArt.begin(), wantedArt.end(), std::make_pair(g.appId, (int)launcher::art::Hero)) == wantedArt.end())
             wantedArt.push_back({ g.appId, launcher::art::Hero });
+    wantedArt.push_back({ launcher::art::kFortnite, launcher::art::Capsule });
     auto artRank = [&games](const std::pair<int, int>& want)
     {
         for (const auto& g : games)

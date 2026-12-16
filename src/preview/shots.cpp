@@ -274,8 +274,10 @@ void LoadShotCovers(launcher::Home& home) {
         if (_dupenv_s(&dir, &len, "FATHOM_SHOT_ART") || !dir) return;
         std::string base = dir;
         free(dir);
-        for (const launcher::GameDef& g : launcher::Games()) {
-            std::string path = base + "/" + std::to_string(g.appId) + "_capsule.jpg";
+        std::vector<int> ids = {launcher::art::kFortnite};
+        for (const launcher::GameDef& g : launcher::Games()) ids.push_back(g.appId);
+        for (int id : ids) {
+            std::string path = base + "/" + (id == launcher::art::kFortnite ? "fortnite_icon.img" : std::to_string(id) + "_capsule.jpg");
             int w = 0, h = 0, n = 0;
             unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
             if (!px) continue;
@@ -291,7 +293,7 @@ void LoadShotCovers(launcher::Home& home) {
             a.tex = (ImTextureID)(intptr_t)t;
             a.w = (float)w;
             a.h = (float)h;
-            loaded[launcher::ArtKey(g.appId, launcher::art::Capsule)] = a;
+            loaded[launcher::ArtKey(id, launcher::art::Capsule)] = a;
         }
     }
     for (const auto& [k, a] : loaded) home.art[k] = a;

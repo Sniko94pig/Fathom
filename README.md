@@ -4,7 +4,7 @@ Fathom is a mod menu and game loader with a clean, minimal look, in the style of
 
 Fathom finds games installed with Steam, Epic Games, the Xbox app, GOG, the EA app, Ubisoft Connect, Battle.net, Amazon Games, the Rockstar Games Launcher and the Meta Horizon app. **Start game** opens a game through the launcher it was installed with.
 
-Game artwork is loaded from your own Steam library cache, or downloaded from Steam when it isn't there. It is kept in the `art` folder next to Fathom and is not part of this repository.
+Game artwork is loaded from your own Steam library cache, or downloaded from Steam when it isn't there. The Fortnite icon on the Maps tab comes from the App Store. It is kept in the `art` folder next to Fathom and is not part of this repository.
 
 ## Games
 

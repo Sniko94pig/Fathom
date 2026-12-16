@@ -150,9 +150,14 @@ int MapGameIndex(int g) {
     return g < 0 || g >= maps::Count ? -1 : FindGame(ids[g]);
 }
 
-const Art* Home::MapArt(int g, int kind) const {
+int MapAppId(int g) {
     int i = MapGameIndex(g);
-    return i >= 0 ? Find(Games()[i].appId, kind) : nullptr;
+    return i >= 0 ? Games()[i].appId : g == maps::Fortnite ? art::kFortnite : 0;
+}
+
+const Art* Home::MapArt(int g, int kind) const {
+    int id = MapAppId(g);
+    return id != 0 ? Find(id, kind) : nullptr;
 }
 
 void Home::Draw() {
@@ -416,7 +421,7 @@ void Home::DrawMapList() {
         ImVec2 ia(pa.x + m, pb.y - m - is), ib(ia.x + is, ia.y + is);
         int gd = MapGameIndex(g);
         if (const Art* cap = MapArt(g, art::Capsule)) Cover(dl, *cap, ia, ib, ir, IM_COL32_WHITE);
-        else if (gd >= 0 && ArtLoading(Games()[gd].appId, art::Capsule)) Loading(dl, ia, ib, ir);
+        else if (ArtLoading(MapAppId(g), art::Capsule)) Loading(dl, ia, ib, ir);
         else if (gd >= 0) Placeholder(dl, ia, ib, Games()[gd], ir);
         else {
             dl->AddRectFilled(ia, ib, White(0.10f), ir);
