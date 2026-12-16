@@ -51,7 +51,6 @@ const Kind kTfKinds[] = {
     {"Caves", PIC_CAVE, 222, 180, 120},
     {"Landmarks", PIC_FLAG, 255, 104, 124},
     {"Cannibal villages", PIC_EFFIGY, 255, 100, 100},
-    {"Plane crash spots", PIC_PLANE, 236, 236, 240},
     {"Weapons", PIC_BLADE, 255, 152, 64},
     {"Key items", PIC_KEYCARD, 90, 196, 255},
     {"Ropes", PIC_TOOLBOX, 140, 210, 110},
