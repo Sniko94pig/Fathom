@@ -725,7 +725,7 @@ int main(int argc, char** argv) {
              int gi = 0;
              _dupenv_s(&zoom, &len, "FATHOM_SHOT_GAME");
              if (zoom) {
-                 gi = std::clamp(std::atoi(zoom), 0, 2);
+                 gi = std::clamp(std::atoi(zoom), 0, launcher::maps::Count - 1);
                  std::free(zoom);
              }
              home.mapGame = gi;
