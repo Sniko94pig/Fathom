@@ -1,4 +1,4 @@
-#include "common/release_sign.h"
+#include "common/release_files.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -155,6 +155,44 @@ int Manifest(const fs::path& keyFile, const std::string& version, const fs::path
     return 0;
 }
 
+int PackFiles(const fs::path& out, const std::vector<fs::path>& files) {
+    std::error_code ec;
+    fs::create_directories(out, ec);
+    for (const fs::path& f : files) {
+        std::string name = Narrow(f.filename().wstring());
+        fathomsign::Bytes data, packed, back;
+        bool ok = fathomsign::ReadBytes(f, data) && fathomsign::Pack(data, packed) && fathomsign::Unpack(packed, data.size(), back) && back == data &&
+                  fathomsign::WriteBytes(out / fathomsign::PackName(name), packed);
+        if (!ok) {
+            std::fprintf(stderr, "could not pack %s\n", name.c_str());
+            return 1;
+        }
+        std::printf("%s %zu -> %zu\n", name.c_str(), data.size(), packed.size());
+    }
+    return 0;
+}
+
+int PatchFile(const fs::path& from, const fs::path& to, const fs::path& out) {
+    std::error_code ec;
+    fs::create_directories(out, ec);
+    std::string name = Narrow(to.filename().wstring());
+    fathomsign::Bytes a, b, patch, back;
+    bool ok = fathomsign::ReadBytes(from, a) && fathomsign::ReadBytes(to, b);
+    std::string sha = ok ? fathomsign::HashBytes(a.data(), a.size()) : std::string();
+    if (ok && a == b) {
+        std::printf("%s is the same file\n", name.c_str());
+        return 0;
+    }
+    ok = ok && fathomsign::MakePatch(a, b, patch) && fathomsign::UsePatch(a, patch, b.size(), back) && back == b &&
+         fathomsign::WriteBytes(out / fathomsign::PatchName(name, sha), patch);
+    if (!ok) {
+        std::fprintf(stderr, "could not make a patch for %s\n", name.c_str());
+        return 1;
+    }
+    std::printf("%s %zu -> %zu\n", fathomsign::PatchName(name, sha).c_str(), b.size(), patch.size());
+    return 0;
+}
+
 int Check(const fs::path& manifest, const std::vector<fs::path>& files) {
     std::vector<unsigned char> raw;
     if (!ReadAll(manifest, raw)) {
@@ -191,6 +229,11 @@ int wmain(int argc, wchar_t** argv) {
         std::vector<fs::path> files(argv + 5, argv + argc);
         return HookList(argv[2], Narrow(argv[3]), argv[4], files);
     }
+    if (cmd == L"pack" && argc >= 4) {
+        std::vector<fs::path> files(argv + 3, argv + argc);
+        return PackFiles(argv[2], files);
+    }
+    if (cmd == L"patch" && argc == 5) return PatchFile(argv[2], argv[3], argv[4]);
     if (cmd == L"verify" && argc >= 3) {
         std::vector<fs::path> files(argv + 3, argv + argc);
         return Check(argv[2], files);
@@ -199,6 +242,8 @@ int wmain(int argc, wchar_t** argv) {
                  "fathom_sign new-key <key file>\n"
                  "fathom_sign manifest <key file> <version> <list file> <files...>\n"
                  "fathom_sign hooklist <key file> <list number> <list file> <ScriptHookV_x_y.dll files...>\n"
+                 "fathom_sign pack <out folder> <files...>\n"
+                 "fathom_sign patch <old file> <new file> <out folder>\n"
                  "fathom_sign verify <list file> [files...]\n");
     return 2;
 }

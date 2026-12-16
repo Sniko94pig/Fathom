@@ -1314,7 +1314,7 @@ void Home::DrawGame() {
     Caption(dl, ImVec2(o.x + S(16), y + S(15)), g.building ? "Being built" : "Coming soon");
     Text(dl, T().regular, 13, ImVec2(o.x + S(16), y + S(40)), White(0.7f),
          g.building ? "Every page on the left shows the modules that are coming. They do not work in the game yet, so there is no Inject button."
-                    : "Fathom will get a menu for this game in a later update. Updates come through the installer.",
+                    : "Fathom will get a menu for this game in a later update.",
          w - S(32));
     bool inst = game < (int)installed.size() && installed[game];
     Row(dl, ImVec2(o.x + S(16), y + S(86)), w - S(32) - S(140) - S(24), "On this PC",
@@ -1387,10 +1387,11 @@ void Home::DrawGameCards(float y, float w, ImVec2 o, const inject::Paths& paths,
     Card(dl, c2, ImVec2(c2.x + colW, y + ch));
     Caption(dl, ImVec2(c2.x + S(16), y + S(15)), "Files");
     std::error_code ec;
-    bool hasDll = paths.found && (std::filesystem::exists(paths.dll, ec) || std::filesystem::exists(paths.bundled, ec));
+    bool hasDll = !paths.bundled.empty() && std::filesystem::exists(paths.bundled, ec);
+    if (paths.found && !paths.bundled.empty() && !hasDll) menuWanted = std::filesystem::path(paths.bundled).filename().wstring();
     Row(dl, ImVec2(c2.x + S(16), y + S(46)), colW - S(32), "Game folder", !paths.win64.empty() ? folderName : "Not found", !paths.win64.empty());
     if (!paths.win64.empty() && ImGui::IsMouseHoveringRect(ImVec2(c2.x, y + S(40)), ImVec2(c2.x + colW, y + S(66)))) Tip(Narrow(paths.win64).c_str());
-    Row(dl, ImVec2(c2.x + S(16), y + S(74)), colW - S(32), "Menu file", hasDll ? dllName : "Missing", hasDll);
+    Row(dl, ImVec2(c2.x + S(16), y + S(74)), colW - S(32), "Menu file", hasDll ? dllName : !menuWanted.empty() && !menuNote.empty() ? menuNote.c_str() : "Downloads when you need it", hasDll || menuWanted.empty() || !menuFailed);
     Row(dl, ImVec2(c2.x + S(16), y + S(102)), colW - S(32), "Settings", paths.found ? "settings.json" : "-", paths.found);
     if (gtav) {
         bool shv = (!paths.folder.empty() && std::filesystem::exists(std::filesystem::path(paths.folder) / L"ScriptHookV.dll", ec)) ||

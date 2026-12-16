@@ -60,6 +60,9 @@ struct Home {
     bool injectNow = false;
     int injectGame = 0;
     bool startNow = false;
+    std::wstring menuWanted;
+    std::string menuNote;
+    bool menuFailed = false;
     std::wstring logPath;
     std::string logTitle;
     int game = -1;

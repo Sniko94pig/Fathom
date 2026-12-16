@@ -152,10 +152,10 @@ void Menu::LoaderPage() {
             l.checkUpdates();
         if (Button("update", "Update now", ImVec2(p.x + S(24) + bw, y), ImVec2(bw, bh), Btn::Primary, ICON_DOWNLOAD,
                    l.updateReady && !l.updateBusy && (bool)l.installUpdate))
-            Ask("Update Fathom?", "Fathom closes and opens the installer. Press Update there. Only the files that changed are downloaded.", "Update",
+            Ask("Update Fathom?", "Fathom closes, updates and opens again by itself. Only what changed is downloaded.", "Update",
                 [this] {
                     loader->installUpdate();
-                    Notify("Downloading the installer\xe2\x80\xa6", ICON_DOWNLOAD);
+                    Notify("Getting the update\xe2\x80\xa6", ICON_DOWNLOAD);
                 });
     }
     {
@@ -205,7 +205,7 @@ void Menu::LoaderPage() {
                                                   l.oldBuildsSize;
         TextFit(dl, T().medium, 13.5f, ImVec2(p.x + S(16), y + S(4)), w - S(32), White(0.95f), line.c_str());
         TextFit(dl, T().regular, 12, ImVec2(p.x + S(16), y + S(24)), w - S(32), White(0.45f),
-                "Fathom keeps a copy of the older version every time it updates.");
+                "Fathom keeps what an update replaced, for the last 2 updates.");
         y += S(44) + S(8);
         if (Button("deleteold", oldBusy ? "Deleting\xe2\x80\xa6" : "Delete old builds", ImVec2(p.x + S(16), y), ImVec2(w - S(32), bh), Btn::Danger,
                    ICON_TRASH_2, !oldBusy && l.oldBuilds > 0 && (bool)l.deleteOldBuilds)) {

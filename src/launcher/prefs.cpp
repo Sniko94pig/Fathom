@@ -1,8 +1,7 @@
 #include "launcher/prefs.h"
-#include "common/release_sign.h"
+#include "common/release_files.h"
 #include <nlohmann/json.hpp>
 #include <windows.h>
-#include <wininet.h>
 #include <algorithm>
 #include <cwctype>
 #include <filesystem>
@@ -130,25 +129,10 @@ std::mutex lock;
 Status status;
 std::thread job;
 
-bool Fetch(const wchar_t* url, const wchar_t* headers, std::string& out) {
-    HINTERNET net = InternetOpenW(L"Fathom", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
-    if (!net) return false;
-    DWORD ms = 20000;
-    InternetSetOptionW(net, INTERNET_OPTION_CONNECT_TIMEOUT, &ms, sizeof(ms));
-    InternetSetOptionW(net, INTERNET_OPTION_RECEIVE_TIMEOUT, &ms, sizeof(ms));
-    bool ok = false;
-    HINTERNET h = InternetOpenUrlW(net, url, headers, headers ? (DWORD)-1 : 0,
-                                   INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_UI, 0);
-    if (h) {
-        DWORD code = 0, len = sizeof(code);
-        HttpQueryInfoW(h, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &code, &len, nullptr);
-        char buf[16384];
-        DWORD got = 0;
-        while (InternetReadFile(h, buf, sizeof(buf), &got) && got) out.append(buf, got);
-        ok = code == 200 && !out.empty();
-        InternetCloseHandle(h);
-    }
-    InternetCloseHandle(net);
+bool Fetch(const std::wstring& url, const wchar_t* headers, std::string& out) {
+    fathomsign::Bytes data;
+    bool ok = fathomsign::Download(url, headers, data, 32u << 20);
+    out.assign(data.begin(), data.end());
     return ok;
 }
 
@@ -202,7 +186,7 @@ void DownloadJob() {
     ok = entry != release.files.end();
     if (ok) {
         std::wstring url = L"https://github.com/Sniko94pig/Fathom/releases/download/v" + std::wstring(release.version.begin(), release.version.end()) + L"/FathomSetup.exe";
-        ok = Fetch(url.c_str(), nullptr, body) && fathomsign::BytesMatch(body, entry->second);
+        ok = Fetch(url, nullptr, body) && fathomsign::BytesMatch(body, entry->second);
     }
     std::wstring file;
     if (ok && body.size() > 100000 && body[0] == 'M' && body[1] == 'Z') {

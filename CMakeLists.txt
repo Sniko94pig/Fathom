@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(fathom LANGUAGES C CXX)
-set(FATHOM_VERSION 1.48.28)
+set(FATHOM_VERSION 1.48.29)
 set(FATHOM_MC_VERSION 1.48.26)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -139,6 +139,7 @@ if(WIN32)
     src/launcher/map_places.cpp
     src/launcher/map_info.cpp
     src/launcher/prefs.cpp
+    src/launcher/menu_files.cpp
     src/launcher/live.cpp
     ${SN1}/core/sn1_features.cpp
     ${SOTF}/core/sotf_features.cpp
@@ -165,13 +166,13 @@ if(WIN32)
   set_target_properties(fathom_launcher PROPERTIES OUTPUT_NAME Fathom)
   target_include_directories(fathom_launcher PRIVATE ${SN1} ${SOTF} ${MC} ${UK} ${GD} ${BL3} ${GTAV} ${CP} ${FNAF1} ${GTAG} ${TOTF} ${S1} ${CCK} ${MCBE} ${TF} ${SOON_DIRS})
   target_compile_definitions(fathom_launcher PRIVATE NOMINMAX _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING FATHOM_VERSION="${FATHOM_VERSION}")
-  target_link_libraries(fathom_launcher PRIVATE fathom_ui d3d12 dxgi d3dcompiler dwmapi urlmon ole32 wininet advapi32 bcrypt version)
+  target_link_libraries(fathom_launcher PRIVATE fathom_ui d3d12 dxgi d3dcompiler dwmapi urlmon ole32 wininet advapi32 bcrypt version cabinet msdelta)
 
   add_executable(fathom_setup WIN32 src/setup/setup.cpp src/setup/setup.rc)
   set_target_properties(fathom_setup PROPERTIES OUTPUT_NAME FathomSetup)
   target_compile_definitions(fathom_setup PRIVATE NOMINMAX UNICODE _UNICODE)
   target_include_directories(fathom_setup PRIVATE ${json_SOURCE_DIR}/include)
-  target_link_libraries(fathom_setup PRIVATE urlmon wininet shell32 ole32 uuid advapi32 dwmapi gdiplus bcrypt)
+  target_link_libraries(fathom_setup PRIVATE wininet shell32 ole32 uuid advapi32 dwmapi gdiplus bcrypt cabinet msdelta)
   if(MSVC)
     set_property(TARGET fathom_setup PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
   endif()
@@ -179,7 +180,7 @@ if(WIN32)
   add_executable(fathom_sign tools/sign/fathom_sign.cpp)
   target_include_directories(fathom_sign PRIVATE src)
   target_compile_definitions(fathom_sign PRIVATE NOMINMAX UNICODE _UNICODE)
-  target_link_libraries(fathom_sign PRIVATE bcrypt)
+  target_link_libraries(fathom_sign PRIVATE bcrypt cabinet msdelta wininet)
 
   add_library(fathom_loader SHARED ${SN2}/loader/version.cpp ${SN2}/loader/version.def)
   set_target_properties(fathom_loader PROPERTIES OUTPUT_NAME version)

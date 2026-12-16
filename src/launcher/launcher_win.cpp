@@ -25,6 +25,7 @@
 #include "core/mcbe_features.h"
 #include "core/theforest_features.h"
 #include "launcher/prefs.h"
+#include "launcher/menu_files.h"
 #include "launcher/backups.h"
 #include "ui/icons.h"
 #include "ui/atlas.h"
@@ -1090,13 +1091,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             {
                 updateAsked = true;
                 menu.Ask("Update available",
-                    "Fathom " + us.latest + " is out. You have " + loader.version + ". Update now? Fathom closes and the installer opens.",
+                    "Fathom " + us.latest + " is out. You have " + loader.version + ". Update now? Fathom closes, updates and opens again by itself.",
                     "Update", [&] { downloading = true; launcher::update::Download(); });
             }
             loader.updateBusy = us.busy;
             loader.updateReady = us.checked && us.newer;
             if (downloading)
-                loader.updateText = us.busy ? "Downloading the installer\xe2\x80\xa6" : us.installerReady ? "Opening the installer\xe2\x80\xa6" : "The download did not work. Try again later.";
+                loader.updateText = us.busy ? "Getting the update\xe2\x80\xa6" : us.installerReady ? "Updating\xe2\x80\xa6" : "The download did not work. Try again later.";
             else if (us.busy)
                 loader.updateText = "Checking for updates\xe2\x80\xa6";
             else if (us.failed)
@@ -1108,7 +1109,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 downloading = false;
                 if (us.installerReady)
                 {
-                    ShellExecuteW(nullptr, L"open", us.installer.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    std::error_code ec;
+                    std::wstring args = L"--update";
+                    if (std::filesystem::exists(std::filesystem::path(ExeDir()) / L"Uninstall Fathom.exe", ec))
+                        args += L" --dir \"" + ExeDir() + L"\"";
+                    ShellExecuteW(nullptr, L"open", us.installer.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
                     done = true;
                 }
             }
@@ -1353,7 +1358,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                     home.mcStep = "Setting up\xe2\x80\xa6";
                     mcWorkerDone = false;
                     mcWorker = std::thread([&] {
-                        mcResult = launcher::mclink::Prepare(mcJar, mcAgent, nullptr);
+                        std::string error;
+                        mcResult = launcher::mclink::Profile();
+                        if (launcher::menufiles::Ensure(mcJar.filename().wstring(), error))
+                            mcResult = launcher::mclink::Prepare(mcJar, mcAgent, nullptr);
+                        else
+                            mcResult.error = error;
                         mcWorkerDone = true;
                     });
                 }
@@ -1366,6 +1376,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                 else
                     menu.Notify(std::string("Start ") + sg.name + " from its launcher", ICON_INFO);
             }
+        }
+        if (!home.menuWanted.empty())
+        {
+            launcher::menufiles::Status ms = launcher::menufiles::Get(home.menuWanted);
+            home.menuFailed = ms.state == launcher::menufiles::State::Failed;
+            home.menuNote = ms.state == launcher::menufiles::State::Getting ? "Downloading " + std::to_string((int)(ms.part * 100.0f)) + "%"
+                          : home.menuFailed ? "Could not download, check your internet" : "Downloading";
+            launcher::menufiles::Prefetch(home.menuWanted);
+            home.menuWanted.clear();
+        }
+        if (home.mcBusy && !mcWorkerDone)
+        {
+            launcher::menufiles::Status ms = launcher::menufiles::Get(mcJar.filename().wstring());
+            home.mcStep = ms.state == launcher::menufiles::State::Getting ? "Downloading " + std::to_string((int)(ms.part * 100.0f)) + "%" : "Setting up\xe2\x80\xa6";
         }
         if (home.mcBusy && mcWorkerDone)
         {
@@ -1556,6 +1580,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
                         gameinject::BackupSaves(gameinject::kTheForest, paths);
                     else
                         inject::BackupSaves();
+                }
+                workerOk = false;
+                if (paths.found && !launcher::menufiles::Ensure(std::filesystem::path(paths.bundled).filename().wstring(), workerResult))
+                {
+                    workerDone = true;
+                    return;
                 }
                 workerResult = target == 1 ? gameinject::Inject(gameinject::kSubnautica, paths, workerOk, key)
                              : target == 2 ? gameinject::Inject(gameinject::kSonsOfTheForest, paths, workerOk, key)
@@ -1784,6 +1814,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
         g_frameIndex++;
     }
 
+    launcher::menufiles::Stop();
     if (worker.joinable())
         worker.join();
     hookWatchStop = true;
