@@ -69,6 +69,7 @@ struct Entry {
     bool inventory = false;
     bool pickup = false;
     bool pickupMp = false;
+    int max = 0;
 };
 
 enum class Where { Inventory, World, Craft, Remove, Wear, Prop };
@@ -125,6 +126,8 @@ bool propsPublished = false;
 int propTries = 0;
 double nextPropTry = 0;
 std::deque<int> pendingProps;
+std::deque<std::pair<int, int>> pendingAll;
+int allAdded = 0, allFailed = 0;
 double nextProp = 0;
 std::atomic<bool> hud{false};
 
@@ -189,7 +192,8 @@ bool BuildList(const tf::World& w) {
         if (e.id <= 0 || raw.empty() || (type & kStory)) continue;
         e.name = Pretty(raw);
         e.category = Category(type);
-        e.inventory = itMax.Get<int>(it, -1) >= 0 && (!views || HasKey(views, e.id));
+        e.max = itMax.Get<int>(it, -1);
+        e.inventory = e.max >= 0 && (!views || HasKey(views, e.id));
         e.pickup = un::Alive(itPickup.Ref(it));
         e.pickupMp = un::Alive(itPickupMp.Ref(it));
         if (!e.inventory && !e.pickup && !e.pickupMp) continue;
@@ -476,7 +480,8 @@ bool Resolve() { return dbItems.ok() && itId.ok() && invAdd.ok(); }
 
 bool Supported(const std::string& id) {
     static const std::unordered_set<std::string> ids = {"add_items",       "spawner",  "free_crafting",  "remove_items",     "clear_inventory",
-                                                        "clothing",        "spawn_props", "crosshair",   "crosshair_size",   "crosshair_opacity"};
+                                                        "clothing",        "spawn_props", "crosshair",   "crosshair_size",   "crosshair_opacity",
+                                                        "add_all_items"};
     return ids.count(id) != 0;
 }
 
@@ -498,6 +503,7 @@ void Tick(const Ctx& c) {
         hud = false;
         pendingSpawns.clear();
         pendingProps.clear();
+        pendingAll.clear();
         pendingWear = -1;
         if (!owned.empty()) {
             owned.clear();
@@ -567,10 +573,24 @@ void Tick(const Ctx& c) {
             pendingProps.pop_front();
         }
     }
+    if (!pendingAll.empty()) {
+        for (int i = 0; i < 6 && !pendingAll.empty(); ++i) {
+            auto [id, amount] = pendingAll.front();
+            pendingAll.pop_front();
+            if (AddToInventory(c.w->inventory, id, amount)) ++allAdded;
+            else ++allFailed;
+        }
+        if (pendingAll.empty()) {
+            nextOwned = 0;
+            std::string msg = "Added " + std::to_string(allAdded) + " items";
+            if (allFailed > 0) msg += ", " + std::to_string(allFailed) + " had no room";
+            c.Note(msg);
+        }
+    }
     if (!pendingSpawns.empty() && c.now >= nextSpawn) {
         bool mp = c.w->session != core::Session::Solo;
-        nextSpawn = c.now + (mp ? 0.1 : 0.05);
-        for (int i = 0; i < (mp ? 1 : 3) && !pendingSpawns.empty(); ++i) {
+        nextSpawn = c.now + (mp ? 0.04 : 0.0);
+        for (int i = 0; i < (mp ? 2 : 8) && !pendingSpawns.empty(); ++i) {
             Request r = pendingSpawns.front();
             pendingSpawns.pop_front();
             SpawnOne(*c.w, r.id, r.amount);
@@ -583,13 +603,25 @@ void Release(const Ctx& c) {
     hud = false;
     pendingSpawns.clear();
     pendingProps.clear();
+    pendingAll.clear();
     pendingWear = -1;
 }
 
 void Action(const std::string& id, const Ctx& c) {
-    if (id != "clear_inventory") return;
+    if (id != "clear_inventory" && id != "add_all_items") return;
     if (!c.ready() || c.w->dead || !listed) {
         c.Note("Load a save first");
+        return;
+    }
+    if (id == "add_all_items") {
+        if (!pendingAll.empty()) {
+            c.Note("Still adding items");
+            return;
+        }
+        allAdded = allFailed = 0;
+        for (const Entry& e : entries)
+            if (e.inventory) pendingAll.push_back({e.id, std::clamp(e.max, 1, 100)});
+        if (pendingAll.empty()) c.Note("No items found");
         return;
     }
     int kinds = ClearInventory(c.w->inventory);

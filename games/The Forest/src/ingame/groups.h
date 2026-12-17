@@ -24,6 +24,7 @@ TF_GROUP(tfworld)
 TF_GROUP(tfitems)
 TF_GROUP(tfmore)
 TF_GROUP(tfnpc)
+TF_GROUP(tficons)
 
 namespace tfitems {
 void Wire(core::Model& m, std::mutex& lock);

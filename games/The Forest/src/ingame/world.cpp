@@ -1,9 +1,23 @@
 #include "ingame/groups.h"
+#include "ingame/overlay.h"
 #include "ui/icons.h"
+#include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
 
 namespace tfworld {
 
@@ -49,7 +63,7 @@ un::Fn rbSetVel("UnityEngine.Rigidbody", "set_velocity", 1);
 un::Fn goSend("UnityEngine.GameObject", "SendMessage", {"System.String"});
 
 const char* const kRows[] = {"time_hour", "set_time",  "freeze_time", "day_speed", "game_speed",
-                             "start_rain", "stop_rain", "no_rain",     "save_game", "map"};
+                             "start_rain", "stop_rain", "no_rain",     "save_game", "map",       "teleport_home"};
 
 struct StaticF {
     bool held = false;
@@ -83,6 +97,71 @@ bool placesDirty = false, markersDirty = false, undoDirty = false;
 std::atomic<bool> mapVisible{false};
 double nextPlaces = 0, nextMarkers = 0, nextRainCheck = 0;
 int placeTries = 0;
+
+un::Fn resFindAll("UnityEngine.Resources", "FindObjectsOfTypeAll", {"System.Type"});
+un::Fd mdWorldMap("TheForest.Items.World.CaveMapDrawer", "_worldMap");
+un::Fd mdMesh("TheForest.Items.World.CaveMapDrawer", "_targetMeshFilter");
+un::Fd mdPin("TheForest.Items.World.CaveMapDrawer", "_playerPositionPin");
+un::Fd mdXmin("TheForest.Items.World.CaveMapDrawer", "_mapXmin");
+un::Fd mdXmax("TheForest.Items.World.CaveMapDrawer", "_mapXmax");
+un::Fd mdZmax("TheForest.Items.World.CaveMapDrawer", "_mapZmax");
+un::Fn matTex("UnityEngine.Material", "get_mainTexture", 0);
+un::Fn matScale("UnityEngine.Material", "get_mainTextureScale", 0);
+un::Fn matOffset("UnityEngine.Material", "get_mainTextureOffset", 0);
+un::Fn texW("UnityEngine.Texture", "get_width", 0);
+un::Fn texH("UnityEngine.Texture", "get_height", 0);
+un::Fn mfMesh("UnityEngine.MeshFilter", "get_sharedMesh", 0);
+un::Fn meshVerts("UnityEngine.Mesh", "get_vertices", 0);
+un::Fn meshUv("UnityEngine.Mesh", "get_uv", 0);
+un::Fn compTr("UnityEngine.Component", "get_transform", 0);
+un::Fn trParent("UnityEngine.Transform", "get_parent", 0);
+un::Fn trPoint("UnityEngine.Transform", "TransformPoint", {"UnityEngine.Vector3"});
+un::Fn trInvPoint("UnityEngine.Transform", "InverseTransformPoint", {"UnityEngine.Vector3"});
+un::Fn rtGet("UnityEngine.RenderTexture", "GetTemporary", {"System.Int32", "System.Int32"});
+un::Fn rtRelease("UnityEngine.RenderTexture", "ReleaseTemporary", 1);
+un::Fn rtActive("UnityEngine.RenderTexture", "get_active", 0);
+un::Fn rtSetActive("UnityEngine.RenderTexture", "set_active", 1);
+un::Fn gfxBlit("UnityEngine.Graphics", "Blit", {"UnityEngine.Texture", "UnityEngine.RenderTexture"});
+un::Fn texRead("UnityEngine.Texture2D", "ReadPixels", {"UnityEngine.Rect", "System.Int32", "System.Int32", "System.Boolean"});
+un::Fn texPixels("UnityEngine.Texture2D", "GetPixels32", 0);
+
+const float kWest = -1305.252f, kEast = 1443.252f, kSouth = -1708.0f, kNorth = 1470.557f;
+const int kPicW = 2048;
+const char* const kPicVersion = "1";
+
+struct Vec2 {
+    float x = 0, y = 0;
+};
+
+struct URect {
+    float x, y, w, h;
+};
+
+struct PicJob {
+    std::vector<uint8_t> src;
+    int sw = 0, sh = 0;
+    float tl[2], dx[2], dy[2];
+    int pw = 0, ph = 0;
+    std::wstring folder;
+    std::atomic<int> state{0};
+};
+
+std::shared_ptr<PicJob> picJob;
+int picTries = 0, picW = 0, picH = 0;
+double nextPic = 0;
+bool picDone = false, picCalib = false, picChecked = false;
+
+struct Home {
+    std::string name;
+    Vec3 pos;
+};
+
+const char* const kHomePage = "list_homes";
+std::vector<Home> homes;
+bool homesDirty = false;
+std::atomic<bool> homesWanted{false};
+double nextHomes = 0;
+std::vector<int> homeQueue;
 
 bool Flag(un::Fn& fn, bool fallback = false) { return fn.ok() ? fn.Bool(nullptr, {}, fallback) : fallback; }
 
@@ -231,6 +310,348 @@ void DoTeleport(const Ctx& c, const Teleport& t) {
     MoveTo(c, target, toCave);
 }
 
+bool FileThere(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+bool ReadVersion(const std::wstring& folder, int& w, int& h) {
+    std::ifstream in(folder + L"\\map.ver");
+    std::string v;
+    if (!(in >> v >> w >> h)) return false;
+    return v == kPicVersion && w > 64 && h > 64 && FileThere(folder + L"\\map.png");
+}
+
+void PngSink(void* ctx, void* data, int size) { ((std::string*)ctx)->append((const char*)data, (size_t)size); }
+
+void Sample(const PicJob& j, float u, float v, uint8_t* out) {
+    u -= std::floor(u);
+    v -= std::floor(v);
+    float fx = u * j.sw - 0.5f, fy = v * j.sh - 0.5f;
+    int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
+    float ax = fx - x0, ay = fy - y0;
+    auto at = [&](int x, int y) {
+        x = (x % j.sw + j.sw) % j.sw;
+        y = (y % j.sh + j.sh) % j.sh;
+        return &j.src[((size_t)y * j.sw + x) * 4];
+    };
+    const uint8_t *p00 = at(x0, y0), *p10 = at(x0 + 1, y0), *p01 = at(x0, y0 + 1), *p11 = at(x0 + 1, y0 + 1);
+    float c[4];
+    for (int k = 0; k < 4; ++k)
+        c[k] = (p00[k] * (1 - ax) + p10[k] * ax) * (1 - ay) + (p01[k] * (1 - ax) + p11[k] * ax) * ay;
+    float a = c[3] / 255.0f;
+    const float paper[3] = {214.0f, 199.0f, 166.0f};
+    for (int k = 0; k < 3; ++k) out[k] = (uint8_t)std::clamp(c[k] * a + paper[k] * (1 - a) + 0.5f, 0.0f, 255.0f);
+    out[3] = 255;
+}
+
+void RunPicJob(std::shared_ptr<PicJob> j) {
+    std::vector<uint8_t> px((size_t)j->pw * j->ph * 4);
+    double sum = 0, sum2 = 0;
+    for (int y = 0; y < j->ph; ++y) {
+        float fy = (y + 0.5f) / j->ph;
+        for (int x = 0; x < j->pw; ++x) {
+            float fx = (x + 0.5f) / j->pw;
+            float u = j->tl[0] + j->dx[0] * fx + j->dy[0] * fy;
+            float v = j->tl[1] + j->dx[1] * fx + j->dy[1] * fy;
+            uint8_t* o = &px[((size_t)y * j->pw + x) * 4];
+            Sample(*j, u, v, o);
+            double g = (o[0] + o[1] + o[2]) / 3.0;
+            sum += g;
+            sum2 += g * g;
+        }
+    }
+    double n = (double)j->pw * j->ph;
+    double var = sum2 / n - (sum / n) * (sum / n);
+    if (var < 20.0) {
+        j->state = 3;
+        return;
+    }
+    std::string png;
+    if (!stbi_write_png_to_func(&PngSink, &png, j->pw, j->ph, 4, px.data(), j->pw * 4) || png.size() < 1000) {
+        j->state = 3;
+        return;
+    }
+    std::wstring path = j->folder + L"\\map.png";
+    std::wstring tmp = path + L".part";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(png.data(), (std::streamsize)png.size());
+        if (!out) {
+            j->state = 3;
+            return;
+        }
+    }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmp.c_str());
+        j->state = 3;
+        return;
+    }
+    std::ofstream ver(j->folder + L"\\map.ver", std::ios::trunc);
+    ver << kPicVersion << " " << j->pw << " " << j->ph;
+    j->state = 2;
+}
+
+bool FitUv(const std::vector<Vec3>& verts, const std::vector<Vec2>& uvs, int ax, int bx, float cu[3], float cv[3]) {
+    double m[3][3] = {}, ru[3] = {}, rv[3] = {};
+    auto comp = [](const Vec3& p, int i) { return i == 0 ? p.x : i == 1 ? p.y : p.z; };
+    size_t n = std::min(verts.size(), uvs.size());
+    for (size_t i = 0; i < n; ++i) {
+        double r[3] = {comp(verts[i], ax), comp(verts[i], bx), 1.0};
+        for (int a = 0; a < 3; ++a) {
+            for (int b = 0; b < 3; ++b) m[a][b] += r[a] * r[b];
+            ru[a] += r[a] * uvs[i].x;
+            rv[a] += r[a] * uvs[i].y;
+        }
+    }
+    double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                 m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (std::fabs(det) < 1e-9) return false;
+    auto solve = [&](const double rhs[3], float out[3]) {
+        for (int k = 0; k < 3; ++k) {
+            double t[3][3];
+            std::memcpy(t, m, sizeof(t));
+            for (int a = 0; a < 3; ++a) t[a][k] = rhs[a];
+            double d = t[0][0] * (t[1][1] * t[2][2] - t[1][2] * t[2][1]) - t[0][1] * (t[1][0] * t[2][2] - t[1][2] * t[2][0]) +
+                       t[0][2] * (t[1][0] * t[2][1] - t[1][1] * t[2][0]);
+            out[k] = (float)(d / det);
+        }
+    };
+    solve(ru, cu);
+    solve(rv, cv);
+    double err = 0;
+    for (size_t i = 0; i < n; ++i) {
+        float a = comp(verts[i], ax), b = comp(verts[i], bx);
+        err = std::max(err, (double)std::fabs(cu[0] * a + cu[1] * b + cu[2] - uvs[i].x));
+        err = std::max(err, (double)std::fabs(cv[0] * a + cv[1] * b + cv[2] - uvs[i].y));
+    }
+    return err < 0.02 && std::isfinite(cu[0]) && std::isfinite(cv[0]);
+}
+
+template <class T>
+std::vector<T> ReadArray(Object* arr) {
+    std::vector<T> out;
+    size_t n = mono::Length(arr);
+    if (!arr || n == 0 || n > 200000) return out;
+    const T* d = (const T*)mono::Data(arr, (int)sizeof(T));
+    if (d) out.assign(d, d + n);
+    return out;
+}
+
+bool StartPicture() {
+    const std::wstring& folder = tf::Folder();
+    if (folder.empty()) return false;
+    un::Class* dc = un::Cls("TheForest.Items.World.CaveMapDrawer");
+    Object* type = dc ? un::TypeOf(dc) : nullptr;
+    Object* arr = type && resFindAll.ok() ? resFindAll.Call(nullptr, {type}) : nullptr;
+    Object* drawer = nullptr;
+    for (Object* o : un::ArrayItems(arr))
+        if (un::Alive(o) && un::Alive(mdWorldMap.Ref(o)) && un::Alive(mdMesh.Ref(o)) && un::Alive(mdPin.Ref(o))) {
+            drawer = o;
+            break;
+        }
+    if (!drawer) return false;
+    Object* mat = mdWorldMap.Ref(drawer);
+    Object* tex = matTex.Call(mat);
+    if (!un::Alive(tex)) return false;
+    Vec2 tScale = matScale.Val<Vec2>(mat, {}, Vec2{1, 1});
+    Vec2 tOffset = matOffset.Val<Vec2>(mat, {}, Vec2{0, 0});
+    Object* mf = mdMesh.Ref(drawer);
+    Object* mesh = mfMesh.Call(mf);
+    Object* mfTr = compTr.Call(mf);
+    Object* pinTr = mdPin.Ref(drawer);
+    Object* pinParent = un::Alive(pinTr) ? trParent.Call(pinTr) : nullptr;
+    if (!un::Alive(mesh) || !un::Alive(mfTr) || !un::Alive(pinParent)) return false;
+    std::vector<Vec3> verts = ReadArray<Vec3>(meshVerts.Call(mesh));
+    std::vector<Vec2> uvs = ReadArray<Vec2>(meshUv.Call(mesh));
+    if (verts.size() < 3 || uvs.size() != verts.size()) return false;
+    Vec3 lo = verts[0], hi = verts[0];
+    for (const Vec3& v : verts) {
+        lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+        hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+    }
+    float ext[3] = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+    int flat = ext[0] <= ext[1] && ext[0] <= ext[2] ? 0 : ext[1] <= ext[2] ? 1 : 2;
+    int ax = flat == 0 ? 1 : 0, bx = flat == 2 ? 1 : 2;
+    float cu[3], cv[3];
+    if (!FitUv(verts, uvs, ax, bx, cu, cv)) {
+        LOG("map picture: the paper map has an unexpected shape");
+        return false;
+    }
+    float xa = mdXmin.Get<float>(drawer, 0), xb = mdXmax.Get<float>(drawer, 0), zb = mdZmax.Get<float>(drawer, 0);
+    if (!(std::fabs(xa - xb) > 500.0f)) {
+        xa = kEast;
+        xb = kWest;
+    }
+    if (!(zb > 500.0f)) zb = kNorth;
+    const float za = kSouth;
+    auto uvAt = [&](float x, float z, float out[2]) {
+        float tx = std::fabs(x - xa) / std::fabs(xa - xb), tz = std::fabs(z - za) / std::fabs(za - zb);
+        Vec3 local{0.5f - tx, -0.5f + tz, 0.0f};
+        Vec3 world = trPoint.Val<Vec3>(pinParent, {&local}, Vec3{});
+        Vec3 ml = trInvPoint.Val<Vec3>(mfTr, {&world}, Vec3{});
+        auto comp = [&](int i) { return i == 0 ? ml.x : i == 1 ? ml.y : ml.z; };
+        float a = comp(ax), b = comp(bx);
+        float u = cu[0] * a + cu[1] * b + cu[2], v = cv[0] * a + cv[1] * b + cv[2];
+        out[0] = u * tScale.x + tOffset.x;
+        out[1] = v * tScale.y + tOffset.y;
+    };
+    float west = std::min(xa, xb), east = std::max(xa, xb);
+    float tl[2], tr[2], bl[2];
+    uvAt(west, zb, tl);
+    uvAt(east, zb, tr);
+    uvAt(west, za, bl);
+    for (float f : {tl[0], tl[1], tr[0], tr[1], bl[0], bl[1]})
+        if (!std::isfinite(f) || std::fabs(f) > 8.0f) return false;
+    if (std::hypot(tr[0] - tl[0], tr[1] - tl[1]) < 0.05f || std::hypot(bl[0] - tl[0], bl[1] - tl[1]) < 0.05f) return false;
+    int tw = texW.ValV<int>(tex, {}, 0), th = texH.ValV<int>(tex, {}, 0);
+    if (tw < 64 || th < 64) return false;
+    float k = std::min(1.0f, 2048.0f / (float)std::max(tw, th));
+    int rw = std::max(64, (int)(tw * k)), rh = std::max(64, (int)(th * k));
+    Object* rt = rtGet.Call(nullptr, {&rw, &rh});
+    if (!un::Alive(rt)) return false;
+    Object* prev = rtActive.Call(nullptr);
+    bool blitted = false;
+    gfxBlit.Call(nullptr, {tex, rt}, &blitted);
+    rtSetActive.Call(nullptr, {rt});
+    un::Class* t2c = un::Cls("UnityEngine.Texture2D");
+    mono::Method* ctor = t2c ? mono::FindMethod(t2c, ".ctor", std::vector<std::string>{"System.Int32", "System.Int32"}) : nullptr;
+    Object* t2 = t2c && ctor ? mono::New(t2c) : nullptr;
+    bool made = false;
+    if (t2) {
+        void* args[2] = {&rw, &rh};
+        mono::Invoke(ctor, t2, args, &made);
+    }
+    std::vector<uint8_t> src;
+    if (blitted && made) {
+        URect r{0, 0, (float)rw, (float)rh};
+        int zero = 0;
+        uint8_t mips = 0;
+        bool read = false;
+        texRead.Call(t2, {&r, &zero, &zero, &mips}, &read);
+        Object* pix = read ? texPixels.Call(t2) : nullptr;
+        size_t n = mono::Length(pix);
+        if (n == (size_t)rw * rh) {
+            const uint8_t* d = (const uint8_t*)mono::Data(pix, 4);
+            if (d) src.assign(d, d + n * 4);
+        }
+    }
+    rtSetActive.Call(nullptr, {un::Alive(prev) ? prev : nullptr});
+    rtRelease.Call(nullptr, {rt});
+    if (t2) un::Destroy(t2);
+    if (src.empty()) return false;
+    auto job = std::make_shared<PicJob>();
+    job->src = std::move(src);
+    job->sw = rw;
+    job->sh = rh;
+    for (int i = 0; i < 2; ++i) {
+        job->tl[i] = tl[i];
+        job->dx[i] = tr[i] - tl[i];
+        job->dy[i] = bl[i] - tl[i];
+    }
+    job->pw = kPicW;
+    job->ph = (int)std::lround(kPicW * (zb - za) / (east - west));
+    job->folder = folder;
+    job->state = 1;
+    picJob = job;
+    std::thread([job] { RunPicJob(job); }).detach();
+    return true;
+}
+
+void SetPicture(int w, int h) {
+    picW = w;
+    picH = h;
+    picCalib = true;
+}
+
+void StepPicture(const Ctx& c) {
+    if (picDone) return;
+    if (!picChecked) {
+        picChecked = true;
+        int w = 0, h = 0;
+        if (!tf::Folder().empty() && ReadVersion(tf::Folder(), w, h)) {
+            SetPicture(w, h);
+            picDone = true;
+            return;
+        }
+    }
+    if (picJob) {
+        int st = picJob->state.load();
+        if (st == 1) return;
+        if (st == 2) {
+            SetPicture(picJob->pw, picJob->ph);
+            overlay::ReloadMap();
+            LOG("map picture saved from the game's map (%dx%d)", picJob->pw, picJob->ph);
+            picDone = true;
+        } else {
+            LOG("map picture could not be made");
+            nextPic = c.now + 10.0;
+        }
+        picJob.reset();
+        return;
+    }
+    if (!c.ready() || c.w->dead || c.now < nextPic) return;
+    if (picTries >= 6) {
+        picDone = true;
+        LOG("map picture: the game's map was not found");
+        return;
+    }
+    ++picTries;
+    nextPic = c.now + 5.0;
+    StartPicture();
+}
+
+std::string HomeName(Object* trigger) {
+    Object* tr = compTr.Call(trigger);
+    std::string best;
+    for (int i = 0; i < 8 && un::Alive(tr); ++i) {
+        std::string n = un::Name(tr);
+        if (n.find("(Clone)") != std::string::npos || n.find("Built") != std::string::npos) best = n;
+        tr = trParent.Call(tr);
+    }
+    if (best.empty()) best = "Shelter";
+    std::string low;
+    for (char ch : best) low += (char)std::tolower((unsigned char)ch);
+    auto has = [&](const char* w) { return low.find(w) != std::string::npos; };
+    if (has("chatel")) return "Tree house platform";
+    if (has("treehouse") || has("tree_house")) return "Tree house";
+    if (has("cabinmed") || has("cabin_med") || has("medcabin")) return "Small log cabin";
+    if (has("cabin")) return "Log cabin";
+    if (has("houseboat")) return "Houseboat";
+    if (has("leaf")) return "Leaf shelter";
+    if (has("temp")) return "Temporary shelter";
+    if (has("yacht")) return "Yacht";
+    if (has("bed")) return "Bed";
+    if (has("shelter")) return "Shelter";
+    return "Home";
+}
+
+void ReadHomes() {
+    un::Class* sc = un::Cls("ShelterTrigger");
+    std::vector<Home> found;
+    if (sc)
+        for (Object* t : un::FindAll(sc)) {
+            if (found.size() >= 200) break;
+            Vec3 p = un::Position(t);
+            if (!un::Finite(p)) continue;
+            found.push_back({HomeName(t), p});
+        }
+    std::sort(found.begin(), found.end(), [](const Home& a, const Home& b) {
+        if (a.name != b.name) return a.name < b.name;
+        if (a.pos.x != b.pos.x) return a.pos.x < b.pos.x;
+        return a.pos.z < b.pos.z;
+    });
+    homes = std::move(found);
+    homesDirty = true;
+}
+
+void GoHome(const Ctx& c, int index) {
+    if (index < 0 || index >= (int)homes.size()) {
+        c.Note("That home is gone");
+        return;
+    }
+    Vec3 p = homes[index].pos;
+    DoTeleport(c, Teleport{p.x, -p.z, p.y + 0.3f, true, false});
+    c.Note("Teleported home");
+}
+
 void AddPlace(std::vector<core::Location>& out, const std::string& name, Vec3 p, const char* icon) {
     if (!un::Finite(p) || (p.x == 0 && p.y == 0 && p.z == 0)) return;
     out.push_back({name, p.x, -p.z, p.y, icon});
@@ -339,7 +760,12 @@ void Tick(const Ctx& c) {
     }
     DaySpeed(c);
     EngineSpeedTick(c);
+    StepPicture(c);
     if (!c.ready()) {
+        if (!homes.empty()) {
+            homes.clear();
+            homesDirty = true;
+        }
         if (!places.empty()) {
             places.clear();
             placesDirty = true;
@@ -355,16 +781,25 @@ void Tick(const Ctx& c) {
         placeTries = 0;
         std::lock_guard<std::mutex> g(qLock);
         teleports.clear();
+        homeQueue.clear();
         return;
     }
     NoRain(c);
     std::vector<Teleport> todo;
+    std::vector<int> goHomes;
     {
         std::lock_guard<std::mutex> g(qLock);
         todo.swap(teleports);
+        goHomes.swap(homeQueue);
     }
     if (!c.w->dead)
         for (const Teleport& t : todo) DoTeleport(c, t);
+    if ((c.menuOpen || !goHomes.empty()) && c.now >= nextHomes) {
+        nextHomes = c.now + 3.0;
+        ReadHomes();
+    }
+    if (!c.w->dead)
+        for (int i : goHomes) GoHome(c, i);
     if (places.empty() && placeTries < 20 && c.now >= nextPlaces) {
         nextPlaces = c.now + 3.0;
         ++placeTries;
@@ -417,10 +852,23 @@ void Wire(core::Model& m, std::mutex& lock) {
         std::lock_guard<std::mutex> g(qLock);
         if (teleports.size() < 8) teleports.push_back({0, 0, 0, false, true});
     };
+    core::ListPage hp;
+    hp.page = kHomePage;
+    hp.action = "Go";
+    hp.icon = ICON_HOUSE;
+    hp.rowIcon = ICON_HOUSE;
+    hp.empty = "No homes yet. Build a shelter, cabin or tree house you can sleep in";
+    hp.maxAmount = 1;
+    hp.categories = {"Homes"};
+    hp.run = [](const core::Item& it, int) {
+        int i = std::atoi(it.id.c_str());
+        std::lock_guard<std::mutex> g(qLock);
+        if (homeQueue.size() < 4) homeQueue.push_back(i);
+    };
+    m.lists.push_back(std::move(hp));
 }
 
 void Publish(core::Model& m, const tf::World& w) {
-    (void)w;
     mapVisible = m.mapVisible;
     if (placesDirty) {
         m.places = places;
@@ -433,6 +881,35 @@ void Publish(core::Model& m, const tf::World& w) {
     if (undoDirty) {
         m.canUndoTeleport = undoSpot.valid;
         undoDirty = false;
+    }
+    if (picCalib) {
+        picCalib = false;
+        m.calibPoints = 2;
+        m.calibU[0] = 0;
+        m.calibV[0] = 0;
+        m.calibU[1] = (float)picW;
+        m.calibV[1] = (float)picH;
+        m.calibX[0] = kWest;
+        m.calibY[0] = -kNorth;
+        m.calibX[1] = kEast;
+        m.calibY[1] = -kSouth;
+    }
+    if (homesDirty) {
+        homesDirty = false;
+        std::vector<core::Item> items;
+        for (size_t i = 0; i < homes.size(); ++i) {
+            core::Item it;
+            it.id = std::to_string(i);
+            it.name = homes[i].name;
+            it.category = "Homes";
+            float d = un::Len(un::Sub(homes[i].pos, w.pos));
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%d m away", (int)std::lround(d));
+            it.desc = buf;
+            items.push_back(std::move(it));
+        }
+        for (core::ListPage& lp : m.lists)
+            if (lp.page == kHomePage) lp.items = std::move(items);
     }
 }
 

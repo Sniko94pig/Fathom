@@ -136,7 +136,7 @@ void LoadSettingsFile() {
 
 void DrawCrosshair() {
     core::Feature* on = model.find("crosshair");
-    if (!on || !on->on || !on->available || menu->open || !model.inWorld || !tfitems::HudShown()) return;
+    if (!on || !on->on || !on->available || (menu->open && menu->focused) || !model.inWorld || !tfitems::HudShown()) return;
     core::Feature* size = model.find("crosshair_size");
     core::Feature* opacity = model.find("crosshair_opacity");
     float len = size ? std::clamp(size->value, 2.0f, 40.0f) : 8.0f;
@@ -145,7 +145,12 @@ void DrawCrosshair() {
     if (ds.x <= 0 || ds.y <= 0) return;
     ImVec2 c(std::floor(ds.x * 0.5f) + 0.5f, std::floor(ds.y * 0.5f) + 0.5f);
     float gap = std::max(2.0f, len * 0.35f);
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    static bool told = false;
+    if (!told) {
+        told = true;
+        LOG("crosshair shown");
+    }
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImU32 dark = ImGui::GetColorU32(ImVec4(0, 0, 0, alpha * 0.7f));
     ImU32 light = ImGui::GetColorU32(ImVec4(1, 1, 1, alpha));
     const ImVec2 dirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};

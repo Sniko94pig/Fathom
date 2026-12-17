@@ -359,6 +359,7 @@ void LoadMapPicture() {
     for (const wchar_t* name : {L"\\map.png", L"\\map.jpg", L"\\map.jpeg"})
         if (ui::LoadImageFile(cbs.folder + name, px, w, h)) break;
     if (px.empty()) return;
+    if (mapSrv) mapSrv->Release();
     mapSrv = MakeTexture(px.data(), w, h);
     if (mapSrv && cbs.mapImageReady) cbs.mapImageReady((uint64_t)mapSrv, w, h);
     LOG("map picture %s: %dx%d", mapSrv ? "loaded" : "failed", w, h);
@@ -563,6 +564,8 @@ int VirtualKeyFor(int imguiKey) {
         if (ToKey(vk) == (ImGuiKey)imguiKey) return vk;
     return 0;
 }
+
+void ReloadMap() { mapTried = false; }
 
 void LoadAtlas(const std::wstring& folder) {
     std::lock_guard<std::mutex> g(atlasLock);

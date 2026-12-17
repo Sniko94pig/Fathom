@@ -100,7 +100,6 @@ void BuildFeatures(Model& m) {
 
     Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "Guns, bows and the crossbow never run out of ammo");
     Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without waiting for the reload");
-    Toggle(m, Combat, "Weapons", "no_recoil", "No weapon recoil", "The Forest has no weapon recoil, so there is nothing to turn off");
     Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "Faster swings, faster bow draw and shorter waits between shots", 1.0f, 5.0f, 1.0f);
     Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "Enemies near you take more damage from every hit. Buildings and players are not affected", 1.0f, 10.0f, 1.0f);
     Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies near you die from one hit. Buildings and players are not affected");
@@ -202,7 +201,9 @@ void BuildFeatures(Model& m) {
 
     Action(m, Spawner, "Items", "add_items", "Add items", "Put items in your inventory", "Open");
     Action(m, Spawner, "Items", "spawner", "Spawn items", "Drop items in front of you", "Open");
+    Action(m, Spawner, "Items", "add_all_items", "Add all items", "Every item in the game goes in your inventory. Story items stay out", "Apply");
     Action(m, Spawner, "Map", "map", "Map with teleport", "See the whole map and teleport anywhere", "Open");
+    Action(m, Spawner, "Map", "teleport_home", "Teleport to home", "Pick one of your shelters, cabins or tree houses to go there", "Open");
     Action(m, Spawner, "Items", "remove_items", "Remove items", "Pick an item in your inventory and how many to take away", "Open");
     Action(m, Spawner, "Items", "clear_inventory", "Clear inventory", "Removes every item you carry. Story items stay", "Apply");
     Action(m, Spawner, "Props", "spawn_props", "Spawn props", "Place props like suitcases, crates and bones in front of you", "Open");
@@ -219,6 +220,8 @@ void BuildFeatures(Model& m) {
     if (Feature* f = m.find("clothing")) f->page = "list_clothing";
     if (Feature* f = m.find("spawn_props")) f->page = "list_props";
     if (Feature* f = m.find("clear_inventory")) f->confirm = true;
+    if (Feature* f = m.find("add_all_items")) f->confirm = true;
+    if (Feature* f = m.find("teleport_home")) f->page = "list_homes";
     for (const char* id : {"crosshair_size", "crosshair_opacity"})
         if (Feature* f = m.find(id)) {
             f->counts = false;
@@ -267,7 +270,7 @@ void BuildFeatures(Model& m) {
                            "torch_brightness", "torch_color", "no_fog", "kill_all_animals", "kill_closest_animal", "no_animals", "no_birds",
                            "grass_radius", "cut_grass", "kill_all_enemies", "kill_closest_enemy", "knockdown_closest_enemy", "kill_end_boss",
                            "no_enemies", "spawn_enemies", "spawn_animals", "player_list", "revive_players", "plant_aloe", "plant_coneflower",
-                           "plant_blueberry", "grow_garden", "tree_percent", "cut_trees", "regrow_trees"})
+                           "plant_blueberry", "grow_garden", "tree_percent", "cut_trees", "regrow_trees", "add_all_items", "teleport_home"})
         if (Feature* f = m.find(id)) f->building = false;
 
     m.warning = "Warning: can get you banned in public lobbies";

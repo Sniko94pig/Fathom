@@ -63,6 +63,12 @@ un::Fn rbKinematic("UnityEngine.Rigidbody", "get_isKinematic", 0);
 un::Fn rbSetKinematic("UnityEngine.Rigidbody", "set_isKinematic", 1);
 un::Fn rbSweep("UnityEngine.Rigidbody", "SweepTest",
                {"UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "UnityEngine.QueryTriggerInteraction"});
+un::Fd fpCapsule("FirstPersonCharacter", "capsule");
+un::Fd fpLayers("FirstPersonCharacter", "CollisionLayers");
+un::Fn colBounds("UnityEngine.Collider", "get_bounds", 0);
+un::Fn physRay("UnityEngine.Physics", "Raycast",
+               {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32",
+                "UnityEngine.QueryTriggerInteraction"});
 
 const int kW = 119, kA = 97, kS = 115, kD = 100, kSpace = 32, kLeftShift = 304, kLeftCtrl = 306;
 const float kFlyBase = 8.0f;
@@ -321,6 +327,32 @@ Vec3 Slide(Object* rb, Vec3 delta) {
     return out;
 }
 
+struct Box {
+    Vec3 center, extents;
+};
+
+Vec3 KeepAboveGround(Object* fp, Vec3 move) {
+    if (!physRay.ok() || !colBounds.ok()) return move;
+    Object* cap = fpCapsule.Ref(fp);
+    if (!un::Alive(cap)) return move;
+    Box b = colBounds.Val<Box>(cap, {}, Box{});
+    if (!un::Finite(b.center) || !(b.extents.y > 0.1f) || b.extents.y > 5.0f) return move;
+    int mask = fpLayers.Get<int>(fp, 0);
+    if (mask == 0) mask = ~(1 << 2);
+    float top = b.center.y + b.extents.y - 0.15f;
+    Vec3 from{b.center.x + move.x, top + std::max(0.0f, move.y), b.center.z + move.z};
+    Vec3 down{0, -1, 0};
+    float feet = b.center.y - b.extents.y;
+    float dist = (from.y - feet) + std::max(0.0f, -move.y) + 0.3f;
+    Hit hit;
+    std::memset(&hit, 0, sizeof(hit));
+    int ignoreTriggers = 1;
+    if (!physRay.Bool(nullptr, {&from, &down, &hit, &dist, &mask, &ignoreTriggers}) || !un::Finite(hit.point)) return move;
+    float minY = hit.point.y + 0.03f - feet;
+    if (move.y < minY && minY < 3.0f) move.y = minY;
+    return move;
+}
+
 void Movement(const Ctx& c) {
     Object* fp = c.ready() ? c.w->fp : nullptr;
     Object* rb = c.ready() ? c.w->rb : nullptr;
@@ -335,7 +367,7 @@ void Movement(const Ctx& c) {
             flying = true;
             Vec3 delta = MoveInput(c);
             if (un::Len(delta) > 1e-5f) {
-                Vec3 move = noclip ? delta : Slide(rb, delta);
+                Vec3 move = noclip ? delta : KeepAboveGround(fp, Slide(rb, delta));
                 if (un::Finite(move)) un::SetPosition(c.w->transform, un::Add(un::Position(c.w->transform), move));
             }
         }

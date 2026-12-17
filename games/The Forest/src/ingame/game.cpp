@@ -50,6 +50,7 @@ const Group kGroups[] = {
     TF_SLOT(tfitems, "items", "item"),
     TF_SLOT(tfmore, "extras", "extra"),
     TF_SLOT(tfnpc, "creatures", "creature"),
+    TF_SLOT(tficons, "pictures", "picture"),
 };
 
 const int kMaxFaults = 25;
