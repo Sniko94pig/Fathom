@@ -274,7 +274,6 @@ void BuildFeatures(Model& m) {
                            "infinite_arrows", "instant_bow_charge", "bow_silent_aim"})
         if (Feature* f = m.find(id)) f->building = false;
 
-    m.warning = "Warning: can get you banned in public lobbies";
     m.gameName = "The Forest";
     m.keyOpen = ImGuiKey_RightShift;
     m.keyUnload = ImGuiKey_End;
