@@ -1,7 +1,9 @@
 #include "ingame/groups.h"
 #include "ui/icons.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <deque>
 #include <unordered_map>
@@ -17,9 +19,8 @@ using tf::Object;
 using un::Quat;
 using un::Vec3;
 
-const char* const kEnemyPage = "list_spawn_enemies";
-const char* const kAnimalPage = "list_spawn_animals";
 const char* const kPlayerPage = "list_players";
+const char* const kHostSpawn = "Only the host can spawn this";
 
 un::Fd scMutants("TheForest.Utils.Scene", "MutantControler");
 un::Fd scTracker("TheForest.Utils.Scene", "SceneTracker");
@@ -118,6 +119,13 @@ un::Fd smSkinned("spawnMutants", "skinnedTribe");
 un::Fd smDynamite("spawnMutants", "useDynamiteMan");
 un::Fd smOld("spawnMutants", "oldMutant");
 un::Fd smBossBaby("spawnMutants", "bossBabySpawn");
+un::Fd smDays("spawnMutants", "daysTillSpawn");
+un::Fn smDoSpawn("spawnMutants", "doSpawn", 0);
+un::Fn mbCancelInvoke("UnityEngine.MonoBehaviour", "CancelInvoke", {"System.String"});
+un::Fn gsPeaceful("TheForest.Utils.GameSetup", "get_IsPeacefulMode", 0);
+un::Fn sbCreate("SpawnBunny", "Create", {"Bolt.GlobalTargets"});
+un::Fn sbPos("SpawnBunny", "set_Pos", 1);
+un::Fn sbRot("SpawnBunny", "set_Rot", 1);
 
 un::Fd anHealth("animalHealth", "Health");
 un::Fd pmPools("PathologicalGames.PoolManager", "Pools");
@@ -241,6 +249,14 @@ struct SpawnReq {
 std::deque<SpawnReq> spawns;
 double nextSpawn = 0;
 std::deque<double> enemyTimes, animalTimes;
+
+struct Started {
+    un::Hold sm;
+    double at = 0;
+};
+
+std::deque<Started> started;
+std::atomic<bool> live{false};
 
 bool UnderCap(std::deque<double>& times, double now, int add, int cap) {
     while (!times.empty() && now - times.front() > 60.0) times.pop_front();
@@ -824,6 +840,34 @@ Object* NewSpawner(Vec3 p, bool single) {
     return sm;
 }
 
+void SpawnNow(const Ctx& c, Object* sm) {
+    if (Flag(lpInCaves) || !smDoSpawn.ok() || !mbStartCoroutine.ok() || !smDays.ok()) return;
+    bool ok = false;
+    Object* routine = smDoSpawn.Call(sm, {}, &ok);
+    if (!ok || !routine) return;
+    ok = false;
+    mbStartCoroutine.Call(sm, {routine}, &ok);
+    if (!ok) return;
+    smDays.Set<int>(sm, INT_MAX);
+    if (started.size() >= 64) started.pop_front();
+    Started s;
+    s.sm.set(sm);
+    s.at = c.now + 1.5;
+    started.push_back(std::move(s));
+}
+
+void StopChecks(bool all, double now) {
+    Object* name = nullptr;
+    while (!started.empty() && (all || now >= started.front().at)) {
+        Object* sm = started.front().sm.get();
+        if (un::Alive(sm) && mbCancelInvoke.ok()) {
+            if (!name) name = mono::NewString("checkSpawn");
+            if (name) mbCancelInvoke.Call(sm, {name});
+        }
+        started.pop_front();
+    }
+}
+
 bool SpawnEnemy(const Ctx& c, const MutantKind& k, int amount, int slot) {
     Vec3 fwd = FlatForward(c);
     Vec3 side{fwd.z, 0, -fwd.x};
@@ -837,6 +881,7 @@ bool SpawnEnemy(const Ctx& c, const MutantKind& k, int amount, int slot) {
         if (k.painted) smPainted.Set<uint8_t>(sm, 1);
         if (k.skinned) smSkinned.Set<uint8_t>(sm, 1);
         if (k.dynamite) smDynamite.Set<uint8_t>(sm, 1);
+        SpawnNow(c, sm);
         return true;
     }
     smLeader.Set<uint8_t>(sm, 1);
@@ -853,6 +898,7 @@ bool SpawnEnemy(const Ctx& c, const MutantKind& k, int amount, int slot) {
         smAmounts[kFemaleSkinny].Set<int>(sm, 2);
         smAmounts[kMaleSkinny].Set<int>(sm, 3);
     }
+    SpawnNow(c, sm);
     return true;
 }
 
@@ -865,6 +911,28 @@ Object* CreaturePool() {
     return un::Alive(pool) ? pool : nullptr;
 }
 
+Vec3 AnimalSpot(const Ctx& c, int slot) {
+    Vec3 fwd = FlatForward(c);
+    Vec3 side{fwd.z, 0, -fwd.x};
+    return un::Add(un::Add(c.w->pos, un::Mul(fwd, 3.0f)), un::Mul(side, (float)(slot % 5 - 2) * 0.8f));
+}
+
+bool GuestBunny(const Ctx& c, int slot) {
+    if (!sbCreate.ok() || !sbPos.ok() || !evSend.ok()) return false;
+    uint8_t onlyServer = 6;
+    Object* ev = sbCreate.Call(nullptr, {&onlyServer});
+    if (!ev) return false;
+    Vec3 p = AnimalSpot(c, slot);
+    Quat q{};
+    sbPos.Call(ev, {&p});
+    if (sbRot.ok()) sbRot.Call(ev, {&q});
+    bool ok = false;
+    evSend.Call(ev, {}, &ok);
+    return ok;
+}
+
+bool GuestCan(const std::string& id) { return id == "rabbit"; }
+
 bool SpawnAnimal(const Ctx& c, const AnimalKind& a, int slot) {
     Object* pool = CreaturePool();
     if (!pool || !spSpawn.ok() || !prefabsHas.ok()) return false;
@@ -875,9 +943,7 @@ bool SpawnAnimal(const Ctx& c, const AnimalKind& a, int slot) {
         c.Note(std::string(a.name) + " can't be spawned in this version of the game");
         return false;
     }
-    Vec3 fwd = FlatForward(c);
-    Vec3 side{fwd.z, 0, -fwd.x};
-    Vec3 p = un::Add(un::Add(c.w->pos, un::Mul(fwd, 3.0f)), un::Mul(side, (float)(slot % 5 - 2) * 0.8f));
+    Vec3 p = AnimalSpot(c, slot);
     Quat q{};
     Object* tr = spSpawn.Call(pool, {name, &p, &q});
     if (!un::Alive(tr)) return false;
@@ -898,6 +964,11 @@ void QueueEnemy(const Ctx& c, const std::string& id, int amount) {
         c.Note("Enemies are switched off in this game, so nothing can spawn");
         return;
     }
+    if (Flag(gsPeaceful)) {
+        c.Note("Enemies can't spawn in peaceful mode");
+        return;
+    }
+    if (Flag(lpInCaves)) c.Note("Enemies show up when you leave the cave");
     const MutantKind& k = kKinds[index];
     if (k.family == 0) {
         if (spawns.size() < 12) spawns.push_back({true, index, std::clamp(amount, 1, 5), 0});
@@ -920,10 +991,9 @@ void SpawnWork(const Ctx& c) {
     if (spawns.empty() || c.now < nextSpawn) return;
     SpawnReq r = spawns.front();
     spawns.pop_front();
-    if (c.guest()) {
-        spawns.clear();
-        return;
-    }
+    bool guest = c.guest();
+    bool animalOk = !r.enemy && r.kind >= 0 && r.kind < (int)(sizeof(kAnimals) / sizeof(kAnimals[0]));
+    if (guest && !(animalOk && GuestCan(kAnimals[r.kind].id))) return;
     bool isEnemy = r.enemy;
     if (!UnderCap(isEnemy ? enemyTimes : animalTimes, c.now, isEnemy ? std::max(1, r.amount) : 1, isEnemy ? 40 : 60)) {
         spawns.erase(std::remove_if(spawns.begin(), spawns.end(), [isEnemy](const SpawnReq& s) { return s.enemy == isEnemy; }), spawns.end());
@@ -931,12 +1001,18 @@ void SpawnWork(const Ctx& c) {
         return;
     }
     if (r.enemy) {
-        nextSpawn = c.now + 0.5;
+        nextSpawn = c.now + 0.1;
         if (r.kind >= 0 && r.kind < (int)(sizeof(kKinds) / sizeof(kKinds[0])) && !SpawnEnemy(c, kKinds[r.kind], r.amount, r.slot))
             c.Note("Enemies could not be spawned here");
+    } else if (guest) {
+        nextSpawn = c.now + 0.1;
+        if (!GuestBunny(c, r.slot)) {
+            spawns.erase(std::remove_if(spawns.begin(), spawns.end(), [](const SpawnReq& s) { return !s.enemy; }), spawns.end());
+            c.Note("Rabbits could not be spawned here");
+        }
     } else {
-        nextSpawn = c.now + 0.15;
-        if (r.kind >= 0 && r.kind < (int)(sizeof(kAnimals) / sizeof(kAnimals[0])) && !SpawnAnimal(c, kAnimals[r.kind], r.slot)) {
+        nextSpawn = c.now + 0.05;
+        if (animalOk && !SpawnAnimal(c, kAnimals[r.kind], r.slot)) {
             spawns.erase(std::remove_if(spawns.begin(), spawns.end(), [](const SpawnReq& s) { return !s.enemy; }), spawns.end());
         }
     }
@@ -1128,9 +1204,10 @@ void GoToPlayer(const Ctx& c, const std::string& id) {
         c.Note("Teleport is not possible right now");
         return;
     }
+    std::string key = id.size() > 2 ? id.substr(2) : std::string();
     Object* target = nullptr;
     for (Object* go : OtherPlayers(c))
-        if (std::to_string(un::InstanceId(go)) == id) target = go;
+        if (!key.empty() && std::to_string(un::InstanceId(go)) == key) target = go;
     if (!target) {
         c.Note("That player is not here anymore");
         return;
@@ -1463,7 +1540,7 @@ void TakeRequests(const Ctx& c) {
     for (const PageReq& r : todo) {
         if (r.page == Page::Players) {
             GoToPlayer(c, r.id);
-        } else if (c.guest()) {
+        } else if (c.guest() && (r.page == Page::Enemies || !GuestCan(r.id))) {
             c.Note(tf::kHostOnly);
         } else if (r.page == Page::Enemies) {
             QueueEnemy(c, r.id, r.amount);
@@ -1476,6 +1553,18 @@ void TakeRequests(const Ctx& c) {
 void Push(Page page, const core::Item& it, int amount) {
     std::lock_guard<std::mutex> g(qLock);
     if (pageReqs.size() < 16) pageReqs.push_back({page, it.id, amount});
+}
+
+bool IsAnimal(const std::string& id) {
+    for (const AnimalKind& a : kAnimals)
+        if (id == a.id) return true;
+    return false;
+}
+
+std::string CreatureDesc(const char* desc, bool guestToo) {
+    std::string d = desc ? desc : "";
+    if (guestToo) return d.empty() ? std::string("Works as a guest too") : d + ". Works as a guest too";
+    return d.empty() ? std::string(kHostSpawn) : d + ". " + kHostSpawn;
 }
 
 void ReleaseAll(const Ctx& c, bool inWorld) {
@@ -1491,6 +1580,9 @@ void ReleaseAll(const Ctx& c, bool inWorld) {
     FinishTrees(c, inWorld);
     jobs.clear();
     spawns.clear();
+    if (inWorld) StopChecks(true, 0.0);
+    started.clear();
+    live.store(false);
     {
         std::lock_guard<std::mutex> g(qLock);
         pageReqs.clear();
@@ -1509,9 +1601,9 @@ bool Resolve() { return scTracker.ok(); }
 bool Supported(const std::string& id) {
     static const char* const rows[] = {"rain_light",       "rain_heavy",       "clear_weather",      "cloudy_weather",        "freeze_weather",
                                        "night_light",      "cave_light",       "torch_brightness",   "torch_color",           "no_fog",
-                                       "kill_all_animals", "kill_closest_animal", "no_animals",      "no_birds",              "spawn_animals",
+                                       "kill_all_animals", "kill_closest_animal", "no_animals",      "no_birds",              "creature_spawner",
                                        "kill_all_enemies", "kill_closest_enemy", "knockdown_closest_enemy", "kill_end_boss",  "no_enemies",
-                                       "spawn_enemies",    "player_list",      "revive_players",     "plant_aloe",            "plant_coneflower",
+                                       "player_list",      "revive_players",     "plant_aloe",            "plant_coneflower",
                                        "plant_blueberry",  "grow_garden",      "tree_percent",       "cut_trees",             "regrow_trees",
                                        "grass_radius",     "cut_grass"};
     for (const char* r : rows)
@@ -1521,8 +1613,8 @@ bool Supported(const std::string& id) {
 
 bool HostOnly(const std::string& id) {
     static const char* const rows[] = {"rain_light",       "rain_heavy",          "clear_weather", "cloudy_weather", "freeze_weather",
-                                       "kill_all_animals", "kill_closest_animal", "no_animals",    "no_birds",       "spawn_animals",
-                                       "knockdown_closest_enemy", "kill_end_boss", "no_enemies",   "spawn_enemies",  "grow_garden",
+                                       "kill_all_animals", "kill_closest_animal", "no_animals",    "no_birds",
+                                       "knockdown_closest_enemy", "kill_end_boss", "no_enemies",   "grow_garden",
                                        "tree_percent",     "cut_trees",           "regrow_trees"};
     for (const char* r : rows)
         if (id == r) return true;
@@ -1538,6 +1630,7 @@ void Tick(const Ctx& c) {
         ReleaseAll(c, false);
         return;
     }
+    live.store(true);
     Object* atmos = StaticObj(scAtmos);
     NightLight(c, atmos);
     NoFog(c, atmos);
@@ -1551,6 +1644,7 @@ void Tick(const Ctx& c) {
     TakeRequests(c);
     Work(c);
     SpawnWork(c);
+    StopChecks(false, c.now);
     TreeWork(c);
 }
 
@@ -1581,47 +1675,35 @@ void Action(const std::string& id, const Ctx& c) {
 
 void Wire(core::Model& m, std::mutex& lock) {
     (void)lock;
-    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(),
-                                 [](const core::ListPage& l) { return l.page == kEnemyPage || l.page == kAnimalPage || l.page == kPlayerPage; }),
+    m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kPlayerPage; }),
                   m.lists.end());
 
-    core::ListPage enemies;
-    enemies.page = kEnemyPage;
-    enemies.action = "Spawn";
-    enemies.icon = ICON_SKULL;
-    enemies.rowIcon = ICON_SKULL;
-    enemies.empty = "Load a save to spawn enemies";
-    enemies.maxAmount = 5;
-    enemies.guarded = true;
-    enemies.categories = {"Cannibals", "Mutants", "Families"};
+    m.peopleIcon = ICON_SKULL;
+    m.creatureCategories = {"Cannibals", "Mutants", "Families", "Animals"};
+    m.creatureItems.clear();
     for (const MutantKind& k : kKinds) {
         core::Item it;
         it.id = k.id;
         it.name = k.name;
         it.category = k.category;
-        it.desc = k.desc;
-        enemies.items.push_back(std::move(it));
+        it.desc = CreatureDesc(k.desc, false);
+        m.creatureItems.push_back(std::move(it));
     }
-    enemies.run = [](const core::Item& it, int amount) { Push(Page::Enemies, it, amount); };
-    m.lists.push_back(std::move(enemies));
-
-    core::ListPage animals;
-    animals.page = kAnimalPage;
-    animals.action = "Spawn";
-    animals.icon = ICON_SPARKLES;
-    animals.rowIcon = ICON_SPARKLES;
-    animals.empty = "Load a save to spawn animals";
-    animals.maxAmount = 10;
-    animals.categories = {"Animals"};
     for (const AnimalKind& a : kAnimals) {
         core::Item it;
         it.id = a.id;
         it.name = a.name;
         it.category = "Animals";
-        animals.items.push_back(std::move(it));
+        it.desc = CreatureDesc("", GuestCan(a.id));
+        m.creatureItems.push_back(std::move(it));
     }
-    animals.run = [](const core::Item& it, int amount) { Push(Page::Animals, it, amount); };
-    m.lists.push_back(std::move(animals));
+    m.spawnCreature = [](const core::Item& it, int amount) {
+        if (!live.load()) {
+            tf::Note("Load a save to spawn creatures");
+            return;
+        }
+        Push(IsAnimal(it.id) ? Page::Animals : Page::Enemies, it, amount);
+    };
 
     core::ListPage people;
     people.page = kPlayerPage;
@@ -1642,7 +1724,7 @@ void Publish(core::Model& m, const tf::World& w) {
     std::vector<core::Item> items;
     for (const PlayerRow& p : players) {
         core::Item it;
-        it.id = std::to_string(p.id);
+        it.id = "pl" + std::to_string(p.id);
         it.name = p.name;
         it.category = "Players";
         items.push_back(std::move(it));

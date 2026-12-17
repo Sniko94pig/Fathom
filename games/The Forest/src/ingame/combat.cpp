@@ -72,9 +72,40 @@ un::Fn pheDir("PlayerHitEnemy", "set_getAttackDirection", 1);
 un::Fn pheType("PlayerHitEnemy", "set_getAttackerType", 1);
 un::Fn pheCombo("PlayerHitEnemy", "set_getCombo", 1);
 un::Fn evSend("Bolt.Event", "Send", 0);
+un::Fd itStyle("TheForest.Items.Item", "_rangedStyle");
+un::Fd invChargeStart("TheForest.Items.Inventory.PlayerInventory", "_weaponChargeStartTime");
+un::Fn invBonusAmount("TheForest.Items.Inventory.PlayerInventory", "AmountOfItemWithBonus", 2);
+un::Fd ipBonus("TheForest.Items.Inventory.ItemProperties", "_activeBonus");
+un::Fn ipCtor("TheForest.Items.Inventory.ItemProperties", ".ctor", 0);
+un::Fd adLive("ArrowDamage", "Live");
+un::Fd adSpear("ArrowDamage", "spearType");
+un::Fd adFlint("ArrowDamage", "flintLockAmmoType");
+un::Fd adBody("ArrowDamage", "PhysicBody");
+un::Fd adAt("ArrowDamage", "at");
+un::Fd atEntity("arrowTrajectory", "_boltEntity");
+un::Fn beAttached("BoltEntity", "get_isAttached", 0);
+un::Fn beOwner("BoltEntity", "get_isOwner", 0);
+un::Fn rbGetVel("UnityEngine.Rigidbody", "get_velocity", 0);
+un::Fn rbSetVel("UnityEngine.Rigidbody", "set_velocity", 1);
+un::Fn rbKinematic("UnityEngine.Rigidbody", "get_isKinematic", 0);
+un::Fn colBounds("UnityEngine.Collider", "get_bounds", 0);
+un::Fn compTag("UnityEngine.Component", "CompareTag", {"System.String"});
+un::Fd anHealth("animalHealth", "Health");
 
 const int kOneHit = 10000;
 const float kFoeRange = 60.0f;
+const int kCharged = 8;
+const float kInstantCharge = 0.01f;
+const int kBonus[] = {-1, 10, 21, 26, 29};
+const int kBonusN = 5;
+const int kMaxLoss = 3;
+const float kAimRange = 100.0f;
+const float kAimCos = 0.9063f;
+const size_t kMaxShots = 8;
+
+struct Bounds {
+    Vec3 c, e;
+};
 
 struct Held {
     Object* view = nullptr;
@@ -89,9 +120,41 @@ struct Gear {
     std::vector<int> ammo;
 } gear;
 
-std::unordered_map<int, int> keep;
-std::unordered_map<int, double> waitUntil;
+enum class Feed { Other, Arrow, Bolt };
+
+struct Stock {
+    int keep = 0;
+    int counts[kBonusN] = {};
+    bool split = false;
+    bool noSplit = false;
+    double waitUntil = 0;
+};
+
+std::unordered_map<int, Stock> stocks;
 double nextTop = 0;
+
+struct Shot {
+    un::Hold ad, rb, target, health, col;
+    bool animal = false;
+    float lift = 1.1f;
+    float speed = 0.0f;
+    double until = 0;
+};
+
+std::vector<Shot> shots;
+
+struct Aim {
+    float lastCharge = 0.0f;
+    int countId = 0;
+    int lastCount = -1;
+    int scans = 0;
+    double scanUntil = 0, nextScan = 0;
+} aim;
+
+struct Herd {
+    std::vector<un::Hold> list;
+    double at = -100.0;
+} herd;
 
 tf::Scaled reloadS, chargeS, reArmS, blockS;
 
@@ -176,50 +239,151 @@ void ReadGear(const Held& h) {
     }
 }
 
-std::vector<int> AmmoIds() {
-    std::vector<int> ids = gear.ammo;
-    auto add = [&](int id) {
-        if (id > 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+std::vector<std::pair<int, Feed>> Feeds() {
+    std::vector<std::pair<int, Feed>> out;
+    auto add = [&](int id, Feed f) {
+        if (id <= 0) return;
+        for (auto& p : out)
+            if (p.first == id) {
+                if (f != Feed::Other) p.second = f;
+                return;
+            }
+        out.push_back({id, f});
     };
     Object* bow = gear.bow.get();
-    if (un::Alive(bow)) add(bcAmmo.Get<int>(bow, 0));
     Object* cross = gear.crossbow.get();
-    if (un::Alive(cross)) add(cbAmmo.Get<int>(cross, 0));
-    return ids;
+    bool hasBow = un::Alive(bow), hasCross = un::Alive(cross);
+    if (hasBow) add(bcAmmo.Get<int>(bow, 0), Feed::Arrow);
+    if (hasCross) add(cbAmmo.Get<int>(cross, 0), Feed::Bolt);
+    for (int id : gear.ammo) add(id, hasBow ? Feed::Arrow : hasCross ? Feed::Bolt : Feed::Other);
+    return out;
 }
 
-bool AddAmmo(Object* inv, int id, int amount) {
+Object* Props(int bonus) {
+    un::Class* cls = Cls("TheForest.Items.Inventory.ItemProperties");
+    if (!cls || !ipBonus.ok()) return nullptr;
+    Object* p = mono::New(cls);
+    if (!p) return nullptr;
+    if (ipCtor.ok()) ipCtor.Call(p);
+    ipBonus.Set<int>(p, bonus);
+    return p;
+}
+
+bool AddAmmo(Object* inv, int id, int amount, int bonus = -1) {
     if (!inv || !invAdd.ok() || amount <= 0) return false;
+    Object* props = nullptr;
+    if (bonus >= 0) {
+        props = Props(bonus);
+        if (!props) return false;
+    }
     uint8_t yes = 1, no = 0;
     if (invWoosh.ok()) invWoosh.Call(inv, {&yes});
     bool ok = false;
-    Object* r = invAdd.Call(inv, {&id, &amount, &yes, &no, nullptr}, &ok);
+    Object* r = invAdd.Call(inv, {&id, &amount, &yes, &no, props}, &ok);
     bool added = ok && mono::Result<uint8_t>(r, 0) != 0;
     if (!added && invWoosh.ok()) invWoosh.Call(inv, {&no});
     return added;
 }
 
+bool ReadSplit(Object* inv, int id, int n, Stock& s, int* out) {
+    if (s.noSplit || !invBonusAmount.ok()) return false;
+    int sum = 0;
+    for (int i = 0; i < kBonusN; ++i) {
+        int b = kBonus[i];
+        bool ok = false;
+        Object* r = invBonusAmount.Call(inv, {&id, &b}, &ok);
+        if (!ok) {
+            s.noSplit = true;
+            return false;
+        }
+        out[i] = mono::Result<int>(r, 0);
+        sum += out[i];
+    }
+    return sum == n;
+}
+
+bool Refill(Object* inv, int id, int lost, const Stock& s, const int* counts, bool split) {
+    bool good = true;
+    if (s.split && split) {
+        int give[kBonusN] = {};
+        for (int i = 0; i < kBonusN; ++i) {
+            int dec = s.counts[i] - counts[i];
+            if (dec > 0) give[i] = dec;
+        }
+        for (int i = 0; i < kBonusN && lost > 0; ++i) {
+            int amt = std::min(give[i], lost);
+            if (amt <= 0) continue;
+            good = AddAmmo(inv, id, amt, kBonus[i]) && good;
+            lost -= amt;
+        }
+    }
+    if (lost > 0) good = AddAmmo(inv, id, lost) && good;
+    return good;
+}
+
+void TopUp(const Ctx& c, Object* inv, int id, Feed feed, int floor) {
+    uint8_t no = 0;
+    int n = invAmount.Val<int>(inv, {&id, &no}, -1);
+    if (n < 0) return;
+    auto it = stocks.find(id);
+    bool fresh = it == stocks.end();
+    if (fresh && stocks.size() >= 16) return;
+    Stock& s = fresh ? stocks[id] : it->second;
+    int counts[kBonusN] = {};
+    bool split = feed == Feed::Arrow && ReadSplit(inv, id, n, s, counts);
+    auto snap = [&]() {
+        s.split = split;
+        for (int i = 0; i < kBonusN; ++i) s.counts[i] = counts[i];
+    };
+    if (fresh) {
+        s.keep = std::max(n, floor);
+        snap();
+        if (n < s.keep) {
+            int bonus = -1;
+            if (split)
+                for (int i = 1; i < kBonusN; ++i)
+                    if (counts[i] > 0) bonus = kBonus[i];
+            if (!AddAmmo(inv, id, s.keep - n, bonus)) s.waitUntil = c.now + 2.0;
+        }
+        return;
+    }
+    if (n >= s.keep) {
+        s.keep = n;
+        snap();
+        return;
+    }
+    int lost = s.keep - n;
+    if (lost > kMaxLoss) {
+        s.keep = std::max(n, floor);
+        snap();
+        return;
+    }
+    if (c.now < s.waitUntil) return;
+    if (!Refill(inv, id, lost, s, counts, split)) s.waitUntil = c.now + 2.0;
+}
+
 void Ammo(const Ctx& c) {
-    if (!c.on("unlimited_ammo") || c.w->dead) {
-        keep.clear();
-        waitUntil.clear();
+    bool all = c.on("unlimited_ammo");
+    bool arrows = c.on("infinite_arrows");
+    if ((!all && !arrows) || c.w->dead) {
+        stocks.clear();
         return;
     }
     Object* inv = c.w->inventory;
     if (!inv || c.now < nextTop || !invAmount.ok()) return;
-    nextTop = c.now + 0.1;
-    for (int id : AmmoIds()) {
-        uint8_t no = 0;
-        int n = invAmount.Val<int>(inv, {&id, &no}, -1);
-        if (n < 0) continue;
-        auto it = keep.find(id);
-        if (it == keep.end()) {
-            keep[id] = std::max(n, 1);
-            if (n < 1) AddAmmo(inv, id, 1);
-            continue;
-        }
-        if (n > it->second) it->second = n;
-        else if (n < it->second && c.now >= waitUntil[id] && !AddAmmo(inv, id, it->second - n)) waitUntil[id] = c.now + 2.0;
+    nextTop = c.now + 0.05;
+    std::vector<std::pair<int, Feed>> feeds = Feeds();
+    for (auto it = stocks.begin(); it != stocks.end();) {
+        bool used = false;
+        for (const auto& f : feeds)
+            if (f.first == it->first && (all || f.second != Feed::Other)) used = true;
+        if (used) ++it;
+        else it = stocks.erase(it);
+    }
+    for (const auto& [id, feed] : feeds) {
+        if (!all && feed == Feed::Other) continue;
+        int floor = arrows && feed != Feed::Other ? 2 : 1;
+        TopUp(c, inv, id, feed, floor);
     }
 }
 
@@ -283,7 +447,9 @@ void FireRate(const Ctx& c, const Held& h) {
     bool on = mult > 1.001f && !c.w->dead;
     float inv = on ? 1.0f / mult : 1.0f;
     tf::Scale(on ? h.item : nullptr, itReload, inv, reloadS);
-    tf::Scale(on ? h.item : nullptr, itCharge, inv, chargeS);
+    bool instant = c.on("instant_bow_charge") && !c.w->dead && h.item && (itStyle.Get<int>(h.item, 0) & kCharged) != 0;
+    if (instant) tf::Force(h.item, itCharge, kInstantCharge, true, chargeS);
+    else tf::Scale(on ? h.item : nullptr, itCharge, inv, chargeS);
     Object* bow = gear.bow.get();
     tf::Scale(on && un::Alive(bow) ? bow : nullptr, bcReArm, inv, reArmS);
     Object* fsm = PmStamina();
@@ -509,9 +675,256 @@ void Work(const Ctx& c) {
     }
 }
 
+bool Shooter() { return un::Alive(gear.bow.get()) || un::Alive(gear.crossbow.get()); }
+
+void ResetAim() {
+    shots.clear();
+    aim = Aim();
+    herd.list.clear();
+    herd.at = -100.0;
+}
+
+void Detect(const Ctx& c) {
+    if (!c.on("bow_silent_aim") || c.w->dead) return;
+    if (!c.w->inventory || !Shooter()) {
+        aim = Aim();
+        return;
+    }
+    Object* inv = c.w->inventory;
+    float charge = invChargeStart.Get<float>(inv, 0.0f);
+    bool fired = aim.lastCharge > 0.0f && charge == 0.0f;
+    aim.lastCharge = charge;
+    Object* bow = gear.bow.get();
+    Object* cross = gear.crossbow.get();
+    int id = un::Alive(bow) ? bcAmmo.Get<int>(bow, 0) : un::Alive(cross) ? cbAmmo.Get<int>(cross, 0) : 0;
+    if (id > 0 && invAmount.ok()) {
+        uint8_t no = 0;
+        int n = invAmount.Val<int>(inv, {&id, &no}, -1);
+        if (id == aim.countId && aim.lastCount >= 0 && n >= 0 && n < aim.lastCount) fired = true;
+        aim.countId = id;
+        aim.lastCount = n;
+    }
+    if (fired) {
+        aim.scanUntil = c.now + 0.35;
+        aim.nextScan = 0;
+        aim.scans = 0;
+    }
+}
+
+bool Remote(Object* ad) {
+    Object* at = adAt.Ref(ad);
+    if (!un::Alive(at)) return false;
+    Object* be = atEntity.Ref(at);
+    if (!un::Alive(be)) return false;
+    return beAttached.Bool(be) && !beOwner.Bool(be, {}, true);
+}
+
+bool ReadBounds(Object* col, Bounds& out) {
+    bool ok = false;
+    Object* r = colBounds.Call(col, {}, &ok);
+    if (!ok || !r) return false;
+    out = mono::Result<Bounds>(r, Bounds{});
+    return un::Finite(out.c) && un::Finite(out.e);
+}
+
+Object* BodyCollider(Object* root, bool animal) {
+    un::Class* cc = Cls("UnityEngine.Collider");
+    if (!cc || !compTag.ok() || !colBounds.ok()) return nullptr;
+    Object* tagA = mono::NewString(animal ? "animalCollide" : "enemyCollide");
+    Object* tagB = mono::NewString(animal ? "animalRoot" : "enemyRoot");
+    Object* best = nullptr;
+    float bestSize = 0.0f;
+    size_t n = 0;
+    for (Object* col : un::ComponentsInChildren(root, cc, false)) {
+        if (++n > 64) break;
+        if (!un::Alive(col)) continue;
+        if (!compTag.Bool(col, {tagA}) && !compTag.Bool(col, {tagB})) continue;
+        Bounds b;
+        if (!ReadBounds(col, b)) continue;
+        if (!(std::max({b.e.x, b.e.y, b.e.z}) < 2.5f)) continue;
+        float size = b.e.x * b.e.y * b.e.z;
+        if (size > bestSize) {
+            bestSize = size;
+            best = col;
+        }
+    }
+    return best;
+}
+
+void ReadHerd(const Ctx& c) {
+    if (c.now - herd.at < 2.0) return;
+    herd.at = c.now;
+    herd.list.clear();
+    for (const char* name : {"animalHealth", "CoopAnimal"}) {
+        if (std::string(name) == "CoopAnimal" && !c.guest()) continue;
+        un::Class* k = Cls(name);
+        if (!k) continue;
+        for (Object* o : un::FindAll(k)) {
+            if (herd.list.size() >= 256) break;
+            if (!un::Alive(o)) continue;
+            un::Hold hold;
+            hold.set(o);
+            herd.list.push_back(std::move(hold));
+        }
+    }
+}
+
+bool AnimalDead(Object* o) {
+    un::Class* k = Cls("animalHealth");
+    return k && un::IsA(o, k) && anHealth.Get<int>(o, 1) < 1;
+}
+
+struct Pick {
+    Object* go = nullptr;
+    Object* health = nullptr;
+    bool animal = false;
+    float lift = 1.1f;
+};
+
+Pick PickTarget(const Ctx& c) {
+    Pick best;
+    Vec3 eye = c.w->camPos;
+    Vec3 fwd = un::Norm(c.w->camForward);
+    auto cone = [&](Object* o, float lift) {
+        Vec3 to = un::Sub(un::Add(un::Position(o), Vec3{0, lift, 0}), eye);
+        float d = un::Len(to);
+        if (!(d > 1.0f && d <= kAimRange)) return -2.0f;
+        return un::Dot(un::Mul(to, 1.0f / d), fwd);
+    };
+    float bestCos = kAimCos;
+    Object* mc = scMutants.Static();
+    if (un::Alive(mc)) {
+        bool guest = c.guest();
+        std::vector<std::pair<float, Object*>> found;
+        for (Object* go : EnemyObjects(mc, guest)) {
+            float cs = cone(go, 1.1f);
+            if (cs > kAimCos) found.push_back({cs, go});
+        }
+        std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        size_t tries = 0;
+        for (const auto& f : found) {
+            if (++tries > 8) break;
+            Object* eh = nullptr;
+            if (!guest) {
+                eh = EnemyHealthOf(f.second);
+                if (Dead(eh)) continue;
+            }
+            best.go = f.second;
+            best.health = eh;
+            return best;
+        }
+    }
+    ReadHerd(c);
+    for (const un::Hold& h : herd.list) {
+        Object* o = h.get();
+        if (!un::Alive(o) || !un::ActiveInHierarchy(o) || AnimalDead(o)) continue;
+        float cs = cone(o, 0.35f);
+        if (cs > bestCos) {
+            bestCos = cs;
+            best.go = o;
+        }
+    }
+    if (best.go) {
+        best.animal = true;
+        best.lift = 0.35f;
+        un::Class* k = Cls("animalHealth");
+        if (k && un::IsA(best.go, k)) best.health = best.go;
+    }
+    return best;
+}
+
+bool Tracked(Object* ad) {
+    for (const Shot& s : shots)
+        if (s.ad.get() == ad) return true;
+    return false;
+}
+
+void Scan(const Ctx& c) {
+    if (aim.scanUntil <= 0.0 || c.now > aim.scanUntil || c.now < aim.nextScan || aim.scans >= 8) return;
+    aim.nextScan = c.now + 0.03;
+    ++aim.scans;
+    un::Class* k = Cls("ArrowDamage");
+    if (!k || !adLive.ok() || !adBody.ok() || !rbSetVel.ok() || !rbGetVel.ok() || shots.size() >= kMaxShots) {
+        aim.scanUntil = 0;
+        return;
+    }
+    Vec3 eye = c.w->camPos;
+    Vec3 fwd = un::Norm(c.w->camForward);
+    size_t seen = 0;
+    for (Object* ad : un::FindAll(k)) {
+        if (++seen > 128) break;
+        if (!un::Alive(ad) || !adLive.Get<uint8_t>(ad, 0)) continue;
+        if (adSpear.Get<uint8_t>(ad, 0) || adFlint.Get<uint8_t>(ad, 0) || Tracked(ad)) continue;
+        Object* rb = adBody.Ref(ad);
+        if (!un::Alive(rb) || rbKinematic.Bool(rb, {}, true)) continue;
+        Vec3 p = un::Position(rb);
+        if (!(un::Dist(p, eye) < 8.0f)) continue;
+        Vec3 v = rbGetVel.Val<Vec3>(rb);
+        float speed = un::Len(v);
+        if (!(speed > 5.0f) || un::Dot(un::Mul(v, 1.0f / speed), fwd) < 0.5f) continue;
+        if (Remote(ad)) continue;
+        aim.scanUntil = 0;
+        Pick t = PickTarget(c);
+        if (!t.go) return;
+        Shot s;
+        s.ad.set(ad);
+        s.rb.set(rb);
+        s.target.set(t.go);
+        if (t.health) s.health.set(t.health);
+        Object* col = BodyCollider(un::GameObjectOf(t.go), t.animal);
+        if (col) s.col.set(col);
+        s.animal = t.animal;
+        s.lift = t.lift;
+        s.speed = std::max(speed, 30.0f);
+        s.until = c.now + 5.0;
+        shots.push_back(std::move(s));
+        return;
+    }
+}
+
+bool SteerOne(const Ctx& c, Shot& s) {
+    if (c.now > s.until) return false;
+    Object* ad = s.ad.get();
+    Object* rb = s.rb.get();
+    Object* go = s.target.get();
+    if (!un::Alive(ad) || !un::Alive(rb) || !un::Alive(go) || !un::ActiveInHierarchy(go)) return false;
+    if (!adLive.Get<uint8_t>(ad, 0) || rbKinematic.Bool(rb, {}, true)) return false;
+    if (s.health.held()) {
+        Object* h = s.health.get();
+        if (!un::Alive(h)) return false;
+        if (s.animal ? AnimalDead(h) : Dead(h)) return false;
+    }
+    Vec3 at = un::Add(un::Position(go), Vec3{0, s.lift, 0});
+    Object* col = s.col.get();
+    Bounds b;
+    if (un::Alive(col) && ReadBounds(col, b) && un::Len(b.e) > 0.01f) at = b.c;
+    Vec3 p = un::Position(rb);
+    Vec3 to = un::Sub(at, p);
+    float d = un::Len(to);
+    if (!(d <= kAimRange * 1.5f)) return false;
+    if (d < 0.05f) return true;
+    float speed = std::max(un::Len(rbGetVel.Val<Vec3>(rb)), s.speed);
+    Vec3 nv = un::Mul(to, speed / d);
+    if (!un::Finite(nv)) return false;
+    rbSetVel.Call(rb, {&nv});
+    return true;
+}
+
+void SilentAim(const Ctx& c) {
+    if (!c.on("bow_silent_aim") || c.w->dead) {
+        ResetAim();
+        return;
+    }
+    Scan(c);
+    for (auto it = shots.begin(); it != shots.end();) {
+        if (SteerOne(c, *it)) ++it;
+        else it = shots.erase(it);
+    }
+}
+
 void ReleaseAll(const Held* h, double now) {
-    keep.clear();
-    waitUntil.clear();
+    stocks.clear();
+    ResetAim();
     tf::Unscale(reloadS, itReload);
     tf::Unscale(chargeS, itCharge);
     tf::Unscale(reArmS, bcReArm);
@@ -528,9 +941,10 @@ void ReleaseAll(const Held* h, double now) {
 bool Resolve() { return invSlots.ok() && ehHealth.ok(); }
 
 bool Supported(const std::string& id) {
-    static const char* const rows[] = {"unlimited_ammo", "no_reload",   "fire_rate",          "weapon_damage",      "one_hit_kill",
-                                       "block_every_hit", "enemy_range", "kill_in_range",      "dismember_in_range", "knockdown_in_range",
-                                       "invisibility"};
+    static const char* const rows[] = {"unlimited_ammo",     "infinite_arrows",    "no_reload",       "fire_rate",
+                                       "instant_bow_charge", "bow_silent_aim",     "weapon_damage",   "one_hit_kill",
+                                       "block_every_hit",    "enemy_range",        "kill_in_range",   "dismember_in_range",
+                                       "knockdown_in_range", "invisibility"};
     for (const char* r : rows)
         if (id == r) return true;
     return false;
@@ -551,9 +965,11 @@ void Tick(const Ctx& c) {
     }
     Held h = ReadHeld(*c.w);
     ReadGear(h);
+    Detect(c);
     Ammo(c);
     NoReload(c);
     FireRate(c, h);
+    SilentAim(c);
     Damage(c);
     Block(c);
     Invisibility(c);

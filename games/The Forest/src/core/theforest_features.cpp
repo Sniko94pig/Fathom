@@ -98,7 +98,9 @@ void BuildFeatures(Model& m) {
     Action(m, Player, "Co-op", "player_list", "Teleport to player", "Pick another player in this game to go to them", "Open");
     Action(m, Player, "Co-op", "revive_players", "Revive players", "Revives every knocked out player in this game", "Apply");
 
-    Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "Guns, bows and the crossbow never run out of ammo");
+    Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "Guns, bows and the crossbow never run out of ammo. Special arrows keep their type");
+    Toggle(m, Combat, "Weapons", "infinite_arrows", "Infinite arrows", "Every arrow type and crossbow bolts never run out. Bone, poison, fire and modern arrows keep their type");
+    Toggle(m, Combat, "Weapons", "instant_bow_charge", "Instant bow charge", "The bow is fully drawn as soon as you start drawing");
     Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without waiting for the reload");
     Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "Faster swings, faster bow draw and shorter waits between shots", 1.0f, 5.0f, 1.0f);
     Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "Enemies near you take more damage from every hit. Buildings and players are not affected", 1.0f, 10.0f, 1.0f);
@@ -109,6 +111,7 @@ void BuildFeatures(Model& m) {
     Action(m, Combat, "Enemies", "dismember_in_range", "Dismember enemies in range", "Blows enemies within the range apart", "Apply");
     Action(m, Combat, "Enemies", "knockdown_in_range", "Knock down enemies in range", "Knocks every enemy within the range to the ground", "Apply");
     Action(m, Combat, "Enemies", "fling_in_range", "Fling enemies in range", "No safe way to throw enemies was found in this game. Use Knock down instead", "Apply");
+    Toggle(m, Combat, "Aim", "bow_silent_aim", "Bow silent aim", "Arrows and bolts you shoot fly to the enemy closest to your crosshair, or an animal when no enemy is near it. Never players");
     Toggle(m, Combat, "Aim", "crosshair", "Crosshair", "Shows a crosshair in the middle of the screen");
     Slider(m, Combat, "Aim", "crosshair_size", "Crosshair size", "", 2.0f, 30.0f, 8.0f, "%.0f px");
     Slider(m, Combat, "Aim", "crosshair_opacity", "Crosshair opacity", "", 10.0f, 100.0f, 80.0f, "%.0f%%");
@@ -207,14 +210,11 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Items", "remove_items", "Remove items", "Pick an item in your inventory and how many to take away", "Open");
     Action(m, Spawner, "Items", "clear_inventory", "Clear inventory", "Removes every item you carry. Story items stay", "Apply");
     Action(m, Spawner, "Props", "spawn_props", "Spawn props", "Place props like suitcases, crates and bones in front of you", "Open");
-    Action(m, Spawner, "Creatures", "spawn_enemies", "Spawn enemies", "Pick a cannibal, mutant or family to spawn in front of you. They show up a few seconds later", "Open");
-    Action(m, Spawner, "Creatures", "spawn_animals", "Spawn animals", "Pick an animal to spawn in front of you", "Open");
+    Action(m, Spawner, "Creatures", "creature_spawner", "Spawn enemies and animals", "Pick a cannibal, mutant, family or animal to spawn in front of you. As a guest only rabbits work", "Open");
 
-    for (const char* id : {"add_items", "spawner", "map"})
+    for (const char* id : {"add_items", "spawner", "creature_spawner", "map"})
         if (Feature* f = m.find(id)) f->page = id;
     if (Feature* f = m.find("free_crafting")) f->page = "list_recipes";
-    if (Feature* f = m.find("spawn_enemies")) f->page = "list_spawn_enemies";
-    if (Feature* f = m.find("spawn_animals")) f->page = "list_spawn_animals";
     if (Feature* f = m.find("player_list")) f->page = "list_players";
     if (Feature* f = m.find("remove_items")) f->page = "list_remove";
     if (Feature* f = m.find("clothing")) f->page = "list_clothing";
@@ -269,8 +269,9 @@ void BuildFeatures(Model& m) {
     for (const char* id : {"rain_light", "rain_heavy", "cloudy_weather", "clear_weather", "freeze_weather", "night_light", "cave_light",
                            "torch_brightness", "torch_color", "no_fog", "kill_all_animals", "kill_closest_animal", "no_animals", "no_birds",
                            "grass_radius", "cut_grass", "kill_all_enemies", "kill_closest_enemy", "knockdown_closest_enemy", "kill_end_boss",
-                           "no_enemies", "spawn_enemies", "spawn_animals", "player_list", "revive_players", "plant_aloe", "plant_coneflower",
-                           "plant_blueberry", "grow_garden", "tree_percent", "cut_trees", "regrow_trees", "add_all_items", "teleport_home"})
+                           "no_enemies", "creature_spawner", "player_list", "revive_players", "plant_aloe", "plant_coneflower",
+                           "plant_blueberry", "grow_garden", "tree_percent", "cut_trees", "regrow_trees", "add_all_items", "teleport_home",
+                           "infinite_arrows", "instant_bow_charge", "bow_silent_aim"})
         if (Feature* f = m.find(id)) f->building = false;
 
     m.warning = "Warning: can get you banned in public lobbies";
