@@ -756,6 +756,8 @@ void Tick(const Ctx& c) {
     if (c.stopping) {
         ReleaseDay();
         ReleaseEngine();
+        if (picJob)
+            for (int i = 0; i < 800 && picJob->state.load() == 1; ++i) Sleep(10);
         return;
     }
     DaySpeed(c);
@@ -815,6 +817,8 @@ void Release(const Ctx& c) {
     (void)c;
     ReleaseDay();
     ReleaseEngine();
+    if (picJob)
+        for (int i = 0; i < 800 && picJob->state.load() == 1; ++i) Sleep(10);
 }
 
 void Action(const std::string& id, const Ctx& c) {
