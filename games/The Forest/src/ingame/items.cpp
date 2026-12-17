@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <tuple>
 #include <cmath>
 #include <deque>
 #include <unordered_map>
@@ -126,7 +127,7 @@ bool propsPublished = false;
 int propTries = 0;
 double nextPropTry = 0;
 std::deque<int> pendingProps;
-std::deque<std::pair<int, int>> pendingAll;
+std::deque<std::tuple<int, int, bool>> pendingAll;
 int allAdded = 0, allFailed = 0;
 double nextProp = 0;
 std::atomic<bool> hud{false};
@@ -576,10 +577,10 @@ void Tick(const Ctx& c) {
     }
     if (!pendingAll.empty()) {
         for (int i = 0; i < 6 && !pendingAll.empty(); ++i) {
-            auto [id, amount] = pendingAll.front();
+            auto [id, amount, counted] = pendingAll.front();
             pendingAll.pop_front();
             if (AddToInventory(c.w->inventory, id, amount)) ++allAdded;
-            else ++allFailed;
+            else if (counted) ++allFailed;
         }
         if (pendingAll.empty()) {
             nextOwned = 0;
@@ -590,8 +591,8 @@ void Tick(const Ctx& c) {
     }
     if (!pendingSpawns.empty() && c.now >= nextSpawn) {
         bool mp = c.w->session != core::Session::Solo;
-        nextSpawn = c.now + (mp ? 0.04 : 0.0);
-        for (int i = 0; i < (mp ? 2 : 8) && !pendingSpawns.empty(); ++i) {
+        nextSpawn = c.now + (mp ? 0.05 : 0.0);
+        for (int i = 0; i < (mp ? 1 : 8) && !pendingSpawns.empty(); ++i) {
             Request r = pendingSpawns.front();
             pendingSpawns.pop_front();
             SpawnOne(*c.w, r.id, r.amount);
@@ -621,7 +622,7 @@ void Action(const std::string& id, const Ctx& c) {
         }
         allAdded = allFailed = 0;
         for (const Entry& e : entries)
-            if (e.inventory) pendingAll.push_back({e.id, std::clamp(e.max, 1, 100)});
+            if (e.inventory) pendingAll.push_back({e.id, std::clamp(e.max, 1, 100), e.max > 0});
         if (pendingAll.empty()) c.Note("No items found");
         return;
     }

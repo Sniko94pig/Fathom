@@ -13,7 +13,6 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -157,7 +156,7 @@ struct Home {
 };
 
 const char* const kHomePage = "list_homes";
-std::vector<Home> homes;
+std::vector<Home> homes, shownHomes;
 bool homesDirty = false;
 std::atomic<bool> homesWanted{false};
 double nextHomes = 0;
@@ -278,23 +277,23 @@ void MoveTo(const Ctx& c, Vec3 target, bool toCave) {
     un::SetPosition(c.w->transform, target);
 }
 
-void DoTeleport(const Ctx& c, const Teleport& t) {
+bool DoTeleport(const Ctx& c, const Teleport& t) {
     if (Flag(lpEndgame)) {
         c.Note("Teleport is not possible right now");
-        return;
+        return false;
     }
     Vec3 here = c.w->pos;
     bool hereCave = Flag(lpInCaves);
     if (t.undo) {
-        if (!undoSpot.valid) return;
+        if (!undoSpot.valid) return false;
         Spot back = undoSpot;
         undoSpot.valid = false;
         undoDirty = true;
         MoveTo(c, back.pos, back.cave);
-        return;
+        return true;
     }
     Vec3 target{t.x, t.useZ ? t.z : here.y, -t.y};
-    if (!un::Finite(target) || std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return;
+    if (!un::Finite(target) || std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return false;
     bool ok = false;
     float ground = Ground(target, ok);
     bool toCave = t.useZ && !ok && hereCave;
@@ -308,6 +307,7 @@ void DoTeleport(const Ctx& c, const Teleport& t) {
     undoSpot = {true, here, hereCave};
     undoDirty = true;
     MoveTo(c, target, toCave);
+    return true;
 }
 
 bool FileThere(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -384,9 +384,43 @@ void RunPicJob(std::shared_ptr<PicJob> j) {
         j->state = 3;
         return;
     }
-    std::ofstream ver(j->folder + L"\\map.ver", std::ios::trunc);
-    ver << kPicVersion << " " << j->pw << " " << j->ph;
+    {
+        std::ofstream ver(j->folder + L"\\map.ver", std::ios::trunc);
+        ver << kPicVersion << " " << j->pw << " " << j->ph;
+    }
     j->state = 2;
+}
+
+struct PicStart {
+    std::shared_ptr<PicJob> job;
+    HMODULE mod = nullptr;
+};
+
+DWORD WINAPI PicThread(void* arg) {
+    HMODULE mod = ((PicStart*)arg)->mod;
+    {
+        std::unique_ptr<PicStart> s((PicStart*)arg);
+        try {
+            RunPicJob(s->job);
+        } catch (...) {
+            s->job->state = 3;
+        }
+    }
+    if (mod) FreeLibraryAndExitThread(mod, 0);
+    return 0;
+}
+
+bool LaunchPicJob(const std::shared_ptr<PicJob>& job) {
+    PicStart* s = new PicStart{job, nullptr};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&PicThread, &s->mod);
+    HANDLE t = CreateThread(nullptr, 0, &PicThread, s, 0, nullptr);
+    if (!t) {
+        if (s->mod) FreeLibrary(s->mod);
+        delete s;
+        return false;
+    }
+    CloseHandle(t);
+    return true;
 }
 
 bool FitUv(const std::vector<Vec3>& verts, const std::vector<Vec2>& uvs, int ax, int bx, float cu[3], float cv[3]) {
@@ -493,11 +527,10 @@ bool StartPicture() {
         out[0] = u * tScale.x + tOffset.x;
         out[1] = v * tScale.y + tOffset.y;
     };
-    float west = std::min(xa, xb), east = std::max(xa, xb);
     float tl[2], tr[2], bl[2];
-    uvAt(west, zb, tl);
-    uvAt(east, zb, tr);
-    uvAt(west, za, bl);
+    uvAt(kWest, kNorth, tl);
+    uvAt(kEast, kNorth, tr);
+    uvAt(kWest, kSouth, bl);
     for (float f : {tl[0], tl[1], tr[0], tr[1], bl[0], bl[1]})
         if (!std::isfinite(f) || std::fabs(f) > 8.0f) return false;
     if (std::hypot(tr[0] - tl[0], tr[1] - tl[1]) < 0.05f || std::hypot(bl[0] - tl[0], bl[1] - tl[1]) < 0.05f) return false;
@@ -547,11 +580,11 @@ bool StartPicture() {
         job->dy[i] = bl[i] - tl[i];
     }
     job->pw = kPicW;
-    job->ph = (int)std::lround(kPicW * (zb - za) / (east - west));
+    job->ph = (int)std::lround(kPicW * (kNorth - kSouth) / (kEast - kWest));
     job->folder = folder;
     job->state = 1;
+    if (!LaunchPicJob(job)) return false;
     picJob = job;
-    std::thread([job] { RunPicJob(job); }).detach();
     return true;
 }
 
@@ -643,13 +676,12 @@ void ReadHomes() {
 }
 
 void GoHome(const Ctx& c, int index) {
-    if (index < 0 || index >= (int)homes.size()) {
+    if (index < 0 || index >= (int)shownHomes.size()) {
         c.Note("That home is gone");
         return;
     }
-    Vec3 p = homes[index].pos;
-    DoTeleport(c, Teleport{p.x, -p.z, p.y + 0.3f, true, false});
-    c.Note("Teleported home");
+    Vec3 p = shownHomes[index].pos;
+    if (DoTeleport(c, Teleport{p.x, -p.z, p.y + 0.3f, true, false})) c.Note("Teleported home");
 }
 
 void AddPlace(std::vector<core::Location>& out, const std::string& name, Vec3 p, const char* icon) {
@@ -814,10 +846,9 @@ void Tick(const Ctx& c) {
 }
 
 void Release(const Ctx& c) {
-    (void)c;
     ReleaseDay();
     ReleaseEngine();
-    if (picJob)
+    if (c.stopping && picJob)
         for (int i = 0; i < 800 && picJob->state.load() == 1; ++i) Sleep(10);
 }
 
@@ -900,6 +931,7 @@ void Publish(core::Model& m, const tf::World& w) {
     }
     if (homesDirty) {
         homesDirty = false;
+        shownHomes = homes;
         std::vector<core::Item> items;
         for (size_t i = 0; i < homes.size(); ++i) {
             core::Item it;

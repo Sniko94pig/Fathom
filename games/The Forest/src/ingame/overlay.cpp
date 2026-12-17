@@ -55,7 +55,7 @@ LARGE_INTEGER freq{}, last{};
 ID3D11ShaderResourceView* logoSrv = nullptr;
 bool logoTried = false;
 ID3D11ShaderResourceView* mapSrv = nullptr;
-bool mapTried = false;
+std::atomic<bool> mapTried{false};
 std::mutex atlasLock;
 std::wstring atlasRequest;
 std::future<ui::Atlas> atlasJob;
@@ -359,10 +359,13 @@ void LoadMapPicture() {
     for (const wchar_t* name : {L"\\map.png", L"\\map.jpg", L"\\map.jpeg"})
         if (ui::LoadImageFile(cbs.folder + name, px, w, h)) break;
     if (px.empty()) return;
-    if (mapSrv) mapSrv->Release();
-    mapSrv = MakeTexture(px.data(), w, h);
-    if (mapSrv && cbs.mapImageReady) cbs.mapImageReady((uint64_t)mapSrv, w, h);
-    LOG("map picture %s: %dx%d", mapSrv ? "loaded" : "failed", w, h);
+    ID3D11ShaderResourceView* srv = MakeTexture(px.data(), w, h);
+    if (srv) {
+        if (cbs.mapImageReady) cbs.mapImageReady((uint64_t)srv, w, h);
+        if (mapSrv) mapSrv->Release();
+        mapSrv = srv;
+    }
+    LOG("map picture %s: %dx%d", srv ? "loaded" : "failed", w, h);
 }
 
 bool Init(IDXGISwapChain* sc) {

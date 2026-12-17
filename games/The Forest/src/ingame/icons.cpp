@@ -1143,7 +1143,7 @@ void Tick(const tf::Ctx& c) {
     }
     auto t0 = std::chrono::steady_clock::now();
     int shots = 0, checks = 0;
-    while (next < jobs.size() && shots < 2 && checks < 64) {
+    while (next < jobs.size() && shots < 1 && checks < 64) {
         const Job& j = jobs[next];
         ++checks;
         if (missing.count(j.key) || broken.count(j.key)) {
@@ -1188,6 +1188,7 @@ void Tick(const tf::Ctx& c) {
         }
         if (Ms(t0) >= 3.0) break;
     }
+    if (shots > 0) nextWork = c.now + 0.05;
     if (Ms(t0) > 8.0) nextWork = c.now + 0.1;
     if (next >= jobs.size()) Finish(dir);
 }
