@@ -995,7 +995,9 @@ void SpawnWork(const Ctx& c) {
     bool animalOk = !r.enemy && r.kind >= 0 && r.kind < (int)(sizeof(kAnimals) / sizeof(kAnimals[0]));
     if (guest && !(animalOk && GuestCan(kAnimals[r.kind].id))) return;
     bool isEnemy = r.enemy;
-    if (!UnderCap(isEnemy ? enemyTimes : animalTimes, c.now, isEnemy ? std::max(1, r.amount) : 1, isEnemy ? 40 : 60)) {
+    bool family = isEnemy && r.kind >= 0 && r.kind < (int)(sizeof(kKinds) / sizeof(kKinds[0])) && kKinds[r.kind].family != 0;
+    int weight = isEnemy ? (family ? 5 : std::max(1, r.amount)) : 1;
+    if (!UnderCap(isEnemy ? enemyTimes : animalTimes, c.now, weight, isEnemy ? 40 : guest ? 20 : 60)) {
         spawns.erase(std::remove_if(spawns.begin(), spawns.end(), [isEnemy](const SpawnReq& s) { return s.enemy == isEnemy; }), spawns.end());
         c.Note("That is a lot of spawns at once. Wait a minute, then try again");
         return;

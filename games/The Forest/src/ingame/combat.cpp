@@ -74,6 +74,8 @@ un::Fn pheCombo("PlayerHitEnemy", "set_getCombo", 1);
 un::Fn evSend("Bolt.Event", "Send", 0);
 un::Fd itStyle("TheForest.Items.Item", "_rangedStyle");
 un::Fd invChargeStart("TheForest.Items.Inventory.PlayerInventory", "_weaponChargeStartTime");
+un::Fd invReloadEnd("TheForest.Items.Inventory.PlayerInventory", "_reloadingEndTime");
+un::Fd cbLoaded("crossbowController", "weaponLoaded");
 un::Fn invBonusAmount("TheForest.Items.Inventory.PlayerInventory", "AmountOfItemWithBonus", 2);
 un::Fd ipBonus("TheForest.Items.Inventory.ItemProperties", "_activeBonus");
 un::Fn ipCtor("TheForest.Items.Inventory.ItemProperties", ".ctor", 0);
@@ -131,7 +133,18 @@ struct Stock {
 };
 
 std::unordered_map<int, Stock> stocks;
+std::unordered_set<int> floored;
 double nextTop = 0;
+
+struct Fire {
+    bool primed = false;
+    Object* inv = nullptr;
+    Object* cross = nullptr;
+    float reload = 0.0f, charge = 0.0f;
+    bool loaded = false;
+    int credits = 0;
+    double until = 0;
+} fire;
 
 struct Shot {
     un::Hold ad, rb, target, health, col;
@@ -336,14 +349,19 @@ void TopUp(const Ctx& c, Object* inv, int id, Feed feed, int floor) {
         for (int i = 0; i < kBonusN; ++i) s.counts[i] = counts[i];
     };
     if (fresh) {
-        s.keep = std::max(n, floor);
+        bool first = !floored.count(id) && floored.size() < 64;
+        if (first) floored.insert(id);
+        s.keep = first ? std::max(n, floor) : n;
         snap();
         if (n < s.keep) {
             int bonus = -1;
             if (split)
                 for (int i = 1; i < kBonusN; ++i)
                     if (counts[i] > 0) bonus = kBonus[i];
-            if (!AddAmmo(inv, id, s.keep - n, bonus)) s.waitUntil = c.now + 2.0;
+            if (!AddAmmo(inv, id, s.keep - n, bonus)) {
+                s.keep = n;
+                floored.erase(id);
+            }
         }
         return;
     }
@@ -353,13 +371,46 @@ void TopUp(const Ctx& c, Object* inv, int id, Feed feed, int floor) {
         return;
     }
     int lost = s.keep - n;
-    if (lost > kMaxLoss) {
-        s.keep = std::max(n, floor);
+    int paid = feed == Feed::Other ? lost : std::min(lost, fire.credits);
+    if (lost > kMaxLoss || paid <= 0) {
+        s.keep = n;
         snap();
         return;
     }
     if (c.now < s.waitUntil) return;
-    if (!Refill(inv, id, lost, s, counts, split)) s.waitUntil = c.now + 2.0;
+    if (!Refill(inv, id, paid, s, counts, split)) {
+        s.waitUntil = c.now + 2.0;
+        return;
+    }
+    if (feed != Feed::Other) fire.credits -= paid;
+    s.keep = n + paid;
+}
+
+void WatchShots(const Ctx& c, Object* inv) {
+    if (fire.inv != inv) fire = Fire();
+    fire.inv = inv;
+    float reload = invReloadEnd.Get<float>(inv, 0.0f);
+    float charge = invChargeStart.Get<float>(inv, 0.0f);
+    Object* cross = gear.crossbow.get();
+    if (!un::Alive(cross)) cross = nullptr;
+    bool loaded = cross && cbLoaded.Get<uint8_t>(cross, 0) != 0;
+    bool shot = false;
+    if (fire.primed) {
+        if (reload > 0.0f && reload != fire.reload) shot = true;
+        if (fire.charge > 0.0f && charge == 0.0f) shot = true;
+        if (cross && cross == fire.cross && fire.loaded && !loaded) shot = true;
+    }
+    fire.primed = true;
+    fire.reload = reload;
+    fire.charge = charge;
+    fire.cross = cross;
+    fire.loaded = loaded;
+    if (shot) {
+        fire.credits = std::min(fire.credits + 1, kMaxLoss);
+        fire.until = c.now + 1.5;
+    } else if (fire.credits > 0 && c.now > fire.until) {
+        fire.credits = 0;
+    }
 }
 
 void Ammo(const Ctx& c) {
@@ -367,10 +418,14 @@ void Ammo(const Ctx& c) {
     bool arrows = c.on("infinite_arrows");
     if ((!all && !arrows) || c.w->dead) {
         stocks.clear();
+        floored.clear();
+        fire = Fire();
         return;
     }
     Object* inv = c.w->inventory;
-    if (!inv || c.now < nextTop || !invAmount.ok()) return;
+    if (!inv) return;
+    WatchShots(c, inv);
+    if (c.now < nextTop || !invAmount.ok()) return;
     nextTop = c.now + 0.05;
     std::vector<std::pair<int, Feed>> feeds = Feeds();
     for (auto it = stocks.begin(); it != stocks.end();) {
@@ -711,10 +766,14 @@ void Detect(const Ctx& c) {
     }
 }
 
-bool Remote(Object* ad) {
+bool Remote(Object* ad, Object* rb) {
+    Object* be = nullptr;
     Object* at = adAt.Ref(ad);
-    if (!un::Alive(at)) return false;
-    Object* be = atEntity.Ref(at);
+    if (un::Alive(at)) be = atEntity.Ref(at);
+    if (!un::Alive(be)) {
+        un::Class* k = Cls("BoltEntity");
+        be = k ? un::GetComponent(rb, k) : nullptr;
+    }
     if (!un::Alive(be)) return false;
     return beAttached.Bool(be) && !beOwner.Bool(be, {}, true);
 }
@@ -852,9 +911,9 @@ void Scan(const Ctx& c) {
     Vec3 fwd = un::Norm(c.w->camForward);
     size_t seen = 0;
     for (Object* ad : un::FindAll(k)) {
-        if (++seen > 128) break;
         if (!un::Alive(ad) || !adLive.Get<uint8_t>(ad, 0)) continue;
         if (adSpear.Get<uint8_t>(ad, 0) || adFlint.Get<uint8_t>(ad, 0) || Tracked(ad)) continue;
+        if (++seen > 128) break;
         Object* rb = adBody.Ref(ad);
         if (!un::Alive(rb) || rbKinematic.Bool(rb, {}, true)) continue;
         Vec3 p = un::Position(rb);
@@ -862,7 +921,7 @@ void Scan(const Ctx& c) {
         Vec3 v = rbGetVel.Val<Vec3>(rb);
         float speed = un::Len(v);
         if (!(speed > 5.0f) || un::Dot(un::Mul(v, 1.0f / speed), fwd) < 0.5f) continue;
-        if (Remote(ad)) continue;
+        if (Remote(ad, rb)) continue;
         aim.scanUntil = 0;
         Pick t = PickTarget(c);
         if (!t.go) return;
@@ -924,6 +983,8 @@ void SilentAim(const Ctx& c) {
 
 void ReleaseAll(const Held* h, double now) {
     stocks.clear();
+    floored.clear();
+    fire = Fire();
     ResetAim();
     tf::Unscale(reloadS, itReload);
     tf::Unscale(chargeS, itCharge);
