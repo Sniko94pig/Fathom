@@ -209,7 +209,7 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Map", "teleport_home", "Teleport to home", "Pick one of your shelters, cabins or tree houses to go there", "Open");
     Action(m, Spawner, "Items", "remove_items", "Remove items", "Pick an item in your inventory and how many to take away", "Open");
     Action(m, Spawner, "Items", "clear_inventory", "Clear inventory", "Removes every item you carry. Story items stay", "Apply");
-    Action(m, Spawner, "Props", "spawn_props", "Spawn props", "Place props like suitcases, crates and bones in front of you", "Open");
+    Action(m, Spawner, "Props", "spawn_props", "Spawn props", "Place props like suitcases, crates and bones in front of you. Warning: in co-op some props show up for every player and can stay in the host's world. Each prop says who sees it", "Open");
     Action(m, Spawner, "Creatures", "creature_spawner", "Spawn enemies and animals", "Pick a cannibal, mutant, family or animal to spawn in front of you. As a guest only rabbits work", "Open");
 
     for (const char* id : {"add_items", "spawner", "creature_spawner", "map"})

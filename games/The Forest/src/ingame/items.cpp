@@ -61,8 +61,20 @@ un::Fn physRay("UnityEngine.Physics", "Raycast",
                 "UnityEngine.QueryTriggerInteraction"});
 un::Fd gzDefs("GreebleZone", "GreebleDefinitions");
 un::Fd gdPrefab("GreebleDefinition", "Prefab");
+un::Fd ciInMp("CoopInstantiate", "InMP");
+un::Fd ciPrefab("CoopInstantiate", "Prefab");
+un::Fn beGetPrefabId("BoltEntity", "get_prefabId", 0);
+un::Fn pdFind("Bolt.PrefabDatabase", "Find", {"Bolt.PrefabId"});
+un::Fn boltInstantiate("BoltNetwork", "Instantiate", {"UnityEngine.GameObject", "UnityEngine.Vector3", "UnityEngine.Quaternion"});
+un::Fn diCreate("DropItem", "Create", {"Bolt.GlobalTargets"});
+un::Fn diPrefab("DropItem", "set_PrefabId", 1);
+un::Fn diPos("DropItem", "set_Position", 1);
+un::Fn diRot("DropItem", "set_Rotation", 1);
+un::Fn diAvoid("DropItem", "set_AvoidImpacts", 1);
+un::Fn evSend("Bolt.Event", "Send", 0);
 
 const int kStory = 1024;
+const int kNetPerMinute = 30;
 
 struct Entry {
     int id = 0;
@@ -85,7 +97,8 @@ const char* const kRecipePage = "list_recipes";
 const char* const kRemovePage = "list_remove";
 const char* const kClothingPage = "list_clothing";
 const char* const kPropsPage = "list_props";
-const char* const kSoloNote = "Only works when you play alone";
+const char* const kEveryone = "Warning: every player in the game sees this one, and it can stay in the host's world";
+const char* const kOnlyYou = "Only you see this one. The other players don't";
 
 struct Hit {
     Vec3 point, normal;
@@ -121,9 +134,15 @@ double nextClothes = 0;
 int pendingWear = -1;
 double nextWear = 0;
 std::vector<un::Hold> propPrefabs;
+std::vector<un::Hold> propNet;
+std::vector<int> propNetId;
 std::vector<core::Item> props;
 bool propsListed = false;
-bool propsPublished = false;
+int propsRev = 0;
+int propsShownRev = -1;
+core::Session propsFor = core::Session::Solo;
+core::Session classFor = core::Session::Solo;
+std::deque<double> netTimes;
 int propTries = 0;
 double nextPropTry = 0;
 std::deque<int> pendingProps;
@@ -433,20 +452,61 @@ bool BuildProps() {
         props.push_back(std::move(item));
         propPrefabs.push_back(std::move(h));
     }
+    propNet.clear();
+    propNetId.clear();
     LOG("props listed: %d", (int)props.size());
     return !props.empty();
 }
 
-void SpawnProp(const tf::World& w, int index, int slot) {
-    if (index < 0 || index >= (int)propPrefabs.size() || !objInstantiate.ok()) return;
-    Object* prefab = propPrefabs[(size_t)index].get();
-    if (!un::Alive(prefab)) return;
+Object* NetPrefab(Object* prefab, int& id) {
+    id = -1;
+    un::Class* beCls = un::Cls("BoltEntity");
+    if (!beCls || !beGetPrefabId.ok() || !pdFind.ok() || !un::Alive(prefab)) return nullptr;
+    Object* net = un::GetComponent(prefab, beCls) ? prefab : nullptr;
+    un::Class* ciCls = net ? nullptr : un::Cls("CoopInstantiate");
+    if (ciCls)
+        for (Object* ci : un::ComponentsInChildren(prefab, ciCls, true)) {
+            Object* p = ciInMp.Get<uint8_t>(ci, 0) ? ciPrefab.Ref(ci) : nullptr;
+            if (un::Alive(p) && un::GetComponent(p, beCls)) {
+                net = p;
+                break;
+            }
+        }
+    if (!net) return nullptr;
+    int pid = beGetPrefabId.Val<int>(un::GetComponent(net, beCls), {}, -1);
+    if (pid < 0) return nullptr;
+    bool ok = false;
+    Object* back = pdFind.Call(nullptr, {&pid}, &ok);
+    if (!ok || !un::Alive(back) || un::InstanceId(back) != un::InstanceId(net)) return nullptr;
+    id = pid;
+    return net;
+}
+
+void ClassifyProps() {
+    propNet.clear();
+    propNetId.clear();
+    int shared = 0;
+    for (const un::Hold& h : propPrefabs) {
+        int id = -1;
+        Object* net = NetPrefab(h.get(), id);
+        un::Hold keep;
+        keep.set(net);
+        propNet.push_back(std::move(keep));
+        propNetId.push_back(net ? id : -1);
+        if (net) ++shared;
+    }
+    LOG("props in co-op: %d of %d show for every player", shared, (int)propPrefabs.size());
+}
+
+bool Shared(int index) { return index >= 0 && index < (int)propNetId.size() && propNetId[(size_t)index] >= 0; }
+
+void PropSpot(const tf::World& w, int slot, Vec3& pos, un::Quat& rot) {
     Vec3 fwd = w.camForward;
     fwd.y = 0;
     fwd = un::Norm(fwd);
     if (un::Len(fwd) < 0.5f) fwd = {0, 0, 1};
     Vec3 right = un::Norm(un::Cross({0, 1, 0}, fwd));
-    Vec3 pos = un::Add(un::Add(w.pos, un::Mul(fwd, 3.0f)), un::Mul(right, (float)((slot % 5) - 2) * 1.2f));
+    pos = un::Add(un::Add(w.pos, un::Mul(fwd, 3.0f)), un::Mul(right, (float)((slot % 5) - 2) * 1.2f));
     Vec3 from = {pos.x, pos.y + 3.0f, pos.z};
     Vec3 down = {0, -1, 0};
     Hit hit;
@@ -457,8 +517,44 @@ void SpawnProp(const tf::World& w, int index, int slot) {
         pos = hit.point;
     else
         pos.y -= 1.0f;
-    un::Quat rot = un::LookRotation(fwd, {0, 1, 0});
+    rot = un::LookRotation(fwd, {0, 1, 0});
+}
+
+void SpawnProp(const tf::World& w, int index, int slot) {
+    if (index < 0 || index >= (int)propPrefabs.size() || !objInstantiate.ok()) return;
+    Object* prefab = propPrefabs[(size_t)index].get();
+    if (!un::Alive(prefab)) return;
+    Vec3 pos;
+    un::Quat rot;
+    PropSpot(w, slot, pos, rot);
     objInstantiate.Call(nullptr, {prefab, &pos, &rot});
+}
+
+bool SpawnSharedProp(const tf::World& w, int index, int slot) {
+    if (!Shared(index)) return false;
+    Object* net = propNet[(size_t)index].get();
+    int pid = propNetId[(size_t)index];
+    if (!un::Alive(net)) return false;
+    Vec3 pos;
+    un::Quat rot;
+    PropSpot(w, slot, pos, rot);
+    bool ok = false;
+    if (w.session == core::Session::Host) {
+        if (!boltInstantiate.ok()) return false;
+        Object* made = boltInstantiate.Call(nullptr, {net, &pos, &rot}, &ok);
+        return ok && made;
+    }
+    if (!diCreate.ok() || !diPrefab.ok() || !diPos.ok() || !diRot.ok() || !evSend.ok()) return false;
+    uint8_t onlyServer = 6;
+    Object* ev = diCreate.Call(nullptr, {&onlyServer});
+    if (!ev) return false;
+    uint8_t no = 0;
+    diPrefab.Call(ev, {&pid});
+    diPos.Call(ev, {&pos});
+    diRot.Call(ev, {&rot});
+    if (diAvoid.ok()) diAvoid.Call(ev, {&no});
+    evSend.Call(ev, {}, &ok);
+    return ok;
 }
 
 void SpawnOne(const tf::World& w, int id, int index) {
@@ -489,7 +585,7 @@ bool Supported(const std::string& id) {
 
 bool HostOnly(const std::string&) { return false; }
 
-bool SoloOnly(const std::string& id) { return id == "spawn_props"; }
+bool SoloOnly(const std::string&) { return false; }
 
 bool HudShown() { return hud.load(); }
 
@@ -523,10 +619,19 @@ void Tick(const Ctx& c) {
         clothesListed = BuildClothes();
     }
     bool solo = c.w->session == core::Session::Solo;
-    if (c.menuOpen && solo && !propsListed && propTries < 3 && c.now >= nextPropTry) {
+    if (c.menuOpen && !propsListed && propTries < 3 && c.now >= nextPropTry) {
         ++propTries;
         nextPropTry = c.now + 5.0;
         propsListed = BuildProps();
+        if (propsListed) {
+            ++propsRev;
+            classFor = core::Session::Solo;
+        }
+    }
+    if (c.menuOpen && propsListed && !solo && classFor != c.w->session) {
+        ClassifyProps();
+        classFor = c.w->session;
+        ++propsRev;
     }
     if (c.menuOpen && listed && c.now >= nextOwned) {
         nextOwned = c.now + 1.0;
@@ -550,10 +655,6 @@ void Tick(const Ctx& c) {
         } else if (r.where == Where::Wear) {
             pendingWear = r.id;
         } else if (r.where == Where::Prop) {
-            if (!solo) {
-                c.Note(kSoloNote);
-                continue;
-            }
             for (int i = 0; i < std::clamp(r.amount, 1, 10) && pendingProps.size() < 30; ++i) pendingProps.push_back(r.id);
         } else {
             for (int i = 0; i < std::clamp(r.amount, 1, 50) && pendingSpawns.size() < 200; ++i) pendingSpawns.push_back({Where::World, r.id, i});
@@ -566,13 +667,25 @@ void Tick(const Ctx& c) {
         if (!Wear(*c.w, id)) c.Note("Those clothes can't be worn right now");
     }
     if (!pendingProps.empty() && c.now >= nextProp) {
-        nextProp = c.now + 0.1;
-        if (!solo) {
-            pendingProps.clear();
+        static int slot = 0;
+        int index = pendingProps.front();
+        pendingProps.pop_front();
+        if (!solo && Shared(index)) {
+            nextProp = c.now + 0.25;
+            while (!netTimes.empty() && c.now - netTimes.front() > 60.0) netTimes.pop_front();
+            if ((int)netTimes.size() >= kNetPerMinute) {
+                pendingProps.clear();
+                c.Note("In co-op you can spawn 30 props a minute that everyone sees. Wait a moment");
+            } else {
+                netTimes.push_back(c.now);
+                if (!SpawnSharedProp(*c.w, index, slot++)) {
+                    pendingProps.clear();
+                    c.Note("That prop can't be spawned right now");
+                }
+            }
         } else {
-            static int slot = 0;
-            SpawnProp(*c.w, pendingProps.front(), slot++);
-            pendingProps.pop_front();
+            nextProp = c.now + 0.1;
+            SpawnProp(*c.w, index, slot++);
         }
     }
     if (!pendingAll.empty()) {
@@ -690,7 +803,7 @@ void Wire(core::Model& m, std::mutex& lock) {
     pr.action = "Spawn";
     pr.icon = ICON_BOX;
     pr.rowIcon = ICON_BOX;
-    pr.empty = "Open this menu in a single player game to see the props";
+    pr.empty = "Load a save to see the props";
     pr.maxAmount = 10;
     pr.run = [](const core::Item& it, int amount) {
         int id = ToId(it);
@@ -710,10 +823,16 @@ void Publish(core::Model& m, const tf::World& w) {
             if (lp.page == kClothingPage) lp.items = clothes;
         clothesPublished = true;
     }
-    if (propsListed && !propsPublished) {
-        for (core::ListPage& lp : m.lists)
-            if (lp.page == kPropsPage) lp.items = props;
-        propsPublished = true;
+    if (propsListed && (propsShownRev != propsRev || propsFor != w.session)) {
+        bool coop = w.session != core::Session::Solo;
+        for (core::ListPage& lp : m.lists) {
+            if (lp.page != kPropsPage) continue;
+            lp.items = props;
+            if (coop)
+                for (size_t i = 0; i < lp.items.size(); ++i) lp.items[i].desc = Shared((int)i) ? kEveryone : kOnlyYou;
+        }
+        propsShownRev = propsRev;
+        propsFor = w.session;
     }
     if (ownedDirty) {
         for (core::ListPage& lp : m.lists)
