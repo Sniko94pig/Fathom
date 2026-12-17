@@ -865,7 +865,7 @@ void Wire(core::Model& m, std::mutex& lock) {
     hp.maxAmount = 1;
     hp.categories = {"Homes"};
     hp.run = [](const core::Item& it, int) {
-        int i = std::atoi(it.id.c_str());
+        int i = it.id.size() > 1 ? std::atoi(it.id.c_str() + 1) : -1;
         std::lock_guard<std::mutex> g(qLock);
         if (homeQueue.size() < 4) homeQueue.push_back(i);
     };
@@ -903,7 +903,7 @@ void Publish(core::Model& m, const tf::World& w) {
         std::vector<core::Item> items;
         for (size_t i = 0; i < homes.size(); ++i) {
             core::Item it;
-            it.id = std::to_string(i);
+            it.id = "h" + std::to_string(i);
             it.name = homes[i].name;
             it.category = "Homes";
             float d = un::Len(un::Sub(homes[i].pos, w.pos));

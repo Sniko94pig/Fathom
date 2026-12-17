@@ -262,7 +262,8 @@ void Push(const Request& r) {
 
 int ToId(const core::Item& it) {
     try {
-        return std::stoi(it.id);
+        size_t skip = !it.id.empty() && std::isalpha((unsigned char)it.id[0]) ? 1 : 0;
+        return std::stoi(it.id.substr(skip));
     } catch (...) {
         return 0;
     }
@@ -347,7 +348,7 @@ bool BuildClothes() {
         int& count = seen[name];
         if (++count > 1) name += " (" + std::to_string(count) + ")";
         core::Item item;
-        item.id = std::to_string(id);
+        item.id = "c" + std::to_string(id);
         item.name = name;
         item.category = ClothingCategory(ciDisplay.Get<int>(it, 0));
         out.push_back(std::move(item));
@@ -426,7 +427,7 @@ bool BuildProps() {
         un::Hold h;
         h.set(f.second);
         core::Item item;
-        item.id = std::to_string(propPrefabs.size());
+        item.id = "p" + std::to_string(propPrefabs.size());
         item.name = f.first;
         props.push_back(std::move(item));
         propPrefabs.push_back(std::move(h));
