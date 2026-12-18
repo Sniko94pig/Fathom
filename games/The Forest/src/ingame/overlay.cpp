@@ -4,6 +4,7 @@
 #include "imgui_impl_dx11.h"
 #include "ui/atlas.h"
 #include "MinHook.h"
+#include "stb_image.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -351,14 +352,31 @@ void PumpAtlas() {
     LOG("item icons loaded: %d", (int)a.rects.size());
 }
 
+bool MapPixels(std::vector<uint8_t>& px, int& w, int& h) {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&MapPixels, &self);
+    HRSRC r = self ? FindResourceW(self, MAKEINTRESOURCEW(401), MAKEINTRESOURCEW(10)) : nullptr;
+    HGLOBAL g = r ? LoadResource(self, r) : nullptr;
+    DWORD size = r ? SizeofResource(self, r) : 0;
+    const unsigned char* data = g ? (const unsigned char*)LockResource(g) : nullptr;
+    if (!data || size == 0) return false;
+    int n = 0;
+    unsigned char* rgba = stbi_load_from_memory(data, (int)size, &w, &h, &n, 4);
+    if (!rgba) return false;
+    bool ok = w > 0 && h > 0;
+    if (ok) px.assign(rgba, rgba + (size_t)w * (size_t)h * 4);
+    stbi_image_free(rgba);
+    return ok;
+}
+
 void LoadMapPicture() {
     mapTried = true;
-    if (cbs.folder.empty()) return;
     std::vector<uint8_t> px;
     int w = 0, h = 0;
-    for (const wchar_t* name : {L"\\map.png", L"\\map.jpg", L"\\map.jpeg"})
-        if (ui::LoadImageFile(cbs.folder + name, px, w, h)) break;
-    if (px.empty()) return;
+    if (!MapPixels(px, w, h)) {
+        LOG("map picture missing");
+        return;
+    }
     ID3D11ShaderResourceView* srv = MakeTexture(px.data(), w, h);
     if (srv) {
         if (cbs.mapImageReady) cbs.mapImageReady((uint64_t)srv, w, h);
@@ -567,8 +585,6 @@ int VirtualKeyFor(int imguiKey) {
         if (ToKey(vk) == (ImGuiKey)imguiKey) return vk;
     return 0;
 }
-
-void ReloadMap() { mapTried = false; }
 
 void LoadAtlas(const std::wstring& folder) {
     std::lock_guard<std::mutex> g(atlasLock);

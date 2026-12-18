@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <complex>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -14,9 +15,6 @@
 #include <memory>
 #include <string>
 #include <vector>
-#define STB_IMAGE_WRITE_STATIC
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
 
 namespace tfworld {
 
@@ -60,6 +58,8 @@ un::Fn timeScale("UnityEngine.Time", "get_timeScale", 0);
 un::Fn setTimeScale("UnityEngine.Time", "set_timeScale", 1);
 un::Fn rbSetVel("UnityEngine.Rigidbody", "set_velocity", 1);
 un::Fn goSend("UnityEngine.GameObject", "SendMessage", {"System.String"});
+un::Fn compTr("UnityEngine.Component", "get_transform", 0);
+un::Fn trParent("UnityEngine.Transform", "get_parent", 0);
 
 const char* const kRows[] = {"time_hour", "set_time",  "freeze_time", "day_speed", "game_speed",
                              "start_rain", "stop_rain", "no_rain",     "save_game", "map",       "teleport_home"};
@@ -97,60 +97,116 @@ std::atomic<bool> mapVisible{false};
 double nextPlaces = 0, nextMarkers = 0, nextRainCheck = 0;
 int placeTries = 0;
 
-un::Fn resFindAll("UnityEngine.Resources", "FindObjectsOfTypeAll", {"System.Type"});
-un::Fd mdWorldMap("TheForest.Items.World.CaveMapDrawer", "_worldMap");
-un::Fd mdMesh("TheForest.Items.World.CaveMapDrawer", "_targetMeshFilter");
-un::Fd mdPin("TheForest.Items.World.CaveMapDrawer", "_playerPositionPin");
-un::Fd mdXmin("TheForest.Items.World.CaveMapDrawer", "_mapXmin");
-un::Fd mdXmax("TheForest.Items.World.CaveMapDrawer", "_mapXmax");
-un::Fd mdZmax("TheForest.Items.World.CaveMapDrawer", "_mapZmax");
-un::Fn matTex("UnityEngine.Material", "get_mainTexture", 0);
-un::Fn matScale("UnityEngine.Material", "get_mainTextureScale", 0);
-un::Fn matOffset("UnityEngine.Material", "get_mainTextureOffset", 0);
-un::Fn texW("UnityEngine.Texture", "get_width", 0);
-un::Fn texH("UnityEngine.Texture", "get_height", 0);
-un::Fn mfMesh("UnityEngine.MeshFilter", "get_sharedMesh", 0);
-un::Fn meshVerts("UnityEngine.Mesh", "get_vertices", 0);
-un::Fn meshUv("UnityEngine.Mesh", "get_uv", 0);
-un::Fn compTr("UnityEngine.Component", "get_transform", 0);
-un::Fn trParent("UnityEngine.Transform", "get_parent", 0);
-un::Fn trPoint("UnityEngine.Transform", "TransformPoint", {"UnityEngine.Vector3"});
-un::Fn trInvPoint("UnityEngine.Transform", "InverseTransformPoint", {"UnityEngine.Vector3"});
-un::Fn rtGet("UnityEngine.RenderTexture", "GetTemporary", {"System.Int32", "System.Int32"});
-un::Fn rtRelease("UnityEngine.RenderTexture", "ReleaseTemporary", 1);
-un::Fn rtActive("UnityEngine.RenderTexture", "get_active", 0);
-un::Fn rtSetActive("UnityEngine.RenderTexture", "set_active", 1);
-un::Fn gfxBlit("UnityEngine.Graphics", "Blit", {"UnityEngine.Texture", "UnityEngine.RenderTexture"});
-un::Fn texRead("UnityEngine.Texture2D", "ReadPixels", {"UnityEngine.Rect", "System.Int32", "System.Int32", "System.Boolean"});
-un::Fn texPixels("UnityEngine.Texture2D", "GetPixels32", 0);
+const float kNoHeight = -100000.0f;
+const double kPicW = 2048.0, kPicH = 2172.0;
+const std::complex<double> kSinkPx{949.5, 1360.1}, kYachtPx{860.1, 1990.1};
 
-const float kWest = -1305.252f, kEast = 1443.252f, kSouth = -1708.0f, kNorth = 1470.557f;
-const int kPicW = 2048;
-const char* const kPicVersion = "2";
-
-struct Vec2 {
-    float x = 0, y = 0;
+struct AppPlace {
+    int kind;
+    const char* name;
+    const char* desc;
+    float u, v;
 };
 
-struct URect {
-    float x, y, w, h;
+const AppPlace kAppPlaces[] = {
+    {0, "Artifact Cave", "", 0.6285f, 0.2444f},
+    {0, "Chasm Cave", "", 0.4000f, 0.4562f},
+    {0, "Ledge Cave", "", 0.5247f, 0.5554f},
+    {0, "Wet Cave", "", 0.6823f, 0.6277f},
+    {0, "Kanji Cave", "", 0.1539f, 0.6419f},
+    {0, "Lawyer Cave", "", 0.2853f, 0.6523f},
+    {0, "Dead Cave", "", 0.5414f, 0.7394f},
+    {0, "Submerged Cave", "", 0.3640f, 0.7706f},
+    {0, "Hanging Cave", "", 0.6181f, 0.8662f},
+    {0, "Coaster Cave", "", 0.8309f, 0.8677f},
+    {0, "Baby Cave", "", 0.5057f, 0.9074f},
+    {0, "Shipwreck Cave", "", 0.2219f, 0.9432f},
+    {1, "Sinkhole", "", 0.4580f, 0.6205f},
+    {0, "Dead Cave entrance", "Climbing entrance, needs a rope", 0.6139f, 0.7465f},
+    {0, "Dead Cave entrance", "Walk-in entrance", 0.4828f, 0.7580f},
+    {0, "Hanging Cave entrance", "Climbing entrance, needs a rope", 0.6698f, 0.8588f},
+    {0, "Hanging Cave entrance", "Climbing entrance, needs a rope", 0.5418f, 0.7294f},
+    {0, "Hanging Cave entrance", "Walk-in entrance", 0.5471f, 0.8368f},
+    {0, "Wet Cave entrance", "Underwater entrance", 0.6756f, 0.6506f},
+    {0, "Wet Cave entrance", "Walk-in entrance", 0.7141f, 0.6129f},
+    {0, "Baby Cave entrance", "Climbing entrance, needs a rope", 0.5092f, 0.8823f},
+    {0, "Submerged Cave entrance", "Underwater entrance", 0.3389f, 0.7029f},
+    {0, "Submerged Cave entrance", "Climbing entrance, needs a rope", 0.3151f, 0.8000f},
+    {0, "Submerged Cave entrance", "Walk-in entrance", 0.3585f, 0.8196f},
+    {0, "Lawyer Cave entrance", "Climbing entrance, needs a rope", 0.3328f, 0.6660f},
+    {0, "Lawyer Cave entrance", "Walk-in entrance", 0.3161f, 0.6391f},
+    {0, "Lawyer Cave entrance", "Walk-in entrance", 0.2429f, 0.6721f},
+    {0, "Chasm Cave entrance", "Walk-in entrance", 0.3839f, 0.4726f},
+    {0, "Ledge Cave entrance", "Climbing entrance, needs a rope", 0.6282f, 0.5790f},
+    {0, "Ledge Cave entrance", "Climbing entrance, needs a rope", 0.4092f, 0.5750f},
+    {0, "Waterfall Cave entrance", "Climbing entrance, needs a rope", 0.3833f, 0.5972f},
+    {2, "Cannibal village", "Cannibals live here", 0.6966f, 0.6592f},
+    {2, "Cannibal village", "Cannibals live here", 0.6785f, 0.8756f},
+    {2, "Cannibal village", "Cannibals live here, down in a hollow about 62 m deep", 0.5467f, 0.7861f},
+    {2, "Cannibal village", "Cannibals live here", 0.5077f, 0.8506f},
+    {2, "Cannibal village", "Cannibals live here", 0.4695f, 0.4670f},
+    {2, "Cannibal village", "Cannibals live here", 0.3767f, 0.6091f},
+    {2, "Cannibal village", "Cannibals live here", 0.2893f, 0.4211f},
+    {2, "Cannibal camp", "A small cannibal camp", 0.6864f, 0.6599f},
+    {2, "Cannibal camp", "A small cannibal camp", 0.5239f, 0.7606f},
+    {2, "Cannibal camp", "A small cannibal camp", 0.4933f, 0.8479f},
+    {2, "Cannibal camp", "A small cannibal camp", 0.3602f, 0.6176f},
+    {2, "Cannibal beach house", "Cannibal huts by the beach", 0.2090f, 0.4827f},
+    {2, "Cannibal beach house", "Cannibal huts by the beach", 0.1743f, 0.4400f},
+    {2, "Cannibal beach house", "Cannibal huts by the beach", 0.1548f, 0.3955f},
+    {2, "Cannibal beach house", "Cannibal huts by the beach", 0.1422f, 0.3819f},
+    {1, "Yacht", "The boat from the story", 0.3931f, 0.9012f},
+    {1, "Cargo ship", "A wrecked ship by the coast", 0.2007f, 0.6812f},
+    {1, "Endgame door", "Opens with the keycard", 0.4917f, 0.9029f},
+    {3, "Modern axe", "In Hanging Cave", 0.5677f, 0.8356f},
+    {3, "Katana", "In Dead Cave", 0.5936f, 0.8115f},
+    {3, "Chainsaw", "In Wet Cave", 0.6449f, 0.6279f},
+    {3, "Modern bow", "In Sinkhole Cave", 0.3303f, 0.5007f},
+    {3, "Machete", "In Hell Cave", 0.4834f, 0.6224f},
+    {3, "Flare gun", "Above ground, up on the snowy mountain", 0.5921f, 0.3037f},
+    {3, "Flintlock part 1 of 8", "In a cache you blow open", 0.6909f, 0.9345f},
+    {3, "Flintlock part 2 of 8", "In a cache you blow open", 0.3239f, 0.9469f},
+    {3, "Flintlock part 3 of 8", "In a cache you blow open", 0.5135f, 0.8437f},
+    {3, "Flintlock part 4 of 8", "In a cache you blow open", 0.3035f, 0.7114f},
+    {3, "Flintlock part 5 of 8", "In a cache you blow open", 0.2269f, 0.4998f},
+    {3, "Flintlock part 6 of 8", "In a cache you blow open", 0.1230f, 0.7602f},
+    {3, "Flintlock part 7 of 8", "In a cache you blow open", 0.3581f, 0.3632f},
+    {3, "Flintlock part 8 of 8", "In a cache you blow open", 0.1644f, 0.3496f},
+    {4, "Rebreather", "In Submerged Cave", 0.2714f, 0.7694f},
+    {4, "Climbing axe", "In Ledge Cave", 0.5703f, 0.5802f},
+    {4, "Keycard", "In Lawyer Cave", 0.1968f, 0.7496f},
+    {4, "Artifact key", "At the yacht", 0.3959f, 0.9003f},
+    {5, "Rope", "Above ground", 0.7216f, 0.9063f},
+    {5, "Rope", "Above ground", 0.6989f, 0.9697f},
+    {5, "Rope", "Above ground", 0.6896f, 0.8749f},
+    {5, "Rope", "Above ground", 0.6862f, 0.8809f},
+    {5, "Rope", "Above ground", 0.6751f, 0.8669f},
+    {5, "Rope", "In Hanging Cave", 0.5697f, 0.8374f},
+    {5, "Rope", "Above ground", 0.5355f, 0.7644f},
+    {5, "Rope", "Above ground", 0.5144f, 0.8524f},
+    {5, "Rope", "Above ground", 0.4664f, 0.8521f},
+    {5, "Rope", "Above ground", 0.4649f, 0.8551f},
+    {5, "Rope", "In Chasm Cave", 0.4577f, 0.4571f},
+    {5, "Rope", "In Chasm Cave", 0.4497f, 0.4564f},
+    {5, "Rope", "Above ground", 0.4469f, 0.4659f},
+    {5, "Rope", "Above ground", 0.3920f, 0.9009f},
+    {5, "Rope", "Above ground", 0.3887f, 0.9013f},
+    {5, "Rope", "Above ground", 0.3782f, 0.6156f},
+    {5, "Rope", "Above ground", 0.2298f, 0.7279f},
+    {5, "Rope", "Above ground", 0.1718f, 0.4451f},
+    {5, "Rope", "Above ground", 0.1681f, 0.4371f},
+    {5, "Rope", "Above ground", 0.1497f, 0.3977f},
+    {5, "Rope", "Above ground", 0.1392f, 0.3851f},
 };
 
-struct PicJob {
-    std::vector<uint8_t> src;
-    int sw = 0, sh = 0;
-    float tl[2], dx[2], dy[2];
-    int pw = 0, ph = 0;
-    float cal[4] = {0, 0, 0, 0};
-    std::wstring folder;
-    std::atomic<int> state{0};
-};
+struct Fit {
+    bool ok = false;
+    std::complex<double> a, b;
+    std::complex<double> w0, w1;
+} fit;
 
-std::shared_ptr<PicJob> picJob;
-int picTries = 0, picW = 0, picH = 0;
-float picCal[4] = {0, 0, 0, 0};
-double nextPic = 0;
-bool picDone = false, picCalib = false, picChecked = false;
+bool fitDirty = false, oldPicGone = false;
+std::vector<core::MarkerType> placeTypes;
 
 struct Home {
     std::string name;
@@ -294,18 +350,22 @@ bool DoTeleport(const Ctx& c, const Teleport& t) {
         MoveTo(c, back.pos, back.cave);
         return true;
     }
-    Vec3 target{t.x, t.useZ ? t.z : here.y, -t.y};
+    bool useZ = t.useZ && t.z > kNoHeight * 0.5f;
+    Vec3 target{t.x, useZ ? t.z : here.y, -t.y};
     if (!un::Finite(target)) return false;
-    if (!t.useZ && (target.x < kWest - 100.0f || target.x > kEast + 100.0f || target.z < kSouth - 100.0f || target.z > kNorth + 100.0f)) {
-        c.Note("That spot is off the island");
-        return false;
+    if (!t.useZ && fit.ok) {
+        std::complex<double> px = fit.a * std::complex<double>(target.x, -target.z) + fit.b;
+        if (px.real() < -20.0 || px.real() > kPicW + 20.0 || px.imag() < -20.0 || px.imag() > kPicH + 20.0) {
+            c.Note("That spot is off the map");
+            return false;
+        }
     }
-    if (std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return false;
+    if (std::fabs(target.x) > 4000.0f || std::fabs(target.z) > 4000.0f) return false;
     bool ok = false;
     float ground = Ground(target, ok);
-    bool toCave = t.useZ && !ok && hereCave;
+    bool toCave = useZ && !ok && hereCave;
     float caveDepth = hereCave ? 3.0f : 6.0f;
-    if (!t.useZ) target.y = ok ? ground + 1.2f : std::max(here.y, 60.0f) + 2.0f;
+    if (!useZ) target.y = ok ? ground + 1.2f : std::max(here.y, 60.0f) + 2.0f;
     else if (ok && ground - target.y > caveDepth) {
         toCave = true;
         target.y += 1.0f;
@@ -315,371 +375,6 @@ bool DoTeleport(const Ctx& c, const Teleport& t) {
     undoDirty = true;
     MoveTo(c, target, toCave);
     return true;
-}
-
-bool FileThere(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
-bool ReadVersion(const std::wstring& folder, int& w, int& h, float cal[4]) {
-    std::ifstream in(folder + L"\\map.ver");
-    std::string v;
-    if (!(in >> v >> w >> h >> cal[0] >> cal[1] >> cal[2] >> cal[3])) return false;
-    for (int i = 0; i < 4; ++i)
-        if (!std::isfinite(cal[i])) return false;
-    return v == kPicVersion && w > 64 && h > 64 && std::fabs(cal[2] - cal[0]) > 16.0f && std::fabs(cal[3] - cal[1]) > 16.0f &&
-           FileThere(folder + L"\\map.png");
-}
-
-void PngSink(void* ctx, void* data, int size) { ((std::string*)ctx)->append((const char*)data, (size_t)size); }
-
-void Sample(const PicJob& j, float u, float v, uint8_t* out) {
-    u -= std::floor(u);
-    v -= std::floor(v);
-    float fx = u * j.sw - 0.5f, fy = v * j.sh - 0.5f;
-    int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
-    float ax = fx - x0, ay = fy - y0;
-    auto at = [&](int x, int y) {
-        x = (x % j.sw + j.sw) % j.sw;
-        y = (y % j.sh + j.sh) % j.sh;
-        return &j.src[((size_t)y * j.sw + x) * 4];
-    };
-    const uint8_t *p00 = at(x0, y0), *p10 = at(x0 + 1, y0), *p01 = at(x0, y0 + 1), *p11 = at(x0 + 1, y0 + 1);
-    float c[4];
-    for (int k = 0; k < 4; ++k)
-        c[k] = (p00[k] * (1 - ax) + p10[k] * ax) * (1 - ay) + (p01[k] * (1 - ax) + p11[k] * ax) * ay;
-    float a = c[3] / 255.0f;
-    const float paper[3] = {214.0f, 199.0f, 166.0f};
-    for (int k = 0; k < 3; ++k) out[k] = (uint8_t)std::clamp(c[k] * a + paper[k] * (1 - a) + 0.5f, 0.0f, 255.0f);
-    out[3] = 255;
-}
-
-void RunPicJob(std::shared_ptr<PicJob> j) {
-    std::vector<uint8_t> px((size_t)j->pw * j->ph * 4);
-    double sum = 0, sum2 = 0;
-    for (int y = 0; y < j->ph; ++y) {
-        float fy = (y + 0.5f) / j->ph;
-        for (int x = 0; x < j->pw; ++x) {
-            float fx = (x + 0.5f) / j->pw;
-            float u = j->tl[0] + j->dx[0] * fx + j->dy[0] * fy;
-            float v = j->tl[1] + j->dx[1] * fx + j->dy[1] * fy;
-            uint8_t* o = &px[((size_t)y * j->pw + x) * 4];
-            Sample(*j, u, v, o);
-            double g = (o[0] + o[1] + o[2]) / 3.0;
-            sum += g;
-            sum2 += g * g;
-        }
-    }
-    double n = (double)j->pw * j->ph;
-    double var = sum2 / n - (sum / n) * (sum / n);
-    if (var < 20.0) {
-        j->state = 3;
-        return;
-    }
-    std::string png;
-    if (!stbi_write_png_to_func(&PngSink, &png, j->pw, j->ph, 4, px.data(), j->pw * 4) || png.size() < 1000) {
-        j->state = 3;
-        return;
-    }
-    std::wstring path = j->folder + L"\\map.png";
-    std::wstring tmp = path + L".part";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out.write(png.data(), (std::streamsize)png.size());
-        if (!out) {
-            j->state = 3;
-            return;
-        }
-    }
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(tmp.c_str());
-        j->state = 3;
-        return;
-    }
-    {
-        std::ofstream ver(j->folder + L"\\map.ver", std::ios::trunc);
-        ver << kPicVersion << " " << j->pw << " " << j->ph << " " << j->cal[0] << " " << j->cal[1] << " " << j->cal[2] << " " << j->cal[3];
-    }
-    j->state = 2;
-}
-
-struct PicStart {
-    std::shared_ptr<PicJob> job;
-    HMODULE mod = nullptr;
-};
-
-DWORD WINAPI PicThread(void* arg) {
-    HMODULE mod = ((PicStart*)arg)->mod;
-    {
-        std::unique_ptr<PicStart> s((PicStart*)arg);
-        try {
-            RunPicJob(s->job);
-        } catch (...) {
-            s->job->state = 3;
-        }
-    }
-    if (mod) FreeLibraryAndExitThread(mod, 0);
-    return 0;
-}
-
-bool LaunchPicJob(const std::shared_ptr<PicJob>& job) {
-    PicStart* s = new PicStart{job, nullptr};
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&PicThread, &s->mod);
-    HANDLE t = CreateThread(nullptr, 0, &PicThread, s, 0, nullptr);
-    if (!t) {
-        if (s->mod) FreeLibrary(s->mod);
-        delete s;
-        return false;
-    }
-    CloseHandle(t);
-    return true;
-}
-
-bool FitUv(const std::vector<Vec3>& verts, const std::vector<Vec2>& uvs, int ax, int bx, float cu[3], float cv[3]) {
-    double m[3][3] = {}, ru[3] = {}, rv[3] = {};
-    auto comp = [](const Vec3& p, int i) { return i == 0 ? p.x : i == 1 ? p.y : p.z; };
-    size_t n = std::min(verts.size(), uvs.size());
-    for (size_t i = 0; i < n; ++i) {
-        double r[3] = {comp(verts[i], ax), comp(verts[i], bx), 1.0};
-        for (int a = 0; a < 3; ++a) {
-            for (int b = 0; b < 3; ++b) m[a][b] += r[a] * r[b];
-            ru[a] += r[a] * uvs[i].x;
-            rv[a] += r[a] * uvs[i].y;
-        }
-    }
-    double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-                 m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if (std::fabs(det) < 1e-9) return false;
-    auto solve = [&](const double rhs[3], float out[3]) {
-        for (int k = 0; k < 3; ++k) {
-            double t[3][3];
-            std::memcpy(t, m, sizeof(t));
-            for (int a = 0; a < 3; ++a) t[a][k] = rhs[a];
-            double d = t[0][0] * (t[1][1] * t[2][2] - t[1][2] * t[2][1]) - t[0][1] * (t[1][0] * t[2][2] - t[1][2] * t[2][0]) +
-                       t[0][2] * (t[1][0] * t[2][1] - t[1][1] * t[2][0]);
-            out[k] = (float)(d / det);
-        }
-    };
-    solve(ru, cu);
-    solve(rv, cv);
-    double err = 0;
-    for (size_t i = 0; i < n; ++i) {
-        float a = comp(verts[i], ax), b = comp(verts[i], bx);
-        err = std::max(err, (double)std::fabs(cu[0] * a + cu[1] * b + cu[2] - uvs[i].x));
-        err = std::max(err, (double)std::fabs(cv[0] * a + cv[1] * b + cv[2] - uvs[i].y));
-    }
-    return err < 0.02 && std::isfinite(cu[0]) && std::isfinite(cv[0]);
-}
-
-template <class T>
-std::vector<T> ReadArray(Object* arr) {
-    std::vector<T> out;
-    size_t n = mono::Length(arr);
-    if (!arr || n == 0 || n > 200000) return out;
-    const T* d = (const T*)mono::Data(arr, (int)sizeof(T));
-    if (d) out.assign(d, d + n);
-    return out;
-}
-
-bool StartPicture() {
-    const std::wstring& folder = tf::Folder();
-    if (folder.empty()) return false;
-    un::Class* dc = un::Cls("TheForest.Items.World.CaveMapDrawer");
-    Object* type = dc ? un::TypeOf(dc) : nullptr;
-    Object* arr = type && resFindAll.ok() ? resFindAll.Call(nullptr, {type}) : nullptr;
-    Object* drawer = nullptr;
-    for (Object* o : un::ArrayItems(arr))
-        if (un::Alive(o) && un::Alive(mdWorldMap.Ref(o)) && un::Alive(mdMesh.Ref(o)) && un::Alive(mdPin.Ref(o))) {
-            drawer = o;
-            break;
-        }
-    if (!drawer) return false;
-    Object* mat = mdWorldMap.Ref(drawer);
-    Object* tex = matTex.Call(mat);
-    if (!un::Alive(tex)) return false;
-    Vec2 tScale = matScale.Val<Vec2>(mat, {}, Vec2{1, 1});
-    Vec2 tOffset = matOffset.Val<Vec2>(mat, {}, Vec2{0, 0});
-    Object* mf = mdMesh.Ref(drawer);
-    Object* mesh = mfMesh.Call(mf);
-    Object* mfTr = compTr.Call(mf);
-    Object* pinTr = mdPin.Ref(drawer);
-    Object* pinParent = un::Alive(pinTr) ? trParent.Call(pinTr) : nullptr;
-    if (!un::Alive(mesh) || !un::Alive(mfTr) || !un::Alive(pinParent)) return false;
-    std::vector<Vec3> verts = ReadArray<Vec3>(meshVerts.Call(mesh));
-    std::vector<Vec2> uvs = ReadArray<Vec2>(meshUv.Call(mesh));
-    if (verts.size() < 3 || uvs.size() != verts.size()) return false;
-    Vec3 lo = verts[0], hi = verts[0];
-    for (const Vec3& v : verts) {
-        lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
-        hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
-    }
-    float ext[3] = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
-    int flat = ext[0] <= ext[1] && ext[0] <= ext[2] ? 0 : ext[1] <= ext[2] ? 1 : 2;
-    int ax = flat == 0 ? 1 : 0, bx = flat == 2 ? 1 : 2;
-    float cu[3], cv[3];
-    if (!FitUv(verts, uvs, ax, bx, cu, cv)) {
-        LOG("map picture: the paper map has an unexpected shape");
-        return false;
-    }
-    float xa = mdXmin.Get<float>(drawer, 0), xb = mdXmax.Get<float>(drawer, 0), zb = mdZmax.Get<float>(drawer, 0);
-    if (!(std::fabs(xa - xb) > 500.0f)) {
-        xa = kEast;
-        xb = kWest;
-    }
-    if (!(zb > 500.0f)) zb = kNorth;
-    const float za = kSouth;
-    auto uvAt = [&](float x, float z, float out[2]) {
-        float tx = std::fabs(x - xa) / std::fabs(xa - xb), tz = std::fabs(z - za) / std::fabs(za - zb);
-        Vec3 local{0.5f - tx, -0.5f + tz, 0.0f};
-        Vec3 world = trPoint.Val<Vec3>(pinParent, {&local}, Vec3{});
-        Vec3 ml = trInvPoint.Val<Vec3>(mfTr, {&world}, Vec3{});
-        auto comp = [&](int i) { return i == 0 ? ml.x : i == 1 ? ml.y : ml.z; };
-        float a = comp(ax), b = comp(bx);
-        float u = cu[0] * a + cu[1] * b + cu[2], v = cv[0] * a + cv[1] * b + cv[2];
-        out[0] = u * tScale.x + tOffset.x;
-        out[1] = v * tScale.y + tOffset.y;
-    };
-    float tl[2], tr[2], bl[2];
-    uvAt(kWest, kNorth, tl);
-    uvAt(kEast, kNorth, tr);
-    uvAt(kWest, kSouth, bl);
-    for (float f : {tl[0], tl[1], tr[0], tr[1], bl[0], bl[1]})
-        if (!std::isfinite(f) || std::fabs(f) > 8.0f) return false;
-    if (std::hypot(tr[0] - tl[0], tr[1] - tl[1]) < 0.05f || std::hypot(bl[0] - tl[0], bl[1] - tl[1]) < 0.05f) return false;
-    float uvLo[2] = {1e9f, 1e9f}, uvHi[2] = {-1e9f, -1e9f};
-    for (const Vec2& q : uvs) {
-        uvLo[0] = std::min(uvLo[0], q.x);
-        uvLo[1] = std::min(uvLo[1], q.y);
-        uvHi[0] = std::max(uvHi[0], q.x);
-        uvHi[1] = std::max(uvHi[1], q.y);
-    }
-    float br[2] = {tr[0] + bl[0] - tl[0], tr[1] + bl[1] - tl[1]};
-    LOG("map picture: world corners on the paper map %.3f,%.3f %.3f,%.3f %.3f,%.3f, mesh uv %.3f..%.3f x %.3f..%.3f, tiling %.3f,%.3f offset %.3f,%.3f",
-        tl[0], tl[1], tr[0], tr[1], bl[0], bl[1], uvLo[0], uvHi[0], uvLo[1], uvHi[1], tScale.x, tScale.y, tOffset.x, tOffset.y);
-    bool straight = std::fabs(tr[1] - tl[1]) < 0.01f * std::fabs(tr[0] - tl[0]) + 1e-4f &&
-                    std::fabs(bl[0] - tl[0]) < 0.01f * std::fabs(bl[1] - tl[1]) + 1e-4f;
-    bool inside = true;
-    for (float f : {tl[0], tl[1], br[0], br[1]})
-        if (f < -0.02f || f > 1.02f) inside = false;
-    bool upright = br[0] - tl[0] > 0.05f && tl[1] - br[1] > 0.05f;
-    bool whole = straight && inside && upright;
-    int tw = texW.ValV<int>(tex, {}, 0), th = texH.ValV<int>(tex, {}, 0);
-    if (tw < 64 || th < 64) return false;
-    float k = std::min(1.0f, 2048.0f / (float)std::max(tw, th));
-    int rw = std::max(64, (int)(tw * k)), rh = std::max(64, (int)(th * k));
-    Object* rt = rtGet.Call(nullptr, {&rw, &rh});
-    if (!un::Alive(rt)) return false;
-    Object* prev = rtActive.Call(nullptr);
-    bool blitted = false;
-    gfxBlit.Call(nullptr, {tex, rt}, &blitted);
-    rtSetActive.Call(nullptr, {rt});
-    un::Class* t2c = un::Cls("UnityEngine.Texture2D");
-    mono::Method* ctor = t2c ? mono::FindMethod(t2c, ".ctor", std::vector<std::string>{"System.Int32", "System.Int32"}) : nullptr;
-    Object* t2 = t2c && ctor ? mono::New(t2c) : nullptr;
-    bool made = false;
-    if (t2) {
-        void* args[2] = {&rw, &rh};
-        mono::Invoke(ctor, t2, args, &made);
-    }
-    std::vector<uint8_t> src;
-    if (blitted && made) {
-        URect r{0, 0, (float)rw, (float)rh};
-        int zero = 0;
-        uint8_t mips = 0;
-        bool read = false;
-        texRead.Call(t2, {&r, &zero, &zero, &mips}, &read);
-        Object* pix = read ? texPixels.Call(t2) : nullptr;
-        size_t n = mono::Length(pix);
-        if (n == (size_t)rw * rh) {
-            const uint8_t* d = (const uint8_t*)mono::Data(pix, 4);
-            if (d) src.assign(d, d + n * 4);
-        }
-    }
-    rtSetActive.Call(nullptr, {un::Alive(prev) ? prev : nullptr});
-    rtRelease.Call(nullptr, {rt});
-    if (t2) un::Destroy(t2);
-    if (src.empty()) return false;
-    auto job = std::make_shared<PicJob>();
-    job->src = std::move(src);
-    job->sw = rw;
-    job->sh = rh;
-    for (int i = 0; i < 2; ++i) {
-        job->tl[i] = tl[i];
-        job->dx[i] = tr[i] - tl[i];
-        job->dy[i] = bl[i] - tl[i];
-    }
-    job->pw = kPicW;
-    job->ph = (int)std::lround(kPicW * (kNorth - kSouth) / (kEast - kWest));
-    job->cal[0] = 0;
-    job->cal[1] = 0;
-    job->cal[2] = (float)job->pw;
-    job->cal[3] = (float)job->ph;
-    int wholeH = whole ? (int)std::lround(rw * (br[0] - tl[0]) / (tl[1] - br[1]) * (kNorth - kSouth) / (kEast - kWest)) : 0;
-    if (wholeH < 256 || wholeH > 4096) whole = false;
-    if (whole) {
-        job->tl[0] = 0;
-        job->tl[1] = 1;
-        job->dx[0] = 1;
-        job->dx[1] = 0;
-        job->dy[0] = 0;
-        job->dy[1] = -1;
-        job->pw = rw;
-        job->ph = wholeH;
-        rh = wholeH;
-        job->cal[0] = tl[0] * rw;
-        job->cal[1] = (1.0f - tl[1]) * rh;
-        job->cal[2] = br[0] * rw;
-        job->cal[3] = (1.0f - br[1]) * rh;
-    }
-    LOG("map picture: %s", whole ? "the whole paper map, pins placed like the game's own pin" : "only the world part of the paper map");
-    job->folder = folder;
-    job->state = 1;
-    if (!LaunchPicJob(job)) return false;
-    picJob = job;
-    return true;
-}
-
-void SetPicture(int w, int h, const float cal[4]) {
-    picW = w;
-    picH = h;
-    for (int i = 0; i < 4; ++i) picCal[i] = cal[i];
-    picCalib = true;
-}
-
-void StepPicture(const Ctx& c) {
-    if (picDone) return;
-    if (!picChecked) {
-        picChecked = true;
-        int w = 0, h = 0;
-        float cal[4] = {0, 0, 0, 0};
-        if (!tf::Folder().empty() && ReadVersion(tf::Folder(), w, h, cal)) {
-            SetPicture(w, h, cal);
-            picDone = true;
-            return;
-        }
-    }
-    if (picJob) {
-        int st = picJob->state.load();
-        if (st == 1) return;
-        if (st == 2) {
-            SetPicture(picJob->pw, picJob->ph, picJob->cal);
-            overlay::ReloadMap();
-            LOG("map picture saved from the game's map (%dx%d)", picJob->pw, picJob->ph);
-            picDone = true;
-        } else {
-            LOG("map picture could not be made");
-            nextPic = c.now + 10.0;
-        }
-        picJob.reset();
-        return;
-    }
-    if (!c.ready() || c.w->dead || c.now < nextPic) return;
-    if (picTries >= 6) {
-        picDone = true;
-        LOG("map picture: the game's map was not found");
-        return;
-    }
-    ++picTries;
-    nextPic = c.now + 5.0;
-    StartPicture();
 }
 
 std::string HomeName(Object* trigger) {
@@ -735,35 +430,144 @@ void GoHome(const Ctx& c, int index) {
     if (DoTeleport(c, Teleport{p.x, -p.z, p.y + 0.3f, true, false})) c.Note("Teleported home");
 }
 
-void AddPlace(std::vector<core::Location>& out, const std::string& name, Vec3 p, const char* icon) {
-    if (!un::Finite(p) || (p.x == 0 && p.y == 0 && p.z == 0)) return;
-    out.push_back({name, p.x, -p.z, p.y, icon});
+bool MakeFit(Vec3 sink, Vec3 yacht) {
+    std::complex<double> ws(sink.x, -sink.z), wy(yacht.x, -yacht.z);
+    if (std::abs(ws - wy) < 200.0) return false;
+    std::complex<double> a = (kSinkPx - kYachtPx) / (ws - wy);
+    double scale = std::abs(a);
+    if (!std::isfinite(scale) || scale < 0.15 || scale > 1.5) {
+        LOG("map fit refused: %.3f pixels a meter", scale);
+        return false;
+    }
+    fit.ok = true;
+    fit.a = a;
+    fit.b = kSinkPx - a * ws;
+    fit.w0 = ws;
+    fit.w1 = wy;
+    fitDirty = true;
+    LOG("map fit: sinkhole %.1f,%.1f yacht %.1f,%.1f, %.4f pixels a meter, turned %.1f degrees", sink.x, sink.z, yacht.x, yacht.z, scale,
+        std::arg(a) * 57.29578);
+    return true;
 }
+
+std::complex<double> FromPicture(float u, float v) { return (std::complex<double>(u * kPicW, v * kPicH) - fit.b) / fit.a; }
+
+const char* KindIcon(int kind) {
+    static const char* const icons[] = {PIC_CAVE, PIC_FLAG, PIC_EFFIGY, PIC_BLADE, PIC_KEYCARD, PIC_TOOLBOX};
+    return kind >= 0 && kind < 6 ? icons[kind] : PIC_FLAG;
+}
+
+core::MarkerType KindType(int kind) {
+    if (kind == 0) return core::MarkerType::Base;
+    if (kind >= 3) return core::MarkerType::Beacon;
+    return core::MarkerType::Place;
+}
+
+std::string PlaceName(const AppPlace& a) {
+    std::string n = a.name;
+    if (n.size() < 8 || n.compare(n.size() - 8, 8, "entrance") != 0) return n;
+    std::string d = a.desc;
+    if (d.rfind("Climbing", 0) == 0) return n + " (climb)";
+    if (d.rfind("Underwater", 0) == 0) return n + " (underwater)";
+    if (d.rfind("Walk-in", 0) == 0) return n + " (walk in)";
+    return n;
+}
+
+struct LivePlace {
+    Vec3 p;
+    bool climb = false;
+};
+
+bool Usable(Vec3 p) { return un::Finite(p) && !(p.x == 0 && p.y == 0 && p.z == 0); }
 
 bool ReadPlaces() {
     Object* tracker = StaticObj(scTracker);
     if (!tracker) return false;
-    std::vector<core::Location> out;
-    Object* sink = StaticObj(scSinkhole);
-    if (sink) AddPlace(out, "Sinkhole", un::Position(sink), PIC_MOUNTAIN);
-    Object* yacht = StaticObj(scYacht);
-    if (yacht) AddPlace(out, "Yacht", un::Position(yacht), PIC_SHIP);
-    Object* plane = StaticObj(scPlane);
+    Object* sinkObj = StaticObj(scSinkhole);
+    Object* yachtObj = StaticObj(scYacht);
+    Vec3 sink = sinkObj ? un::Position(sinkObj) : Vec3{};
+    Vec3 yacht = yachtObj ? un::Position(yachtObj) : Vec3{};
+    bool hasSink = sinkObj && Usable(sink), hasYacht = yachtObj && Usable(yacht);
+    Vec3 plane{};
+    Object* planeObj = StaticObj(scPlane);
     Object* planeGo = tf::FieldObj(tracker, stPlaneGo);
-    if (planeGo) AddPlace(out, "Plane crash", un::Position(planeGo), PIC_PLANE);
-    else if (plane) AddPlace(out, "Plane crash", pcPos.Get<Vec3>(plane, Vec3{}), PIC_PLANE);
-    std::vector<std::pair<Vec3, bool>> caves;
+    if (planeGo) plane = un::Position(planeGo);
+    else if (planeObj) plane = pcPos.Get<Vec3>(planeObj, Vec3{});
+    std::vector<LivePlace> caves;
     for (Object* ce : un::ListItems(stCaves.Ref(tracker))) {
         if (!un::Alive(ce)) continue;
-        caves.push_back({un::Position(ce), ceClimb.Get<uint8_t>(ce, 0) != 0});
+        Vec3 p = un::Position(ce);
+        if (Usable(p)) caves.push_back({p, ceClimb.Get<uint8_t>(ce, 0) != 0});
     }
-    std::sort(caves.begin(), caves.end(), [](const auto& a, const auto& b) { return a.first.x < b.first.x; });
-    int n = 0, k = 0;
-    for (const auto& [p, climb] : caves) {
-        std::string name = climb ? "Climbing entrance " + std::to_string(++k) : "Cave entrance " + std::to_string(++n);
-        AddPlace(out, name, p, climb ? PIC_FLAG : PIC_CAVE);
+    if (!fit.ok && hasSink && hasYacht) MakeFit(sink, yacht);
+    std::vector<core::Location> out;
+    std::vector<core::MarkerType> types;
+    auto add = [&](const std::string& name, Vec3 p, const char* icon, core::MarkerType type) {
+        out.push_back({name, p.x, -p.z, p.y, icon});
+        types.push_back(type);
+    };
+    if (!fit.ok) {
+        if (hasSink) add("Sinkhole", sink, PIC_MOUNTAIN, core::MarkerType::Place);
+        if (hasYacht) add("Yacht", yacht, PIC_SHIP, core::MarkerType::Place);
+        if (Usable(plane)) add("Plane crash", plane, PIC_PLANE, core::MarkerType::Place);
+        int n = 0, k = 0;
+        for (const LivePlace& lp : caves)
+            add(lp.climb ? "Climbing entrance " + std::to_string(++k) : "Cave entrance " + std::to_string(++n), lp.p, PIC_CAVE,
+                core::MarkerType::Base);
+    } else {
+        std::vector<int> entrances;
+        for (const AppPlace& a : kAppPlaces) {
+            std::complex<double> w = FromPicture(a.u, a.v);
+            Vec3 p{(float)w.real(), kNoHeight, (float)-w.imag()};
+            std::string name = a.name;
+            const char* icon = KindIcon(a.kind);
+            if (name == "Sinkhole" && hasSink) {
+                p = sink;
+                icon = PIC_MOUNTAIN;
+            } else if (name == "Yacht" && hasYacht) {
+                p = yacht;
+                icon = PIC_SHIP;
+            }
+            if (a.kind == 0 && name.find("entrance") != std::string::npos) entrances.push_back((int)out.size());
+            add(PlaceName(a), p, icon, KindType(a.kind));
+        }
+        struct Pair {
+            float d;
+            int live, app;
+        };
+        std::vector<Pair> pairs;
+        for (int i = 0; i < (int)caves.size(); ++i)
+            for (int j : entrances) {
+                float dx = caves[i].p.x - out[j].x, dz = -caves[i].p.z - out[j].y;
+                float d = std::sqrt(dx * dx + dz * dz);
+                if (d < 60.0f) pairs.push_back({d, i, j});
+            }
+        std::sort(pairs.begin(), pairs.end(), [](const Pair& x, const Pair& y) { return x.d < y.d; });
+        std::vector<char> liveUsed(caves.size(), 0), appUsed(out.size(), 0);
+        int matched = 0;
+        for (const Pair& pr : pairs) {
+            if (liveUsed[pr.live] || appUsed[pr.app]) continue;
+            liveUsed[pr.live] = appUsed[pr.app] = 1;
+            Vec3 q = caves[pr.live].p;
+            out[pr.app].x = q.x;
+            out[pr.app].y = -q.z;
+            out[pr.app].z = q.y;
+            ++matched;
+        }
+        int n = 0, k = 0;
+        for (int i = 0; i < (int)caves.size(); ++i)
+            if (!liveUsed[i])
+                add(caves[i].climb ? "Climbing entrance " + std::to_string(++k) : "Cave entrance " + std::to_string(++n), caves[i].p, PIC_CAVE,
+                    core::MarkerType::Base);
+        if (Usable(plane)) add("Plane crash", plane, PIC_PLANE, core::MarkerType::Place);
+        if (Usable(plane)) {
+            std::complex<double> px = fit.a * std::complex<double>(plane.x, -plane.z) + fit.b;
+            LOG("map places: plane crash at %.1f,%.1f lands on picture pixel %.0f,%.0f", plane.x, plane.z, px.real(), px.imag());
+        }
+        LOG("map places: %d cave entrances in the game, %d matched to the Fathom map", (int)caves.size(), matched);
     }
     places = std::move(out);
+    placeTypes = std::move(types);
     placesDirty = true;
     LOG("map places: %d", (int)places.size());
     return true;
@@ -783,9 +587,9 @@ void ReadMarkers(const Ctx& c) {
             mk.push_back({core::MarkerType::Vehicle, "Other player", q.x, -q.z, q.y, 0, PIC_PERSON});
         }
     }
-    for (const core::Location& l : places) {
-        auto is = [&](const char* pic) { return l.icon && std::strcmp(l.icon, pic) == 0; };
-        core::MarkerType type = is(PIC_CAVE) ? core::MarkerType::Base : is(PIC_FLAG) ? core::MarkerType::Beacon : core::MarkerType::Place;
+    for (size_t i = 0; i < places.size(); ++i) {
+        const core::Location& l = places[i];
+        core::MarkerType type = i < placeTypes.size() ? placeTypes[i] : core::MarkerType::Place;
         mk.push_back({type, l.name, l.x, l.y, l.z, 0, l.icon});
     }
     markers = std::move(mk);
@@ -839,13 +643,19 @@ void Tick(const Ctx& c) {
     if (c.stopping) {
         ReleaseDay();
         ReleaseEngine();
-        if (picJob)
-            for (int i = 0; i < 800 && picJob->state.load() == 1; ++i) Sleep(10);
         return;
     }
     DaySpeed(c);
     EngineSpeedTick(c);
-    StepPicture(c);
+    if (!oldPicGone && !tf::Folder().empty()) {
+        oldPicGone = true;
+        const std::wstring& f = tf::Folder();
+        if (GetFileAttributesW((f + L"\\map.ver").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            DeleteFileW((f + L"\\map.png").c_str());
+            DeleteFileW((f + L"\\map.png.part").c_str());
+            DeleteFileW((f + L"\\map.ver").c_str());
+        }
+    }
     if (!c.ready()) {
         if (!homes.empty()) {
             homes.clear();
@@ -853,6 +663,7 @@ void Tick(const Ctx& c) {
         }
         if (!places.empty()) {
             places.clear();
+            placeTypes.clear();
             placesDirty = true;
         }
         if (!markers.empty()) {
@@ -885,7 +696,7 @@ void Tick(const Ctx& c) {
     }
     if (!c.w->dead)
         for (int i : goHomes) GoHome(c, i);
-    if (places.empty() && placeTries < 20 && c.now >= nextPlaces) {
+    if ((places.empty() || !fit.ok) && placeTries < 20 && c.now >= nextPlaces) {
         nextPlaces = c.now + 3.0;
         ++placeTries;
         ReadPlaces();
@@ -899,8 +710,6 @@ void Tick(const Ctx& c) {
 void Release(const Ctx& c) {
     ReleaseDay();
     ReleaseEngine();
-    if (c.stopping && picJob)
-        for (int i = 0; i < 800 && picJob->state.load() == 1; ++i) Sleep(10);
 }
 
 void Action(const std::string& id, const Ctx& c) {
@@ -927,7 +736,7 @@ void Action(const std::string& id, const Ctx& c) {
 void Wire(core::Model& m, std::mutex& lock) {
     (void)lock;
     m.mapDrawn = true;
-    m.mapWords.chips = {"Players", "Caves", "Climbing", "Landmarks"};
+    m.mapWords.chips = {"Players", "Caves", "Items", "Landmarks"};
     m.mapWords.empty = "Load a save to see the map";
     m.mapWords.search = "Search places";
     m.teleport = [](float x, float y, float z, bool useZ) {
@@ -968,17 +777,17 @@ void Publish(core::Model& m, const tf::World& w) {
         m.canUndoTeleport = undoSpot.valid;
         undoDirty = false;
     }
-    if (picCalib) {
-        picCalib = false;
+    if (fitDirty) {
+        fitDirty = false;
         m.calibPoints = 2;
-        m.calibU[0] = picCal[0];
-        m.calibV[0] = picCal[1];
-        m.calibU[1] = picCal[2];
-        m.calibV[1] = picCal[3];
-        m.calibX[0] = kWest;
-        m.calibY[0] = -kNorth;
-        m.calibX[1] = kEast;
-        m.calibY[1] = -kSouth;
+        m.calibU[0] = (float)kSinkPx.real();
+        m.calibV[0] = (float)kSinkPx.imag();
+        m.calibU[1] = (float)kYachtPx.real();
+        m.calibV[1] = (float)kYachtPx.imag();
+        m.calibX[0] = (float)fit.w0.real();
+        m.calibY[0] = (float)fit.w0.imag();
+        m.calibX[1] = (float)fit.w1.real();
+        m.calibY[1] = (float)fit.w1.imag();
     }
     if (homesDirty) {
         homesDirty = false;

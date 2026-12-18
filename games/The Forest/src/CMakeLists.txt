@@ -20,6 +20,7 @@ add_library(fathom_theforest SHARED
   ${TF_SRC}/ingame/overlay.cpp
   ${TF_SRC}/ingame/log.cpp
   ${TF_SRC}/core/theforest_features.cpp
+  ${TF_SRC}/maps/maps.rc
   ${minhook_SOURCE_DIR}/src/buffer.c
   ${minhook_SOURCE_DIR}/src/hook.c
   ${minhook_SOURCE_DIR}/src/trampoline.c
