@@ -65,8 +65,10 @@ un::Fd lpAnimator("TheForest.Utils.LocalPlayer", "Animator");
 un::Fn animState("UnityEngine.Animator", "GetCurrentAnimatorStateInfo", {"System.Int32"});
 un::Fn animInTransition("UnityEngine.Animator", "IsInTransition", {"System.Int32"});
 un::Fn animPlay("UnityEngine.Animator", "Play", {"System.Int32", "System.Int32", "System.Single"});
+un::Fn animNext("UnityEngine.Animator", "GetNextAnimatorStateInfo", {"System.Int32"});
+un::Fn animGetSpeed("UnityEngine.Animator", "get_speed", 0);
+un::Fn animSetSpeed("UnityEngine.Animator", "set_speed", {"System.Single"});
 un::Fn animHash("UnityEngine.Animator", "StringToHash", {"System.String"});
-un::Fn timeScaleNow("UnityEngine.Time", "get_timeScale", 0);
 un::Fd pacTiredCheck("playerAnimatorControl", "tiredCheck");
 un::Fd pacTempTired("playerAnimatorControl", "tempTired");
 un::Fd aiMale("mutantAI", "male");
@@ -457,23 +459,82 @@ struct StateInfo {
 struct GunHashes {
     bool done = false;
     int flintReload = 0, flareReload = 0;
+    std::vector<int> cycle;
 } gunHashes;
+
+struct GunSpeed {
+    un::Hold anim;
+    bool set = false;
+    float base = 1.0f, last = 1.0f;
+} gunSpeed;
 
 int HashOf(const char* name) {
     Object* str = mono::NewString(name);
     return str ? animHash.Val<int>(nullptr, {str}, 0) : 0;
 }
 
-void GunReload(const Ctx& c, const Held& h) {
-    bool skip = c.on("no_reload");
-    float mult = std::clamp(c.value("fire_rate", 1.0f), 1.0f, 5.0f);
-    if ((!skip && mult <= 1.001f) || c.w->dead || !animState.ok() || !animPlay.ok() || !animHash.ok()) return;
-    if (!h.item || itAmmo.Get<int>(h.item, 0) <= 0 || (itStyle.Get<int>(h.item, 0) & 8) != 0) return;
-    if (!gunHashes.done) {
-        gunHashes.done = true;
-        gunHashes.flintReload = HashOf("reloadFlintLock");
-        gunHashes.flareReload = HashOf("flaregunReload");
+void LoadGunHashes() {
+    if (gunHashes.done || !animHash.ok()) return;
+    gunHashes.done = true;
+    gunHashes.flintReload = HashOf("reloadFlintLock");
+    gunHashes.flareReload = HashOf("flaregunReload");
+    for (const char* n : {"shootFlintLock", "aimIdleShoot", "reloadFlintLock", "shootFlareGun", "flareGunAimShoot", "flaregunReload"}) {
+        int v = HashOf(n);
+        if (v != 0) gunHashes.cycle.push_back(v);
     }
+}
+
+bool IsGun(const Held& h) { return h.item && itAmmo.Get<int>(h.item, 0) > 0 && (itStyle.Get<int>(h.item, 0) & kCharged) == 0; }
+
+bool InGunCycle(Object* anim) {
+    int layer = 1;
+    auto in = [](int name) { return name != 0 && std::find(gunHashes.cycle.begin(), gunHashes.cycle.end(), name) != gunHashes.cycle.end(); };
+    if (in(animState.Val<StateInfo>(anim, {&layer}, StateInfo{}).name)) return true;
+    return animNext.ok() && animInTransition.ok() && animInTransition.Bool(anim, {&layer}) &&
+           in(animNext.Val<StateInfo>(anim, {&layer}, StateInfo{}).name);
+}
+
+void ReleaseGunSpeed() {
+    if (!gunSpeed.set) return;
+    gunSpeed.set = false;
+    Object* anim = gunSpeed.anim.get();
+    gunSpeed.anim.reset();
+    if (!un::Alive(anim) || !animGetSpeed.ok() || !animSetSpeed.ok()) return;
+    float cur = animGetSpeed.Val<float>(anim, {}, gunSpeed.last);
+    if (std::fabs(cur - gunSpeed.last) > 1e-3f) return;
+    float base = gunSpeed.base;
+    animSetSpeed.Call(anim, {&base});
+}
+
+void GunSpeedUp(const Ctx& c, const Held& h) {
+    float mult = std::clamp(c.value("fire_rate", 1.0f), 1.0f, 5.0f);
+    Object* anim = lpAnimator.Static();
+    bool want = mult > 1.001f && !c.w->dead && IsGun(h) && un::Alive(anim) && animState.ok() && animGetSpeed.ok() && animSetSpeed.ok();
+    if (want) {
+        LoadGunHashes();
+        want = InGunCycle(anim);
+    }
+    if (!want || (gunSpeed.set && gunSpeed.anim.get() != anim)) {
+        ReleaseGunSpeed();
+        if (!want) return;
+    }
+    float cur = animGetSpeed.Val<float>(anim, {}, 1.0f);
+    if (!std::isfinite(cur) || cur <= 0.0f) return;
+    if (!gunSpeed.set) {
+        gunSpeed.set = true;
+        gunSpeed.anim.set(anim);
+        gunSpeed.base = cur;
+    } else if (std::fabs(cur - gunSpeed.last) > 1e-3f) {
+        gunSpeed.base = cur;
+    }
+    float target = std::clamp(gunSpeed.base * mult, 0.05f, 20.0f);
+    gunSpeed.last = target;
+    if (std::fabs(cur - target) > 1e-3f) animSetSpeed.Call(anim, {&target});
+}
+
+void GunReload(const Ctx& c, const Held& h) {
+    if (!c.on("no_reload") || c.w->dead || !animState.ok() || !animPlay.ok() || !animHash.ok() || !IsGun(h)) return;
+    LoadGunHashes();
     Object* anim = lpAnimator.Static();
     if (!un::Alive(anim)) return;
     int layer = 1;
@@ -482,13 +543,6 @@ void GunReload(const Ctx& c, const Held& h) {
     if (st.name == 0 || (st.name != gunHashes.flintReload && st.name != gunHashes.flareReload)) return;
     if (!(st.time >= 0.0f) || st.time >= 0.95f) return;
     float target = 0.96f;
-    if (!skip) {
-        if (!(st.length > 0.05f)) return;
-        float scale = timeScaleNow.ok() ? timeScaleNow.Val<float>(nullptr, {}, 1.0f) : 1.0f;
-        if (!(scale > 0.0f)) return;
-        target = std::min(0.96f, st.time + c.dt * scale * (mult - 1.0f) / st.length);
-    }
-    if (target <= st.time) return;
     int hash = st.full != 0 ? st.full : st.name;
     animPlay.Call(anim, {&hash, &layer, &target});
 }
@@ -1042,6 +1096,7 @@ void ReleaseAll(const Held* h, double now) {
     tf::Unscale(reArmS, bcReArm);
     tf::Unscale(blockS, psBlock);
     ReleaseSwing(h, now);
+    ReleaseGunSpeed();
     ReleaseFoes();
     ReleaseInvis();
     targets.clear();
@@ -1081,6 +1136,7 @@ void Tick(const Ctx& c) {
     Ammo(c);
     NoReload(c);
     FireRate(c, h);
+    GunSpeedUp(c, h);
     GunReload(c, h);
     SilentAim(c);
     Damage(c);
