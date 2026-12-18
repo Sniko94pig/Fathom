@@ -34,6 +34,7 @@ un::Fd psBlock("PlayerStats", "blockDamagePercent");
 un::Fd cbAmmo("crossbowController", "_ammoId");
 un::Fd bcAmmo("TheForest.Items.World.BowController", "_ammoItemId");
 un::Fd bcReArm("TheForest.Items.World.BowController", "_reArmDelay");
+un::Fd bcBowSpeed("TheForest.Items.World.BowController", "_bowSpeed");
 un::Fd lpScript("TheForest.Utils.LocalPlayer", "ScriptSetup");
 un::Fd pssStamina("playerScriptSetup", "pmStamina");
 un::Fn fsmVars("PlayMakerFSM", "get_FsmVariables", 0);
@@ -59,6 +60,11 @@ un::Fd aiCreepyMale("mutantAI", "creepy_male");
 un::Fd aiCreepyFat("mutantAI", "creepy_fat");
 un::Fd aiCreepyBaby("mutantAI", "creepy_baby");
 un::Fd aiCreepyBoss("mutantAI", "creepy_boss");
+un::Fd netCreepy[] = {{"mutantAI_net", "creepy"},     {"mutantAI_net", "creepy_male"}, {"mutantAI_net", "creepy_fat"},
+                      {"mutantAI_net", "creepy_baby"}, {"mutantAI_net", "creepy_boss"}};
+un::Fd scTracker("TheForest.Utils.Scene", "SceneTracker");
+un::Fd stPlayers("sceneTracker", "allPlayers");
+un::Fn trRootOf("UnityEngine.Transform", "get_root", 0);
 un::Fn ehHitReal("EnemyHealth", "HitReal", 1);
 un::Fd lpAnim("TheForest.Utils.LocalPlayer", "AnimControl");
 un::Fd lpAnimator("TheForest.Utils.LocalPlayer", "Animator");
@@ -157,6 +163,7 @@ struct Fire {
 struct Shot {
     un::Hold ad, rb, target, health, col;
     bool animal = false;
+    bool player = false;
     float lift = 1.1f;
     float speed = 0.0f;
     double until = 0;
@@ -177,7 +184,7 @@ struct Herd {
     double at = -100.0;
 } herd;
 
-tf::Scaled reloadS, chargeS, reArmS, blockS;
+tf::Scaled reloadS, chargeS, reArmS, blockS, bowSpeedS;
 
 struct Swing {
     un::Hold fsm, notTired, tired;
@@ -458,7 +465,7 @@ struct StateInfo {
 
 struct GunHashes {
     bool done = false;
-    int flintReload = 0, flareReload = 0;
+    int flintReload = 0, flareReload = 0, drawBow = 0;
     std::vector<int> cycle;
 } gunHashes;
 
@@ -478,6 +485,7 @@ void LoadGunHashes() {
     gunHashes.done = true;
     gunHashes.flintReload = HashOf("reloadFlintLock");
     gunHashes.flareReload = HashOf("flaregunReload");
+    gunHashes.drawBow = HashOf("drawBow");
     for (const char* n : {"shootFlintLock", "aimIdleShoot", "reloadFlintLock", "shootFlareGun", "flareGunAimShoot", "flaregunReload"}) {
         int v = HashOf(n);
         if (v != 0) gunHashes.cycle.push_back(v);
@@ -530,6 +538,30 @@ void GunSpeedUp(const Ctx& c, const Held& h) {
     float target = std::clamp(gunSpeed.base * mult, 0.05f, 20.0f);
     gunSpeed.last = target;
     if (std::fabs(cur - target) > 1e-3f) animSetSpeed.Call(anim, {&target});
+}
+
+void InstantDraw(const Ctx& c, const Held& h) {
+    bool on = c.on("instant_bow_charge") && !c.w->dead && h.item && (itStyle.Get<int>(h.item, 0) & kCharged) != 0;
+    Object* bow = gear.bow.get();
+    tf::Scale(on && un::Alive(bow) ? bow : nullptr, bcBowSpeed, 8.0f, bowSpeedS);
+    if (!on || !animState.ok() || !animPlay.ok() || !animHash.ok()) return;
+    LoadGunHashes();
+    Object* anim = lpAnimator.Static();
+    if (!un::Alive(anim) || gunHashes.drawBow == 0) return;
+    int layer = 1;
+    StateInfo st = animState.Val<StateInfo>(anim, {&layer}, StateInfo{});
+    bool drawing = st.name == gunHashes.drawBow && st.time >= 0.0f && st.time < 0.97f;
+    if (!drawing && animNext.ok() && animInTransition.ok() && animInTransition.Bool(anim, {&layer})) {
+        StateInfo nx = animNext.Val<StateInfo>(anim, {&layer}, StateInfo{});
+        if (nx.name == gunHashes.drawBow) {
+            st = nx;
+            drawing = true;
+        }
+    }
+    if (!drawing) return;
+    float target = 0.98f;
+    int hash = st.full != 0 ? st.full : st.name;
+    animPlay.Call(anim, {&hash, &layer, &target});
 }
 
 void GunReload(const Ctx& c, const Held& h) {
@@ -942,11 +974,55 @@ struct Pick {
     Object* go = nullptr;
     Object* health = nullptr;
     bool animal = false;
+    bool player = false;
     float lift = 1.1f;
 };
 
+struct AimKinds {
+    bool cannibals = true, mutants = true, animals = true, players = false;
+};
+
+AimKinds Kinds(const Ctx& c) {
+    AimKinds k;
+    k.cannibals = c.on("aim_cannibals");
+    k.mutants = c.on("aim_mutants");
+    k.animals = c.on("aim_animals");
+    k.players = c.on("aim_players");
+    if (!k.cannibals && !k.mutants && !k.animals && !k.players) k = AimKinds();
+    return k;
+}
+
+bool NetMutant(Object* go) {
+    Object* net = First(go, "mutantAI_net");
+    if (!net) return false;
+    for (un::Fd& f : netCreepy)
+        if (f.Get<uint8_t>(net, 0)) return true;
+    return false;
+}
+
+Object* RootOf(Object* o) {
+    Object* tr = un::TransformOf(o);
+    Object* root = tr && trRootOf.ok() ? trRootOf.Call(tr) : nullptr;
+    return un::Alive(root) ? root : tr;
+}
+
+std::vector<Object*> OtherPlayers(const Ctx& c) {
+    std::vector<Object*> out;
+    Object* tracker = scTracker.Static();
+    if (!un::Alive(tracker)) return out;
+    Object* mine = RootOf(c.w->player);
+    for (Object* go : un::ListItems(stPlayers.Ref(tracker))) {
+        if (out.size() >= 16) break;
+        if (!un::Alive(go) || go == c.w->player || !un::ActiveInHierarchy(go)) continue;
+        if (mine && RootOf(go) == mine) continue;
+        out.push_back(go);
+    }
+    return out;
+}
+
 Pick PickTarget(const Ctx& c) {
     Pick best;
+    AimKinds kinds = Kinds(c);
     Vec3 eye = c.w->camPos;
     Vec3 fwd = un::Norm(c.w->camForward);
     auto cone = [&](Object* o, float lift) {
@@ -957,7 +1033,7 @@ Pick PickTarget(const Ctx& c) {
     };
     float bestCos = kAimCos;
     Object* mc = scMutants.Static();
-    if (un::Alive(mc)) {
+    if ((kinds.cannibals || kinds.mutants) && un::Alive(mc)) {
         bool guest = c.guest();
         std::vector<std::pair<float, Object*>> found;
         for (Object* go : EnemyObjects(mc, guest)) {
@@ -973,26 +1049,45 @@ Pick PickTarget(const Ctx& c) {
                 eh = EnemyHealthOf(f.second);
                 if (Dead(eh)) continue;
             }
+            bool mutant = guest ? NetMutant(f.second) : (eh ? IsCreepy(eh) : true);
+            if (mutant ? !kinds.mutants : !kinds.cannibals) continue;
             best.go = f.second;
             best.health = eh;
-            return best;
+            bestCos = f.first;
+            break;
         }
     }
-    ReadHerd(c);
-    for (const un::Hold& h : herd.list) {
-        Object* o = h.get();
-        if (!un::Alive(o) || !un::ActiveInHierarchy(o) || AnimalDead(o)) continue;
-        float cs = cone(o, 0.35f);
-        if (cs > bestCos) {
-            bestCos = cs;
-            best.go = o;
+    if (kinds.players)
+        for (Object* go : OtherPlayers(c)) {
+            float cs = cone(go, 1.0f);
+            if (cs > bestCos) {
+                bestCos = cs;
+                best = Pick();
+                best.go = go;
+                best.player = true;
+                best.lift = 1.0f;
+            }
         }
-    }
-    if (best.go) {
-        best.animal = true;
-        best.lift = 0.35f;
-        un::Class* k = Cls("animalHealth");
-        if (k && un::IsA(best.go, k)) best.health = best.go;
+    if (kinds.animals) {
+        ReadHerd(c);
+        Object* animal = nullptr;
+        for (const un::Hold& h : herd.list) {
+            Object* o = h.get();
+            if (!un::Alive(o) || !un::ActiveInHierarchy(o) || AnimalDead(o)) continue;
+            float cs = cone(o, 0.35f);
+            if (cs > bestCos) {
+                bestCos = cs;
+                animal = o;
+            }
+        }
+        if (animal) {
+            best = Pick();
+            best.go = animal;
+            best.animal = true;
+            best.lift = 0.35f;
+            un::Class* k = Cls("animalHealth");
+            if (k && un::IsA(animal, k)) best.health = animal;
+        }
     }
     return best;
 }
@@ -1035,9 +1130,10 @@ void Scan(const Ctx& c) {
         s.rb.set(rb);
         s.target.set(t.go);
         if (t.health) s.health.set(t.health);
-        Object* col = BodyCollider(un::GameObjectOf(t.go), t.animal);
+        Object* col = t.player ? nullptr : BodyCollider(un::GameObjectOf(t.go), t.animal);
         if (col) s.col.set(col);
         s.animal = t.animal;
+        s.player = t.player;
         s.lift = t.lift;
         s.speed = std::max(speed, 30.0f);
         s.until = c.now + 5.0;
@@ -1094,6 +1190,7 @@ void ReleaseAll(const Held* h, double now) {
     tf::Unscale(reloadS, itReload);
     tf::Unscale(chargeS, itCharge);
     tf::Unscale(reArmS, bcReArm);
+    tf::Unscale(bowSpeedS, bcBowSpeed);
     tf::Unscale(blockS, psBlock);
     ReleaseSwing(h, now);
     ReleaseGunSpeed();
@@ -1109,7 +1206,8 @@ bool Resolve() { return invSlots.ok() && ehHealth.ok(); }
 
 bool Supported(const std::string& id) {
     static const char* const rows[] = {"unlimited_ammo",     "infinite_arrows",    "no_reload",       "fire_rate",
-                                       "instant_bow_charge", "bow_silent_aim",     "weapon_damage",   "one_hit_kill",
+                                       "instant_bow_charge", "bow_silent_aim",     "aim_cannibals",   "aim_mutants",
+                                       "aim_animals",        "aim_players",        "weapon_damage",   "one_hit_kill",
                                        "block_every_hit",    "enemy_range",        "kill_in_range",   "dismember_in_range",
                                        "knockdown_in_range", "invisibility"};
     for (const char* r : rows)
@@ -1138,6 +1236,7 @@ void Tick(const Ctx& c) {
     FireRate(c, h);
     GunSpeedUp(c, h);
     GunReload(c, h);
+    InstantDraw(c, h);
     SilentAim(c);
     Damage(c);
     Block(c);

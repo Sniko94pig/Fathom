@@ -123,7 +123,11 @@ void BuildFeatures(Model& m) {
     Action(m, Combat, "Enemies", "dismember_in_range", "Dismember enemies in range", "Blows enemies within the range apart", "Apply");
     Action(m, Combat, "Enemies", "knockdown_in_range", "Knock down enemies in range", "Knocks every enemy within the range to the ground", "Apply");
     Action(m, Combat, "Enemies", "fling_in_range", "Fling enemies in range", "No safe way to throw enemies was found in this game. Use Knock down instead", "Apply");
-    Toggle(m, Combat, "Aim", "bow_silent_aim", "Bow silent aim", "Arrows and bolts you shoot fly to the enemy closest to your crosshair, or an animal when no enemy is near it. Never players");
+    Toggle(m, Combat, "Aim", "bow_silent_aim", "Bow silent aim", "Arrows and bolts you shoot fly to the target closest to your crosshair. Pick who it hits with the switches below. With none picked it hits cannibals, mutants and animals");
+    Toggle(m, Combat, "Aim", "aim_cannibals", "Silent aim: cannibals", "Bow silent aim hits cannibals");
+    Toggle(m, Combat, "Aim", "aim_mutants", "Silent aim: mutants", "Bow silent aim hits mutants, babies and worms");
+    Toggle(m, Combat, "Aim", "aim_animals", "Silent aim: animals", "Bow silent aim hits animals like deer, rabbits and lizards");
+    Toggle(m, Combat, "Aim", "aim_players", "Silent aim: players", "Bow silent aim also hits other players. Arrows hurt them like normal arrows do");
     Toggle(m, Combat, "Aim", "crosshair", "Crosshair", "Shows a crosshair in the middle of the screen");
     Slider(m, Combat, "Aim", "crosshair_size", "Crosshair size", "", 2.0f, 30.0f, 8.0f, "%.0f px");
     Slider(m, Combat, "Aim", "crosshair_opacity", "Crosshair opacity", "", 10.0f, 100.0f, 80.0f, "%.0f%%");
@@ -281,7 +285,8 @@ void BuildFeatures(Model& m) {
                            "grass_radius", "cut_grass", "kill_all_enemies", "kill_closest_enemy", "knockdown_closest_enemy", "kill_end_boss",
                            "no_enemies", "creature_spawner", "player_list", "revive_players", "plant_aloe", "plant_coneflower",
                            "plant_blueberry", "grow_garden", "tree_percent", "cut_trees", "regrow_trees", "add_all_items", "teleport_home",
-                           "infinite_arrows", "instant_bow_charge", "bow_silent_aim"})
+                           "infinite_arrows", "instant_bow_charge", "bow_silent_aim", "aim_cannibals", "aim_mutants", "aim_animals",
+                           "aim_players"})
         if (Feature* f = m.find(id)) f->building = false;
 
     m.gameName = "The Forest";
