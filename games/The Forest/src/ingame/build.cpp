@@ -160,7 +160,7 @@ void Trees(const Ctx& c) {
         return;
     }
     if (c.now < nextTree) return;
-    nextTree = c.now + 0.1;
+    nextTree = c.now + 0.2;
     un::Class* cls = Cls("TreeCutChunk");
     if (!cls) return;
     std::vector<Object*> chunks = un::FindAll(cls);
