@@ -75,11 +75,9 @@ const int kEdgeCrop = (kOut * 4 - 4) * 17 / 20;
 const float kFov = 20.0f;
 const double kStartDelay = 6.0;
 const Vec3 kSpot{0.0f, -5000.0f, 0.0f};
-const Vec3 kHeadCam{0.62f, 0.16f, 0.77f};
 const Vec3 kFrontCam{0.3f, 0.12f, 1.0f};
-const char* const kHeadStamp = "head 2";
+const char* const kHeadStamp = "head 3";
 const char* const kClothStamp = "cloth 1";
-const char* const kPropStamp = "prop ";
 const wchar_t* const kIndexFile = L"\\pictures.txt";
 
 un::Fn goActiveSelf("UnityEngine.GameObject", "get_activeSelf", 0);
@@ -97,6 +95,8 @@ un::Fn mfMesh("UnityEngine.MeshFilter", "get_sharedMesh", 0);
 un::Fn mfSetMesh("UnityEngine.MeshFilter", "set_sharedMesh", 1);
 un::Fn smrMesh("UnityEngine.SkinnedMeshRenderer", "get_sharedMesh", 0);
 un::Fn smrBones("UnityEngine.SkinnedMeshRenderer", "get_bones", 0);
+un::Fn smrRoot("UnityEngine.SkinnedMeshRenderer", "get_rootBone", 0);
+un::Fn smrLocal("UnityEngine.SkinnedMeshRenderer", "get_localBounds", 0);
 un::Fn smrBake("UnityEngine.SkinnedMeshRenderer", "BakeMesh", 1);
 un::Fn meshCtor("UnityEngine.Mesh", ".ctor", 0);
 un::Fn meshBounds("UnityEngine.Mesh", "get_bounds", 0);
@@ -237,6 +237,28 @@ const EnemyPic kEnemies[] = {
 
 const char* const kAnimals[] = {"rabbit", "lizard", "deer", "turtle", "tortoise", "raccoon", "squirrel", "boar", "crocodile"};
 
+enum class Frame { Head, Near, Body };
+
+struct View {
+    float yaw = 38.8f;
+    float elev = 0.16f;
+    float below = 0.6f;
+    Frame frame = Frame::Head;
+    Vec3 a{}, z{};
+};
+
+struct AnimalView {
+    const char* id;
+    Vec3 lo, hi;
+};
+
+const AnimalView kAnimalViews[] = {
+    {"rabbit", {0.25f, 0.45f, 0.7f}, {0.75f, 0.92f, 1.0f}},    {"lizard", {0.3f, 0.25f, 0.9f}, {0.7f, 0.85f, 1.0f}},
+    {"raccoon", {0.25f, 0.6f, 0.8f}, {0.75f, 1.0f, 1.0f}},     {"squirrel", {0.25f, 0.5f, 0.78f}, {0.75f, 0.95f, 1.0f}},
+    {"boar", {0.2f, 0.45f, 0.72f}, {0.8f, 0.9f, 1.0f}},        {"turtle", {0.35f, 0.35f, 0.88f}, {0.65f, 0.75f, 1.0f}},
+    {"tortoise", {0.35f, 0.3f, 0.86f}, {0.65f, 0.62f, 1.0f}}, {"crocodile", {0.3f, 0.05f, 0.8f}, {0.7f, 0.7f, 1.0f}},
+};
+
 const int kEnemyCount = (int)(sizeof(kEnemies) / sizeof(kEnemies[0]));
 const int kAnimalCount = (int)(sizeof(kAnimals) / sizeof(kAnimals[0]));
 
@@ -309,11 +331,11 @@ struct Memo {
     }
 };
 
-enum class Kind { Item, Enemy, Animal, Cloth, Prop };
+enum class Kind { Item, Enemy, Animal, Cloth };
 enum class Style { Item, Front, Head };
 enum class Result { Done, NoSource, Failed };
 
-const int kKinds = 5;
+const int kKinds = 4;
 
 struct Job {
     std::string key;
@@ -338,7 +360,6 @@ int listTries = 0;
 bool clothesQueued = false;
 int clothTries = 0;
 double clothRetry = 0.0;
-int propRev = 0;
 bool finished = false;
 bool gaveUp = false;
 bool scanned = false;
@@ -484,7 +505,7 @@ int LodSkips(Object* root, Object** out, int cap) {
     return n;
 }
 
-int Collect(Object* rootAny, Object* const* only, int nOnly, const Marks& mk, bool strict, Part* out, int cap) {
+int Collect(Object* rootAny, Object* const* only, int nOnly, const Marks& mk, bool strict, bool skinOnly, Part* out, int cap) {
     Object* root = un::TransformOf(rootAny);
     un::Class* rendCls = un::Cls("UnityEngine.Renderer");
     un::Class* mrCls = un::Cls("UnityEngine.MeshRenderer");
@@ -512,7 +533,7 @@ int Collect(Object* rootAny, Object* const* only, int nOnly, const Marks& mk, bo
         Object* r = rs[i];
         if (!un::Alive(r)) continue;
         bool skinned = un::IsA(r, smrCls);
-        if (!skinned && !un::IsA(r, mrCls)) continue;
+        if (!skinned && (skinOnly || !un::IsA(r, mrCls))) continue;
         if (Contains(skips, ns, r)) continue;
         if (strict && !rendEnabled.Bool(r, {}, true)) continue;
         if (rendShadowMode.ok() && rendShadowMode.Val<int>(r, {}, 1) == 3) continue;
@@ -557,9 +578,9 @@ int Collect(Object* rootAny, Object* const* only, int nOnly, const Marks& mk, bo
     return n;
 }
 
-int CollectAny(Object* root, Object* const* only, int nOnly, const Marks& mk, Part* out, int cap) {
-    int n = Collect(root, only, nOnly, mk, true, out, cap);
-    if (n == 0) n = Collect(root, only, nOnly, mk, false, out, cap);
+int CollectAny(Object* root, Object* const* only, int nOnly, const Marks& mk, Part* out, int cap, bool skinOnly = false) {
+    int n = Collect(root, only, nOnly, mk, true, skinOnly, out, cap);
+    if (n == 0) n = Collect(root, only, nOnly, mk, false, skinOnly, out, cap);
     return n;
 }
 
@@ -703,7 +724,7 @@ int GatherEnemy(const Ctx& c, int k, Marks& mk, Part* out, int cap, Object*& roo
     Object* mat = LookMat(mp, bv, e.look, e.prefab == kFemale);
     if (skin && mat) mk.Swap(skin, mat);
     root = prefab;
-    return CollectAny(prefab, nullptr, 0, mk, out, cap);
+    return CollectAny(prefab, nullptr, 0, mk, out, cap, true);
 }
 
 Object* PoolPrefab(const char* id) {
@@ -771,7 +792,7 @@ int GatherAnimal(int k, Marks& mk, Part* out, int cap, Object*& root) {
     if (ah)
         for (un::Fd* f : {&ahRagdoll, &ahRagdollFire, &ahRagdollTrap, &ahExploded, &ahFire}) mk.Off(Ref(ah, *f));
     root = src;
-    return CollectAny(src, nullptr, 0, mk, out, cap);
+    return CollectAny(src, nullptr, 0, mk, out, cap, true);
 }
 
 Object* ClothSlot(int display) {
@@ -854,21 +875,6 @@ int GatherCloth(const Ctx& c, int id, Part* out, int cap) {
     return 1;
 }
 
-std::string Clean(std::string s) {
-    for (char& ch : s)
-        if (ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
-    return s;
-}
-
-int GatherProp(const Job& j, Marks& mk, Part* out, int cap) {
-    std::vector<std::pair<std::string, Object*>> list = tfitems::PropPictures();
-    if (j.index < 0 || (size_t)j.index >= list.size()) return 0;
-    const std::pair<std::string, Object*>& e = list[(size_t)j.index];
-    if (e.first != j.key || !un::Alive(e.second)) return 0;
-    if (kPropStamp + Clean(un::Name(e.second)) != j.stamp) return 0;
-    return CollectAny(e.second, nullptr, 0, mk, out, cap);
-}
-
 bool BonesOk(Object* smr) {
     Object* arr = smrBones.Call(smr);
     size_t n = mono::Length(arr);
@@ -923,6 +929,129 @@ void Unbake(Part* parts, int n) {
         }
 }
 
+struct Mat {
+    float m[16];
+};
+
+Mat Trs(Vec3 pos, Quat rot, Vec3 s) {
+    Vec3 x = un::Mul(un::Rotate(rot, Vec3{1, 0, 0}), s.x);
+    Vec3 y = un::Mul(un::Rotate(rot, Vec3{0, 1, 0}), s.y);
+    Vec3 z = un::Mul(un::Rotate(rot, Vec3{0, 0, 1}), s.z);
+    return Mat{{x.x, x.y, x.z, 0.0f, y.x, y.y, y.z, 0.0f, z.x, z.y, z.z, 0.0f, pos.x, pos.y, pos.z, 1.0f}};
+}
+
+Mat MatMul(const Mat& a, const Mat& b) {
+    Mat r{};
+    for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) sum += a.m[k * 4 + row] * b.m[c * 4 + k];
+            r.m[c * 4 + row] = sum;
+        }
+    return r;
+}
+
+Vec3 MatPoint(const Mat& a, Vec3 v) {
+    return {a.m[0] * v.x + a.m[4] * v.y + a.m[8] * v.z + a.m[12], a.m[1] * v.x + a.m[5] * v.y + a.m[9] * v.z + a.m[13],
+            a.m[2] * v.x + a.m[6] * v.y + a.m[10] * v.z + a.m[14]};
+}
+
+Mat PoseAt(const float* poses, size_t i) {
+    Mat a;
+    std::memcpy(a.m, poses + i * 16, sizeof(a.m));
+    return a;
+}
+
+Vec3 BoxCorner(const Box& b, int k) {
+    return {b.c.x + ((k & 1) ? b.e.x : -b.e.x), b.c.y + ((k & 2) ? b.e.y : -b.e.y), b.c.z + ((k & 4) ? b.e.z : -b.e.z)};
+}
+
+bool SetPose(Part& p, const Mat& a) {
+    Vec3 x{a.m[0], a.m[1], a.m[2]}, y{a.m[4], a.m[5], a.m[6]}, z{a.m[8], a.m[9], a.m[10]};
+    Vec3 pos{a.m[12], a.m[13], a.m[14]};
+    float sx = un::Len(x), sy = un::Len(y), sz = un::Len(z);
+    if (!un::Finite(pos) || un::Len(pos) > 1e4f) return false;
+    if (!(sx > 1e-4f && sy > 1e-4f && sz > 1e-4f) || sx > 1e4f || sy > 1e4f || sz > 1e4f) return false;
+    if (un::Dot(un::Cross(x, y), z) < 0.0f) sx = -sx;
+    p.pos = pos;
+    p.rot = un::LookRotation(un::Mul(z, 1.0f / sz), un::Mul(y, 1.0f / sy));
+    p.scale = {sx, sy, sz};
+    return true;
+}
+
+size_t BestPose(const Part& p, const float* poses, size_t np) {
+    if (!smrLocal.ok()) return np;
+    bool good = false;
+    Object* bx = smrLocal.Call(p.smr, {}, &good);
+    if (!good || !bx) return np;
+    Box lb = mono::Result<Box>(bx);
+    float lm = std::max({lb.e.x, lb.e.y, lb.e.z});
+    if (!un::Finite(lb.c) || !un::Finite(lb.e) || !(lm > 1e-6f)) return np;
+    size_t best = np;
+    float bestErr = 1e30f;
+    for (size_t i = 0; i < np; ++i) {
+        Mat a = PoseAt(poses, i);
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (int k = 0; k < 8; ++k) {
+            Vec3 v = MatPoint(a, BoxCorner(p.box, k));
+            lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+            hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+        }
+        Vec3 c = un::Mul(un::Add(lo, hi), 0.5f), e = un::Mul(un::Sub(hi, lo), 0.5f);
+        float em = std::max({e.x, e.y, e.z});
+        if (!un::Finite(c) || !(em > 1e-6f)) continue;
+        float err = std::fabs(e.x / em - lb.e.x / lm) + std::fabs(e.y / em - lb.e.y / lm) + std::fabs(e.z / em - lb.e.z / lm) +
+                    std::fabs(c.x / em - lb.c.x / lm) + std::fabs(c.y / em - lb.c.y / lm) + std::fabs(c.z / em - lb.c.z / lm);
+        if (err < bestErr) {
+            bestErr = err;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void Pose(Object* root, Part* parts, int n, Object* head) {
+    if (!root || !smrBones.ok() || !meshPoses.ok()) return;
+    Space sp{un::Position(root), un::Inverse(un::Rotation(root))};
+    for (int i = 0; i < n; ++i) {
+        Part& p = parts[i];
+        if (!p.smr || p.baked || !un::Alive(p.smr) || !un::Alive(p.src)) continue;
+        Object* arr = meshPoses.Call(p.src);
+        size_t np = mono::Length(arr);
+        if (np == 0 || np > (size_t)kMaxBones) continue;
+        const float* poses = (const float*)mono::Data(arr, 64);
+        if (!poses) continue;
+        Object* bones = smrBones.Call(p.smr);
+        size_t nb = mono::Length(bones);
+        Mat to;
+        if (nb > 0) {
+            if (nb != np) continue;
+            Object* top = smrRoot.ok() ? smrRoot.Call(p.smr) : nullptr;
+            size_t at = nb, rootAt = nb, first = nb;
+            for (size_t k = 0; k < nb; ++k) {
+                Object* b = mono::At(bones, k);
+                if (!b) continue;
+                if (head && b == head && at == nb) at = k;
+                if (top && b == top && rootAt == nb) rootAt = k;
+                if (first == nb && un::Alive(b)) first = k;
+            }
+            if (at == nb) at = rootAt;
+            if (at == nb) at = first;
+            if (at == nb) continue;
+            Object* ref = mono::At(bones, at);
+            if (!un::Alive(ref)) continue;
+            Vec3 pos = un::Rotate(sp.inv, un::Sub(un::Position(ref), sp.pos));
+            Quat rot = un::QMul(sp.inv, un::Rotation(ref));
+            to = MatMul(Trs(pos, rot, un::LossyScale(ref)), PoseAt(poses, at));
+        } else {
+            size_t best = BestPose(p, poses, np);
+            if (best >= np) continue;
+            to = MatMul(Trs(p.pos, p.rot, p.scale), PoseAt(poses, best));
+        }
+        SetPose(p, to);
+    }
+}
+
 Basis Fixed(Vec3 toCam) {
     Basis b;
     b.F = un::Mul(un::Norm(toCam), -1.0f);
@@ -937,9 +1066,7 @@ int Corners(const Part* parts, int n, Vec3* out) {
     for (int i = 0; i < n && i < kMaxParts; ++i) {
         const Part& p = parts[i];
         for (int k = 0; k < 8; ++k) {
-            Vec3 l{p.box.c.x + ((k & 1) ? p.box.e.x : -p.box.e.x), p.box.c.y + ((k & 2) ? p.box.e.y : -p.box.e.y),
-                   p.box.c.z + ((k & 4) ? p.box.e.z : -p.box.e.z)};
-            Vec3 w = Place(p, l);
+            Vec3 w = Place(p, BoxCorner(p.box, k));
             if (un::Finite(w)) out[np++] = w;
         }
     }
@@ -967,17 +1094,10 @@ int HeadRank(const std::string& n) {
 }
 
 Object* FindHead(Object* root, const Part* parts, int n) {
-    Object* anim = FirstIn(root, un::Cls("UnityEngine.Animator"));
-    if (anim && animBone.ok() && animHuman.Bool(anim)) {
-        int id = 10;
-        Object* h = animBone.Call(anim, {&id});
-        if (un::Alive(h)) return h;
-    }
-    if (!smrBones.ok()) return nullptr;
     std::unordered_set<Object*> seen;
     Object* best = nullptr;
     int bestScore = 1 << 30;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n && smrBones.ok(); ++i) {
         if (!parts[i].smr) continue;
         Object* arr = smrBones.Call(parts[i].smr);
         size_t nb = mono::Length(arr);
@@ -993,7 +1113,14 @@ Object* FindHead(Object* root, const Part* parts, int n) {
             }
         }
     }
-    return best;
+    if (best) return best;
+    Object* anim = FirstIn(root, un::Cls("UnityEngine.Animator"));
+    if (anim && animBone.ok() && animHuman.Bool(anim)) {
+        int id = 10;
+        Object* h = animBone.Call(anim, {&id});
+        if (un::Alive(h)) return h;
+    }
+    return nullptr;
 }
 
 int Flags(Object* bones, const std::unordered_set<Object*>& set, std::vector<uint8_t>& flag) {
@@ -1126,29 +1253,6 @@ void HeadBones(const Part* parts, int n, Object* head, const std::unordered_set<
         e.Add(basis, un::Add(center, Vec3{(k & 1) ? half : -half, (k & 2) ? half : -half, (k & 4) ? half : -half}));
 }
 
-void HeadProps(const Part* parts, int n, const std::unordered_set<Object*>& set, const Basis& b, Extent& e) {
-    Extent base = e;
-    float reach = base.Size() * 0.5f;
-    for (int i = 0; i < n; ++i) {
-        const Part& p = parts[i];
-        if (p.smr || !p.tr || !set.count(p.tr)) continue;
-        Vec3 pts[8];
-        int np = Corners(&p, 1, pts);
-        if (np == 0) continue;
-        Extent own;
-        for (int k = 0; k < np; ++k) own.Add(b, pts[k]);
-        if (base.count > 0) {
-            bool close = true;
-            for (int k = 0; k < 3 && close; ++k) {
-                float mid = (own.lo[k] + own.hi[k]) * 0.5f;
-                close = mid > base.lo[k] - reach && mid < base.hi[k] + reach && own.hi[k] - own.lo[k] < base.Size() * 2.0f;
-            }
-            if (!close) continue;
-        }
-        for (int k = 0; k < np; ++k) e.Add(b, pts[k]);
-    }
-}
-
 void Slice(const Part* parts, int n, bool animal, const Basis& b, Extent& e) {
     Vec3 pts[kMaxParts * 8];
     int np = Corners(parts, n, pts);
@@ -1172,12 +1276,10 @@ void Slice(const Part* parts, int n, bool animal, const Basis& b, Extent& e) {
     for (int k = 0; k < 8; ++k) e.Add(b, Vec3{(k & 1) ? z.x : a.x, (k & 2) ? z.y : a.y, (k & 4) ? z.z : a.z});
 }
 
-bool HeadFocus(Object* rootAny, const Part* parts, int n, bool animal, const Basis& b, Extent& out) {
-    Object* root = un::TransformOf(rootAny);
+bool HeadFocus(Object* root, const Part* parts, int n, Object* head, bool animal, const Basis& b, Extent& out) {
     un::Class* trCls = un::Cls("UnityEngine.Transform");
     Extent e;
-    Object* head = root && trCls ? FindHead(root, parts, n) : nullptr;
-    if (head) {
+    if (root && head && trCls) {
         Space sp{un::Position(root), un::Inverse(un::Rotation(root))};
         std::unordered_set<Object*> set;
         for (Object* t : un::ComponentsInChildren(head, trCls, true)) set.insert(t);
@@ -1192,10 +1294,73 @@ bool HeadFocus(Object* rootAny, const Part* parts, int n, bool animal, const Bas
             e = Extent{};
             HeadBones(parts, n, head, set, sp, b, e);
         }
-        HeadProps(parts, n, set, b, e);
     }
     if (e.count == 0) Slice(parts, n, animal, b, e);
     if (e.count == 0) return false;
+    out = e;
+    return true;
+}
+
+View ViewFor(const Job& j) {
+    View v;
+    if (j.kind == Kind::Animal) {
+        v.below = 0.3f;
+        if (j.index < 0 || j.index >= kAnimalCount) return v;
+        for (const AnimalView& a : kAnimalViews)
+            if (std::strcmp(a.id, kAnimals[j.index]) == 0) {
+                v.below = 0.0f;
+                v.frame = Frame::Body;
+                v.a = a.lo;
+                v.z = a.hi;
+            }
+        return v;
+    }
+    if (j.kind != Kind::Enemy || j.index < 0 || j.index >= kEnemyCount) return v;
+    switch (kEnemies[j.index].prefab) {
+    case kFemale: v.yaw = 10.0f; break;
+    case kArmsy: v = View{10.0f, 0.05f, 0.1f, Frame::Near, {0.0f, -0.07f, 0.03f}, {0.11f, 0.11f, 0.07f}}; break;
+    case kVags: v = View{15.0f, 0.16f, 0.25f, Frame::Near, {0.008f, 0.063f, -0.004f}, {0.051f, 0.06f, 0.056f}}; break;
+    case kBaby: v = View{30.0f, 0.0f, 0.2f, Frame::Near, {-0.003f, 0.048f, 0.019f}, {0.09f, 0.12f, 0.1f}}; break;
+    case kFat: v = View{20.0f, -0.45f, 0.15f, Frame::Near, {-0.003f, -0.034f, 0.025f}, {0.08f, 0.09f, 0.07f}}; break;
+    default: break;
+    }
+    return v;
+}
+
+Basis Aim(const View& v) {
+    float a = v.yaw * 3.14159265f / 180.0f;
+    return Fixed(Vec3{std::sin(a), v.elev, std::cos(a)});
+}
+
+bool Focus(Object* root, const Part* parts, int n, Object* head, const View& v, bool animal, const Basis& b, Extent& out) {
+    Vec3 pts[kMaxParts * 8];
+    int np = Corners(parts, n, pts);
+    Extent e;
+    if (np > 0 && v.frame != Frame::Head) {
+        Vec3 lo = pts[0], hi = pts[0];
+        for (int i = 1; i < np; ++i) {
+            lo = {std::min(lo.x, pts[i].x), std::min(lo.y, pts[i].y), std::min(lo.z, pts[i].z)};
+            hi = {std::max(hi.x, pts[i].x), std::max(hi.y, pts[i].y), std::max(hi.z, pts[i].z)};
+        }
+        Vec3 s = un::Sub(hi, lo);
+        Vec3 a, z;
+        bool ok = false;
+        if (v.frame == Frame::Body) {
+            a = un::Add(lo, Scaled(s, v.a));
+            z = un::Add(lo, Scaled(s, v.z));
+            ok = true;
+        } else if (root && head && un::Alive(head) && s.y > 1e-4f) {
+            Vec3 at = un::Rotate(un::Inverse(un::Rotation(root)), un::Sub(un::Position(head), un::Position(root)));
+            Vec3 c = un::Add(at, un::Mul(v.a, s.y));
+            Vec3 half = un::Mul(v.z, s.y);
+            a = un::Sub(c, half);
+            z = un::Add(c, half);
+            ok = un::Finite(at);
+        }
+        if (ok)
+            for (int k = 0; k < 8; ++k) e.Add(b, Vec3{(k & 1) ? z.x : a.x, (k & 2) ? z.y : a.y, (k & 4) ? z.z : a.z});
+    }
+    if (e.count == 0) return HeadFocus(root, parts, n, head, animal, b, out);
     out = e;
     return true;
 }
@@ -1524,7 +1689,7 @@ bool Render(const Basis& b, Vec3 at, float nearZ, float farZ, int maxEdge, std::
     return Compose(pb, pw, maxEdge, out);
 }
 
-bool Shoot(const Part* parts, int n, Style style, const Extent* focus, float below, std::vector<uint8_t>& out) {
+bool Shoot(const Part* parts, int n, Style style, const Basis& cam, const Extent* focus, float below, std::vector<uint8_t>& out) {
     Vec3 pts[kMaxParts * 8];
     int np = Corners(parts, n, pts);
     if (np == 0) return false;
@@ -1532,7 +1697,7 @@ bool Shoot(const Part* parts, int n, Style style, const Extent* focus, float bel
     if (style == Style::Item) {
         if (!ItemBasis(pts, np, b)) return false;
     } else {
-        b = Fixed(style == Style::Head ? kHeadCam : kFrontCam);
+        b = style == Style::Head ? cam : Fixed(kFrontCam);
     }
     Extent all;
     for (int i = 0; i < np; ++i) all.Add(b, pts[i]);
@@ -1612,14 +1777,18 @@ Result Picture(const Ctx& c, const Job& j, const std::wstring& path) {
         n = GatherCloth(c, j.index, parts, kMaxParts);
         style = Style::Front;
         break;
-    case Kind::Prop: n = GatherProp(j, mk, parts, kMaxParts); break;
     }
     if (n <= 0) return Result::NoSource;
     Extent focus;
     bool animal = j.kind == Kind::Animal;
+    View view = ViewFor(j);
+    Basis cam = Aim(view);
     if (style == Style::Head) {
         Bake(parts, n);
-        if (!HeadFocus(root, parts, n, animal, Fixed(kHeadCam), focus)) style = Style::Front;
+        Object* top = un::TransformOf(root);
+        Object* head = top ? FindHead(top, parts, n) : nullptr;
+        Pose(top, parts, n, head);
+        if (!Focus(top, parts, n, head, view, animal, cam, focus)) style = Style::Front;
     }
     Object* model = Build(parts, n, rig.layer);
     if (!model) {
@@ -1627,7 +1796,7 @@ Result Picture(const Ctx& c, const Job& j, const std::wstring& path) {
         return Result::Failed;
     }
     std::vector<uint8_t> px;
-    bool ok = Shoot(parts, n, style, &focus, animal ? 0.3f : 0.6f, px);
+    bool ok = Shoot(parts, n, style, cam, &focus, view.below, px);
     un::SetActive(model, false);
     un::Destroy(model);
     Unbake(parts, n);
@@ -1702,15 +1871,29 @@ void SaveIndex() {
     if (WriteBytes(dir + kIndexFile, out.data(), out.size())) indexDirty = false;
 }
 
-bool PropKey(const std::string& key, size_t& index) {
-    if (key.size() < 2 || key.size() > 7 || key[0] != 'p') return false;
-    size_t v = 0;
-    for (size_t i = 1; i < key.size(); ++i) {
+bool OldProp(const std::string& key, const std::string& stamp) {
+    if (key.size() < 2 || key.size() > 7 || key[0] != 'p' || stamp.compare(0, 5, "prop ") != 0) return false;
+    for (size_t i = 1; i < key.size(); ++i)
         if (!std::isdigit((unsigned char)key[i])) return false;
-        v = v * 10 + (size_t)(key[i] - '0');
-    }
-    index = v;
     return true;
+}
+
+void DropOldProps() {
+    int gone = 0;
+    for (auto it = stamps.begin(); it != stamps.end();) {
+        if (!OldProp(it->first, it->second)) {
+            ++it;
+            continue;
+        }
+        DeleteFileW(PathOf(it->first).c_str());
+        have.erase(it->first);
+        it = stamps.erase(it);
+        ++gone;
+    }
+    if (gone == 0) return;
+    indexDirty = true;
+    ++sinceAtlas;
+    LOG("pictures: %d old prop pictures removed", gone);
 }
 
 bool Needed(const Job& j) {
@@ -1765,34 +1948,6 @@ bool QueueClothes() {
     return true;
 }
 
-void QueueProps() {
-    std::vector<std::pair<std::string, Object*>> list = tfitems::PropPictures();
-    if (list.empty()) return;
-    jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.kind == Kind::Prop; }), jobs.end());
-    for (size_t i = 0; i < list.size(); ++i) {
-        if (!un::Alive(list[i].second)) continue;
-        Job j{list[i].first, Kind::Prop, (int)i, kPropStamp + Clean(un::Name(list[i].second))};
-        missing.erase(j.key);
-        broken.erase(j.key);
-        jobs.push_back(std::move(j));
-    }
-    int pruned = 0;
-    for (auto it = have.begin(); it != have.end();) {
-        size_t index = 0;
-        if (PropKey(*it, index) && index >= list.size()) {
-            DeleteFileW(PathOf(*it).c_str());
-            if (stamps.erase(*it)) indexDirty = true;
-            it = have.erase(it);
-            ++pruned;
-        } else {
-            ++it;
-        }
-    }
-    if (pruned > 0) ++sinceAtlas;
-    next = 0;
-    LOG("pictures: %d props to check", (int)list.size());
-}
-
 void Finish() {
     DropRig();
     finished = true;
@@ -1820,7 +1975,6 @@ const char* KindName(Kind k) {
     case Kind::Enemy: return "enemy";
     case Kind::Animal: return "animal";
     case Kind::Cloth: return "clothing";
-    case Kind::Prop: return "prop";
     default: return "item";
     }
 }
@@ -1865,6 +2019,7 @@ void Tick(const tf::Ctx& c) {
     if (!scanned) {
         Scan();
         scanned = true;
+        DropOldProps();
     }
     if (!listed && !BuildJobs()) {
         nextWork = c.now + 2.0;
@@ -1875,12 +2030,6 @@ void Tick(const tf::Ctx& c) {
         clothRetry = c.now + 15.0;
         clothesQueued = QueueClothes();
         if (clothesQueued) finished = false;
-    }
-    int rev = tfitems::PropRevision();
-    if (rev != propRev) {
-        propRev = rev;
-        QueueProps();
-        finished = false;
     }
     if (finished) return;
     auto t0 = std::chrono::steady_clock::now();
