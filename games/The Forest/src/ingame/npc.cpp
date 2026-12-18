@@ -132,7 +132,7 @@ un::Fn boltKill("BoltNetwork", "Destroy", {"UnityEngine.GameObject"});
 un::Fn pdFind("Bolt.PrefabDatabase", "Find", {"Bolt.PrefabId"});
 un::Fd beClientOk("BoltEntity", "_allowInstantiateOnClient");
 un::Fd mmsMaterials("CoopMutantMaterialSync", "Materials");
-un::Fn msSetMaterial("IMutantState", "set_MainMaterialIndex", 1);
+un::Fn mmsApply("CoopMutantMaterialSync", "ApplyMaterial", 1);
 un::Fn physRay("UnityEngine.Physics", "Raycast",
                {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32",
                 "UnityEngine.QueryTriggerInteraction"});
@@ -1035,7 +1035,7 @@ Vec3 StatueSpot(const Ctx& c, int slot, Quat& rot) {
 void StatueLook(Object* be, const char* look) {
     un::Class* syncCls = Cls("CoopMutantMaterialSync");
     Object* go = un::GameObjectOf(be);
-    if (!syncCls || !go || !mmsMaterials.ok() || !msSetMaterial.ok()) return;
+    if (!syncCls || !go || !mmsMaterials.ok() || !mmsApply.ok()) return;
     std::vector<Object*> syncs = un::ComponentsInChildren(go, syncCls, true);
     if (syncs.empty()) return;
     Object* mats = mmsMaterials.Ref(syncs[0]);
@@ -1053,9 +1053,7 @@ void StatueLook(Object* be, const char* look) {
         std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
         if (name.find(look) != std::string::npos) pick = (int)i;
     }
-    Object* inner = beInner.Ref(be);
-    Object* state = inner ? entSerializer.Ref(inner) : nullptr;
-    if (pick >= 0 && state) msSetMaterial.CallV(state, {&pick});
+    if (pick >= 0) mmsApply.Call(syncs[0], {&pick});
 }
 
 bool MakeStatue(const Ctx& c, const StatueReq& r) {
@@ -1850,7 +1848,7 @@ void Tick(const Ctx& c) {
 void Release(const Ctx& c) {
     bool inWorld = c.w && c.w->ready && !c.w->loading;
     if (inWorld && c.guest()) RemoveStatues(nullptr);
-    else statues.clear();
+    else if (!(boltRunning.ok() && boltRunning.Bool(nullptr))) statues.clear();
     ReleaseAll(c, inWorld);
 }
 

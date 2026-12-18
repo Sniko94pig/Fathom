@@ -66,6 +66,7 @@ un::Fn animState("UnityEngine.Animator", "GetCurrentAnimatorStateInfo", {"System
 un::Fn animInTransition("UnityEngine.Animator", "IsInTransition", {"System.Int32"});
 un::Fn animPlay("UnityEngine.Animator", "Play", {"System.Int32", "System.Int32", "System.Single"});
 un::Fn animHash("UnityEngine.Animator", "StringToHash", {"System.String"});
+un::Fn timeScaleNow("UnityEngine.Time", "get_timeScale", 0);
 un::Fd pacTiredCheck("playerAnimatorControl", "tiredCheck");
 un::Fd pacTempTired("playerAnimatorControl", "tempTired");
 un::Fd aiMale("mutantAI", "male");
@@ -463,10 +464,11 @@ int HashOf(const char* name) {
     return str ? animHash.Val<int>(nullptr, {str}, 0) : 0;
 }
 
-void GunReload(const Ctx& c) {
+void GunReload(const Ctx& c, const Held& h) {
     bool skip = c.on("no_reload");
     float mult = std::clamp(c.value("fire_rate", 1.0f), 1.0f, 5.0f);
     if ((!skip && mult <= 1.001f) || c.w->dead || !animState.ok() || !animPlay.ok() || !animHash.ok()) return;
+    if (!h.item || itAmmo.Get<int>(h.item, 0) <= 0 || (itStyle.Get<int>(h.item, 0) & 8) != 0) return;
     if (!gunHashes.done) {
         gunHashes.done = true;
         gunHashes.flintReload = HashOf("reloadFlintLock");
@@ -482,10 +484,13 @@ void GunReload(const Ctx& c) {
     float target = 0.96f;
     if (!skip) {
         if (!(st.length > 0.05f)) return;
-        target = std::min(0.96f, st.time + c.dt * (mult - 1.0f) / st.length);
+        float scale = timeScaleNow.ok() ? timeScaleNow.Val<float>(nullptr, {}, 1.0f) : 1.0f;
+        if (!(scale > 0.0f)) return;
+        target = std::min(0.96f, st.time + c.dt * scale * (mult - 1.0f) / st.length);
     }
     if (target <= st.time) return;
-    animPlay.Call(anim, {&st.name, &layer, &target});
+    int hash = st.full != 0 ? st.full : st.name;
+    animPlay.Call(anim, {&hash, &layer, &target});
 }
 
 void NoReload(const Ctx& c) {
@@ -1076,7 +1081,7 @@ void Tick(const Ctx& c) {
     Ammo(c);
     NoReload(c);
     FireRate(c, h);
-    GunReload(c);
+    GunReload(c, h);
     SilentAim(c);
     Damage(c);
     Block(c);

@@ -14,6 +14,9 @@ using tf::Object;
 using un::Vec3;
 
 un::Fd chCreative("Cheats", "Creative");
+un::Fn treeButton("TheForest.Utils.Input", "GetButton", {"System.String"});
+un::Hold treeFire;
+double treeWatch = -1.0;
 un::Fd csBuilt("TheForest.Buildings.Creation.Craft_Structure", "Built");
 un::Fd csRequired("TheForest.Buildings.Creation.Craft_Structure", "_requiredIngredients");
 un::Fd csInit("TheForest.Buildings.Creation.Craft_Structure", "_initialized");
@@ -159,8 +162,12 @@ void Trees(const Ctx& c) {
         felled.clear();
         return;
     }
-    if (c.now < nextTree) return;
-    nextTree = c.now + 0.2;
+    if (!c.menuOpen && !c.typing && treeButton.ok()) {
+        if (!treeFire.get()) treeFire.set(mono::NewString("Fire1"));
+        if (treeFire.get() && treeButton.Bool(nullptr, {treeFire.get()})) treeWatch = c.now + 2.0;
+    }
+    if (c.now > treeWatch || c.now < nextTree) return;
+    nextTree = c.now + 0.15;
     un::Class* cls = Cls("TreeCutChunk");
     if (!cls) return;
     std::vector<Object*> chunks = un::FindAll(cls);

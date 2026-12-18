@@ -295,11 +295,12 @@ bool DoTeleport(const Ctx& c, const Teleport& t) {
         return true;
     }
     Vec3 target{t.x, t.useZ ? t.z : here.y, -t.y};
-    if (!un::Finite(target) || std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return false;
+    if (!un::Finite(target)) return false;
     if (!t.useZ && (target.x < kWest - 100.0f || target.x > kEast + 100.0f || target.z < kSouth - 100.0f || target.z > kNorth + 100.0f)) {
         c.Note("That spot is off the island");
         return false;
     }
+    if (std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return false;
     bool ok = false;
     float ground = Ground(target, ok);
     bool toCave = t.useZ && !ok && hereCave;
@@ -558,7 +559,8 @@ bool StartPicture() {
     bool inside = true;
     for (float f : {tl[0], tl[1], br[0], br[1]})
         if (f < -0.02f || f > 1.02f) inside = false;
-    bool whole = straight && inside;
+    bool upright = br[0] - tl[0] > 0.05f && tl[1] - br[1] > 0.05f;
+    bool whole = straight && inside && upright;
     int tw = texW.ValV<int>(tex, {}, 0), th = texH.ValV<int>(tex, {}, 0);
     if (tw < 64 || th < 64) return false;
     float k = std::min(1.0f, 2048.0f / (float)std::max(tw, th));
@@ -610,6 +612,8 @@ bool StartPicture() {
     job->cal[1] = 0;
     job->cal[2] = (float)job->pw;
     job->cal[3] = (float)job->ph;
+    int wholeH = whole ? (int)std::lround(rw * (br[0] - tl[0]) / (tl[1] - br[1]) * (kNorth - kSouth) / (kEast - kWest)) : 0;
+    if (wholeH < 256 || wholeH > 4096) whole = false;
     if (whole) {
         job->tl[0] = 0;
         job->tl[1] = 1;
@@ -618,7 +622,8 @@ bool StartPicture() {
         job->dy[0] = 0;
         job->dy[1] = -1;
         job->pw = rw;
-        job->ph = rh;
+        job->ph = wholeH;
+        rh = wholeH;
         job->cal[0] = tl[0] * rw;
         job->cal[1] = (1.0f - tl[1]) * rh;
         job->cal[2] = br[0] * rw;

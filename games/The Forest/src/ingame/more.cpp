@@ -84,6 +84,13 @@ un::Fn bdSetValue("TheForest.Player.Data.BoolData", "SetValue", 1);
 
 un::Fn inAxis("TheForest.Utils.Input", "GetAxis", {"System.String"});
 un::Fn inButton("TheForest.Utils.Input", "GetButton", {"System.String"});
+std::unordered_map<std::string, un::Hold> inputNames;
+
+Object* InputName(const char* name) {
+    un::Hold& h = inputNames[name];
+    if (!h.get()) h.set(mono::NewString(name));
+    return h.get();
+}
 un::Fn trLocalPos("UnityEngine.Transform", "get_localPosition", 0);
 un::Fn trLocalRot("UnityEngine.Transform", "get_localRotation", 0);
 un::Fn resFindAll("UnityEngine.Resources", "FindObjectsOfTypeAll", {"System.Type"});
@@ -517,7 +524,7 @@ void InstantDestroy(const Ctx& c, bool on) {
         watched.clear();
         return;
     }
-    if (!c.menuOpen && !c.typing && inButton.ok() && inButton.Bool(nullptr, {mono::NewString("Fire1")})) lastAttack = c.now;
+    if (!c.menuOpen && !c.typing && inButton.ok() && inButton.Bool(nullptr, {InputName("Fire1")})) lastAttack = c.now;
     if (c.now >= nextWatchScan) {
         nextWatchScan = c.now + 1.5;
         for (auto it = watched.begin(); it != watched.end();) {
@@ -687,7 +694,7 @@ void Explosions(const Ctx& c, float mult, bool ready) {
         return;
     }
     if (c.now >= nextExScan && resFindAll.ok()) {
-        nextExScan = c.now + 3.0;
+        nextExScan = c.now + 15.0;
         un::Class* t = Cls("Explode");
         Object* type = t ? un::TypeOf(t) : nullptr;
         Object* arr = type ? resFindAll.Call(nullptr, {type}) : nullptr;
@@ -738,7 +745,9 @@ void FreeCamOff() {
 
 float Axis(const char* name) {
     if (!inAxis.ok()) return 0.0f;
-    float v = inAxis.Val<float>(nullptr, {mono::NewString(name)}, 0.0f);
+    Object* key = InputName(name);
+    if (!key) return 0.0f;
+    float v = inAxis.Val<float>(nullptr, {key}, 0.0f);
     return std::isfinite(v) ? std::clamp(v, -50.0f, 50.0f) : 0.0f;
 }
 

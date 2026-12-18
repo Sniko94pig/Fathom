@@ -1906,7 +1906,7 @@ void Tick(const tf::Ctx& c) {
         Result r = Picture(c, j, PathOf(j.key));
         ++next;
         int k = (int)j.kind;
-        if (r != Result::NoSource) shot = true;
+        shot = true;
         if (r == Result::Done) {
             ++written;
             ++sinceAtlas;
