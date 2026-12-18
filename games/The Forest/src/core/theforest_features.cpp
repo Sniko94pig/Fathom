@@ -101,8 +101,8 @@ void BuildFeatures(Model& m) {
     Toggle(m, Combat, "Weapons", "unlimited_ammo", "Unlimited ammo", "Guns, bows and the crossbow never run out of ammo. Special arrows keep their type");
     Toggle(m, Combat, "Weapons", "infinite_arrows", "Infinite arrows", "Every arrow type and crossbow bolts never run out. Bone, poison, fire and modern arrows keep their type");
     Toggle(m, Combat, "Weapons", "instant_bow_charge", "Instant bow charge", "The bow is fully drawn as soon as you start drawing");
-    Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without waiting for the reload");
-    Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "Faster swings, faster bow draw and shorter waits between shots", 1.0f, 5.0f, 1.0f);
+    Toggle(m, Combat, "Weapons", "no_reload", "No reload", "Keep shooting without waiting for the reload. Also skips the flintlock pistol and flare gun reload");
+    Slider(m, Combat, "Weapons", "fire_rate", "Fire rate", "Faster swings, faster bow draw, faster pistol and flare gun reloads and shorter waits between shots", 1.0f, 5.0f, 1.0f);
     Slider(m, Combat, "Weapons", "weapon_damage", "Weapon damage", "Enemies near you take more damage from every hit. Buildings and players are not affected", 1.0f, 10.0f, 1.0f);
     Toggle(m, Combat, "Enemies", "one_hit_kill", "One hit kills", "Enemies near you die from one hit. Buildings and players are not affected");
     Toggle(m, Combat, "Enemies", "block_every_hit", "Block every hit", "Hold block and face the enemy: every hit is fully blocked");

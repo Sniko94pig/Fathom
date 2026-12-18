@@ -61,6 +61,11 @@ un::Fd aiCreepyBaby("mutantAI", "creepy_baby");
 un::Fd aiCreepyBoss("mutantAI", "creepy_boss");
 un::Fn ehHitReal("EnemyHealth", "HitReal", 1);
 un::Fd lpAnim("TheForest.Utils.LocalPlayer", "AnimControl");
+un::Fd lpAnimator("TheForest.Utils.LocalPlayer", "Animator");
+un::Fn animState("UnityEngine.Animator", "GetCurrentAnimatorStateInfo", {"System.Int32"});
+un::Fn animInTransition("UnityEngine.Animator", "IsInTransition", {"System.Int32"});
+un::Fn animPlay("UnityEngine.Animator", "Play", {"System.Int32", "System.Int32", "System.Single"});
+un::Fn animHash("UnityEngine.Animator", "StringToHash", {"System.String"});
 un::Fd pacTiredCheck("playerAnimatorControl", "tiredCheck");
 un::Fd pacTempTired("playerAnimatorControl", "tempTired");
 un::Fd aiMale("mutantAI", "male");
@@ -440,6 +445,47 @@ void Ammo(const Ctx& c) {
         int floor = arrows && feed != Feed::Other ? 2 : 1;
         TopUp(c, inv, id, feed, floor);
     }
+}
+
+struct StateInfo {
+    int name = 0, path = 0, full = 0;
+    float time = 0, length = 0, speed = 0, mult = 0;
+    int tag = 0, loop = 0;
+};
+
+struct GunHashes {
+    bool done = false;
+    int flintReload = 0, flareReload = 0;
+} gunHashes;
+
+int HashOf(const char* name) {
+    Object* str = mono::NewString(name);
+    return str ? animHash.Val<int>(nullptr, {str}, 0) : 0;
+}
+
+void GunReload(const Ctx& c) {
+    bool skip = c.on("no_reload");
+    float mult = std::clamp(c.value("fire_rate", 1.0f), 1.0f, 5.0f);
+    if ((!skip && mult <= 1.001f) || c.w->dead || !animState.ok() || !animPlay.ok() || !animHash.ok()) return;
+    if (!gunHashes.done) {
+        gunHashes.done = true;
+        gunHashes.flintReload = HashOf("reloadFlintLock");
+        gunHashes.flareReload = HashOf("flaregunReload");
+    }
+    Object* anim = lpAnimator.Static();
+    if (!un::Alive(anim)) return;
+    int layer = 1;
+    if (animInTransition.ok() && animInTransition.Bool(anim, {&layer})) return;
+    StateInfo st = animState.Val<StateInfo>(anim, {&layer}, StateInfo{});
+    if (st.name == 0 || (st.name != gunHashes.flintReload && st.name != gunHashes.flareReload)) return;
+    if (!(st.time >= 0.0f) || st.time >= 0.95f) return;
+    float target = 0.96f;
+    if (!skip) {
+        if (!(st.length > 0.05f)) return;
+        target = std::min(0.96f, st.time + c.dt * (mult - 1.0f) / st.length);
+    }
+    if (target <= st.time) return;
+    animPlay.Call(anim, {&st.name, &layer, &target});
 }
 
 void NoReload(const Ctx& c) {
@@ -1030,6 +1076,7 @@ void Tick(const Ctx& c) {
     Ammo(c);
     NoReload(c);
     FireRate(c, h);
+    GunReload(c);
     SilentAim(c);
     Damage(c);
     Block(c);
