@@ -48,6 +48,8 @@ un::Fd ceClimb("caveEntranceManager", "climbEntrance");
 un::Fd pcPos("PlaneCrashController", "planePosition");
 un::Fn psJustSave("PlayerStats", "JustSave", 0);
 un::Fn psSaveNow("PlayerStats", "OnSaveSlotSelected", 0);
+un::Fn gsInit("TheForest.Utils.GameSetup", "get_Init", 0);
+un::Fn gsSlot("TheForest.Utils.GameSetup", "get_Slot", 0);
 un::Fn lpInCaves("TheForest.Utils.LocalPlayer", "get_IsInCaves", 0);
 un::Fn lpOverlook("TheForest.Utils.LocalPlayer", "get_IsInOverlookArea", 0);
 un::Fn lpEndgame("TheForest.Utils.LocalPlayer", "get_IsInEndgame", 0);
@@ -207,8 +209,8 @@ struct Fit {
 } fit;
 
 bool fitDirty = false, oldPicGone = false;
-core::Model* saveModel = nullptr;
-bool backedUp = false;
+bool calWritten = false, refit = false;
+float calSeen[8] = {};
 double nextSave = 0;
 std::vector<core::MarkerType> placeTypes;
 
@@ -631,10 +633,16 @@ void InstantSave(const Ctx& c) {
         c.Note("Saving is not possible right now");
         return;
     }
-    if (!backedUp && saveModel && saveModel->backupSaves) {
-        saveModel->backupSaves();
-        backedUp = true;
+    if (!guest) {
+        int init = gsInit.ok() ? gsInit.Val<int>(nullptr, {}, 0) : 0;
+        int slot = gsSlot.ok() ? gsSlot.Val<int>(nullptr, {}, 0) : 0;
+        if (init != 1 || slot < 1 || slot > 5) {
+            Save(c);
+            c.Note("This game has no save slot yet. Pick one in the game once, then Instant save uses it");
+            return;
+        }
     }
+    if (!tf::SavesBackedUp("instant_save")) return;
     nextSave = c.now + 3.0;
     if (guest) {
         psJustSave.Call(c.w->stats);
@@ -712,7 +720,6 @@ void Tick(const Ctx& c) {
             undoDirty = true;
         }
         placeTries = 0;
-        backedUp = false;
         std::lock_guard<std::mutex> g(qLock);
         teleports.clear();
         homeQueue.clear();
@@ -734,6 +741,10 @@ void Tick(const Ctx& c) {
     }
     if (!c.w->dead)
         for (int i : goHomes) GoHome(c, i);
+    if (refit) {
+        refit = false;
+        ReadPlaces();
+    }
     if ((places.empty() || !fit.ok) && placeTries < 20 && c.now >= nextPlaces) {
         nextPlaces = c.now + 3.0;
         ++placeTries;
@@ -774,7 +785,6 @@ void Action(const std::string& id, const Ctx& c) {
 
 void Wire(core::Model& m, std::mutex& lock) {
     (void)lock;
-    saveModel = &m;
     m.mapDrawn = true;
     m.mapWords.chips = {"Players", "Caves", "Items", "Landmarks"};
     m.mapWords.empty = "Load a save to see the map";
@@ -803,6 +813,17 @@ void Wire(core::Model& m, std::mutex& lock) {
     m.lists.push_back(std::move(hp));
 }
 
+void ReadCal(const core::Model& m, float* out) {
+    out[0] = m.calibU[0];
+    out[1] = m.calibV[0];
+    out[2] = m.calibU[1];
+    out[3] = m.calibV[1];
+    out[4] = m.calibX[0];
+    out[5] = m.calibY[0];
+    out[6] = m.calibX[1];
+    out[7] = m.calibY[1];
+}
+
 void Publish(core::Model& m, const tf::World& w) {
     mapVisible = m.mapVisible;
     if (placesDirty) {
@@ -828,6 +849,27 @@ void Publish(core::Model& m, const tf::World& w) {
         m.calibY[0] = (float)fit.w0.imag();
         m.calibX[1] = (float)fit.w1.real();
         m.calibY[1] = (float)fit.w1.imag();
+        calWritten = true;
+        ReadCal(m, calSeen);
+    } else if (calWritten && fit.ok && m.calibPoints >= 2) {
+        float now[8];
+        ReadCal(m, now);
+        if (!std::equal(now, now + 8, calSeen)) {
+            std::copy(now, now + 8, calSeen);
+            std::complex<double> u0(now[0], now[1]), u1(now[2], now[3]), w0(now[4], now[5]), w1(now[6], now[7]);
+            if (std::abs(w0 - w1) > 1.0 && std::abs(u0 - u1) > 1.0) {
+                std::complex<double> a = (u0 - u1) / (w0 - w1);
+                double scale = std::abs(a);
+                if (std::isfinite(scale) && scale > 0.05 && scale < 5.0) {
+                    fit.a = a;
+                    fit.b = u0 - a * w0;
+                    fit.w0 = w0;
+                    fit.w1 = w1;
+                    refit = true;
+                    LOG("map lined up by hand: %.4f pixels a meter, turned %.1f degrees", scale, std::arg(a) * 57.29578);
+                }
+            }
+        }
     }
     if (homesDirty) {
         homesDirty = false;

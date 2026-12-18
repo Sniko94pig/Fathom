@@ -174,7 +174,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, World, "Weather", "no_rain", "No rain", "It never rains");
     Slider(m, World, "Game", "game_speed", "Game speed", "Everything in the game runs faster or slower", 0.25f, 4.0f, 1.0f);
     Action(m, World, "Game", "save_game", "Save game", "Opens the game's save slots wherever you are, even without a shelter", "Save");
-    Action(m, World, "Game", "instant_save", "Instant save", "Saves right away over the save slot you loaded, without the slot screen. As a guest it saves your character. Your saves are backed up once first", "Save");
+    Action(m, World, "Game", "instant_save", "Instant save", "Saves right away over the save slot you loaded or last saved to, without the slot screen. A new game that was never saved asks for a slot once. As a guest it saves your character. Your saves are backed up first", "Save");
     Toggle(m, World, "Camera", "free_cam", "Free cam", "Fly the camera away from your body. W A S D to move, Space up, Ctrl down, Shift faster. Your body stays put");
     Toggle(m, World, "Camera", "no_underwater_blur", "No underwater blur", "Clear view underwater");
     Toggle(m, World, "Fire", "infinite_fire", "Infinite fire", "Lit fires never burn out");
@@ -192,7 +192,7 @@ void BuildFeatures(Model& m) {
     Action(m, World, "Props", "respawn_greeble", "Respawn props", "Brings back crates, suitcases and other small props across the map", "Apply");
     Action(m, World, "Caves", "go_in_cave", "Cave mode on", "Cave lighting and sound, as if you walked into a cave", "Apply");
     Action(m, World, "Caves", "go_out_cave", "Cave mode off", "Outside lighting and sound again", "Apply");
-    Number(m, World, "Time", "set_day", "Set day", "Type a day from 1 to 500, then press Set. Changes the day number of this game", "Day", "Set",
+    Number(m, World, "Time", "set_day", "Set day", "Type a day from 1 to 500, then press Set. Changes the day number of this game. Your saves are backed up first", "Day", "Set",
            1.0f, 500.0f);
     Toggle(m, World, "Game", "dev_console", "Developer console", "Turns on the game's own developer console. Single player only");
     Toggle(m, World, "Game", "no_survival", "No survival needs", "Hunger, thirst and the other survival needs are switched off");
@@ -256,7 +256,7 @@ void BuildFeatures(Model& m) {
     if (Feature* f = m.find("time_hour")) f->step = 1.0f;
     if (Feature* f = m.find("save_game")) f->confirm = true;
     if (Feature* f = m.find("area_radius")) f->counts = false;
-    for (const char* id : {"set_day", "game_standard", "game_creative", "difficulty_peaceful", "difficulty_normal", "difficulty_hard",
+    for (const char* id : {"game_standard", "game_creative", "difficulty_peaceful", "difficulty_normal", "difficulty_hard",
                            "enable_effigies", "sleep_save", "respawn_greeble", "reset_suitcases"})
         if (Feature* f = m.find(id)) f->confirm = true;
 

@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
+#include <functional>
+#include <future>
 #include <unordered_map>
 
 namespace tf {
@@ -89,6 +92,10 @@ std::vector<Job> queued;
 std::vector<std::string> notes;
 std::vector<std::string> offs;
 std::unordered_map<std::string, float> inputNumbers;
+std::function<std::string()> backupFn;
+std::future<std::string> backupJob;
+std::vector<std::string> afterBackup;
+bool backupDone = false, backupStale = false;
 
 std::atomic<int> stop{0};
 std::atomic<int> ticking{0};
@@ -351,6 +358,33 @@ void TickGroups(const Ctx& c) {
     faultWhere = "the game update";
 }
 
+bool StartBackup(const std::string& id) {
+    if (backupDone || !backupFn) return true;
+    if (afterBackup.size() < 8 && std::find(afterBackup.begin(), afterBackup.end(), id) == afterBackup.end()) afterBackup.push_back(id);
+    if (!backupJob.valid()) {
+        backupStale = false;
+        backupJob = std::async(std::launch::async, backupFn);
+        Note("Backing up your saves first");
+    }
+    return false;
+}
+
+void PumpBackup() {
+    if (!backupJob.valid() || backupJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    std::string path = backupJob.get();
+    std::vector<std::string> after;
+    after.swap(afterBackup);
+    if (backupStale) return;
+    if (path.empty()) {
+        Note("Backup failed, nothing was changed");
+        return;
+    }
+    backupDone = true;
+    std::lock_guard<std::mutex> q(qLock);
+    for (const std::string& id : after)
+        if (queued.size() < 16) queued.push_back({id});
+}
+
 std::vector<Job> TakeQueued() {
     std::lock_guard<std::mutex> g(qLock);
     std::vector<Job> out;
@@ -474,6 +508,9 @@ void Transitions(const Ctx& c) {
     if (wasReady && !world.ready) {
         LOG("the player is gone (loading or leaving)");
         ReleaseGroups(c);
+        backupDone = false;
+        afterBackup.clear();
+        if (backupJob.valid()) backupStale = true;
     }
     if (!wasReady && world.ready) LOG("player found, session: %s, game cheats %s", SessionName(world.session), world.cheatsAllowed ? "allowed" : "off");
     if (world.ready && (!sessionTold || world.session != lastSession)) {
@@ -495,6 +532,7 @@ void Tick() {
     Read(world);
     stage = "settings";
     TakeSnap();
+    PumpBackup();
     std::vector<Job> todo = TakeQueued();
     stage = "frame timing";
     Ctx c = MakeCtx(snap, false);
@@ -729,6 +767,8 @@ bool Ctx::on(const std::string& id) const {
     return it != snap->on.end() && it->second;
 }
 
+bool SavesBackedUp(const std::string& id) { return StartBackup(id); }
+
 float InputNumber(const std::string& id, float fallback) {
     std::lock_guard<std::mutex> q(qLock);
     auto it = inputNumbers.find(id);
@@ -797,6 +837,7 @@ bool Prepare(std::string& err) {
 void Wire(core::Model& m, std::mutex& lock) {
     model = &m;
     modelLock = &lock;
+    backupFn = m.backupSaves;
     rows.clear();
     sliderDefaults.clear();
     snap = Snap{};

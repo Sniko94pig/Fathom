@@ -1305,6 +1305,7 @@ void Cave(const Ctx& c, bool in) {
 
 void SetDay(const Ctx& c) {
     if (!clDay.ok() || !clDay.isStatic) return;
+    if (!tf::SavesBackedUp("set_day")) return;
     int day = (int)std::lround(std::clamp(tf::InputNumber("set_day", 1.0f), 1.0f, 500.0f));
     mono::StaticSet(clDay.owner, clDay.f, &day);
     c.Note("Day set to " + std::to_string(day));

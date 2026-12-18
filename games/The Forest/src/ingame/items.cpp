@@ -41,7 +41,7 @@ un::Fn spawnItem("TheForest.Items.Utils.ItemUtils", "SpawnItem", {"System.Int32"
 un::Fn invView("TheForest.Items.Inventory.PlayerInventory", "get_CurrentView", 0);
 un::Fn invAmount("TheForest.Items.Inventory.PlayerInventory", "AmountOfNF", {"System.Int32", "System.Boolean"});
 un::Fn invRemove("TheForest.Items.Inventory.PlayerInventory", "RemoveItemNF", {"System.Int32", "System.Int32", "System.Boolean", "System.Boolean"});
-un::Fn invInSlot("TheForest.Items.Inventory.PlayerInventory", "HasInSlot", {"TheForest.Items.Item/EquipmentSlot", "System.Int32"});
+un::Fn invInSlot("TheForest.Items.Inventory.PlayerInventory", "HasInSlot", 2);
 un::Fn invToggleView("TheForest.Items.Inventory.PlayerInventory", "ToggleInventoryItemView",
                      {"System.Int32", "System.Boolean", "TheForest.Items.Inventory.ItemProperties"});
 un::Fn invGetFilter("TheForest.Items.Inventory.PlayerInventory", "get_ItemFilter", 0);
@@ -112,7 +112,7 @@ std::deque<std::tuple<int, int, bool>> pendingAll;
 int allAdded = 0, allFailed = 0;
 int clearStage = 0;
 double clearSince = 0;
-bool clearHack = false;
+bool clearHack = false, clearKeep = false;
 std::atomic<bool> hud{false};
 
 std::string Pretty(const std::string& raw) {
@@ -497,12 +497,14 @@ void Tick(const Ctx& c) {
     if (clearStage == 1) {
         Object* inv = c.w->inventory;
         Object* filter = inv && invGetFilter.ok() ? invGetFilter.Call(inv) : nullptr;
-        if (!filter || c.now - clearSince > 3.0) {
+        bool waiting = filter || c.on("item_hack") || c.on("no_item_consume");
+        if (!waiting || c.now - clearSince > 3.0) {
             clearStage = 0;
             int kinds = inv ? ClearInventory(inv) : 0;
             nextOwned = 0;
             std::string msg = kinds > 0 ? "Removed " + std::to_string(kinds) + " kinds of items" : "Your inventory is already empty";
             if (clearHack) msg += ". Item hack is now off, so you see your real inventory";
+            if (clearKeep) msg += ". No item consume is now off, so the items don't come back";
             c.Note(msg);
         }
     }
@@ -563,6 +565,8 @@ void Action(const std::string& id, const Ctx& c) {
     }
     clearHack = c.on("item_hack");
     if (clearHack) tf::TurnOff("item_hack");
+    clearKeep = c.on("no_item_consume");
+    if (clearKeep) tf::TurnOff("no_item_consume");
     clearStage = 1;
     clearSince = c.now;
 }
