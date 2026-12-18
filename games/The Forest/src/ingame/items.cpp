@@ -650,8 +650,4 @@ void Publish(core::Model& m, const tf::World& w) {
     publishedFor = w.session;
 }
 
-int PropRevision() { return 0; }
-
-std::vector<std::pair<std::string, Object*>> PropPictures() { return {}; }
-
 }
