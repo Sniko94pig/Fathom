@@ -825,7 +825,7 @@ void Wire(core::Model& m, std::mutex& lock) {
     core::ListPage pr;
     pr.page = kPropsPage;
     pr.action = "Spawn";
-    pr.icon = ICON_BOX;
+    pr.icon = ICON_PACKAGE;
     pr.rowIcon = ICON_BOX;
     pr.empty = "Load a save to see the props";
     pr.maxAmount = 10;

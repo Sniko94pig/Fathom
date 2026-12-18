@@ -1881,7 +1881,7 @@ void Wire(core::Model& m, std::mutex& lock) {
     m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [](const core::ListPage& l) { return l.page == kPlayerPage; }),
                   m.lists.end());
 
-    m.peopleIcon = ICON_SKULL;
+    m.peopleIcon = ICON_PACKAGE;
     m.creatureCategories = {"Cannibals", "Mutants", "Families", "Animals"};
     m.creatureItems.clear();
     for (const MutantKind& k : kKinds) {
