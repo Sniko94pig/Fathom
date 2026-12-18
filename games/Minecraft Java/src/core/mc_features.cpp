@@ -1,8 +1,10 @@
 #include "core/mc_features.h"
 #include "imgui.h"
 #include "ui/icons.h"
+#include <algorithm>
 #include <cctype>
 #include <initializer_list>
+#include <iterator>
 
 namespace mc {
 
@@ -20,6 +22,27 @@ const Tab Blocks = Tab::Crafting;
 const Tab Items = Tab::Spawner;
 const Tab Other = Tab::Legit;
 const Tab Baritone = Tab::BaseHub;
+const Tab Hidden = Tab::Settings;
+
+const char* const kOwn[] = {"noclip_fly", "noclip_speed", "add_items", "spawn_items", "schematics", "we_tools",
+                            "we_corner1", "we_corner2", "we_show", "we_pick", "we_fill_held", "we_clear", "we_walls", "we_hollow", "we_replace",
+                            "we_fill", "we_copy", "we_paste", "we_undo", "brush", "brush_shape", "brush_mode", "brush_size", "brush_rate",
+                            "brush_undo", "brush_undo_all", "brush_pick", "brush_use_held", "brush_block", "schematic_pick", "schematic_folder",
+                            "schematic_reload", "schematic_lock", "schematic_rotate", "schematic_mirror", "schematic_back", "schematic_clear",
+                            "schematic_up", "schematic_down", "schematic_away", "schematic_closer", "schematic_left", "schematic_right",
+                            "schematic_easy", "schematic_auto", "schematic_speed", "schematic_paste", "schematic_hud", "schematic_check",
+                            "schematic_step", "schematic_layer", "schematic_opacity", "schem_corner1", "schem_corner2", "schematic_save"};
+
+const char* const kOwnWorldOnly[] = {"noclip_fly", "noclip_speed", "we_tools", "we_corner1", "we_corner2", "we_show", "we_pick", "we_fill_held",
+                                     "we_clear", "we_walls", "we_hollow", "we_replace", "we_fill", "we_copy", "we_paste", "we_undo", "brush",
+                                     "brush_shape", "brush_mode", "brush_size", "brush_rate", "brush_undo", "brush_undo_all", "brush_pick",
+                                     "brush_use_held", "brush_block", "schematic_paste"};
+
+bool In(const char* const* list, size_t n, const std::string& id) {
+    for (size_t i = 0; i < n; ++i)
+        if (id == list[i]) return true;
+    return false;
+}
 
 Feature& Add(Model& m, Tab tab, const char* group, const std::string& id, const char* label, const char* hint) {
     Feature f;
@@ -74,6 +97,141 @@ void Number(Model& m, const char* group, const char* name, const char* label, fl
     f.value = def;
     f.step = step;
     f.fmt = fmt;
+}
+
+Feature& Own(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.missing = "Join a world first";
+    return f;
+}
+
+void OwnToggle(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
+    Feature& f = Own(m, tab, group, id, label, hint);
+    f.keep = false;
+}
+
+void OwnOption(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, bool def) {
+    Feature& f = Own(m, tab, group, id, label, hint);
+    f.counts = false;
+    f.on = def;
+}
+
+void OwnSlider(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, float mn, float mx, float def, float step,
+               const char* fmt) {
+    Feature& f = Own(m, tab, group, id, label, hint);
+    f.kind = Kind::Slider;
+    f.counts = false;
+    f.min = mn;
+    f.max = mx;
+    f.def = def;
+    f.value = def;
+    f.step = step;
+    f.fmt = fmt;
+}
+
+Feature& OwnAction(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, const char* button) {
+    Feature& f = Own(m, tab, group, id, label, hint);
+    f.kind = Kind::Action;
+    f.actionLabel = button;
+    f.counts = false;
+    return f;
+}
+
+void OwnInput(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, std::initializer_list<const char*> boxes,
+              const char* button) {
+    Feature& f = Own(m, tab, group, id, label, hint);
+    f.kind = Kind::Input;
+    f.actionLabel = button;
+    f.counts = false;
+    for (const char* b : boxes) {
+        f.inputHints.push_back(b);
+        f.inputs.emplace_back();
+    }
+}
+
+void OwnRows(Model& m) {
+    OwnAction(m, Items, "Get items", "add_items", "Add items", "Put any item in your inventory", "Open").page = "add_items";
+    OwnAction(m, Items, "Get items", "spawn_items", "Spawn items", "Drop any item in front of you", "Open").page = "item_spawner";
+
+    OwnAction(m, Blocks, "Build tools", "schematics", "Schematics",
+              "Your own builds as a see-through ghost. Put it down, then build it with your own blocks, also in Survival and on servers. The list on "
+              "screen shows what is left",
+              "Open")
+        .page = "set_schematics";
+    OwnAction(m, Blocks, "Build tools", "we_tools", "WorldEdit",
+              "Mark a box with two corners, then fill, replace, clear, copy or paste everything in it. The brush is on the same page", "Open")
+        .page = "set_worldedit";
+
+    const char* box = "set_worldedit|1. Mark the box";
+    const char* change = "set_worldedit|2. Change the box";
+    const char* copy = "set_worldedit|3. Copy and paste";
+    const char* brush = "set_worldedit|4. BrushTool";
+    const char* brushBlock = "set_worldedit|5. Brush block";
+    OwnAction(m, Hidden, box, "we_corner1", "Corner 1", "Look at a block and press Set", "Set");
+    OwnAction(m, Hidden, box, "we_corner2", "Corner 2", "Look at the opposite corner and press Set", "Set");
+    OwnOption(m, Hidden, box, "we_show", "Show the box", "Shows the box between your two corners", true);
+    OwnAction(m, Hidden, change, "we_pick", "Fill from a list", "Fill the box with any block, air too", "Open").page = "list_worldedit";
+    OwnAction(m, Hidden, change, "we_fill_held", "Fill", "Hold a block: the whole box becomes it", "Fill");
+    OwnAction(m, Hidden, change, "we_clear", "Clear", "Removes every block in the box", "Clear");
+    OwnAction(m, Hidden, change, "we_walls", "Walls", "Four side walls with the block you hold", "Build");
+    OwnAction(m, Hidden, change, "we_hollow", "Hollow box", "Walls, floor and roof, empty inside", "Build");
+    OwnInput(m, Hidden, change, "we_replace", "Replace", "Swaps blocks. Empty With uses the block you hold", {"Replace", "With"}, "Replace");
+    OwnInput(m, Hidden, change, "we_fill", "Fill with a typed block", "Type a block name, like stone or glass", {"Block"}, "Fill");
+    OwnAction(m, Hidden, copy, "we_copy", "Copy", "Copies everything in the box", "Copy");
+    OwnAction(m, Hidden, copy, "we_paste", "Paste", "Pastes the copy on the block you look at", "Paste");
+    OwnAction(m, Hidden, copy, "we_undo", "Undo", "Takes back the last WorldEdit change", "Undo");
+    OwnToggle(m, Hidden, brush, "brush", "Brush on", "Hold your place button to paint where you look");
+    OwnAction(m, Hidden, brush, "brush_shape", "Shape", "A round ball. Press for the next shape", "Ball");
+    OwnAction(m, Hidden, brush, "brush_mode", "Mode", "Puts the block everywhere in the shape. Press for the next one", "Paint");
+    OwnSlider(m, Hidden, brush, "brush_size", "Brush size", "How many blocks wide the shape is", 1.0f, 15.0f, 3.0f, 1.0f, "%.0f");
+    OwnSlider(m, Hidden, brush, "brush_rate", "Paint speed", "How many times a second the brush paints while you hold the button", 2.0f, 20.0f, 8.0f, 1.0f,
+              "%.0f");
+    OwnAction(m, Hidden, brush, "brush_undo", "Undo brush", "Takes back your last stroke, one by one", "Undo");
+    OwnAction(m, Hidden, brush, "brush_undo_all", "Undo all", "Takes back everything you painted", "Undo all");
+    OwnAction(m, Hidden, brushBlock, "brush_pick", "Pick a block", "Nothing picked yet", "Open").page = "list_brush";
+    OwnOption(m, Hidden, brushBlock, "brush_use_held", "Use the block I hold", "Off paints with the block you picked", true);
+    OwnInput(m, Hidden, brushBlock, "brush_block", "Type a block", "Like stone or air", {"Block"}, "Set");
+
+    const char* pick = "set_schematics|1. Pick a build";
+    const char* put = "set_schematics|2. Put it down";
+    const char* move = "set_schematics|Move it one block";
+    const char* build = "set_schematics|3. Build it";
+    const char* see = "set_schematics|4. See what is left";
+    const char* save = "set_schematics|Save your own build";
+    OwnAction(m, Hidden, pick, "schematic_pick", "My builds", "Every build in your folder with a picture, its size and what it is", "Open").page =
+        "list_schematics";
+    OwnAction(m, Hidden, pick, "schematic_folder", "My builds folder",
+              "Put your own .litematic, .schem, .schematic, .nbt or .mcstructure files here", "Open");
+    OwnAction(m, Hidden, pick, "schematic_reload", "Load my builds", "Press this after you add files. They show under My builds", "Load");
+    OwnAction(m, Hidden, put, "schematic_lock", "Place the ghost", "The ghost follows where you look until you put it down", "Put it here");
+    OwnAction(m, Hidden, put, "schematic_rotate", "Rotate", "Turns the build a quarter turn", "Turn");
+    OwnAction(m, Hidden, put, "schematic_mirror", "Mirror", "Flips the build, so left becomes right", "Flip");
+    OwnAction(m, Hidden, put, "schematic_back", "Put it back",
+              "Brings back the last ghost you put down, in the same place, after you closed the game or left the world", "Bring back");
+    OwnAction(m, Hidden, put, "schematic_clear", "Hide the ghost", "Hides the see-through build", "Hide");
+    OwnAction(m, Hidden, move, "schematic_up", "Up", "", "Move");
+    OwnAction(m, Hidden, move, "schematic_down", "Down", "", "Move");
+    OwnAction(m, Hidden, move, "schematic_away", "Away from me", "", "Move");
+    OwnAction(m, Hidden, move, "schematic_closer", "Closer to me", "", "Move");
+    OwnAction(m, Hidden, move, "schematic_left", "Left", "", "Move");
+    OwnAction(m, Hidden, move, "schematic_right", "Right", "", "Move");
+    OwnToggle(m, Hidden, build, "schematic_easy", "Easy place",
+              "Hold your place button on a ghost block and the right block goes there, out of your own items. Middle click picks that block in your "
+              "hotbar");
+    OwnToggle(m, Hidden, build, "schematic_auto", "Auto build",
+              "Walk near the ghost and it places the missing blocks around you, out of your own items. On servers the blocks have to be in your "
+              "hotbar");
+    OwnSlider(m, Hidden, build, "schematic_speed", "Auto build speed", "Blocks a second. On servers it never goes above 6", 1.0f, 20.0f, 6.0f, 1.0f, "%.0f");
+    OwnAction(m, Hidden, build, "schematic_paste", "Paste instantly", "Builds everything at once without using your items. WorldEdit Undo takes it back",
+              "Build");
+    OwnOption(m, Hidden, see, "schematic_hud", "List on screen", "Shows how far you are and which blocks you still need", true);
+    OwnOption(m, Hidden, see, "schematic_check", "Show mistakes", "Red is the wrong block, orange faces the wrong way, pink is in the way", true);
+    OwnOption(m, Hidden, see, "schematic_step", "Layer by layer", "Only shows the layer you are working on. The next one comes when it is done", false);
+    OwnSlider(m, Hidden, see, "schematic_layer", "Show one layer", "0 shows every layer, 1 only the bottom one, and so on", 0.0f, 128.0f, 0.0f, 1.0f, "%.0f");
+    OwnSlider(m, Hidden, see, "schematic_opacity", "Ghost opacity", "How see-through the ghost is", 10.0f, 100.0f, 50.0f, 5.0f, "%.0f%%");
+    OwnAction(m, Hidden, save, "schem_corner1", "Corner 1", "Look at a block and press Set", "Set");
+    OwnAction(m, Hidden, save, "schem_corner2", "Corner 2", "Look at the opposite corner and press Set", "Set");
+    OwnInput(m, Hidden, save, "schematic_save", "Save the box", "Saves everything between the two corners under My builds", {"Name"}, "Save");
 }
 
 std::string Trim(const std::string& s) {
@@ -141,7 +299,13 @@ std::string Place(const std::string& x, const std::string& y, const std::string&
 
 }
 
-bool IsHack(const Feature& f) { return f.id.rfind("b_", 0) != 0 && f.id.rfind("bs_", 0) != 0; }
+bool IsOwn(const std::string& id) { return In(kOwn, std::size(kOwn), id); }
+
+bool OwnWorldOnly(const std::string& id) { return In(kOwnWorldOnly, std::size(kOwnWorldOnly), id); }
+
+bool OwnSynced(const Feature& f) { return IsOwn(f.id) && (f.kind == Kind::Slider || (f.kind == Kind::Toggle && !f.counts)); }
+
+bool IsHack(const Feature& f) { return f.id.rfind("b_", 0) != 0 && f.id.rfind("bs_", 0) != 0 && !IsOwn(f.id); }
 
 const char* BaritoneSetting(const Feature& f) { return f.id.rfind("bs_", 0) == 0 ? f.id.c_str() + 3 : nullptr; }
 
@@ -339,6 +503,9 @@ void BuildFeatures(Model& m) {
     Toggle(m, Combat, "Stay alive", "autorespawn", "Auto respawn", "Automatically respawns you whenever you die");
     Toggle(m, Combat, "Stay alive", "autoleave", "Auto leave", "Automatically leaves the server when your health is low");
 
+    OwnToggle(m, Movement, "Flying", "noclip_fly", "NoClip",
+              "Fly through walls and the ground in any direction. Space goes up, Shift goes down. You land safely when you turn it off");
+    OwnSlider(m, Movement, "Flying", "noclip_speed", "NoClip speed", "How fast you fly. Sprinting doubles it", 0.5f, 10.0f, 1.0f, 0.5f, "%.1fx");
     Toggle(m, Movement, "Flying", "flight", "Flight", "Fly freely, turn on No fall to avoid fall damage");
     Toggle(m, Movement, "Flying", "creativeflight", "Creative flight", "Fly like in Creative Mode");
     Toggle(m, Movement, "Flying", "jetpack", "Jetpack", "Fly as if you had a jetpack");
@@ -354,7 +521,6 @@ void BuildFeatures(Model& m) {
     Toggle(m, Movement, "Speed", "spider", "Spider", "Climb up walls like a spider");
     Toggle(m, Movement, "Speed", "fastladder", "Fast ladder", "Climb up ladders faster");
     Toggle(m, Movement, "Speed", "parkour", "Parkour", "Makes you jump automatically when reaching the edge of a block");
-    Toggle(m, Movement, "Speed", "noclip", "No-clip", "Teleport through up to 21 blocks (or 37 with elytra equipped)");
     Toggle(m, Movement, "Speed", "blink", "Blink", "Suspends all motion updates while enabled");
     Toggle(m, Movement, "Water", "jesus", "Walk on water", "Walk on top of water like it is solid");
     Toggle(m, Movement, "Water", "dolphin", "Dolphin", "Makes you bob up in water automatically");
@@ -415,6 +581,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Render, "Screen", "overlay", "Mining overlay", "Renders the Nuker animation whenever you mine a block");
     Toggle(m, Render, "Screen", "nameprotect", "Name protect", "Hides all player names");
 
+    OwnRows(m);
     Toggle(m, Blocks, "Mining", "nuker", "Nuker", "Automatically breaks blocks around you");
     Toggle(m, Blocks, "Mining", "nukerlegit", "Nuker legit", "Slower Nuker that's much harder for anti-cheat plugins to detect");
     Toggle(m, Blocks, "Mining", "speednuker", "Speed nuker", "Faster version of Nuker that cannot bypass NoCheat+");
@@ -568,6 +735,7 @@ void BuildFeatures(Model& m) {
     Setting(m, "Display", "chatControl", "Chat commands", "Type # commands in the chat", true);
     Setting(m, "Display", "desktopNotifications", "Windows notifications", "Tells you when a task is done", false);
 
+    m.pickTab = Hidden;
     m.gameName = "Minecraft";
     m.keyOpen = ImGuiKey_RightShift;
     m.keyUnload = ImGuiKey_End;

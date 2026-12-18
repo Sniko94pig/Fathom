@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cfloat>
+#include <chrono>
+#include <future>
 #include <mutex>
 #include <vector>
 
@@ -245,6 +247,65 @@ void FeedInput() {
     io.MouseDrawCursor = want && !osCursor;
 }
 
+std::wstring atlasRequest;
+std::future<ui::Atlas> atlasJob;
+GLuint atlasTex = 0;
+
+void PumpAtlas() {
+    if (!atlasRequest.empty() && !atlasJob.valid()) {
+        std::wstring folder = atlasRequest;
+        atlasRequest.clear();
+        atlasJob = std::async(std::launch::async, [folder] { return ui::BuildAtlas(folder, 64); });
+    }
+    if (!atlasJob.valid() || atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    ui::Atlas a = atlasJob.get();
+    if (a.width <= 0 || a.height <= 0 || a.rects.empty() || a.rgba.size() < (size_t)a.width * (size_t)a.height * 4) return;
+    GLint maxSize = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
+    if (a.width > maxSize || a.height > maxSize) {
+        LOG("item pictures are too big for this graphics card: %dx%d", a.width, a.height);
+        return;
+    }
+    using ActiveFn = void(APIENTRY*)(GLenum);
+    using BindBufFn = void(APIENTRY*)(GLenum, GLuint);
+    auto active = (ActiveFn)wglGetProcAddress("glActiveTexture");
+    auto bindBuf = (BindBufFn)wglGetProcAddress("glBindBuffer");
+    GLint unit = 0, bound = 0, pbo = 0, rowLen = 0, skipRows = 0, skipPx = 0, align = 0;
+    glGetIntegerv(0x84E0, &unit);
+    if (active) active(0x84C0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glGetIntegerv(0x88EF, &pbo);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLen);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skipRows);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skipPx);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    if (pbo && bindBuf) bindBuf(0x88EC, 0);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, a.width, a.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, a.rgba.data());
+    glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLen);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPx);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+    if (pbo && bindBuf) bindBuf(0x88EC, (GLuint)pbo);
+    if (active) active((GLenum)unit);
+    if (!t) return;
+    if (cbs.atlasReady) cbs.atlasReady(a, t);
+    if (atlasTex) glDeleteTextures(1, &atlasTex);
+    atlasTex = t;
+    LOG("item pictures loaded: %d", (int)a.rects.size());
+}
+
 bool Init(HDC hdc, HGLRC cur) {
     HWND w = WindowFromDC(hdc);
     if (!w || !cur) return false;
@@ -285,6 +346,7 @@ void Render(HDC hdc) {
         if (cbs.capture) cbs.capture(want);
     }
     FeedInput();
+    PumpAtlas();
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
     try {
@@ -343,6 +405,8 @@ void Stop() {
 }
 
 bool Rendering() { return drawn.load() && !stopping.load(); }
+
+void LoadAtlas(const std::wstring& folder) { atlasRequest = folder; }
 
 int VirtualKeyFor(int imguiKey) {
     for (int vk = 1; vk < 256; ++vk)

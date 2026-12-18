@@ -13,6 +13,7 @@ set(MC_SRC ${CMAKE_CURRENT_LIST_DIR})
 add_library(fathom_mcnative SHARED
   ${MC_SRC}/ingame/main.cpp
   ${MC_SRC}/ingame/overlay.cpp
+  ${MC_SRC}/ingame/world3d.cpp
   ${MC_SRC}/ingame/log.cpp
   ${MC_SRC}/core/mc_features.cpp
   ${MC_SRC}/core/mc_live.cpp

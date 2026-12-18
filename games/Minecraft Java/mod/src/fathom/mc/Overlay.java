@@ -19,6 +19,24 @@ final class Overlay {
 
     static native boolean rendering();
 
+    static native void world(float[] mvp, double cx, double cy, double cz, int color, int depth, int w, int h, boolean reversed, int[] boxes, float ghostAlpha);
+
+    static native void ghost(int ox, int oy, int oz, int[] cells);
+
+    static boolean ready() {
+        return loaded;
+    }
+
+    static String data(String what) {
+        try {
+            if ("items".equals(what)) return Items.json();
+            if ("builds".equals(what)) return Builds.json();
+        } catch (Throwable t) {
+            Tools.problem(t);
+        }
+        return "";
+    }
+
     static boolean load(Link owner, Path dir) {
         link = owner;
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);

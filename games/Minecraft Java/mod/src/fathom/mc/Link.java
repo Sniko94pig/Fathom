@@ -144,6 +144,8 @@ final class Link implements Runnable {
                 + (load(API) != null ? ", Baritone found" : ", Baritone not found"));
         log(Overlay.load(this, dir) ? "Fathom menu loaded" : "Fathom menu could not be loaded");
         client.execute(this::hideNightLogo);
+        Object minecraft = mc;
+        client.execute(() -> Tools.start(this, minecraft, dir, game));
         return true;
     }
 
@@ -300,9 +302,11 @@ final class Link implements Runnable {
             else if (op.equals("alloff")) {
                 if (Boolean.FALSE.equals(c.get("on"))) allOn();
                 else allOff();
+                Tools.allOff(!Boolean.FALSE.equals(c.get("on")));
             }
             else if (op.equals("baritone")) baritoneCommand(String.valueOf(c.get("text")));
             else if (op.equals("bset")) baritoneSet(String.valueOf(c.get("name")), String.valueOf(c.get("value")));
+            else if (op.equals("f")) Tools.command(c);
         } catch (Throwable t) {
             problem(t);
         }
@@ -339,6 +343,7 @@ final class Link implements Runnable {
             Object bar = baritone();
             b.append(",\"baritone\":").append(bar != null);
             if (bar != null) baritoneState(b, bar);
+            Tools.state(b);
             b.append('}');
             return b.toString();
         } catch (Throwable t) {

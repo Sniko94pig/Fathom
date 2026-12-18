@@ -41,6 +41,116 @@ std::string Goal(const std::string& goal) {
     return goal;
 }
 
+void ParseOwn(const json& o, Own& out) {
+    out.present = true;
+    out.ready = Bool(o, "ready", false);
+    out.why = Str(o, "why");
+    out.where = (int)std::clamp<long long>(Int(o, "where", 0), 0, 4);
+    out.gm = Str(o, "gm");
+    out.noteSeq = Int(o, "noteSeq", 0);
+    out.items = Int(o, "items", 0);
+    out.pics = Int(o, "pics", 0);
+    out.builds = Int(o, "builds", 0);
+    out.picDir = Str(o, "picDir");
+    out.progress = Str(o, "progress");
+    auto notes = o.find("notes");
+    if (notes != o.end() && notes->is_array())
+        for (const auto& n : *notes)
+            if (n.is_string()) out.notes.push_back(n.get<std::string>());
+    auto on = o.find("on");
+    if (on != o.end() && on->is_object())
+        for (const auto& e : on->items())
+            if (e.value().is_boolean()) out.on[e.key()] = e.value().get<bool>();
+    auto val = o.find("val");
+    if (val != o.end() && val->is_object())
+        for (const auto& e : val->items())
+            if (e.value().is_number()) out.values[e.key()] = e.value().get<double>();
+    auto text = o.find("text");
+    if (text != o.end() && text->is_object())
+        for (const auto& e : text->items())
+            if (e.value().is_string()) out.texts[e.key()] = e.value().get<std::string>();
+    auto hud = o.find("hud");
+    if (hud != o.end() && hud->is_object()) {
+        Hud& h = out.hud;
+        h.on = true;
+        h.name = Str(*hud, "name");
+        h.hint = Str(*hud, "hint");
+        h.done = Int(*hud, "done", 0);
+        h.total = Int(*hud, "total", 0);
+        h.layer = (int)Int(*hud, "layer", 0);
+        h.wrong = (int)Int(*hud, "wrong", 0);
+        h.turned = (int)Int(*hud, "turned", 0);
+        h.extra = (int)Int(*hud, "extra", 0);
+        h.kinds = (int)Int(*hud, "kinds", 0);
+        auto needs = hud->find("needs");
+        if (needs != hud->end() && needs->is_array())
+            for (const auto& n : *needs) {
+                if (!n.is_object()) continue;
+                Need x;
+                x.item = Str(n, "id");
+                x.name = Str(n, "name");
+                x.have = Int(n, "have", 0);
+                x.need = Int(n, "need", 0);
+                h.needs.push_back(std::move(x));
+            }
+    }
+}
+
+const char* kShapes[][2] = {{"Ball", "A round ball"},
+                            {"Cube", "A square block"},
+                            {"Cylinder", "A round pillar as tall as it is wide"},
+                            {"Flat circle", "One block thick, good for floors and paths"}};
+const char* kModes[][2] = {{"Paint", "Puts the block everywhere in the shape"},
+                           {"Fill air", "Only fills empty space, never replaces blocks"},
+                           {"Replace", "Only changes the kind of block you start on"},
+                           {"Cover", "Lays the block on top of the ground, like snow"},
+                           {"Flatten", "Clears above and fills below, so the ground gets flat"},
+                           {"Erase", "Removes the blocks"}};
+
+void ApplyOwn(core::Model& m, bool linked, const Live& st, const std::function<bool(const std::string&)>& hold) {
+    const Own& o = st.own;
+    bool creative = o.gm == "creative";
+    for (core::Feature& f : m.features) {
+        if (!IsOwn(f.id)) continue;
+        const char* why = nullptr;
+        if (!linked) why = "Start Minecraft from Fathom to use this";
+        else if (!o.present) why = "Update Fathom to use this";
+        else if (!o.ready) why = o.why.empty() ? "Not ready yet" : o.why.c_str();
+        else if (o.where == NoWorld) why = "Join a world first";
+        else if (OwnWorldOnly(f.id) && o.where != OwnWorld) why = "Only works in your own world";
+        else if ((f.id == "add_items" || f.id == "spawn_items") && o.where != OwnWorld && !creative) why = "Only works in your own world";
+        f.available = why == nullptr;
+        if (why) f.missing = why;
+        if (!linked || !o.present) {
+            if (f.kind == core::Kind::Toggle && f.counts) f.on = false;
+            continue;
+        }
+        if (hold(f.id)) continue;
+        auto b = o.on.find(f.id);
+        if (b != o.on.end() && f.kind == core::Kind::Toggle && f.counts) f.on = b->second;
+        auto t = o.texts.find(f.id);
+        if (t != o.texts.end()) {
+            if (f.kind == core::Kind::Action && f.id == "schematic_lock") f.actionLabel = t->second;
+            else f.hint = t->second;
+        }
+    }
+    auto shape = o.values.find("brush_shape");
+    if (shape != o.values.end())
+        if (core::Feature* f = m.find("brush_shape")) {
+            int i = std::clamp((int)shape->second, 0, 3);
+            f->actionLabel = kShapes[i][0];
+            f->hint = std::string(kShapes[i][1]) + ". Press for the next shape";
+        }
+    auto mode = o.values.find("brush_mode");
+    if (mode != o.values.end())
+        if (core::Feature* f = m.find("brush_mode")) {
+            int i = std::clamp((int)mode->second, 0, 5);
+            f->actionLabel = kModes[i][0];
+            f->hint = std::string(kModes[i][1]) + ". Press for the next one";
+        }
+    m.warning = linked && o.present && (o.where == Server || o.where == Realm) ? "Warning: can get you banned on servers" : "";
+}
+
 }
 
 bool ParseLive(const std::string& text, Live& out) {
@@ -77,10 +187,19 @@ bool ParseLive(const std::string& text, Live& out) {
         out.hasPos = true;
         for (int i = 0; i < 3; ++i) out.pos[i] = (*pos)[i].get<int>();
     }
+    auto own = j.find("own");
+    if (own != j.end() && own->is_object()) ParseOwn(*own, out.own);
     return true;
 }
 
 json Command(core::Feature& f) {
+    if (IsOwn(f.id)) {
+        json c = {{"op", "f"}, {"id", f.id}};
+        if (f.kind == core::Kind::Toggle) c["on"] = f.on;
+        if (f.kind == core::Kind::Slider) c["value"] = f.value;
+        if (f.kind == core::Kind::Input) c["inputs"] = f.inputs;
+        return c;
+    }
     if (IsHack(f)) return {{"op", "hack"}, {"name", f.id}, {"on", f.on}};
     if (const char* name = BaritoneSetting(f)) {
         if (f.kind == core::Kind::Slider) return json();
@@ -97,6 +216,7 @@ json Command(core::Feature& f) {
 }
 
 json SliderCommand(const core::Feature& f) {
+    if (IsOwn(f.id)) return {{"op", "f"}, {"id", f.id}, {"value", f.value}};
     const char* name = BaritoneSetting(f);
     if (!name) return json();
     char buf[32];
@@ -114,6 +234,7 @@ void ApplyLive(core::Model& m, bool linked, const Live& st, const std::function<
         m.heldCount = st.held;
     }
     for (core::Feature& f : m.features) {
+        if (IsOwn(f.id)) continue;
         if (IsHack(f)) {
             auto it = st.hacks.find(f.id);
             bool exists = linked && it != st.hacks.end();
@@ -146,7 +267,18 @@ void ApplyLive(core::Model& m, bool linked, const Live& st, const std::function<
     if (core::Feature* f = m.find("b_goto"))
         f->hint = linked && st.hasPos ? "You are at " + std::to_string(st.pos[0]) + " " + std::to_string(st.pos[1]) + " " + std::to_string(st.pos[2])
                                       : gotoHint;
+    ApplyOwn(m, linked, st, hold);
     m.inWorld = linked && st.world;
+}
+
+json SyncCommand(const core::Model& m) {
+    json values = json::object();
+    for (const core::Feature& f : m.features) {
+        if (!OwnSynced(f)) continue;
+        if (f.kind == core::Kind::Slider) values[f.id] = f.value;
+        else values[f.id] = f.on;
+    }
+    return {{"op", "f"}, {"id", "sync"}, {"values", values}};
 }
 
 std::string TaskText(bool linked, const Live& st) {
