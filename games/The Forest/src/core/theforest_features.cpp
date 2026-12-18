@@ -210,7 +210,8 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Items", "remove_items", "Remove items", "Pick an item in your inventory and how many to take away", "Open");
     Action(m, Spawner, "Items", "clear_inventory", "Clear inventory", "Removes every item you carry. Story items stay", "Apply");
     Action(m, Spawner, "Props", "spawn_props", "Spawn props", "Place props like suitcases, crates and bones in front of you. Warning: in co-op some props show up for every player and can stay in the host's world. Each prop says who sees it", "Open");
-    Action(m, Spawner, "Creatures", "creature_spawner", "Spawn enemies and animals", "Pick a cannibal, mutant, family or animal to spawn in front of you. As a guest only rabbits work", "Open");
+    Action(m, Spawner, "Creatures", "creature_spawner", "Spawn enemies and animals", "Pick a cannibal, mutant, family or animal to spawn in front of you. Warning: as a guest, enemies are only statues that can't move or fight, and every player sees them until you remove them. Rabbits come alive for guests too", "Open");
+    Action(m, Spawner, "Creatures", "remove_statues", "Remove enemy statues", "As a guest, removes the enemy statues you spawned", "Remove");
 
     for (const char* id : {"add_items", "spawner", "creature_spawner", "map"})
         if (Feature* f = m.find(id)) f->page = id;

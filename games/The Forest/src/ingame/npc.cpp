@@ -21,6 +21,7 @@ using un::Vec3;
 
 const char* const kPlayerPage = "list_players";
 const char* const kHostSpawn = "Only the host can spawn this";
+const char* const kStatueNote = "Warning: as a guest this is only a statue. It can't move, attack or be hurt, and every player sees it until you remove it";
 
 un::Fd scMutants("TheForest.Utils.Scene", "MutantControler");
 un::Fd scTracker("TheForest.Utils.Scene", "SceneTracker");
@@ -126,6 +127,15 @@ un::Fn gsPeaceful("TheForest.Utils.GameSetup", "get_IsPeacefulMode", 0);
 un::Fn sbCreate("SpawnBunny", "Create", {"Bolt.GlobalTargets"});
 un::Fn sbPos("SpawnBunny", "set_Pos", 1);
 un::Fn sbRot("SpawnBunny", "set_Rot", 1);
+un::Fn boltMake("BoltNetwork", "Instantiate", {"UnityEngine.GameObject", "UnityEngine.Vector3", "UnityEngine.Quaternion"});
+un::Fn boltKill("BoltNetwork", "Destroy", {"UnityEngine.GameObject"});
+un::Fn pdFind("Bolt.PrefabDatabase", "Find", {"Bolt.PrefabId"});
+un::Fd beClientOk("BoltEntity", "_allowInstantiateOnClient");
+un::Fd mmsMaterials("CoopMutantMaterialSync", "Materials");
+un::Fn msSetMaterial("IMutantState", "set_MainMaterialIndex", 1);
+un::Fn physRay("UnityEngine.Physics", "Raycast",
+               {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32",
+                "UnityEngine.QueryTriggerInteraction"});
 
 un::Fd anHealth("animalHealth", "Health");
 un::Fd pmPools("PathologicalGames.PoolManager", "Pools");
@@ -249,6 +259,28 @@ struct SpawnReq {
 std::deque<SpawnReq> spawns;
 double nextSpawn = 0;
 std::deque<double> enemyTimes, animalTimes;
+
+struct StatueReq {
+    int net = 0;
+    const char* look = nullptr;
+    int slot = 0;
+};
+
+struct RayHit {
+    Vec3 point, normal;
+    int face = 0;
+    float distance = 0;
+    float uv[2] = {0, 0};
+    void* collider = nullptr;
+    char pad[16] = {};
+};
+
+const int kStatueMax = 12;
+const int kStatuePerMinute = 24;
+std::deque<StatueReq> statueQueue;
+std::vector<un::Hold> statues;
+std::deque<double> statueTimes;
+bool statueLooksLogged = false;
 
 struct Started {
     un::Hold sm;
@@ -933,6 +965,167 @@ bool GuestBunny(const Ctx& c, int slot) {
 
 bool GuestCan(const std::string& id) { return id == "rabbit"; }
 
+const char* const kStatueNets[] = {"mutant_male_net", "mutant_female_net", "male_creepy_net", "female_creepy_net", "mutant_baby_net",
+                                   "mutant_creepy_fat_net"};
+un::Fd statueIds[] = {{"BoltPrefabs", "mutant_male_net"},   {"BoltPrefabs", "mutant_female_net"}, {"BoltPrefabs", "male_creepy_net"},
+                      {"BoltPrefabs", "female_creepy_net"}, {"BoltPrefabs", "mutant_baby_net"},   {"BoltPrefabs", "mutant_creepy_fat_net"}};
+enum { kNetMale, kNetFemale, kNetArmsy, kNetVags, kNetBaby, kNetFat };
+
+int PruneStatues() {
+    statues.erase(std::remove_if(statues.begin(), statues.end(), [](const un::Hold& h) { return !un::Alive(h.get()); }), statues.end());
+    return (int)statues.size();
+}
+
+void AddStatues(int net, const char* look, int count, int& slot) {
+    for (int i = 0; i < count && statueQueue.size() < (size_t)kStatueMax; ++i) statueQueue.push_back({net, look, slot++});
+}
+
+void QueueStatues(const Ctx& c, const std::string& id, int amount) {
+    int index = -1;
+    for (int i = 0; i < (int)(sizeof(kKinds) / sizeof(kKinds[0])); ++i)
+        if (id == kKinds[i].id) index = i;
+    if (index < 0) return;
+    const MutantKind& k = kKinds[index];
+    int n = std::clamp(amount, 1, 5);
+    int slot = 0;
+    std::string kid = k.id;
+    if (k.family == 1 || k.family == 2) {
+        const char* look = k.family == 2 ? "paint" : nullptr;
+        AddStatues(kNetMale, look, 5, slot);
+        AddStatues(kNetFemale, look, 1, slot);
+    } else if (k.family == 3) {
+        AddStatues(kNetMale, "pale", 6, slot);
+    } else if (k.family == 4) {
+        AddStatues(kNetMale, "skinny", 4, slot);
+        AddStatues(kNetFemale, "skinny", 2, slot);
+    } else if (kid == "armsy") AddStatues(kNetArmsy, nullptr, n, slot);
+    else if (kid == "vags") AddStatues(kNetVags, nullptr, n, slot);
+    else if (kid == "baby") AddStatues(kNetBaby, nullptr, n, slot);
+    else if (kid == "fat") AddStatues(kNetFat, nullptr, n, slot);
+    else {
+        bool female = kid.find("female") != std::string::npos;
+        const char* look = nullptr;
+        if (k.painted) look = "paint";
+        else if (kid == "dynamite") look = "dynamite";
+        else if (kid == "fireman") look = "fire";
+        else if (kid.find("skinny") != std::string::npos) look = "skinny";
+        else if (k.pale) look = "pale";
+        AddStatues(female ? kNetFemale : kNetMale, look, n, slot);
+    }
+    if (Flag(lpInCaves)) c.Note("Statues show up where you stand, also in caves");
+}
+
+Vec3 StatueSpot(const Ctx& c, int slot, Quat& rot) {
+    Vec3 fwd = FlatForward(c);
+    Vec3 side{fwd.z, 0, -fwd.x};
+    Vec3 p = un::Add(un::Add(c.w->pos, un::Mul(fwd, 4.0f)), un::Mul(side, (float)(slot % 6 - 2.5f) * 1.4f));
+    p = un::Add(p, un::Mul(fwd, (float)(slot / 6) * 1.6f));
+    Vec3 from{p.x, p.y + 3.0f, p.z};
+    Vec3 down{0, -1, 0};
+    RayHit hit;
+    float dist = 12.0f;
+    int mask = ~(1 << 2);
+    int ignoreTriggers = 1;
+    if (physRay.ok() && physRay.Bool(nullptr, {&from, &down, &hit, &dist, &mask, &ignoreTriggers}) && un::Finite(hit.point))
+        p = hit.point;
+    rot = un::LookRotation(un::Mul(fwd, -1.0f), {0, 1, 0});
+    return p;
+}
+
+void StatueLook(Object* be, const char* look) {
+    un::Class* syncCls = Cls("CoopMutantMaterialSync");
+    Object* go = un::GameObjectOf(be);
+    if (!syncCls || !go || !mmsMaterials.ok() || !msSetMaterial.ok()) return;
+    std::vector<Object*> syncs = un::ComponentsInChildren(go, syncCls, true);
+    if (syncs.empty()) return;
+    Object* mats = mmsMaterials.Ref(syncs[0]);
+    size_t n = mats ? mono::Length(mats) : 0;
+    if (!statueLooksLogged && n > 0) {
+        statueLooksLogged = true;
+        std::string names;
+        for (size_t i = 0; i < n && i < 24; ++i) names += (i ? ", " : "") + un::Name(mono::At(mats, i));
+        LOG("statue looks: %s", names.c_str());
+    }
+    if (!look) return;
+    int pick = -1;
+    for (size_t i = 0; i < n && pick < 0; ++i) {
+        std::string name = un::Name(mono::At(mats, i));
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+        if (name.find(look) != std::string::npos) pick = (int)i;
+    }
+    Object* inner = beInner.Ref(be);
+    Object* state = inner ? entSerializer.Ref(inner) : nullptr;
+    if (pick >= 0 && state) msSetMaterial.CallV(state, {&pick});
+}
+
+bool MakeStatue(const Ctx& c, const StatueReq& r) {
+    if (r.net < 0 || r.net >= (int)(sizeof(statueIds) / sizeof(statueIds[0])) || !boltMake.ok() || !pdFind.ok()) return false;
+    un::Fd& idField = statueIds[r.net];
+    if (!idField.ok()) return false;
+    int id = idField.StaticVal<int>(-1);
+    if (id < 0) return false;
+    bool ok = false;
+    Object* prefab = pdFind.Call(nullptr, {&id}, &ok);
+    un::Class* beCls = Cls("BoltEntity");
+    Object* be = ok && un::Alive(prefab) && beCls ? un::GetComponent(prefab, beCls) : nullptr;
+    if (!be || !beClientOk.ok()) return false;
+    if (!beClientOk.Get<uint8_t>(be, 0)) {
+        LOG("statue %s: the game doesn't let guests make it", kStatueNets[r.net]);
+        return false;
+    }
+    Quat rot{};
+    Vec3 pos = StatueSpot(c, r.slot, rot);
+    bool made = false;
+    Object* entity = boltMake.Call(nullptr, {prefab, &pos, &rot}, &made);
+    if (!made || !un::Alive(entity)) return false;
+    un::Hold h;
+    h.set(un::GameObjectOf(entity));
+    statues.push_back(std::move(h));
+    StatueLook(entity, r.look);
+    return true;
+}
+
+void StatueWork(const Ctx& c) {
+    if (statueQueue.empty() || c.now < nextSpawn) return;
+    if (!c.guest()) {
+        statueQueue.clear();
+        return;
+    }
+    if (PruneStatues() >= kStatueMax) {
+        statueQueue.clear();
+        c.Note("You have " + std::to_string(kStatueMax) + " statues already. Remove some first");
+        return;
+    }
+    if (!UnderCap(statueTimes, c.now, 1, kStatuePerMinute)) {
+        statueQueue.clear();
+        c.Note("That is a lot of statues at once. Wait a minute, then try again");
+        return;
+    }
+    StatueReq r = statueQueue.front();
+    statueQueue.pop_front();
+    nextSpawn = c.now + 0.15;
+    if (!MakeStatue(c, r)) {
+        statueQueue.clear();
+        c.Note("That one can't be spawned as a guest");
+    }
+}
+
+void RemoveStatues(const Ctx* c) {
+    int removed = 0;
+    for (un::Hold& h : statues) {
+        Object* go = h.get();
+        if (!un::Alive(go) || !boltKill.ok()) continue;
+        bool ok = false;
+        boltKill.Call(nullptr, {go}, &ok);
+        if (ok) ++removed;
+    }
+    statues.clear();
+    statueQueue.clear();
+    if (!c) return;
+    if (removed == 0) c->Note(c->guest() ? "You have no statues to remove" : "Only guests make statues. As host, use Kill all enemies");
+    else c->Note(std::to_string(removed) + (removed == 1 ? " statue removed" : " statues removed"));
+}
+
 bool SpawnAnimal(const Ctx& c, const AnimalKind& a, int slot) {
     Object* pool = CreaturePool();
     if (!pool || !spSpawn.ok() || !prefabsHas.ok()) return false;
@@ -1542,7 +1735,9 @@ void TakeRequests(const Ctx& c) {
     for (const PageReq& r : todo) {
         if (r.page == Page::Players) {
             GoToPlayer(c, r.id);
-        } else if (c.guest() && (r.page == Page::Enemies || !GuestCan(r.id))) {
+        } else if (c.guest() && r.page == Page::Enemies) {
+            QueueStatues(c, r.id, r.amount);
+        } else if (c.guest() && !GuestCan(r.id)) {
             c.Note(tf::kHostOnly);
         } else if (r.page == Page::Enemies) {
             QueueEnemy(c, r.id, r.amount);
@@ -1563,10 +1758,10 @@ bool IsAnimal(const std::string& id) {
     return false;
 }
 
-std::string CreatureDesc(const char* desc, bool guestToo) {
+std::string CreatureDesc(const char* desc, bool guestToo, bool statue) {
     std::string d = desc ? desc : "";
-    if (guestToo) return d.empty() ? std::string("Works as a guest too") : d + ". Works as a guest too";
-    return d.empty() ? std::string(kHostSpawn) : d + ". " + kHostSpawn;
+    std::string tail = guestToo ? "Works as a guest too" : statue ? kStatueNote : kHostSpawn;
+    return d.empty() ? tail : d + ". " + tail;
 }
 
 void ReleaseAll(const Ctx& c, bool inWorld) {
@@ -1582,6 +1777,7 @@ void ReleaseAll(const Ctx& c, bool inWorld) {
     FinishTrees(c, inWorld);
     jobs.clear();
     spawns.clear();
+    statueQueue.clear();
     if (inWorld) StopChecks(true, 0.0);
     started.clear();
     live.store(false);
@@ -1603,7 +1799,7 @@ bool Resolve() { return scTracker.ok(); }
 bool Supported(const std::string& id) {
     static const char* const rows[] = {"rain_light",       "rain_heavy",       "clear_weather",      "cloudy_weather",        "freeze_weather",
                                        "night_light",      "cave_light",       "torch_brightness",   "torch_color",           "no_fog",
-                                       "kill_all_animals", "kill_closest_animal", "no_animals",      "no_birds",              "creature_spawner",
+                                       "kill_all_animals", "kill_closest_animal", "no_animals",      "no_birds",              "creature_spawner", "remove_statues",
                                        "kill_all_enemies", "kill_closest_enemy", "knockdown_closest_enemy", "kill_end_boss",  "no_enemies",
                                        "player_list",      "revive_players",     "plant_aloe",            "plant_coneflower",
                                        "plant_blueberry",  "grow_garden",      "tree_percent",       "cut_trees",             "regrow_trees",
@@ -1646,11 +1842,17 @@ void Tick(const Ctx& c) {
     TakeRequests(c);
     Work(c);
     SpawnWork(c);
+    StatueWork(c);
     StopChecks(false, c.now);
     TreeWork(c);
 }
 
-void Release(const Ctx& c) { ReleaseAll(c, c.w && c.w->ready && !c.w->loading); }
+void Release(const Ctx& c) {
+    bool inWorld = c.w && c.w->ready && !c.w->loading;
+    if (inWorld && c.guest()) RemoveStatues(nullptr);
+    else statues.clear();
+    ReleaseAll(c, inWorld);
+}
 
 void Action(const std::string& id, const Ctx& c) {
     if (id == "rain_light") Rain(c, 1);
@@ -1673,6 +1875,7 @@ void Action(const std::string& id, const Ctx& c) {
     else if (id == "cut_trees") QueueTrees(c, true);
     else if (id == "regrow_trees") QueueTrees(c, false);
     else if (id == "cut_grass") CutGrass(c);
+    else if (id == "remove_statues") RemoveStatues(&c);
 }
 
 void Wire(core::Model& m, std::mutex& lock) {
@@ -1688,7 +1891,7 @@ void Wire(core::Model& m, std::mutex& lock) {
         it.id = k.id;
         it.name = k.name;
         it.category = k.category;
-        it.desc = CreatureDesc(k.desc, false);
+        it.desc = CreatureDesc(k.desc, false, true);
         m.creatureItems.push_back(std::move(it));
     }
     for (const AnimalKind& a : kAnimals) {
@@ -1696,7 +1899,7 @@ void Wire(core::Model& m, std::mutex& lock) {
         it.id = a.id;
         it.name = a.name;
         it.category = "Animals";
-        it.desc = CreatureDesc("", GuestCan(a.id));
+        it.desc = CreatureDesc("", GuestCan(a.id), false);
         m.creatureItems.push_back(std::move(it));
     }
     m.spawnCreature = [](const core::Item& it, int amount) {
