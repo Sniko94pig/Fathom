@@ -126,7 +126,7 @@ un::Fn texPixels("UnityEngine.Texture2D", "GetPixels32", 0);
 
 const float kWest = -1305.252f, kEast = 1443.252f, kSouth = -1708.0f, kNorth = 1470.557f;
 const int kPicW = 2048;
-const char* const kPicVersion = "1";
+const char* const kPicVersion = "2";
 
 struct Vec2 {
     float x = 0, y = 0;
@@ -141,12 +141,14 @@ struct PicJob {
     int sw = 0, sh = 0;
     float tl[2], dx[2], dy[2];
     int pw = 0, ph = 0;
+    float cal[4] = {0, 0, 0, 0};
     std::wstring folder;
     std::atomic<int> state{0};
 };
 
 std::shared_ptr<PicJob> picJob;
 int picTries = 0, picW = 0, picH = 0;
+float picCal[4] = {0, 0, 0, 0};
 double nextPic = 0;
 bool picDone = false, picCalib = false, picChecked = false;
 
@@ -294,6 +296,10 @@ bool DoTeleport(const Ctx& c, const Teleport& t) {
     }
     Vec3 target{t.x, t.useZ ? t.z : here.y, -t.y};
     if (!un::Finite(target) || std::fabs(target.x) > 2500.0f || std::fabs(target.z) > 2500.0f) return false;
+    if (!t.useZ && (target.x < kWest - 100.0f || target.x > kEast + 100.0f || target.z < kSouth - 100.0f || target.z > kNorth + 100.0f)) {
+        c.Note("That spot is off the island");
+        return false;
+    }
     bool ok = false;
     float ground = Ground(target, ok);
     bool toCave = t.useZ && !ok && hereCave;
@@ -312,11 +318,14 @@ bool DoTeleport(const Ctx& c, const Teleport& t) {
 
 bool FileThere(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-bool ReadVersion(const std::wstring& folder, int& w, int& h) {
+bool ReadVersion(const std::wstring& folder, int& w, int& h, float cal[4]) {
     std::ifstream in(folder + L"\\map.ver");
     std::string v;
-    if (!(in >> v >> w >> h)) return false;
-    return v == kPicVersion && w > 64 && h > 64 && FileThere(folder + L"\\map.png");
+    if (!(in >> v >> w >> h >> cal[0] >> cal[1] >> cal[2] >> cal[3])) return false;
+    for (int i = 0; i < 4; ++i)
+        if (!std::isfinite(cal[i])) return false;
+    return v == kPicVersion && w > 64 && h > 64 && std::fabs(cal[2] - cal[0]) > 16.0f && std::fabs(cal[3] - cal[1]) > 16.0f &&
+           FileThere(folder + L"\\map.png");
 }
 
 void PngSink(void* ctx, void* data, int size) { ((std::string*)ctx)->append((const char*)data, (size_t)size); }
@@ -386,7 +395,7 @@ void RunPicJob(std::shared_ptr<PicJob> j) {
     }
     {
         std::ofstream ver(j->folder + L"\\map.ver", std::ios::trunc);
-        ver << kPicVersion << " " << j->pw << " " << j->ph;
+        ver << kPicVersion << " " << j->pw << " " << j->ph << " " << j->cal[0] << " " << j->cal[1] << " " << j->cal[2] << " " << j->cal[3];
     }
     j->state = 2;
 }
@@ -534,6 +543,22 @@ bool StartPicture() {
     for (float f : {tl[0], tl[1], tr[0], tr[1], bl[0], bl[1]})
         if (!std::isfinite(f) || std::fabs(f) > 8.0f) return false;
     if (std::hypot(tr[0] - tl[0], tr[1] - tl[1]) < 0.05f || std::hypot(bl[0] - tl[0], bl[1] - tl[1]) < 0.05f) return false;
+    float uvLo[2] = {1e9f, 1e9f}, uvHi[2] = {-1e9f, -1e9f};
+    for (const Vec2& q : uvs) {
+        uvLo[0] = std::min(uvLo[0], q.x);
+        uvLo[1] = std::min(uvLo[1], q.y);
+        uvHi[0] = std::max(uvHi[0], q.x);
+        uvHi[1] = std::max(uvHi[1], q.y);
+    }
+    float br[2] = {tr[0] + bl[0] - tl[0], tr[1] + bl[1] - tl[1]};
+    LOG("map picture: world corners on the paper map %.3f,%.3f %.3f,%.3f %.3f,%.3f, mesh uv %.3f..%.3f x %.3f..%.3f, tiling %.3f,%.3f offset %.3f,%.3f",
+        tl[0], tl[1], tr[0], tr[1], bl[0], bl[1], uvLo[0], uvHi[0], uvLo[1], uvHi[1], tScale.x, tScale.y, tOffset.x, tOffset.y);
+    bool straight = std::fabs(tr[1] - tl[1]) < 0.01f * std::fabs(tr[0] - tl[0]) + 1e-4f &&
+                    std::fabs(bl[0] - tl[0]) < 0.01f * std::fabs(bl[1] - tl[1]) + 1e-4f;
+    bool inside = true;
+    for (float f : {tl[0], tl[1], br[0], br[1]})
+        if (f < -0.02f || f > 1.02f) inside = false;
+    bool whole = straight && inside;
     int tw = texW.ValV<int>(tex, {}, 0), th = texH.ValV<int>(tex, {}, 0);
     if (tw < 64 || th < 64) return false;
     float k = std::min(1.0f, 2048.0f / (float)std::max(tw, th));
@@ -581,6 +606,25 @@ bool StartPicture() {
     }
     job->pw = kPicW;
     job->ph = (int)std::lround(kPicW * (kNorth - kSouth) / (kEast - kWest));
+    job->cal[0] = 0;
+    job->cal[1] = 0;
+    job->cal[2] = (float)job->pw;
+    job->cal[3] = (float)job->ph;
+    if (whole) {
+        job->tl[0] = 0;
+        job->tl[1] = 1;
+        job->dx[0] = 1;
+        job->dx[1] = 0;
+        job->dy[0] = 0;
+        job->dy[1] = -1;
+        job->pw = rw;
+        job->ph = rh;
+        job->cal[0] = tl[0] * rw;
+        job->cal[1] = (1.0f - tl[1]) * rh;
+        job->cal[2] = br[0] * rw;
+        job->cal[3] = (1.0f - br[1]) * rh;
+    }
+    LOG("map picture: %s", whole ? "the whole paper map, pins placed like the game's own pin" : "only the world part of the paper map");
     job->folder = folder;
     job->state = 1;
     if (!LaunchPicJob(job)) return false;
@@ -588,9 +632,10 @@ bool StartPicture() {
     return true;
 }
 
-void SetPicture(int w, int h) {
+void SetPicture(int w, int h, const float cal[4]) {
     picW = w;
     picH = h;
+    for (int i = 0; i < 4; ++i) picCal[i] = cal[i];
     picCalib = true;
 }
 
@@ -599,8 +644,9 @@ void StepPicture(const Ctx& c) {
     if (!picChecked) {
         picChecked = true;
         int w = 0, h = 0;
-        if (!tf::Folder().empty() && ReadVersion(tf::Folder(), w, h)) {
-            SetPicture(w, h);
+        float cal[4] = {0, 0, 0, 0};
+        if (!tf::Folder().empty() && ReadVersion(tf::Folder(), w, h, cal)) {
+            SetPicture(w, h, cal);
             picDone = true;
             return;
         }
@@ -609,7 +655,7 @@ void StepPicture(const Ctx& c) {
         int st = picJob->state.load();
         if (st == 1) return;
         if (st == 2) {
-            SetPicture(picJob->pw, picJob->ph);
+            SetPicture(picJob->pw, picJob->ph, picJob->cal);
             overlay::ReloadMap();
             LOG("map picture saved from the game's map (%dx%d)", picJob->pw, picJob->ph);
             picDone = true;
@@ -920,10 +966,10 @@ void Publish(core::Model& m, const tf::World& w) {
     if (picCalib) {
         picCalib = false;
         m.calibPoints = 2;
-        m.calibU[0] = 0;
-        m.calibV[0] = 0;
-        m.calibU[1] = (float)picW;
-        m.calibV[1] = (float)picH;
+        m.calibU[0] = picCal[0];
+        m.calibV[0] = picCal[1];
+        m.calibU[1] = picCal[2];
+        m.calibV[1] = picCal[3];
         m.calibX[0] = kWest;
         m.calibY[0] = -kNorth;
         m.calibX[1] = kEast;
