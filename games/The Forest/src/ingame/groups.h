@@ -3,6 +3,7 @@
 #include "ingame/log.h"
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define TF_GROUP(ns)                                                         \
@@ -30,6 +31,8 @@ namespace tfitems {
 void Wire(core::Model& m, std::mutex& lock);
 void Publish(core::Model& m, const tf::World& w);
 bool HudShown();
+int PropRevision();
+std::vector<std::pair<std::string, mono::Object*>> PropPictures();
 }
 
 namespace tfworld {

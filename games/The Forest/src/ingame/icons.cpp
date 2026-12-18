@@ -7,8 +7,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -27,6 +30,37 @@ struct Box {
     Vec3 c, e;
 };
 
+struct BoneW {
+    float w[4];
+    int i[4];
+};
+
+struct Space {
+    Vec3 pos;
+    Quat inv;
+};
+
+struct Basis {
+    Vec3 R{1, 0, 0}, U{0, 1, 0}, F{0, 0, 1};
+};
+
+struct Extent {
+    float lo[3] = {1e9f, 1e9f, 1e9f};
+    float hi[3] = {-1e9f, -1e9f, -1e9f};
+    int count = 0;
+
+    void Add(const Basis& b, Vec3 p) {
+        if (!un::Finite(p)) return;
+        float v[3] = {un::Dot(p, b.R), un::Dot(p, b.U), un::Dot(p, b.F)};
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], v[k]);
+            hi[k] = std::max(hi[k], v[k]);
+        }
+        ++count;
+    }
+    float Size() const { return count ? std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]}) : 0.0f; }
+};
+
 const int kSize = 128;
 const int kOut = 64;
 const int kMaxParts = 40;
@@ -34,9 +68,19 @@ const int kMaxRenderers = 96;
 const int kMaxMarks = 16;
 const int kMaxMemo = 160;
 const int kMaxSkip = 64;
+const int kMaxBones = 1024;
+const int kMaxVerts = 400000;
+const int kEdgeWhole = (kOut * 4 - 4) / 2;
+const int kEdgeCrop = (kOut * 4 - 4) * 17 / 20;
 const float kFov = 20.0f;
 const double kStartDelay = 6.0;
 const Vec3 kSpot{0.0f, -5000.0f, 0.0f};
+const Vec3 kHeadCam{0.62f, 0.16f, 0.77f};
+const Vec3 kFrontCam{0.3f, 0.12f, 1.0f};
+const char* const kHeadStamp = "head 2";
+const char* const kClothStamp = "cloth 1";
+const char* const kPropStamp = "prop ";
+const wchar_t* const kIndexFile = L"\\pictures.txt";
 
 un::Fn goActiveSelf("UnityEngine.GameObject", "get_activeSelf", 0);
 un::Fn trParent("UnityEngine.Transform", "get_parent", 0);
@@ -52,7 +96,18 @@ un::Fn rendSetMat("UnityEngine.Renderer", "set_sharedMaterial", 1);
 un::Fn mfMesh("UnityEngine.MeshFilter", "get_sharedMesh", 0);
 un::Fn mfSetMesh("UnityEngine.MeshFilter", "set_sharedMesh", 1);
 un::Fn smrMesh("UnityEngine.SkinnedMeshRenderer", "get_sharedMesh", 0);
+un::Fn smrBones("UnityEngine.SkinnedMeshRenderer", "get_bones", 0);
+un::Fn smrBake("UnityEngine.SkinnedMeshRenderer", "BakeMesh", 1);
+un::Fn meshCtor("UnityEngine.Mesh", ".ctor", 0);
 un::Fn meshBounds("UnityEngine.Mesh", "get_bounds", 0);
+un::Fn meshRecalc("UnityEngine.Mesh", "RecalculateBounds", 0);
+un::Fn meshCount("UnityEngine.Mesh", "get_vertexCount", 0);
+un::Fn meshReadable("UnityEngine.Mesh", "get_isReadable", 0);
+un::Fn meshVerts("UnityEngine.Mesh", "get_vertices", 0);
+un::Fn meshWeights("UnityEngine.Mesh", "get_boneWeights", 0);
+un::Fn meshPoses("UnityEngine.Mesh", "get_bindposes", 0);
+un::Fn animHuman("UnityEngine.Animator", "get_isHuman", 0);
+un::Fn animBone("UnityEngine.Animator", "GetBoneTransform", 1);
 un::Fn lodGet("UnityEngine.LODGroup", "GetLODs", 0);
 un::Fd lodRenderers("UnityEngine.LOD", "renderers");
 un::Fn camRender("UnityEngine.Camera", "Render", 0);
@@ -99,6 +154,26 @@ un::Fd ivRenderers("TheForest.Items.Inventory.InventoryItemView", "_renderers");
 un::Fd ivHeld("TheForest.Items.Inventory.InventoryItemView", "_held");
 un::Fd rdRenderer("TheForest.Items.Inventory.InventoryItemView/RendererDefinition", "_renderer");
 un::Fd rdDefault("TheForest.Items.Inventory.InventoryItemView/RendererDefinition", "_defaultMaterial");
+
+un::Fn cdItems("TheForest.Player.Clothing.ClothingItemDatabase", "get_Items", 0);
+un::Fn cdById("TheForest.Player.Clothing.ClothingItemDatabase", "ClothingItemById", {"System.Int32"});
+un::Fd cdInstance("TheForest.Player.Clothing.ClothingItemDatabase", "_instance");
+un::Fd ciId("TheForest.Player.Clothing.ClothingItem", "_id");
+un::Fd ciName("TheForest.Player.Clothing.ClothingItem", "_name");
+un::Fd ciDisplayName("TheForest.Player.Clothing.ClothingItem", "_displayName");
+un::Fd ciDisplay("TheForest.Player.Clothing.ClothingItem", "_displayType");
+un::Fd ciMeshes("TheForest.Player.Clothing.ClothingItem", "_meshLods");
+un::Fd ciMats("TheForest.Player.Clothing.ClothingItem", "_materials");
+un::Fd ciMatSets("TheForest.Player.Clothing.ClothingItem", "_materialVariations");
+un::Fd msMats("TheForest.Player.Clothing.MaterialSet", "_materials");
+un::Fd lpClothing("TheForest.Utils.LocalPlayer", "Clothing");
+un::Fd pcVariation("TheForest.Player.Clothing.PlayerClothing", "_playerVariation");
+un::Fd pvHat("CoopPlayerVariations", "Hat");
+un::Fd pvTop("CoopPlayerVariations", "Top");
+un::Fd pvPants("CoopPlayerVariations", "Pants");
+un::Fd pvVariations("CoopPlayerVariations", "Variations");
+un::Fd pvActive("CoopPlayerVariations", "_activeVariationIndex");
+un::Fd vTShirt("CoopPlayerVariation", "TShirt");
 
 un::Fd smPrefabs[] = {{"spawnMutants", "mutant"}, {"spawnMutants", "mutant_female"}, {"spawnMutants", "mutant_pale"},
                       {"spawnMutants", "armsy"},  {"spawnMutants", "vags"},          {"spawnMutants", "baby"},
@@ -167,8 +242,12 @@ const int kAnimalCount = (int)(sizeof(kAnimals) / sizeof(kAnimals[0]));
 
 struct Part {
     Object* mesh = nullptr;
+    Object* src = nullptr;
     Object* mats = nullptr;
     Object* mat = nullptr;
+    Object* tr = nullptr;
+    Object* smr = nullptr;
+    Object* baked = nullptr;
     Vec3 pos;
     Quat rot;
     Vec3 scale{1, 1, 1};
@@ -230,13 +309,17 @@ struct Memo {
     }
 };
 
-enum class Kind { Item, Enemy, Animal };
+enum class Kind { Item, Enemy, Animal, Cloth, Prop };
+enum class Style { Item, Front, Head };
 enum class Result { Done, NoSource, Failed };
+
+const int kKinds = 5;
 
 struct Job {
     std::string key;
     Kind kind = Kind::Item;
     int index = 0;
+    std::string stamp;
 };
 
 struct Rig {
@@ -252,12 +335,24 @@ std::vector<Job> jobs;
 size_t next = 0;
 bool listed = false;
 int listTries = 0;
+bool clothesQueued = false;
+int clothTries = 0;
+double clothRetry = 0.0;
+int propRev = 0;
 bool finished = false;
 bool gaveUp = false;
-bool dirMade = false;
+bool scanned = false;
+bool indexLoaded = false;
+bool indexDirty = false;
 double readyAt = -1.0;
 double nextWork = 0.0;
+double nextSave = 0.0;
 int written = 0, failed = 0, failRun = 0, sinceAtlas = 0, rigFails = 0;
+int kindDone[kKinds] = {}, kindFail[kKinds] = {};
+bool kindOff[kKinds] = {};
+std::wstring dir;
+std::unordered_set<std::string> have;
+std::unordered_map<std::string, std::string> stamps;
 std::unordered_set<std::string> missing;
 std::unordered_set<std::string> broken;
 
@@ -293,6 +388,13 @@ bool InArray(Object* arr, Object* o) {
     return false;
 }
 
+bool AnyAlive(Object* arr) {
+    size_t n = mono::Length(arr);
+    for (size_t i = 0; i < n && i < 32; ++i)
+        if (un::Alive(mono::At(arr, i))) return true;
+    return false;
+}
+
 Object* FirstIn(Object* root, un::Class* cls) {
     if (!root || !cls) return nullptr;
     std::vector<Object*> all = un::ComponentsInChildren(root, cls, true);
@@ -303,6 +405,14 @@ Object* Ref(Object* o, un::Fd& f) {
     Object* r = o ? f.Ref(o) : nullptr;
     return un::Alive(r) ? r : nullptr;
 }
+
+Vec3 Scaled(Vec3 a, Vec3 s) { return {a.x * s.x, a.y * s.y, a.z * s.z}; }
+
+Vec3 Place(const Part& p, Vec3 v) { return un::Add(p.pos, un::Rotate(p.rot, Scaled(v, p.scale))); }
+
+Vec3 Point(const Basis& b, float x, float y, float z) { return un::Add(un::Mul(b.R, x), un::Add(un::Mul(b.U, y), un::Mul(b.F, z))); }
+
+bool Near(float a, float b) { return b > 1e-6f && a > b / 3.0f && a < b * 3.0f; }
 
 bool Hidden(Object* tr, Object* root, const Marks& mk, bool strict, Memo& memo) {
     Object* chain[48];
@@ -432,9 +542,13 @@ int Collect(Object* rootAny, Object* const* only, int nOnly, const Marks& mk, bo
         if (!un::Finite(pos) || !un::Finite(scale) || un::Len(pos) > 1e4f) continue;
         if (std::fabs(scale.x) < 1e-4f || std::fabs(scale.y) < 1e-4f || std::fabs(scale.z) < 1e-4f) continue;
         Part& p = out[n++];
+        p = Part{};
         p.mesh = mesh;
+        p.src = mesh;
         p.mats = mats;
         p.mat = mk.SwapFor(r);
+        p.tr = tr;
+        p.smr = skinned ? r : nullptr;
         p.pos = pos;
         p.rot = rot;
         p.scale = scale;
@@ -561,7 +675,7 @@ Object* LookMat(Object* mp, Object* bv, Look look, bool female) {
     return a ? a : b;
 }
 
-int GatherEnemy(const Ctx& c, int k, Marks& mk, Part* out, int cap) {
+int GatherEnemy(const Ctx& c, int k, Marks& mk, Part* out, int cap, Object*& root) {
     if (k < 0 || k >= kEnemyCount) return 0;
     const EnemyPic& e = kEnemies[k];
     Object* sm = Spawner(c);
@@ -588,6 +702,7 @@ int GatherEnemy(const Ctx& c, int k, Marks& mk, Part* out, int cap) {
     }
     Object* mat = LookMat(mp, bv, e.look, e.prefab == kFemale);
     if (skin && mat) mk.Swap(skin, mat);
+    root = prefab;
     return CollectAny(prefab, nullptr, 0, mk, out, cap);
 }
 
@@ -639,7 +754,7 @@ Object* LiveAnimal(const char* id) {
     return nullptr;
 }
 
-int GatherAnimal(int k, Marks& mk, Part* out, int cap) {
+int GatherAnimal(int k, Marks& mk, Part* out, int cap, Object*& root) {
     if (k < 0 || k >= kAnimalCount) return 0;
     const char* id = kAnimals[k];
     Object* src = PoolPrefab(id);
@@ -655,7 +770,475 @@ int GatherAnimal(int k, Marks& mk, Part* out, int cap) {
     Object* ah = FirstIn(src, un::Cls("animalHealth"));
     if (ah)
         for (un::Fd* f : {&ahRagdoll, &ahRagdollFire, &ahRagdollTrap, &ahExploded, &ahFire}) mk.Off(Ref(ah, *f));
+    root = src;
     return CollectAny(src, nullptr, 0, mk, out, cap);
+}
+
+Object* ClothSlot(int display) {
+    Object* pc = lpClothing.Static();
+    Object* pv = un::Alive(pc) ? Ref(pc, pcVariation) : nullptr;
+    if (!pv) return nullptr;
+    if (display == 64) return Ref(pv, pvHat);
+    if (display == 32) return Ref(pv, pvPants);
+    if (display != 16) return Ref(pv, pvTop);
+    Object* arr = pvVariations.Ref(pv);
+    size_t n = mono::Length(arr);
+    int active = pvActive.Get<int>(pv, 0);
+    if (active >= 0 && (size_t)active < n) {
+        Object* v = mono::At(arr, (size_t)active);
+        Object* t = v ? Ref(v, vTShirt) : nullptr;
+        if (t) return t;
+    }
+    for (size_t i = 0; i < n && i < 16; ++i) {
+        Object* v = mono::At(arr, i);
+        Object* t = v ? Ref(v, vTShirt) : nullptr;
+        if (t) return t;
+    }
+    return nullptr;
+}
+
+Object* ClothMats(Object* item) {
+    Object* mats = ciMats.Ref(item);
+    if (AnyAlive(mats)) return mats;
+    Object* sets = ciMatSets.Ref(item);
+    size_t n = mono::Length(sets);
+    for (size_t i = 0; i < n && i < 16; ++i) {
+        Object* s = mono::At(sets, i);
+        Object* m = s ? msMats.Ref(s) : nullptr;
+        if (AnyAlive(m)) return m;
+    }
+    return nullptr;
+}
+
+int GatherCloth(const Ctx& c, int id, Part* out, int cap) {
+    if (cap < 1 || !cdById.ok() || !meshBounds.ok()) return 0;
+    Object* item = cdById.Call(nullptr, {&id});
+    if (!item) return 0;
+    int display = ciDisplay.Get<int>(item, 0);
+    Object* slot = ClothSlot(display);
+    Object* mesh = nullptr;
+    Object* lods = ciMeshes.Ref(item);
+    size_t nl = mono::Length(lods);
+    for (size_t i = 0; i < nl && i < 8 && !mesh; ++i) {
+        Object* m = mono::At(lods, i);
+        if (un::Alive(m)) mesh = m;
+    }
+    if (!mesh && slot && display == 16) {
+        Object* m = smrMesh.Call(slot);
+        if (un::Alive(m)) mesh = m;
+    }
+    Object* mats = ClothMats(item);
+    if (!mesh || !mats) return 0;
+    bool good = false;
+    Object* bx = meshBounds.Call(mesh, {}, &good);
+    if (!good || !bx) return 0;
+    Box b = mono::Result<Box>(bx);
+    float size = un::Len(b.e);
+    if (!un::Finite(b.c) || !un::Finite(b.e) || !(size > 1e-5f) || size > 1e4f) return 0;
+    Part& p = out[0];
+    p = Part{};
+    p.mesh = mesh;
+    p.src = mesh;
+    p.mats = mats;
+    p.box = b;
+    Object* root = c.w ? c.w->transform : nullptr;
+    Object* st = slot ? un::TransformOf(slot) : nullptr;
+    if (st && un::Alive(root)) {
+        p.rot = un::QMul(un::Inverse(un::Rotation(root)), un::Rotation(st));
+        p.scale = un::LossyScale(st);
+    } else if (b.e.z > b.e.y * 1.15f) {
+        p.rot = Quat{-0.70710678f, 0.0f, 0.0f, 0.70710678f};
+    }
+    if (!un::Finite(p.scale) || std::fabs(p.scale.x) < 1e-4f || std::fabs(p.scale.y) < 1e-4f || std::fabs(p.scale.z) < 1e-4f)
+        p.scale = {1, 1, 1};
+    return 1;
+}
+
+std::string Clean(std::string s) {
+    for (char& ch : s)
+        if (ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
+    return s;
+}
+
+int GatherProp(const Job& j, Marks& mk, Part* out, int cap) {
+    std::vector<std::pair<std::string, Object*>> list = tfitems::PropPictures();
+    if (j.index < 0 || (size_t)j.index >= list.size()) return 0;
+    const std::pair<std::string, Object*>& e = list[(size_t)j.index];
+    if (e.first != j.key || !un::Alive(e.second)) return 0;
+    if (kPropStamp + Clean(un::Name(e.second)) != j.stamp) return 0;
+    return CollectAny(e.second, nullptr, 0, mk, out, cap);
+}
+
+bool BonesOk(Object* smr) {
+    Object* arr = smrBones.Call(smr);
+    size_t n = mono::Length(arr);
+    if (n == 0 || n > (size_t)kMaxBones) return false;
+    for (size_t i = 0; i < n; ++i)
+        if (!un::Alive(mono::At(arr, i))) return false;
+    return true;
+}
+
+void Bake(Part* parts, int n) {
+    un::Class* meshCls = un::Cls("UnityEngine.Mesh");
+    if (!meshCls || !smrBake.ok() || !meshCtor.ok() || !meshCount.ok() || !smrBones.ok() || !meshReadable.ok()) return;
+    for (int i = 0; i < n; ++i) {
+        Part& p = parts[i];
+        if (!p.smr || !un::Alive(p.smr) || !un::Alive(p.src) || !meshReadable.Bool(p.src) || !BonesOk(p.smr)) continue;
+        int want = meshCount.Val<int>(p.src, {}, 0);
+        if (want <= 0 || want > kMaxVerts) continue;
+        Object* m = mono::New(meshCls);
+        bool ok = false;
+        if (m) meshCtor.Call(m, {}, &ok);
+        if (!ok || !un::Alive(m)) continue;
+        Hide(m);
+        ok = false;
+        smrBake.Call(p.smr, {m}, &ok);
+        bool good = false;
+        if (ok && meshCount.Val<int>(m, {}, 0) == want) {
+            if (meshRecalc.ok()) meshRecalc.Call(m);
+            Object* bx = meshBounds.Call(m, {}, &good);
+            Box b = good && bx ? mono::Result<Box>(bx) : Box{};
+            good = good && bx && un::Finite(b.c) && un::Finite(b.e) && un::Len(b.e) > 1e-5f;
+            float before = un::Len(Scaled(p.box.e, p.scale));
+            if (good && Near(un::Len(b.e), before)) {
+                p.scale = {1, 1, 1};
+            } else if (!(good && Near(un::Len(Scaled(b.e, p.scale)), before))) {
+                good = false;
+            }
+            if (good) {
+                p.mesh = m;
+                p.baked = m;
+                p.box = b;
+            }
+        }
+        if (!good) un::Destroy(m);
+    }
+}
+
+void Unbake(Part* parts, int n) {
+    for (int i = 0; i < n; ++i)
+        if (parts[i].baked) {
+            un::Destroy(parts[i].baked);
+            parts[i].baked = nullptr;
+        }
+}
+
+Basis Fixed(Vec3 toCam) {
+    Basis b;
+    b.F = un::Mul(un::Norm(toCam), -1.0f);
+    b.R = un::Norm(un::Cross(Vec3{0, 1, 0}, b.F));
+    if (un::Len(b.R) < 0.5f) b.R = Vec3{1, 0, 0};
+    b.U = un::Cross(b.F, b.R);
+    return b;
+}
+
+int Corners(const Part* parts, int n, Vec3* out) {
+    int np = 0;
+    for (int i = 0; i < n && i < kMaxParts; ++i) {
+        const Part& p = parts[i];
+        for (int k = 0; k < 8; ++k) {
+            Vec3 l{p.box.c.x + ((k & 1) ? p.box.e.x : -p.box.e.x), p.box.c.y + ((k & 2) ? p.box.e.y : -p.box.e.y),
+                   p.box.c.z + ((k & 4) ? p.box.e.z : -p.box.e.z)};
+            Vec3 w = Place(p, l);
+            if (un::Finite(w)) out[np++] = w;
+        }
+    }
+    return np;
+}
+
+int Depth(Object* tr, Object* root) {
+    int d = 0;
+    Object* cur = tr;
+    while (cur && cur != root && d < 64) {
+        Object* up = trParent.Call(cur);
+        cur = un::Alive(up) ? up : nullptr;
+        ++d;
+    }
+    return d;
+}
+
+int HeadRank(const std::string& n) {
+    for (const char* w : {"ctrl", "target", "look", "aim", "collid", "trigger", "light"})
+        if (n.find(w) != std::string::npos) return -1;
+    if (n.find("head") != std::string::npos) return 0;
+    if (n.find("skull") != std::string::npos) return 1;
+    if (n.find("neck") != std::string::npos) return 2;
+    return -1;
+}
+
+Object* FindHead(Object* root, const Part* parts, int n) {
+    Object* anim = FirstIn(root, un::Cls("UnityEngine.Animator"));
+    if (anim && animBone.ok() && animHuman.Bool(anim)) {
+        int id = 10;
+        Object* h = animBone.Call(anim, {&id});
+        if (un::Alive(h)) return h;
+    }
+    if (!smrBones.ok()) return nullptr;
+    std::unordered_set<Object*> seen;
+    Object* best = nullptr;
+    int bestScore = 1 << 30;
+    for (int i = 0; i < n; ++i) {
+        if (!parts[i].smr) continue;
+        Object* arr = smrBones.Call(parts[i].smr);
+        size_t nb = mono::Length(arr);
+        for (size_t k = 0; k < nb && k < (size_t)kMaxBones; ++k) {
+            Object* b = mono::At(arr, k);
+            if (!b || !seen.insert(b).second || !un::Alive(b)) continue;
+            int rank = HeadRank(Lower(un::Name(b)));
+            if (rank < 0 || rank * 1000 >= bestScore) continue;
+            int score = rank * 1000 + Depth(b, root);
+            if (score < bestScore) {
+                best = b;
+                bestScore = score;
+            }
+        }
+    }
+    return best;
+}
+
+int Flags(Object* bones, const std::unordered_set<Object*>& set, std::vector<uint8_t>& flag) {
+    size_t nb = mono::Length(bones);
+    flag.assign(nb <= (size_t)kMaxBones ? nb : 0, 0);
+    int hits = 0;
+    for (size_t i = 0; i < flag.size(); ++i) {
+        Object* b = mono::At(bones, i);
+        if (b && set.count(b)) {
+            flag[i] = 1;
+            ++hits;
+        }
+    }
+    return hits;
+}
+
+int HeadVerts(const Part& p, const std::vector<uint8_t>& flag, const Basis& b, Extent& e) {
+    if (!meshReadable.ok() || !meshWeights.ok() || !meshVerts.ok()) return 0;
+    if (!meshReadable.Bool(p.src)) return 0;
+    Object* wa = meshWeights.Call(p.src);
+    size_t nw = mono::Length(wa);
+    if (nw == 0 || nw > (size_t)kMaxVerts) return 0;
+    const BoneW* bw = (const BoneW*)mono::Data(wa, (int)sizeof(BoneW));
+    if (!bw) return 0;
+    std::vector<uint8_t> sel(nw, 0);
+    size_t nb = flag.size();
+    int picked = 0;
+    for (size_t v = 0; v < nw; ++v) {
+        float s = 0.0f;
+        for (int k = 0; k < 4; ++k) {
+            int bone = bw[v].i[k];
+            if (bone >= 0 && (size_t)bone < nb && flag[(size_t)bone]) s += bw[v].w[k];
+        }
+        if (s >= 0.5f) {
+            sel[v] = 1;
+            ++picked;
+        }
+    }
+    if (picked < 8) return 0;
+    Object* va = meshVerts.Call(p.mesh);
+    if (mono::Length(va) != nw) return 0;
+    const Vec3* pv = (const Vec3*)mono::Data(va, (int)sizeof(Vec3));
+    if (!pv) return 0;
+    for (size_t v = 0; v < nw; ++v)
+        if (sel[v]) e.Add(b, Place(p, pv[v]));
+    return picked;
+}
+
+bool BoneSpot(const Part& p, Object* poses, size_t i, Object* bone, const Space& sp, Vec3& out) {
+    if (!poses) {
+        out = un::Rotate(sp.inv, un::Sub(un::Position(bone), sp.pos));
+        return un::Finite(out);
+    }
+    if (i >= mono::Length(poses)) return false;
+    const float* m = (const float*)mono::Data(poses, 64);
+    if (!m) return false;
+    m += i * 16;
+    float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], k = m[10];
+    float tx = -m[12], ty = -m[13], tz = -m[14];
+    float det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
+    if (!(std::fabs(det) > 1e-12f)) return false;
+    Vec3 v{(tx * (e * k - f * h) - b * (ty * k - f * tz) + c * (ty * h - e * tz)) / det,
+           (a * (ty * k - f * tz) - tx * (d * k - f * g) + c * (d * tz - ty * g)) / det,
+           (a * (e * tz - ty * h) - b * (d * tz - ty * g) + tx * (d * h - e * g)) / det};
+    out = Place(p, v);
+    return un::Finite(out);
+}
+
+void HeadBones(const Part* parts, int n, Object* head, const std::unordered_set<Object*>& set, const Space& sp, const Basis& basis,
+               Extent& e) {
+    Object* neck = trParent.Call(head);
+    if (!un::Alive(neck)) neck = nullptr;
+    Vec3 headAt, neckAt;
+    bool hasHead = false, hasNeck = false;
+    Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    int count = 0;
+    for (int i = 0; i < n && !hasHead; ++i) {
+        const Part& p = parts[i];
+        if (!p.smr) continue;
+        Object* arr = smrBones.Call(p.smr);
+        size_t nb = mono::Length(arr);
+        if (nb == 0 || nb > (size_t)kMaxBones) continue;
+        bool found = false;
+        for (size_t k = 0; k < nb && !found; ++k) found = mono::At(arr, k) == head;
+        if (!found) continue;
+        Object* poses = !p.baked && meshPoses.ok() ? meshPoses.Call(p.src) : nullptr;
+        if (poses && mono::Length(poses) != nb) poses = nullptr;
+        lo = {1e9f, 1e9f, 1e9f};
+        hi = {-1e9f, -1e9f, -1e9f};
+        count = 0;
+        hasNeck = false;
+        for (size_t k = 0; k < nb; ++k) {
+            Object* bone = mono::At(arr, k);
+            if (!bone) continue;
+            bool inHead = set.count(bone) != 0;
+            bool isNeck = neck && bone == neck;
+            if (!inHead && !isNeck) continue;
+            Vec3 v;
+            if (!BoneSpot(p, poses, k, bone, sp, v)) continue;
+            if (bone == head) {
+                headAt = v;
+                hasHead = true;
+            }
+            if (isNeck) {
+                neckAt = v;
+                hasNeck = true;
+            }
+            if (inHead) {
+                lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+                hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+                ++count;
+            }
+        }
+    }
+    if (!hasHead) {
+        if (!BoneSpot(parts[0], nullptr, 0, head, sp, headAt)) return;
+        hasHead = true;
+        lo = hi = headAt;
+        count = 1;
+        if (neck && BoneSpot(parts[0], nullptr, 0, neck, sp, neckAt)) hasNeck = true;
+    }
+    float len = hasNeck ? un::Dist(headAt, neckAt) : 0.0f;
+    Vec3 size = un::Sub(hi, lo);
+    float ext = std::max({size.x, size.y, size.z});
+    float half = std::max(ext * 0.6f, len * 0.7f);
+    if (!(half > 1e-3f) || half > 50.0f) return;
+    Vec3 center = un::Mul(un::Add(lo, hi), 0.5f);
+    if (count <= 1 && hasNeck && len > 1e-4f) center = un::Add(headAt, un::Mul(un::Sub(headAt, neckAt), 0.6f));
+    for (int k = 0; k < 8; ++k)
+        e.Add(basis, un::Add(center, Vec3{(k & 1) ? half : -half, (k & 2) ? half : -half, (k & 4) ? half : -half}));
+}
+
+void HeadProps(const Part* parts, int n, const std::unordered_set<Object*>& set, const Basis& b, Extent& e) {
+    Extent base = e;
+    float reach = base.Size() * 0.5f;
+    for (int i = 0; i < n; ++i) {
+        const Part& p = parts[i];
+        if (p.smr || !p.tr || !set.count(p.tr)) continue;
+        Vec3 pts[8];
+        int np = Corners(&p, 1, pts);
+        if (np == 0) continue;
+        Extent own;
+        for (int k = 0; k < np; ++k) own.Add(b, pts[k]);
+        if (base.count > 0) {
+            bool close = true;
+            for (int k = 0; k < 3 && close; ++k) {
+                float mid = (own.lo[k] + own.hi[k]) * 0.5f;
+                close = mid > base.lo[k] - reach && mid < base.hi[k] + reach && own.hi[k] - own.lo[k] < base.Size() * 2.0f;
+            }
+            if (!close) continue;
+        }
+        for (int k = 0; k < np; ++k) e.Add(b, pts[k]);
+    }
+}
+
+void Slice(const Part* parts, int n, bool animal, const Basis& b, Extent& e) {
+    Vec3 pts[kMaxParts * 8];
+    int np = Corners(parts, n, pts);
+    if (np == 0) return;
+    Vec3 lo = pts[0], hi = pts[0];
+    for (int i = 1; i < np; ++i) {
+        lo = {std::min(lo.x, pts[i].x), std::min(lo.y, pts[i].y), std::min(lo.z, pts[i].z)};
+        hi = {std::max(hi.x, pts[i].x), std::max(hi.y, pts[i].y), std::max(hi.z, pts[i].z)};
+    }
+    Vec3 s = un::Sub(hi, lo);
+    Vec3 a, z;
+    if (animal || s.z > s.y * 1.2f) {
+        a = {lo.x, hi.y - 0.65f * s.y, hi.z - 0.38f * s.z};
+        z = hi;
+    } else {
+        float w = 0.14f * s.y;
+        float cx = (lo.x + hi.x) * 0.5f, cz = (lo.z + hi.z) * 0.5f;
+        a = {std::max(lo.x, cx - w), hi.y - 0.2f * s.y, std::max(lo.z, cz - w)};
+        z = {std::min(hi.x, cx + w), hi.y, std::min(hi.z, cz + w)};
+    }
+    for (int k = 0; k < 8; ++k) e.Add(b, Vec3{(k & 1) ? z.x : a.x, (k & 2) ? z.y : a.y, (k & 4) ? z.z : a.z});
+}
+
+bool HeadFocus(Object* rootAny, const Part* parts, int n, bool animal, const Basis& b, Extent& out) {
+    Object* root = un::TransformOf(rootAny);
+    un::Class* trCls = un::Cls("UnityEngine.Transform");
+    Extent e;
+    Object* head = root && trCls ? FindHead(root, parts, n) : nullptr;
+    if (head) {
+        Space sp{un::Position(root), un::Inverse(un::Rotation(root))};
+        std::unordered_set<Object*> set;
+        for (Object* t : un::ComponentsInChildren(head, trCls, true)) set.insert(t);
+        set.insert(head);
+        std::vector<uint8_t> flag;
+        for (int i = 0; i < n; ++i) {
+            if (!parts[i].smr || !smrBones.ok()) continue;
+            if (Flags(smrBones.Call(parts[i].smr), set, flag) == 0) continue;
+            HeadVerts(parts[i], flag, b, e);
+        }
+        if (e.count < 24) {
+            e = Extent{};
+            HeadBones(parts, n, head, set, sp, b, e);
+        }
+        HeadProps(parts, n, set, b, e);
+    }
+    if (e.count == 0) Slice(parts, n, animal, b, e);
+    if (e.count == 0) return false;
+    out = e;
+    return true;
+}
+
+bool ItemBasis(const Vec3* pts, int np, Basis& out) {
+    Vec3 lo = pts[0], hi = pts[0];
+    for (int i = 1; i < np; ++i) {
+        lo = {std::min(lo.x, pts[i].x), std::min(lo.y, pts[i].y), std::min(lo.z, pts[i].z)};
+        hi = {std::max(hi.x, pts[i].x), std::max(hi.y, pts[i].y), std::max(hi.z, pts[i].z)};
+    }
+    Vec3 half = un::Mul(un::Sub(hi, lo), 0.5f);
+    float ex[3] = {half.x, half.y, half.z};
+    const Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    int thin = 0, wide = 0;
+    for (int i = 1; i < 3; ++i) {
+        if (ex[i] < ex[thin]) thin = i;
+        if (ex[i] > ex[wide]) wide = i;
+    }
+    if (thin == wide) wide = (thin + 1) % 3;
+    int mid = 3 - thin - wide;
+    if (ex[wide] < 1e-4f || ex[wide] > 500.0f) return false;
+    Vec3 toCam;
+    if (ex[thin] < 0.45f * ex[wide])
+        toCam = un::Add(axes[thin], un::Add(un::Mul(axes[(thin + 1) % 3], 0.3f), un::Mul(axes[(thin + 2) % 3], 0.2f)));
+    else
+        toCam = Vec3{0.6f, 0.55f, 0.75f};
+    Vec3 f = un::Mul(un::Norm(toCam), -1.0f);
+    Vec3 up{0, 1, 0};
+    Vec3 along = axes[wide];
+    Vec3 lp = un::Sub(along, un::Mul(f, un::Dot(along, f)));
+    if (ex[wide] > 2.0f * std::max(ex[mid], 1e-4f) && un::Len(lp) > 0.3f) {
+        Vec3 a = un::Norm(lp);
+        up = un::Norm(un::Add(a, un::Cross(f, a)));
+    } else if (std::fabs(un::Dot(f, up)) > 0.9f) {
+        up = un::Len(lp) > 0.3f ? un::Norm(lp) : axes[(thin + 1) % 3];
+    }
+    Vec3 R = un::Norm(un::Cross(up, f));
+    if (un::Len(R) < 0.5f) R = un::Norm(un::Cross(Vec3{0, 0, 1}, f));
+    if (un::Len(R) < 0.5f) R = Vec3{1, 0, 0};
+    out.F = f;
+    out.R = R;
+    out.U = un::Cross(f, R);
+    return true;
 }
 
 bool RigAlive() {
@@ -863,7 +1446,7 @@ bool Grab(Object* rt, Object* tex, std::vector<uint8_t>& px) {
     return true;
 }
 
-bool Compose(const std::vector<uint8_t>& pb, const std::vector<uint8_t>& pw, std::vector<uint8_t>& out) {
+bool Compose(const std::vector<uint8_t>& pb, const std::vector<uint8_t>& pw, int maxEdge, std::vector<uint8_t>& out) {
     out.assign((size_t)kOut * kOut * 4, 0);
     int solid = 0, edge = 0;
     for (int oy = 0; oy < kOut; ++oy)
@@ -893,110 +1476,30 @@ bool Compose(const std::vector<uint8_t>& pb, const std::vector<uint8_t>& pw, std
             if (a > 0.5f) ++solid;
             if ((ox == 0 || oy == 0 || ox == kOut - 1 || oy == kOut - 1) && a > 0.8f) ++edge;
         }
-    return solid >= 8 && edge < (kOut * 4 - 4) / 2;
+    return solid >= 8 && edge < maxEdge;
 }
 
-bool Shoot(const Part* parts, int n, bool creature, std::vector<uint8_t>& out) {
-    Vec3 pts[kMaxParts * 8];
-    int np = 0;
-    for (int i = 0; i < n && i < kMaxParts; ++i) {
-        const Part& p = parts[i];
-        for (int k = 0; k < 8; ++k) {
-            Vec3 l{p.box.c.x + ((k & 1) ? p.box.e.x : -p.box.e.x), p.box.c.y + ((k & 2) ? p.box.e.y : -p.box.e.y),
-                   p.box.c.z + ((k & 4) ? p.box.e.z : -p.box.e.z)};
-            Vec3 s{l.x * p.scale.x, l.y * p.scale.y, l.z * p.scale.z};
-            Vec3 w = un::Add(p.pos, un::Rotate(p.rot, s));
-            if (un::Finite(w)) pts[np++] = w;
-        }
-    }
-    if (np == 0) return false;
-    Vec3 lo = pts[0], hi = pts[0];
-    for (int i = 1; i < np; ++i) {
-        lo = {std::min(lo.x, pts[i].x), std::min(lo.y, pts[i].y), std::min(lo.z, pts[i].z)};
-        hi = {std::max(hi.x, pts[i].x), std::max(hi.y, pts[i].y), std::max(hi.z, pts[i].z)};
-    }
-    Vec3 c0 = un::Mul(un::Add(lo, hi), 0.5f);
-    Vec3 half = un::Mul(un::Sub(hi, lo), 0.5f);
-    float ex[3] = {half.x, half.y, half.z};
-    const Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    int thin = 0, wide = 0;
-    for (int i = 1; i < 3; ++i) {
-        if (ex[i] < ex[thin]) thin = i;
-        if (ex[i] > ex[wide]) wide = i;
-    }
-    if (thin == wide) wide = (thin + 1) % 3;
-    int mid = 3 - thin - wide;
-    if (ex[wide] < 1e-4f || ex[wide] > 500.0f) return false;
-    Vec3 toCam;
-    Vec3 up{0, 1, 0};
-    if (creature) {
-        toCam = un::Norm(Vec3{0.55f, 0.3f, 1.0f});
-    } else {
-        if (ex[thin] < 0.45f * ex[wide])
-            toCam = un::Add(axes[thin], un::Add(un::Mul(axes[(thin + 1) % 3], 0.3f), un::Mul(axes[(thin + 2) % 3], 0.2f)));
-        else
-            toCam = Vec3{0.6f, 0.55f, 0.75f};
-        toCam = un::Norm(toCam);
-    }
-    Vec3 f = un::Mul(toCam, -1.0f);
-    if (!creature) {
-        Vec3 along = axes[wide];
-        Vec3 lp = un::Sub(along, un::Mul(f, un::Dot(along, f)));
-        if (ex[wide] > 2.0f * std::max(ex[mid], 1e-4f) && un::Len(lp) > 0.3f) {
-            Vec3 a = un::Norm(lp);
-            up = un::Norm(un::Add(a, un::Cross(f, a)));
-        } else if (std::fabs(un::Dot(f, up)) > 0.9f) {
-            up = un::Len(lp) > 0.3f ? un::Norm(lp) : axes[(thin + 1) % 3];
-        }
-    }
-    Vec3 R = un::Norm(un::Cross(up, f));
-    if (un::Len(R) < 0.5f) R = un::Norm(un::Cross(Vec3{0, 0, 1}, f));
-    if (un::Len(R) < 0.5f) R = Vec3{1, 0, 0};
-    Vec3 U = un::Cross(f, R);
-    float xmin = 1e9f, xmax = -1e9f, ymin = 1e9f, ymax = -1e9f;
-    for (int i = 0; i < np; ++i) {
-        Vec3 q = un::Sub(pts[i], c0);
-        float x = un::Dot(q, R), y = un::Dot(q, U);
-        xmin = std::min(xmin, x);
-        xmax = std::max(xmax, x);
-        ymin = std::min(ymin, y);
-        ymax = std::max(ymax, y);
-    }
-    Vec3 c = un::Add(c0, un::Add(un::Mul(R, (xmin + xmax) * 0.5f), un::Mul(U, (ymin + ymax) * 0.5f)));
-    float th = std::tan(kFov * 0.5f * 3.14159265f / 180.0f);
-    const float pad = 1.08f;
-    float D = 0.0f, zmin = 1e9f, zmax = -1e9f;
-    for (int i = 0; i < np; ++i) {
-        Vec3 q = un::Sub(pts[i], c);
-        float x = un::Dot(q, R), y = un::Dot(q, U), z = un::Dot(q, f);
-        D = std::max(D, std::max(std::fabs(x), std::fabs(y)) * pad / th - z);
-        zmin = std::min(zmin, z);
-        zmax = std::max(zmax, z);
-    }
-    D = std::max(D, -zmin + 0.05f);
-    if (!std::isfinite(D) || D > 4000.0f) return false;
-    float nearZ = std::max(0.01f, (D + zmin) * 0.5f);
-    float farZ = D + zmax + 1.0f + (zmax - zmin);
+bool Render(const Basis& b, Vec3 at, float nearZ, float farZ, int maxEdge, std::vector<uint8_t>& out) {
     Object* cam = rig.cam.get();
     Object* camGo = rig.go.get();
     Object* rt = rig.rt.get();
     Object* tex = rig.tex.get();
     if (!un::Alive(cam) || !un::Alive(camGo) || !un::Alive(rt) || !un::Alive(tex)) return false;
     un::SetEnabled(cam, false);
-    un::SetPosition(camGo, un::Add(kSpot, un::Sub(c, un::Mul(f, D))));
-    un::SetRotation(camGo, un::LookRotation(f, U));
+    un::SetPosition(camGo, un::Add(kSpot, at));
+    un::SetRotation(camGo, un::LookRotation(b.F, b.U));
     camSetNear.Call(cam, {&nearZ});
     camSetFar.Call(cam, {&farZ});
     camSetTarget.Call(cam, {rt});
-    const Vec3 dirs[3] = {un::Norm(un::Add(f, un::Add(un::Mul(U, -0.8f), un::Mul(R, 0.55f)))),
-                          un::Norm(un::Add(un::Mul(f, 0.8f), un::Add(un::Mul(U, 0.25f), un::Mul(R, -0.9f)))),
-                          un::Norm(un::Add(un::Mul(f, -0.9f), un::Add(un::Mul(U, -0.6f), un::Mul(R, 0.25f))))};
+    const Vec3 dirs[3] = {un::Norm(un::Add(b.F, un::Add(un::Mul(b.U, -0.8f), un::Mul(b.R, 0.55f)))),
+                          un::Norm(un::Add(un::Mul(b.F, 0.8f), un::Add(un::Mul(b.U, 0.25f), un::Mul(b.R, -0.9f)))),
+                          un::Norm(un::Add(un::Mul(b.F, -0.9f), un::Add(un::Mul(b.U, -0.6f), un::Mul(b.R, 0.25f))))};
     Object* lights[3] = {};
     for (int i = 0; i < 3; ++i) {
         Object* lg = rig.lightGo[i].get();
         Object* li = rig.light[i].get();
         if (!un::Alive(lg) || !un::Alive(li)) continue;
-        un::SetRotation(lg, un::LookRotation(dirs[i], U));
+        un::SetRotation(lg, un::LookRotation(dirs[i], b.U));
         un::SetEnabled(li, true);
         lights[i] = li;
     }
@@ -1018,7 +1521,56 @@ bool Shoot(const Part* parts, int n, bool creature, std::vector<uint8_t>& out) {
         if (lights[i]) un::SetEnabled(lights[i], false);
     rtSetActive.Call(nullptr, {un::Alive(prev) ? prev : nullptr});
     if (!ok) return false;
-    return Compose(pb, pw, out);
+    return Compose(pb, pw, maxEdge, out);
+}
+
+bool Shoot(const Part* parts, int n, Style style, const Extent* focus, float below, std::vector<uint8_t>& out) {
+    Vec3 pts[kMaxParts * 8];
+    int np = Corners(parts, n, pts);
+    if (np == 0) return false;
+    Basis b;
+    if (style == Style::Item) {
+        if (!ItemBasis(pts, np, b)) return false;
+    } else {
+        b = Fixed(style == Style::Head ? kHeadCam : kFrontCam);
+    }
+    Extent all;
+    for (int i = 0; i < np; ++i) all.Add(b, pts[i]);
+    float big = all.Size();
+    if (!(big > 2e-4f) || big > 1000.0f) return false;
+    Extent area = all;
+    Vec3 box[8];
+    const Vec3* fit = pts;
+    int nfit = np;
+    float pad = 1.08f;
+    bool crop = style == Style::Head && focus && focus->count > 0;
+    if (crop) {
+        area = *focus;
+        float h = area.hi[1] - area.lo[1];
+        area.lo[1] -= below * h;
+        area.hi[1] += 0.06f * h;
+        for (int k = 0; k < 8; ++k)
+            box[k] = Point(b, (k & 1) ? area.hi[0] : area.lo[0], (k & 2) ? area.hi[1] : area.lo[1], (k & 4) ? area.hi[2] : area.lo[2]);
+        fit = box;
+        nfit = 8;
+        pad = 1.03f;
+    }
+    Vec3 c = Point(b, (area.lo[0] + area.hi[0]) * 0.5f, (area.lo[1] + area.hi[1]) * 0.5f, (area.lo[2] + area.hi[2]) * 0.5f);
+    float th = std::tan(kFov * 0.5f * 3.14159265f / 180.0f);
+    float D = 0.0f, zfit = 1e9f;
+    for (int i = 0; i < nfit; ++i) {
+        Vec3 q = un::Sub(fit[i], c);
+        float x = un::Dot(q, b.R), y = un::Dot(q, b.U), z = un::Dot(q, b.F);
+        D = std::max(D, std::max(std::fabs(x), std::fabs(y)) * pad / th - z);
+        zfit = std::min(zfit, z);
+    }
+    D = std::max(D, -zfit + 0.05f);
+    if (!std::isfinite(D) || D > 4000.0f) return false;
+    float cz = un::Dot(c, b.F);
+    float zmin = all.lo[2] - cz, zmax = all.hi[2] - cz;
+    float nearZ = std::max(0.01f, std::min(D + zmin, D + zfit) * 0.5f);
+    float farZ = D + zmax + 1.0f + (zmax - zmin);
+    return Render(b, un::Sub(c, un::Mul(b.F, D)), nearZ, farZ, crop ? kEdgeCrop : kEdgeWhole, out);
 }
 
 void Sink(void* ctx, void* data, int size) {
@@ -1043,27 +1595,136 @@ bool WriteBytes(const std::wstring& path, const void* data, size_t n) {
 Result Picture(const Ctx& c, const Job& j, const std::wstring& path) {
     Part parts[kMaxParts];
     Marks mk;
+    Object* root = nullptr;
     int n = 0;
-    if (j.kind == Kind::Item) n = GatherItem(c, j.index, mk, parts, kMaxParts);
-    else if (j.kind == Kind::Enemy) n = GatherEnemy(c, j.index, mk, parts, kMaxParts);
-    else n = GatherAnimal(j.index, mk, parts, kMaxParts);
+    Style style = Style::Item;
+    switch (j.kind) {
+    case Kind::Item: n = GatherItem(c, j.index, mk, parts, kMaxParts); break;
+    case Kind::Enemy:
+        n = GatherEnemy(c, j.index, mk, parts, kMaxParts, root);
+        style = Style::Head;
+        break;
+    case Kind::Animal:
+        n = GatherAnimal(j.index, mk, parts, kMaxParts, root);
+        style = Style::Head;
+        break;
+    case Kind::Cloth:
+        n = GatherCloth(c, j.index, parts, kMaxParts);
+        style = Style::Front;
+        break;
+    case Kind::Prop: n = GatherProp(j, mk, parts, kMaxParts); break;
+    }
     if (n <= 0) return Result::NoSource;
-    Object* root = Build(parts, n, rig.layer);
-    if (!root) return Result::Failed;
+    Extent focus;
+    bool animal = j.kind == Kind::Animal;
+    if (style == Style::Head) {
+        Bake(parts, n);
+        if (!HeadFocus(root, parts, n, animal, Fixed(kHeadCam), focus)) style = Style::Front;
+    }
+    Object* model = Build(parts, n, rig.layer);
+    if (!model) {
+        Unbake(parts, n);
+        return Result::Failed;
+    }
     std::vector<uint8_t> px;
-    bool ok = Shoot(parts, n, j.kind != Kind::Item, px);
-    un::SetActive(root, false);
-    un::Destroy(root);
+    bool ok = Shoot(parts, n, style, &focus, animal ? 0.3f : 0.6f, px);
+    un::SetActive(model, false);
+    un::Destroy(model);
+    Unbake(parts, n);
     if (!ok) return Result::Failed;
     std::vector<uint8_t> png;
     if (!stbi_write_png_to_func(&Sink, &png, kOut, kOut, 4, px.data(), kOut * 4) || png.size() < 64) return Result::Failed;
     return WriteBytes(path, png.data(), png.size()) ? Result::Done : Result::Failed;
 }
 
+std::string Narrow(const std::wstring& w) {
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+std::wstring Wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+
+std::wstring PathOf(const std::string& key) { return dir + L"\\" + Wide(key) + L".png"; }
+
+void Scan() {
+    have.clear();
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*.png").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        size_t len = wcslen(fd.cFileName);
+        if (len < 5 || _wcsicmp(fd.cFileName + len - 4, L".png") != 0) continue;
+        have.insert(Narrow(std::wstring(fd.cFileName, len - 4)));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+void LoadIndex() {
+    stamps.clear();
+    HANDLE h = CreateFileW((dir + kIndexFile).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::string data;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (1 << 22)) {
+        data.resize((size_t)size.QuadPart);
+        DWORD got = 0;
+        if (!ReadFile(h, data.data(), (DWORD)data.size(), &got, nullptr)) got = 0;
+        data.resize(got);
+    }
+    CloseHandle(h);
+    size_t at = 0;
+    while (at < data.size()) {
+        size_t end = data.find('\n', at);
+        if (end == std::string::npos) end = data.size();
+        std::string line = data.substr(at, end - at);
+        at = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t tab = line.find('\t');
+        if (tab == std::string::npos || tab == 0) continue;
+        stamps[line.substr(0, tab)] = line.substr(tab + 1);
+    }
+}
+
+void SaveIndex() {
+    if (!indexDirty || dir.empty()) return;
+    std::string out;
+    for (const auto& [key, stamp] : stamps) {
+        out += key;
+        out += '\t';
+        out += stamp;
+        out += '\n';
+    }
+    if (WriteBytes(dir + kIndexFile, out.data(), out.size())) indexDirty = false;
+}
+
+bool PropKey(const std::string& key, size_t& index) {
+    if (key.size() < 2 || key.size() > 7 || key[0] != 'p') return false;
+    size_t v = 0;
+    for (size_t i = 1; i < key.size(); ++i) {
+        if (!std::isdigit((unsigned char)key[i])) return false;
+        v = v * 10 + (size_t)(key[i] - '0');
+    }
+    index = v;
+    return true;
+}
+
+bool Needed(const Job& j) {
+    if (kindOff[(int)j.kind] || missing.count(j.key) || broken.count(j.key)) return false;
+    if (!have.count(j.key)) return true;
+    if (j.stamp.empty()) return false;
+    auto it = stamps.find(j.key);
+    return it == stamps.end() || it->second != j.stamp;
+}
+
 bool BuildJobs() {
     std::vector<Job> out;
-    for (int i = 0; i < kEnemyCount; ++i) out.push_back({kEnemies[i].id, Kind::Enemy, i});
-    for (int i = 0; i < kAnimalCount; ++i) out.push_back({kAnimals[i], Kind::Animal, i});
+    for (int i = 0; i < kEnemyCount; ++i) out.push_back({kEnemies[i].id, Kind::Enemy, i, kHeadStamp});
+    for (int i = 0; i < kAnimalCount; ++i) out.push_back({kAnimals[i], Kind::Animal, i, kHeadStamp});
     Object* arr = dbItems.ok() ? dbItems.Call(nullptr) : nullptr;
     size_t n = mono::Length(arr);
     if ((!arr || n == 0) && ++listTries < 10) return false;
@@ -1075,32 +1736,93 @@ bool BuildJobs() {
         int type = itType.Get<int>(it, 0);
         if (id <= 0 || (type & 1024) || !seen.insert(id).second) continue;
         if (mono::Str(itName.Ref(it)).empty()) continue;
-        out.push_back({std::to_string(id), Kind::Item, id});
+        out.push_back({std::to_string(id), Kind::Item, id, std::string()});
     }
-    jobs = std::move(out);
+    jobs.insert(jobs.begin(), std::make_move_iterator(out.begin()), std::make_move_iterator(out.end()));
+    next = 0;
     listed = true;
-    LOG("pictures: %d to check", (int)jobs.size());
+    LOG("pictures: %d to check", (int)out.size());
     return true;
 }
 
-void Finish(const std::wstring& dir) {
+bool QueueClothes() {
+    if (!cdItems.ok() || !cdInstance.ok() || !un::Alive(cdInstance.Static())) return false;
+    Object* arr = cdItems.Call(nullptr);
+    size_t n = mono::Length(arr);
+    if (!arr || n == 0) return false;
+    std::unordered_set<int> seen;
+    int added = 0;
+    for (size_t i = 0; i < n && i < 1024; ++i) {
+        Object* it = mono::At(arr, i);
+        if (!it) continue;
+        int id = ciId.Get<int>(it, -1);
+        if (id < 0 || !seen.insert(id).second) continue;
+        if (mono::Str(ciDisplayName.Ref(it)).empty() && mono::Str(ciName.Ref(it)).empty()) continue;
+        jobs.push_back({"c" + std::to_string(id), Kind::Cloth, id, kClothStamp});
+        ++added;
+    }
+    LOG("pictures: %d clothes to check", added);
+    return true;
+}
+
+void QueueProps() {
+    std::vector<std::pair<std::string, Object*>> list = tfitems::PropPictures();
+    if (list.empty()) return;
+    jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.kind == Kind::Prop; }), jobs.end());
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (!un::Alive(list[i].second)) continue;
+        Job j{list[i].first, Kind::Prop, (int)i, kPropStamp + Clean(un::Name(list[i].second))};
+        missing.erase(j.key);
+        broken.erase(j.key);
+        jobs.push_back(std::move(j));
+    }
+    int pruned = 0;
+    for (auto it = have.begin(); it != have.end();) {
+        size_t index = 0;
+        if (PropKey(*it, index) && index >= list.size()) {
+            DeleteFileW(PathOf(*it).c_str());
+            if (stamps.erase(*it)) indexDirty = true;
+            it = have.erase(it);
+            ++pruned;
+        } else {
+            ++it;
+        }
+    }
+    if (pruned > 0) ++sinceAtlas;
+    next = 0;
+    LOG("pictures: %d props to check", (int)list.size());
+}
+
+void Finish() {
     DropRig();
     finished = true;
     if (sinceAtlas > 0) overlay::LoadAtlas(dir);
     sinceAtlas = 0;
+    SaveIndex();
     LOG("pictures ready: %d made so far, %d without a model, %d failed", written, (int)missing.size(), failed);
 }
 
-void GiveUp(const std::wstring& dir) {
+void GiveUp() {
     DropRig();
     gaveUp = true;
     if (sinceAtlas > 0) overlay::LoadAtlas(dir);
     sinceAtlas = 0;
+    SaveIndex();
     LOG("pictures stopped after %d failures (%d made)", failed, written);
 }
 
 double Ms(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+const char* KindName(Kind k) {
+    switch (k) {
+    case Kind::Enemy: return "enemy";
+    case Kind::Animal: return "animal";
+    case Kind::Cloth: return "clothing";
+    case Kind::Prop: return "prop";
+    default: return "item";
+    }
 }
 
 }
@@ -1121,76 +1843,107 @@ void Tick(const tf::Ctx& c) {
         readyAt = -1.0;
         return;
     }
-    if (finished || gaveUp) return;
+    if (gaveUp) return;
     if (readyAt < 0.0) {
         readyAt = c.now;
         return;
     }
     if (c.now - readyAt < kStartDelay || c.now < nextWork) return;
-    const std::wstring& folder = tf::Folder();
-    if (folder.empty()) {
-        finished = true;
-        return;
+    if (dir.empty()) {
+        const std::wstring& folder = tf::Folder();
+        if (folder.empty()) {
+            gaveUp = true;
+            return;
+        }
+        dir = folder + L"\\icons";
+        CreateDirectoryW(dir.c_str(), nullptr);
+    }
+    if (!indexLoaded) {
+        LoadIndex();
+        indexLoaded = true;
+    }
+    if (!scanned) {
+        Scan();
+        scanned = true;
     }
     if (!listed && !BuildJobs()) {
         nextWork = c.now + 2.0;
         return;
     }
-    std::wstring dir = folder + L"\\icons";
-    if (!dirMade) {
-        CreateDirectoryW(dir.c_str(), nullptr);
-        dirMade = true;
+    if (!clothesQueued && clothTries < 10 && c.now >= clothRetry) {
+        ++clothTries;
+        clothRetry = c.now + 15.0;
+        clothesQueued = QueueClothes();
+        if (clothesQueued) finished = false;
     }
+    int rev = tfitems::PropRevision();
+    if (rev != propRev) {
+        propRev = rev;
+        QueueProps();
+        finished = false;
+    }
+    if (finished) return;
     auto t0 = std::chrono::steady_clock::now();
-    int shots = 0, checks = 0;
-    while (next < jobs.size() && shots < 1 && checks < 64) {
+    int checks = 0;
+    bool shot = false, tried = false;
+    while (next < jobs.size() && !tried && checks < 512) {
         const Job& j = jobs[next];
         ++checks;
-        if (missing.count(j.key) || broken.count(j.key)) {
-            ++next;
-            continue;
-        }
-        std::wstring path = dir + L"\\" + std::wstring(j.key.begin(), j.key.end()) + L".png";
-        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (!Needed(j)) {
             ++next;
             continue;
         }
         if (!MakeRig()) {
             if (++rigFails >= 3) {
                 LOG("pictures: the picture camera could not be made");
-                GiveUp(dir);
+                GiveUp();
                 return;
             }
             nextWork = c.now + 5.0;
             return;
         }
-        Result r = Picture(c, j, path);
+        tried = true;
+        Result r = Picture(c, j, PathOf(j.key));
         ++next;
-        if (r != Result::NoSource) ++shots;
+        int k = (int)j.kind;
+        if (r != Result::NoSource) shot = true;
         if (r == Result::Done) {
             ++written;
             ++sinceAtlas;
+            ++kindDone[k];
             failRun = 0;
+            have.insert(j.key);
+            if (!j.stamp.empty()) {
+                stamps[j.key] = j.stamp;
+                indexDirty = true;
+            }
         } else if (r == Result::NoSource) {
             missing.insert(j.key);
         } else {
             broken.insert(j.key);
             ++failed;
             ++failRun;
+            if (++kindFail[k] >= 12 && kindDone[k] == 0 && !kindOff[k]) {
+                kindOff[k] = true;
+                LOG("pictures: %s pictures stopped after %d failures", KindName(j.kind), kindFail[k]);
+            }
         }
-        if ((written == 0 && failed >= 12) || failRun >= 30) {
-            GiveUp(dir);
+        if (failRun >= 60) {
+            GiveUp();
             return;
         }
         if (sinceAtlas >= 40) {
             overlay::LoadAtlas(dir);
             sinceAtlas = 0;
         }
-        if (Ms(t0) >= 3.0) break;
     }
-    if (shots > 0) nextWork = c.now + 0.05;
+    if (shot) nextWork = c.now + 0.05;
     if (Ms(t0) > 8.0) nextWork = c.now + 0.1;
-    if (next >= jobs.size()) Finish(dir);
+    if (indexDirty && c.now >= nextSave) {
+        nextSave = c.now + 5.0;
+        SaveIndex();
+    }
+    if (next >= jobs.size()) Finish();
 }
 
 void Release(const tf::Ctx& c) {
@@ -1202,7 +1955,9 @@ void Release(const tf::Ctx& c) {
     nextWork = 0.0;
     next = 0;
     finished = false;
+    scanned = false;
     missing.clear();
+    SaveIndex();
 }
 
 void Action(const std::string& id, const tf::Ctx& c) {

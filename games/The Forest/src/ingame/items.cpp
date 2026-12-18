@@ -882,4 +882,15 @@ void Publish(core::Model& m, const tf::World& w) {
     publishedFor = w.session;
 }
 
+int PropRevision() { return propsRev; }
+
+std::vector<std::pair<std::string, Object*>> PropPictures() {
+    std::vector<std::pair<std::string, Object*>> out;
+    if (!propsListed) return out;
+    size_t n = std::min(props.size(), propPrefabs.size());
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) out.emplace_back(props[i].id, propPrefabs[i].get());
+    return out;
+}
+
 }
