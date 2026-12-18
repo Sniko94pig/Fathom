@@ -58,6 +58,7 @@ struct Ctx {
 void Note(const std::string& text);
 void TurnOff(const std::string& id);
 const std::wstring& Folder();
+float InputNumber(const std::string& id, float fallback);
 bool MenuOpen();
 
 extern const char* const kHostOnly;

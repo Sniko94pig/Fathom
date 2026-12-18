@@ -88,6 +88,7 @@ std::mutex qLock;
 std::vector<Job> queued;
 std::vector<std::string> notes;
 std::vector<std::string> offs;
+std::unordered_map<std::string, float> inputNumbers;
 
 std::atomic<int> stop{0};
 std::atomic<int> ticking{0};
@@ -728,6 +729,12 @@ bool Ctx::on(const std::string& id) const {
     return it != snap->on.end() && it->second;
 }
 
+float InputNumber(const std::string& id, float fallback) {
+    std::lock_guard<std::mutex> q(qLock);
+    auto it = inputNumbers.find(id);
+    return it != inputNumbers.end() ? it->second : fallback;
+}
+
 float Ctx::value(const std::string& id, float fallback) const {
     if (!snap) return fallback;
     auto it = snap->value.find(id);
@@ -828,6 +835,25 @@ void Wire(core::Model& m, std::mutex& lock) {
                     return;
                 }
                 std::lock_guard<std::mutex> q(qLock);
+                if (queued.size() < 16) queued.push_back({id});
+            };
+        } else if (f.kind == Kind::Input) {
+            std::string id = f.id;
+            core::Model* mp = &m;
+            f.apply = [id, mp](Feature& ff) {
+                if (!mp->inWorld) {
+                    ff.result = "Load a save first";
+                    return;
+                }
+                std::string text = ff.inputs.empty() ? std::string() : ff.inputs[0];
+                char* end = nullptr;
+                long n = text.empty() ? 0 : std::strtol(text.c_str(), &end, 10);
+                if (text.empty() || !end || *end != 0 || n < (long)ff.min || n > (long)ff.max) {
+                    ff.result = "Type a number from " + std::to_string((long)ff.min) + " to " + std::to_string((long)ff.max);
+                    return;
+                }
+                std::lock_guard<std::mutex> q(qLock);
+                inputNumbers[id] = (float)n;
                 if (queued.size() < 16) queued.push_back({id});
             };
         } else {

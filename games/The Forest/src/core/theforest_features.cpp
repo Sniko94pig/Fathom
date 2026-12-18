@@ -50,6 +50,18 @@ void Action(Model& m, Tab tab, const char* group, const char* id, const char* la
     f.actionLabel = button;
 }
 
+void Number(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint, const char* placeholder,
+            const char* button, float mn, float mx) {
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.kind = Kind::Input;
+    f.inputs = {""};
+    f.inputHints = {placeholder};
+    f.actionLabel = button;
+    f.digits = true;
+    f.min = mn;
+    f.max = mx;
+}
+
 }
 
 void BuildFeatures(Model& m) {
@@ -176,8 +188,8 @@ void BuildFeatures(Model& m) {
     Action(m, World, "Props", "respawn_greeble", "Respawn props", "Brings back crates, suitcases and other small props across the map", "Apply");
     Action(m, World, "Caves", "go_in_cave", "Cave mode on", "Cave lighting and sound, as if you walked into a cave", "Apply");
     Action(m, World, "Caves", "go_out_cave", "Cave mode off", "Outside lighting and sound again", "Apply");
-    Slider(m, World, "Time", "day_number", "Day", "Pick a day, then press Set day", 1.0f, 300.0f, 1.0f, "Day %.0f");
-    Action(m, World, "Time", "set_day", "Set day", "Changes the day number of this game", "Apply");
+    Number(m, World, "Time", "set_day", "Set day", "Type a day from 1 to 500, then press Set. Changes the day number of this game", "Day", "Set",
+           1.0f, 500.0f);
     Toggle(m, World, "Game", "dev_console", "Developer console", "Turns on the game's own developer console. Single player only");
     Toggle(m, World, "Game", "no_survival", "No survival needs", "Hunger, thirst and the other survival needs are switched off");
     Action(m, World, "Game", "game_standard", "Standard mode", "Switches this game to Standard mode", "Apply");
@@ -239,9 +251,7 @@ void BuildFeatures(Model& m) {
         if (Feature* f = m.find(id)) f->counts = false;
     if (Feature* f = m.find("time_hour")) f->step = 1.0f;
     if (Feature* f = m.find("save_game")) f->confirm = true;
-    for (const char* id : {"area_radius", "day_number"})
-        if (Feature* f = m.find(id)) f->counts = false;
-    if (Feature* f = m.find("day_number")) f->step = 1.0f;
+    if (Feature* f = m.find("area_radius")) f->counts = false;
     for (const char* id : {"set_day", "game_standard", "game_creative", "difficulty_peaceful", "difficulty_normal", "difficulty_hard",
                            "enable_effigies", "sleep_save", "respawn_greeble", "reset_suitcases"})
         if (Feature* f = m.find(id)) f->confirm = true;
@@ -262,7 +272,7 @@ void BuildFeatures(Model& m) {
                            "call_crane", "infinite_spawned_logs", "free_cam", "no_underwater_blur", "infinite_fire", "sleep",
                            "sleep_save", "area_radius", "area_cut_trees", "area_cut_stumps", "area_cut_bushes",
                            "area_break_crates", "area_open_suitcases", "area_light_fires", "area_reset_traps", "reset_suitcases",
-                           "respawn_greeble", "go_in_cave", "go_out_cave", "day_number", "set_day", "dev_console",
+                           "respawn_greeble", "go_in_cave", "go_out_cave", "set_day", "dev_console",
                            "no_survival", "game_standard", "game_creative", "difficulty_peaceful", "difficulty_normal",
                            "difficulty_hard", "enable_effigies"})
         if (Feature* f = m.find(id)) f->building = false;

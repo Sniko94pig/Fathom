@@ -1305,7 +1305,7 @@ void Cave(const Ctx& c, bool in) {
 
 void SetDay(const Ctx& c) {
     if (!clDay.ok() || !clDay.isStatic) return;
-    int day = (int)std::lround(std::clamp(c.value("day_number", 1.0f), 1.0f, 10000.0f));
+    int day = (int)std::lround(std::clamp(tf::InputNumber("set_day", 1.0f), 1.0f, 500.0f));
     mono::StaticSet(clDay.owner, clDay.f, &day);
     c.Note("Day set to " + std::to_string(day));
 }
@@ -1333,7 +1333,7 @@ const std::unordered_set<std::string>& Ids() {
         "fill_holders", "infinite_spawned_logs", "no_underwater_blur", "infinite_fire", "auto_lighter", "explosion_radius", "free_cam",
         "sleep", "sleep_save", "area_radius", "area_cut_trees", "area_cut_stumps", "area_cut_bushes", "area_break_crates",
         "area_open_suitcases", "area_light_fires", "area_reset_traps", "reset_suitcases", "respawn_greeble", "go_in_cave",
-        "go_out_cave", "day_number", "set_day", "dev_console", "no_survival", "game_standard", "game_creative",
+        "go_out_cave", "set_day", "dev_console", "no_survival", "game_standard", "game_creative",
         "difficulty_peaceful", "difficulty_normal", "difficulty_hard", "enable_effigies"};
     return ids;
 }
@@ -1347,7 +1347,7 @@ bool Supported(const std::string& id) { return Ids().count(id) != 0; }
 bool HostOnly(const std::string& id) {
     static const std::unordered_set<std::string> ids = {
         "instant_building_destroy", "infinite_spawned_logs", "infinite_fire", "explosion_radius", "sleep", "sleep_save",
-        "day_number", "set_day", "game_standard", "game_creative", "difficulty_peaceful", "difficulty_normal",
+        "set_day", "game_standard", "game_creative", "difficulty_peaceful", "difficulty_normal",
         "difficulty_hard", "respawn_greeble"};
     return ids.count(id) != 0;
 }
