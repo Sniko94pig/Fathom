@@ -12,6 +12,7 @@ final class Tools {
     static volatile Object mc;
     static volatile Path dir;
     static volatile int where;
+    private static int lastWhere;
     static volatile String why = "Start a world first";
     static volatile boolean ready;
     static volatile String gameMode = "";
@@ -76,10 +77,29 @@ final class Tools {
         }
     }
 
-    private static void startTick() throws ReflectiveOperationException {
+    private static void safe(R.Call c) {
+        try {
+            c.run();
+        } catch (Throwable t) {
+            problem(t);
+        }
+    }
+
+    static boolean screen(Object m) throws ReflectiveOperationException {
+        Object gui = R.get(m, "gui");
+        return gui != null && R.call(gui, "screen") != null;
+    }
+
+    private static void startTick() {
         Object m = mc;
-        Edit.brushTick(m);
-        Builds.clientStart(m);
+        safe(() -> {
+            Edit.brushTick(m);
+            return null;
+        });
+        safe(() -> {
+            Builds.clientStart(m);
+            return null;
+        });
     }
 
     private static void endTick() throws ReflectiveOperationException {
@@ -94,7 +114,16 @@ final class Tools {
             Object type = gm == null ? null : R.call(gm, "getPlayerMode");
             gameMode = type == null ? "" : type.toString().toLowerCase(java.util.Locale.ROOT);
         }
-        NoClip.clientTick(m, player, w == OWN);
+        if (w == NONE && lastWhere != NONE) {
+            NoClip.left();
+            Items.left();
+            Edit.left();
+        }
+        lastWhere = w;
+        safe(() -> {
+            NoClip.clientTick(m, player, w == OWN);
+            return null;
+        });
         Object srv = R.call(m, "getSingleplayerServer");
         if (srv != lastServer) {
             lastServer = srv;
@@ -104,13 +133,30 @@ final class Tools {
             Edit.brushOn = false;
         }
         if (w != OWN) Edit.brushOn = false;
-        Items.tick(R.get(m, "level"));
-        Builds.clientTick(m, player, w);
+        Object level = R.get(m, "level");
+        safe(() -> {
+            Items.tick(level);
+            return null;
+        });
+        safe(() -> {
+            Edit.clientTick(level);
+            return null;
+        });
+        safe(() -> {
+            Builds.clientTick(m, player, w);
+            return null;
+        });
     }
 
-    private static void serverTick(Object server) throws ReflectiveOperationException {
-        NoClip.serverTick(server);
-        Edit.serverTick(server);
+    private static void serverTick(Object server) {
+        safe(() -> {
+            NoClip.serverTick(server);
+            return null;
+        });
+        safe(() -> {
+            Edit.serverTick(server);
+            return null;
+        });
     }
 
     static int place(Object m, Object player) throws ReflectiveOperationException {

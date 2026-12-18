@@ -32,6 +32,7 @@ final class Builds {
         Object[] base;
         Object[] states;
         Object[] items;
+        boolean[] second;
         int[] colors;
         int rot;
         boolean mirror;
@@ -491,12 +492,15 @@ final class Builds {
         Object rot = R.sget("net.minecraft.world.level.block.Rotation", rots[p.rot & 3]);
         p.states = new Object[p.base.length];
         p.items = new Object[p.base.length];
+        p.second = new boolean[p.base.length];
         for (int i = 0; i < p.base.length; i++) {
             Object st = p.base[i];
             if (st == null) continue;
             if (p.mirror) st = R.call(st, "mirror", mirror);
             st = R.call(st, "rotate", rot);
             p.states[i] = st;
+            String text = String.valueOf(st);
+            p.second[i] = text.contains("half=upper") || text.contains("part=head") && R.is(R.call(st, "getBlock"), "net.minecraft.world.level.block.BedBlock");
             if (!Edit.air(st)) {
                 Object item = R.call(R.call(st, "getBlock"), "asItem");
                 if (item != null && !Items.key(item).equals("minecraft:air")) p.items[i] = item;
@@ -632,6 +636,8 @@ final class Builds {
 
     private static volatile String backDim;
 
+    private static final long MAX_PASTE = 2_097_152L;
+
     private static void paste() throws ReflectiveOperationException {
         if (Tools.where != Tools.OWN) {
             Tools.note("Only works in your own world");
@@ -642,13 +648,20 @@ final class Builds {
             Tools.note(p == null ? "Pick a build first" : "Put the ghost down first");
             return;
         }
+        if (p.dim == null || p.dim != Edit.dim()) {
+            Tools.note("The ghost is in another dimension");
+            return;
+        }
+        if ((long) p.W * p.H * p.D > MAX_PASTE) {
+            Tools.note("This build is too big to paste instantly: at most 2,097,152 blocks. Use Auto build or Easy place");
+            return;
+        }
         Schem s = p.schem;
         Edit.Copy c = new Edit.Copy();
         c.w = p.W;
         c.h = p.H;
         c.d = p.D;
         c.states = new Object[p.W * p.H * p.D];
-        c.tags = new Object[c.states.length];
         for (int y = 0; y < s.h; y++)
             for (int z = 0; z < s.d; z++)
                 for (int x = 0; x < s.w; x++) {
@@ -657,7 +670,7 @@ final class Builds {
                     int[] q = place(p, x, z);
                     c.states[(y * p.D + q[1]) * p.W + q[0]] = p.states[v];
                 }
-        Edit.pasteBuild(Edit.dim(), new int[] {p.ox, p.oy, p.oz}, c);
+        Edit.pasteBuild(p.dim, new int[] {p.ox, p.oy, p.oz}, c);
         Tools.note("Building " + p.entry.name + ". WorldEdit Undo takes it back");
     }
 
@@ -703,7 +716,7 @@ final class Builds {
     static void clientStart(Object m) throws ReflectiveOperationException {
         Plan p = plan;
         if (p == null || !p.locked || !easy || Tools.where == Tools.NONE) return;
-        if (R.get(m, "screen") != null || R.get(m, "player") == null) return;
+        if (Tools.screen(m) || R.get(m, "player") == null) return;
         if (Edit.brushOn && Tools.where == Tools.OWN) return;
         Object options = R.get(m, "options");
         Object use = R.get(options, "keyUse");
@@ -750,7 +763,8 @@ final class Builds {
             Object st = Edit.stateAt(level, Edit.pack(x, y, z));
             int v = cellAt(p, x, y, z);
             boolean free = Edit.air(st) || R.b(R.call(st, "canBeReplaced"));
-            if (v > 0 && free && p.states[v] != null && !Edit.air(p.states[v])) return new int[] {x, y, z, v};
+            if (v > 0 && free && p.states[v] != null && !Edit.air(p.states[v]) && !occupied(player, x, y, z) && (Tools.where == Tools.OWN || !p.second[v]))
+                return new int[] {x, y, z, v};
             if (!free) return null;
         }
         return null;
@@ -866,7 +880,7 @@ final class Builds {
         for (int[] d : dirs) {
             int nx = x + d[0], ny = y + d[1], nz = z + d[2];
             Object ns = Edit.stateAt(level, Edit.pack(nx, ny, nz));
-            if (Edit.air(ns) || R.b(R.call(ns, "canBeReplaced"))) continue;
+            if (Edit.air(ns) || R.b(R.call(ns, "canBeReplaced")) || uses(ns)) continue;
             Object face = R.scall("net.minecraft.core.Direction", "getApproximateNearest", (double) -d[0], (double) -d[1], (double) -d[2]);
             Object hit = R.make("net.minecraft.world.phys.Vec3", nx + 0.5 - d[0] * 0.5, ny + 0.5 - d[1] * 0.5, nz + 0.5 - d[2] * 0.5);
             Object bhr = R.make("net.minecraft.world.phys.BlockHitResult", hit, face, Edit.pos(Edit.pack(nx, ny, nz)), Boolean.FALSE);
@@ -1126,7 +1140,7 @@ final class Builds {
     }
 
     private static void autoBuild(Object m, Plan p, Object player, int where) throws ReflectiveOperationException {
-        if (R.get(m, "screen") != null) return;
+        if (Tools.screen(m)) return;
         float rate = where == Tools.OWN ? speed : Math.min(6f, speed);
         budget = Math.min(budget + rate / 20.0, 2.0);
         if (budget < 1.0) return;
@@ -1152,9 +1166,9 @@ final class Builds {
                     if (d2 > reach * reach || d2 >= bestD) continue;
                     Object cur = Edit.stateAt(level, Edit.pack(x, y, z));
                     if (!(Edit.air(cur) || R.b(R.call(cur, "canBeReplaced")))) continue;
-                    if (where != Tools.OWN && (p.items[v] == null || !hotbar(p.items[v], false))) continue;
+                    if (occupied(player, x, y, z)) continue;
+                    if (where != Tools.OWN && (p.second[v] || p.items[v] == null || !hotbar(p.items[v], false))) continue;
                     if (where != Tools.OWN && !supported(level, x, y, z)) continue;
-                    if (where != Tools.OWN && occupied(player, x, y, z)) continue;
                     best = new int[] {x, y, z, v};
                     bestD = d2;
                 }
@@ -1166,9 +1180,25 @@ final class Builds {
         int[][] dirs = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
         for (int[] d : dirs) {
             Object ns = Edit.stateAt(level, Edit.pack(x + d[0], y + d[1], z + d[2]));
-            if (!Edit.air(ns) && !R.b(R.call(ns, "canBeReplaced"))) return true;
+            if (!Edit.air(ns) && !R.b(R.call(ns, "canBeReplaced")) && !uses(ns)) return true;
         }
         return false;
+    }
+
+    private static final java.util.Set<String> USE = java.util.Set.of("DoorBlock", "TrapDoorBlock", "FenceGateBlock", "ButtonBlock", "LeverBlock", "BedBlock",
+            "DiodeBlock", "NoteBlock", "BellBlock", "CakeBlock", "CandleCakeBlock", "CraftingTableBlock", "AnvilBlock", "GrindstoneBlock", "StonecutterBlock",
+            "LoomBlock", "CartographyTableBlock", "SmithingTableBlock", "RespawnAnchorBlock", "ComposterBlock", "AbstractCauldronBlock", "FlowerPotBlock",
+            "RedStoneWireBlock", "DragonEggBlock", "BaseEntityBlock");
+    private static final Map<Class<?>, Boolean> USES = new ConcurrentHashMap<>();
+
+    private static boolean uses(Object state) throws ReflectiveOperationException {
+        if (R.b(R.call(state, "hasBlockEntity"))) return true;
+        Object block = R.call(state, "getBlock");
+        return USES.computeIfAbsent(block.getClass(), k -> {
+            for (Class<?> c = k; c != null && c != Object.class; c = c.getSuperclass())
+                if (USE.contains(c.getSimpleName())) return true;
+            return false;
+        });
     }
 
     private static boolean occupied(Object player, int x, int y, int z) throws ReflectiveOperationException {

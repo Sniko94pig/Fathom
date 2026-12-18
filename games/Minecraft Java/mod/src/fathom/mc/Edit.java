@@ -49,6 +49,9 @@ final class Edit {
             return null;
         }
 
+        default void failed() {
+        }
+
         default String name() {
             return "";
         }
@@ -195,7 +198,19 @@ final class Edit {
         while (current != null) {
             Object dim = current.dim();
             Object level = dim == null ? R.call(server, "overworld") : R.call(server, "getLevel", dim);
-            boolean done = level == null || current.step(level, until);
+            boolean done;
+            try {
+                done = level == null || current.step(level, until);
+            } catch (Throwable t) {
+                Tools.problem(t);
+                try {
+                    current.failed();
+                } catch (Throwable ignored) {
+                }
+                Tools.note("That did not finish, see the menu log");
+                progress = "";
+                done = true;
+            }
             if (!done) return;
             current = JOBS.poll();
             if (System.nanoTime() > until) return;
@@ -397,11 +412,17 @@ final class Edit {
         }
 
         @Override
+        public void failed() {
+            if (undo.n > 0) push(undo);
+        }
+
+        @Override
         public boolean step(Object level, long until) throws ReflectiveOperationException {
             Writer w = new Writer(level, undo);
             int sx = hi[0] - lo[0] + 1, sz = hi[2] - lo[2] + 1;
             int k = 0;
             while (i < total) {
+                if ((++k & 255) == 0 && System.nanoTime() > until) break;
                 int x = (int) (i % sx), z = (int) ((i / sx) % sz), y = (int) (i / ((long) sx * sz));
                 i++;
                 int ax = lo[0] + x, ay = lo[1] + y, az = lo[2] + z;
@@ -411,12 +432,16 @@ final class Edit {
                 if (kind == 2 && !(edgeX || edgeZ || edgeY)) put = Fast.air;
                 long p = pack(ax, ay, az);
                 if (kind == 3) {
-                    Object cur = stateAt(level, p);
+                    Object bp = pos(p);
+                    if (!R.b(R.unwrap(() -> Fast.loaded.invoke(level, bp)))) {
+                        w.skipped++;
+                        continue;
+                    }
+                    Object cur = R.unwrap(() -> Fast.getState.invoke(level, bp));
                     if (!matches(cur, match)) continue;
                     if (keepProps) put = R.call(R.call(state, "getBlock"), "withPropertiesOf", cur);
                 }
                 w.put(p, put, null);
-                if ((++k & 255) == 0 && System.nanoTime() > until) break;
             }
             w.flush();
             if (i < total) {
@@ -484,7 +509,7 @@ final class Edit {
         final Copy out = new Copy();
         final boolean save;
         final String saveName;
-        long i;
+        long i, far;
         final long total;
 
         CopyJob(Object dim, int[] lo, int[] hi, boolean save, String saveName) {
@@ -511,14 +536,18 @@ final class Edit {
             Object access = R.unwrap(() -> Fast.access.invoke(level));
             int k = 0;
             while (i < total) {
+                if ((++k & 1023) == 0 && System.nanoTime() > until) break;
                 int idx = (int) i;
                 int x = idx % out.w, z = (idx / out.w) % out.d, y = idx / (out.w * out.d);
                 i++;
                 Object bp = pos(pack(lo[0] + x, lo[1] + y, lo[2] + z));
+                if (!R.b(R.unwrap(() -> Fast.loaded.invoke(level, bp)))) {
+                    far++;
+                    continue;
+                }
                 out.states[idx] = R.unwrap(() -> Fast.getState.invoke(level, bp));
                 Object be = R.unwrap(() -> Fast.getEntity.invoke(level, bp));
                 if (be != null) out.tags[idx] = R.unwrap(() -> Fast.save.invoke(be, access));
-                if ((++k & 1023) == 0 && System.nanoTime() > until) break;
             }
             if (i < total) {
                 progress = "Copy " + (int) (i * 100 / total) + "%";
@@ -527,7 +556,7 @@ final class Edit {
             if (save) Builds.saved(out, saveName);
             else {
                 clip = out;
-                Tools.note("Copied " + total + " blocks. Look where it should go and press Paste");
+                Tools.note("Copied " + (total - far) + " blocks" + (far > 0 ? " (" + far + " were too far away and left out)" : "") + ". Look where it should go and press Paste");
             }
             return true;
         }
@@ -547,8 +576,10 @@ final class Edit {
             JOBS.add(new CopyJob(dim(), b[0], b[1], true, name));
             return;
         }
-        Object level = R.get(Tools.mc, "level");
-        Fast.init();
+        if (reading != null) {
+            Tools.note("Still saving the last build, wait a moment");
+            return;
+        }
         Copy out = new Copy();
         int[] lo = b[0], hi = b[1];
         out.w = hi[0] - lo[0] + 1;
@@ -557,11 +588,51 @@ final class Edit {
         int total = out.w * out.h * out.d;
         out.states = new Object[total];
         out.tags = new Object[total];
-        for (int idx = 0; idx < total; idx++) {
-            int x = idx % out.w, z = (idx / out.w) % out.d, y = idx / (out.w * out.d);
-            out.states[idx] = stateAt(level, pack(lo[0] + x, lo[1] + y, lo[2] + z));
+        readLo = lo;
+        readName = name;
+        readDim = dim();
+        readAt = 0;
+        readFar = 0;
+        reading = out;
+    }
+
+    private static volatile Copy reading;
+    private static int[] readLo;
+    private static String readName;
+    private static Object readDim;
+    private static int readAt, readFar;
+
+    static void clientTick(Object level) throws ReflectiveOperationException {
+        Copy out = reading;
+        if (out == null) return;
+        if (level == null || dim() != readDim) {
+            reading = null;
+            Tools.note("Saving stopped because you left the world");
+            return;
         }
-        Builds.saved(out, name);
+        Fast.init();
+        long until = System.nanoTime() + 4_000_000L;
+        int total = out.states.length, k = 0;
+        int[] lo = readLo;
+        while (readAt < total) {
+            if ((++k & 255) == 0 && System.nanoTime() > until) break;
+            int idx = readAt++;
+            int x = idx % out.w, z = (idx / out.w) % out.d, y = idx / (out.w * out.d);
+            Object bp = pos(pack(lo[0] + x, lo[1] + y, lo[2] + z));
+            if (!R.b(R.unwrap(() -> Fast.loaded.invoke(level, bp)))) {
+                readFar++;
+                continue;
+            }
+            out.states[idx] = R.unwrap(() -> Fast.getState.invoke(level, bp));
+        }
+        if (readAt < total) {
+            progress = "Saving " + (int) ((long) readAt * 100 / total) + "%";
+            return;
+        }
+        reading = null;
+        progress = "";
+        if (readFar > 0) Tools.note(readFar + " blocks were too far away to see and were left out");
+        Builds.saved(out, readName);
     }
 
     static final class Paste implements Job {
@@ -588,6 +659,11 @@ final class Edit {
         }
 
         @Override
+        public void failed() {
+            if (undo.n > 0) push(undo);
+        }
+
+        @Override
         public boolean step(Object level, long until) throws ReflectiveOperationException {
             Writer w = new Writer(level, undo);
             int k = 0;
@@ -597,7 +673,7 @@ final class Edit {
                 Object s = c.states[idx];
                 if (s == null) continue;
                 int x = idx % c.w, z = (idx / c.w) % c.d, y = idx / (c.w * c.d);
-                w.put(pack(at[0] + x, at[1] + y, at[2] + z), s, c.tags[idx]);
+                w.put(pack(at[0] + x, at[1] + y, at[2] + z), s, c.tags == null ? null : c.tags[idx]);
                 if ((++k & 255) == 0 && System.nanoTime() > until) break;
             }
             w.flush();
@@ -675,8 +751,8 @@ final class Edit {
                 Writer w = new Writer(level, null);
                 int k = 0;
                 while (i >= 0) {
-                    w.put(c.pos[i], c.state[i], c.tag[i]);
-                    i--;
+                    int at = i--;
+                    w.put(c.pos[at], c.state[at], c.tag[at]);
                     if ((++k & 255) == 0 && System.nanoTime() > until) break;
                 }
                 w.flush();
@@ -700,7 +776,7 @@ final class Edit {
         boolean own = Tools.where == Tools.OWN;
         Object options = R.get(m, "options");
         Object use = R.get(options, "keyUse");
-        boolean screen = R.get(m, "screen") != null;
+        boolean screen = Tools.screen(m);
         boolean down = R.b(R.call(use, "isDown"));
         if (!brushOn || !own || screen || R.get(m, "player") == null) {
             holding = false;
@@ -850,5 +926,6 @@ final class Edit {
 
     static void left() {
         holding = false;
+        reading = null;
     }
 }

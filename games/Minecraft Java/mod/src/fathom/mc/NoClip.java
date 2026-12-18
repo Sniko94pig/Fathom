@@ -54,17 +54,18 @@ final class NoClip {
     }
 
     private static void stop(Object mc, Object player) throws ReflectiveOperationException {
-        active = false;
         if (player != null) {
+            landing = 600;
+            grounded = 0;
+            lift = true;
+            active = false;
             Object input = R.get(player, "input");
             Class<?> ours = Hooks.inputClass();
             if (ours != null && input != null && input.getClass() == ours)
                 R.set(player, "input", R.make("net.minecraft.client.player.KeyboardInput", R.get(mc, "options")));
             R.set(player, "noPhysics", false);
-            landing = 600;
-            grounded = 0;
-            lift = true;
         } else {
+            active = false;
             who = null;
         }
         if (cullSaved) {

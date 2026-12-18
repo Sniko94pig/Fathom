@@ -120,6 +120,32 @@ final class Items {
         return R.call(item, "getDefaultInstance");
     }
 
+    static Object toTag(Object stack) throws ReflectiveOperationException {
+        Object level = R.get(Tools.mc, "level");
+        if (level == null) return null;
+        Object ops = R.call(R.call(level, "registryAccess"), "createSerializationContext", R.sget("net.minecraft.nbt.NbtOps", "INSTANCE"));
+        Object codec = R.sget("net.minecraft.world.item.ItemStack", "CODEC");
+        Object r = R.call(R.call(codec, "encodeStart", ops, stack), "result");
+        return ((java.util.Optional<?>) r).orElse(null);
+    }
+
+    static Object fromTag(Object tag, Object server) throws ReflectiveOperationException {
+        if (tag == null) return null;
+        Object ops = R.call(R.call(server, "registryAccess"), "createSerializationContext", R.sget("net.minecraft.nbt.NbtOps", "INSTANCE"));
+        Object codec = R.sget("net.minecraft.world.item.ItemStack", "CODEC");
+        Object r = R.call(R.call(codec, "parse", ops, tag), "result");
+        return ((java.util.Optional<?>) r).orElse(null);
+    }
+
+    private static int count(Object inv, Object item) throws ReflectiveOperationException {
+        int size = R.i(R.call(inv, "getContainerSize")), c = 0;
+        for (int i = 0; i < size; i++) {
+            Object st = R.call(inv, "getItem", i);
+            if (R.call(st, "getItem") == item) c += R.i(R.call(st, "getCount"));
+        }
+        return c;
+    }
+
     static void add(String id, int amount) throws ReflectiveOperationException {
         Object t = template(id);
         if (t == null) {
@@ -132,23 +158,35 @@ final class Items {
             Object server = Tools.server();
             Object id2 = R.call(R.get(Tools.mc, "player"), "getUUID");
             if (server == null) return;
+            Object tag = toTag(R.call(t, "copyWithCount", 1));
+            if (tag == null) {
+                Tools.note("Could not add " + name);
+                return;
+            }
             Runnable job = () -> {
                 try {
                     Object sp = R.call(R.call(server, "getPlayerList"), "getPlayer", id2);
                     if (sp == null) return;
+                    Object base = fromTag(tag, server);
+                    if (base == null) {
+                        Tools.note("Could not add " + name);
+                        return;
+                    }
                     Object inv = R.call(sp, "getInventory");
-                    int max = Math.max(1, R.i(R.call(t, "getMaxStackSize")));
+                    Object item = R.call(base, "getItem");
+                    int before = count(inv, item);
+                    int max = Math.max(1, R.i(R.call(base, "getMaxStackSize")));
                     int left = n;
                     while (left > 0) {
                         int c = Math.min(max, left);
-                        Object stack = R.call(t, "copyWithCount", c);
-                        R.call(inv, "add", stack);
-                        int rest = R.i(R.call(stack, "getCount"));
-                        left -= c - rest;
-                        if (rest > 0) break;
+                        Object stack = R.call(base, "copyWithCount", c);
+                        if (!R.b(R.call(inv, "add", stack))) break;
+                        left -= c;
                     }
+                    int added = Math.max(0, count(inv, item) - before);
                     R.call(R.get(sp, "containerMenu"), "broadcastChanges");
-                    if (left > 0) Tools.note("Your inventory is full: added " + (n - left) + " x " + name);
+                    if (added == 0) Tools.note("Your inventory is full");
+                    else if (added < n) Tools.note("Your inventory is full: added " + added + " x " + name);
                     else Tools.note("Added " + n + " x " + name);
                 } catch (Throwable e) {
                     Tools.problem(e);
@@ -212,15 +250,25 @@ final class Items {
         Object server = Tools.server();
         Object who = R.call(R.get(Tools.mc, "player"), "getUUID");
         if (server == null) return;
+        Object tag = toTag(R.call(t, "copyWithCount", 1));
+        if (tag == null) {
+            Tools.note("Could not drop " + name);
+            return;
+        }
         Runnable job = () -> {
             try {
                 Object sp = R.call(R.call(server, "getPlayerList"), "getPlayer", who);
                 if (sp == null) return;
-                int max = Math.max(1, R.i(R.call(t, "getMaxStackSize")));
+                Object base = fromTag(tag, server);
+                if (base == null) {
+                    Tools.note("Could not drop " + name);
+                    return;
+                }
+                int max = Math.max(1, R.i(R.call(base, "getMaxStackSize")));
                 int left = n;
                 while (left > 0) {
                     int c = Math.min(max, left);
-                    R.call(sp, "drop", R.call(t, "copyWithCount", c), Boolean.FALSE, Boolean.FALSE);
+                    R.call(sp, "drop", R.call(base, "copyWithCount", c), Boolean.FALSE, Boolean.FALSE);
                     left -= c;
                 }
                 Tools.note("Dropped " + n + " x " + name);
