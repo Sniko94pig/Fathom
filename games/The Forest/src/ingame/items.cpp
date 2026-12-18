@@ -30,6 +30,7 @@ un::Fn invAdd("TheForest.Items.Inventory.PlayerInventory", "AddItem",
               {"System.Int32", "System.Int32", "System.Boolean", "System.Boolean", "TheForest.Items.Inventory.ItemProperties"});
 un::Fn invViews("TheForest.Items.Inventory.PlayerInventory", "get_InventoryItemViewsCache", 0);
 un::Fn invWoosh("TheForest.Items.Inventory.PlayerInventory", "set_SkipNextAddItemWoosh", 1);
+un::Fn invWeight("TheForest.Items.Inventory.PlayerInventory", "RefreshCurrentWeight", 0);
 un::Fd rdInstance("TheForest.Items.Craft.ReceipeDatabase", "_instance");
 un::Fd rdList("TheForest.Items.Craft.ReceipeDatabase", "_receipes");
 un::Fd rcType("TheForest.Items.Craft.Receipe", "_type");
@@ -290,20 +291,25 @@ int ToId(const core::Item& it) {
     }
 }
 
-bool AddToInventory(Object* inv, int id, int amount) {
-    if (!inv || !invAdd.ok()) return false;
-    uint8_t yes = 1, no = 0;
-    if (invWoosh.ok()) invWoosh.Call(inv, {&yes});
-    void* props = nullptr;
-    bool ok = false;
-    Object* r = invAdd.Call(inv, {&id, &amount, &yes, &no, props}, &ok);
-    return ok && mono::Result<uint8_t>(r, 0) != 0;
-}
-
 int AmountOf(Object* inv, int id) {
     if (!inv || !invAmount.ok()) return 0;
     uint8_t no = 0;
     return invAmount.Val<int>(inv, {&id, &no}, 0);
+}
+
+bool AddToInventory(Object* inv, int id, int amount) {
+    if (!inv || !invAdd.ok()) return false;
+    uint8_t yes = 1;
+    if (invWoosh.ok()) invWoosh.Call(inv, {&yes});
+    void* props = nullptr;
+    int before = AmountOf(inv, id);
+    bool ok = false;
+    invAdd.Call(inv, {&id, &amount, &yes, &yes, props}, &ok);
+    return ok && AmountOf(inv, id) > before;
+}
+
+void RefreshWeight(Object* inv) {
+    if (inv && invWeight.ok()) invWeight.Call(inv);
 }
 
 bool RemoveFrom(Object* inv, int id, int amount) {
@@ -656,11 +662,13 @@ void Tick(const Ctx& c) {
     for (const Request& r : todo) {
         if (r.where == Where::Inventory) {
             int amount = std::clamp(r.amount, 1, 500);
-            if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("No room for that in your inventory");
+            if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("You already have the most of that you can carry");
+            RefreshWeight(c.w->inventory);
         } else if (r.where == Where::Craft) {
             auto it = perCraft.find(r.id);
             int amount = std::clamp(r.amount, 1, 50) * (it == perCraft.end() ? 1 : it->second);
-            if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("No room for that in your inventory");
+            if (!AddToInventory(c.w->inventory, r.id, amount)) c.Note("You already have the most of that you can carry");
+            RefreshWeight(c.w->inventory);
         } else if (r.where == Where::Remove) {
             int have = AmountOf(c.w->inventory, r.id);
             if (have <= 0)
@@ -716,7 +724,8 @@ void Tick(const Ctx& c) {
         if (pendingAll.empty()) {
             nextOwned = 0;
             std::string msg = "Added " + std::to_string(allAdded) + " items";
-            if (allFailed > 0) msg += ", " + std::to_string(allFailed) + " had no room";
+            if (allFailed > 0) msg += ", " + std::to_string(allFailed) + " were already full";
+            RefreshWeight(c.w->inventory);
             c.Note(msg);
         }
     }
@@ -753,13 +762,19 @@ void Action(const std::string& id, const Ctx& c) {
         }
         allAdded = allFailed = 0;
         for (const Entry& e : entries)
-            if (e.inventory) pendingAll.push_back({e.id, std::clamp(e.max, 1, 100), e.max > 0});
+            if (e.inventory) pendingAll.push_back({e.id, e.max > 0 ? 100000 : 100, e.max > 0});
         if (pendingAll.empty()) c.Note("No items found");
         return;
     }
     int kinds = ClearInventory(c.w->inventory);
     nextOwned = 0;
-    c.Note(kinds > 0 ? "Removed " + std::to_string(kinds) + " kinds of items" : "Your inventory is already empty");
+    RefreshWeight(c.w->inventory);
+    std::string msg = kinds > 0 ? "Removed " + std::to_string(kinds) + " kinds of items" : "Your inventory is already empty";
+    if (c.on("item_hack")) {
+        tf::TurnOff("item_hack");
+        msg += ". Item hack is now off, so you see your real inventory";
+    }
+    c.Note(msg);
 }
 
 void Wire(core::Model& m, std::mutex& lock) {

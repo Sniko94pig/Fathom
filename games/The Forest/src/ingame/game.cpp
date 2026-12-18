@@ -87,6 +87,7 @@ World world;
 std::mutex qLock;
 std::vector<Job> queued;
 std::vector<std::string> notes;
+std::vector<std::string> offs;
 
 std::atomic<int> stop{0};
 std::atomic<int> ticking{0};
@@ -265,6 +266,13 @@ void TakeSnap() {
     model->session = world.session;
     model->guestCheats = true;
     ApplyRows();
+    std::vector<std::string> off;
+    {
+        std::lock_guard<std::mutex> q(qLock);
+        off.swap(offs);
+    }
+    for (const std::string& id : off)
+        if (Feature* f = model->find(id)) core::SetFeature(*model, *f, false);
     for (const Feature& f : model->features) {
         bool live = f.available && !f.building;
         if (f.kind == Kind::Toggle) snap.on[f.id] = live && f.on;
@@ -731,6 +739,11 @@ void Ctx::Note(const std::string& text) const { tf::Note(text); }
 void Note(const std::string& text) {
     std::lock_guard<std::mutex> g(qLock);
     if (notes.size() < 32) notes.push_back(text);
+}
+
+void TurnOff(const std::string& id) {
+    std::lock_guard<std::mutex> g(qLock);
+    if (offs.size() < 32) offs.push_back(id);
 }
 
 const std::wstring& Folder() { return folder; }

@@ -56,6 +56,7 @@ struct Ctx {
 };
 
 void Note(const std::string& text);
+void TurnOff(const std::string& id);
 const std::wstring& Folder();
 bool MenuOpen();
 
