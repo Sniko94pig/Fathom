@@ -136,6 +136,7 @@ double nextWear = 0;
 std::vector<un::Hold> propPrefabs;
 std::vector<un::Hold> propNet;
 std::vector<int> propNetId;
+std::vector<bool> propLocalOk;
 std::vector<core::Item> props;
 bool propsListed = false;
 int propsRev = 0;
@@ -454,6 +455,7 @@ bool BuildProps() {
     }
     propNet.clear();
     propNetId.clear();
+    propLocalOk.clear();
     LOG("props listed: %d", (int)props.size());
     return !props.empty();
 }
@@ -485,7 +487,9 @@ Object* NetPrefab(Object* prefab, int& id) {
 void ClassifyProps() {
     propNet.clear();
     propNetId.clear();
-    int shared = 0;
+    propLocalOk.clear();
+    un::Class* ciCls = un::Cls("CoopInstantiate");
+    int shared = 0, hidden = 0;
     for (const un::Hold& h : propPrefabs) {
         int id = -1;
         Object* net = NetPrefab(h.get(), id);
@@ -493,10 +497,15 @@ void ClassifyProps() {
         keep.set(net);
         propNet.push_back(std::move(keep));
         propNetId.push_back(net ? id : -1);
+        bool spawner = !net && ciCls && un::Alive(h.get()) && !un::ComponentsInChildren(h.get(), ciCls, true).empty();
+        propLocalOk.push_back(!spawner);
         if (net) ++shared;
+        if (spawner) ++hidden;
     }
-    LOG("props in co-op: %d of %d show for every player", shared, (int)propPrefabs.size());
+    LOG("props in co-op: %d of %d show for every player, %d left out", shared, (int)propPrefabs.size(), hidden);
 }
+
+bool LocalOk(int index) { return index < 0 || index >= (int)propLocalOk.size() || propLocalOk[(size_t)index]; }
 
 bool Shared(int index) { return index >= 0 && index < (int)propNetId.size() && propNetId[(size_t)index] >= 0; }
 
@@ -619,6 +628,13 @@ void Tick(const Ctx& c) {
         clothesListed = BuildClothes();
     }
     bool solo = c.w->session == core::Session::Solo;
+    if (propsListed && c.menuOpen && !propPrefabs.empty() && !un::Alive(propPrefabs[0].get())) {
+        propsListed = false;
+        propTries = 0;
+        nextPropTry = 0;
+    }
+    bool propAsked = false;
+    for (const Request& r : todo) propAsked = propAsked || r.where == Where::Prop;
     if (c.menuOpen && !propsListed && propTries < 3 && c.now >= nextPropTry) {
         ++propTries;
         nextPropTry = c.now + 5.0;
@@ -628,7 +644,7 @@ void Tick(const Ctx& c) {
             classFor = core::Session::Solo;
         }
     }
-    if (c.menuOpen && propsListed && !solo && classFor != c.w->session) {
+    if ((c.menuOpen || propAsked) && propsListed && !solo && classFor != c.w->session) {
         ClassifyProps();
         classFor = c.w->session;
         ++propsRev;
@@ -683,6 +699,8 @@ void Tick(const Ctx& c) {
                     c.Note("That prop can't be spawned right now");
                 }
             }
+        } else if (!solo && !LocalOk(index)) {
+            c.Note("That prop can't be spawned in co-op");
         } else {
             nextProp = c.now + 0.1;
             SpawnProp(*c.w, index, slot++);
@@ -827,9 +845,12 @@ void Publish(core::Model& m, const tf::World& w) {
         bool coop = w.session != core::Session::Solo;
         for (core::ListPage& lp : m.lists) {
             if (lp.page != kPropsPage) continue;
-            lp.items = props;
-            if (coop)
-                for (size_t i = 0; i < lp.items.size(); ++i) lp.items[i].desc = Shared((int)i) ? kEveryone : kOnlyYou;
+            lp.items.clear();
+            for (size_t i = 0; i < props.size(); ++i) {
+                if (coop && !Shared((int)i) && !LocalOk((int)i)) continue;
+                lp.items.push_back(props[i]);
+                if (coop) lp.items.back().desc = Shared((int)i) ? kEveryone : kOnlyYou;
+            }
         }
         propsShownRev = propsRev;
         propsFor = w.session;
