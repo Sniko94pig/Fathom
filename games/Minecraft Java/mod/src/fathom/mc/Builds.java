@@ -408,11 +408,22 @@ final class Builds {
             if (name == null || name.isEmpty()) continue;
             Object st = state(name, s.dataVersion, current);
             if (st == null) unknown++;
+            else if ("Bedrock structure".equals(s.format)) st = keep(st);
             p.base[i] = st;
         }
         p.unknown = unknown;
         orient(p);
         p.colors = colorsOf(p);
+    }
+
+    private static Object keep(Object st) {
+        try {
+            Object def = R.call(R.call(st, "getBlock"), "getStateDefinition");
+            Object prop = R.call(def, "getProperty", "persistent");
+            if (prop != null && R.is(prop, "net.minecraft.world.level.block.state.properties.BooleanProperty")) return R.call(st, "setValue", prop, Boolean.TRUE);
+        } catch (Throwable ignored) {
+        }
+        return st;
     }
 
     private static int currentVersion() {

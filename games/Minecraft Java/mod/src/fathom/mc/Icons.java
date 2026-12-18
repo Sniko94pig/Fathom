@@ -82,7 +82,7 @@ final class Icons {
         this.src = src;
     }
 
-    int[] item(String itemId) {
+    synchronized int[] item(String itemId) {
         try {
             return renderItem(itemId);
         } catch (RuntimeException e) {
@@ -91,7 +91,7 @@ final class Icons {
         }
     }
 
-    int blockColor(String blockId) {
+    synchronized int blockColor(String blockId) {
         try {
             if (blockId == null || blockId.isEmpty()) return 0;
             String id = blockId;
