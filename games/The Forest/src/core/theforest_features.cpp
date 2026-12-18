@@ -158,6 +158,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, World, "Weather", "no_rain", "No rain", "It never rains");
     Slider(m, World, "Game", "game_speed", "Game speed", "Everything in the game runs faster or slower", 0.25f, 4.0f, 1.0f);
     Action(m, World, "Game", "save_game", "Save game", "Opens the game's save slots wherever you are, even without a shelter", "Save");
+    Action(m, World, "Game", "instant_save", "Instant save", "Saves right away over the save slot you loaded, without the slot screen. As a guest it saves your character. Your saves are backed up once first", "Save");
     Toggle(m, World, "Camera", "free_cam", "Free cam", "Fly the camera away from your body. W A S D to move, Space up, Ctrl down, Shift faster. Your body stays put");
     Toggle(m, World, "Camera", "no_underwater_blur", "No underwater blur", "Clear view underwater");
     Toggle(m, World, "Fire", "infinite_fire", "Infinite fire", "Lit fires never burn out");
@@ -209,9 +210,8 @@ void BuildFeatures(Model& m) {
     Action(m, Spawner, "Map", "teleport_home", "Teleport to home", "Pick one of your shelters, cabins or tree houses to go there", "Open");
     Action(m, Spawner, "Items", "remove_items", "Remove items", "Pick an item in your inventory and how many to take away", "Open");
     Action(m, Spawner, "Items", "clear_inventory", "Clear inventory", "Removes every item you carry. Story items stay", "Apply");
-    Action(m, Spawner, "Props", "spawn_props", "Spawn props", "Place props like suitcases, crates and bones in front of you. Warning: in co-op some props show up for every player and can stay in the host's world. Each prop says who sees it", "Open");
-    Action(m, Spawner, "Creatures", "creature_spawner", "Spawn enemies and animals", "Pick a cannibal, mutant, family or animal to spawn in front of you. Warning: as a guest, enemies are only statues that can't move or fight, and every player sees them until you remove them. Rabbits come alive for guests too", "Open");
-    Action(m, Spawner, "Creatures", "remove_statues", "Remove enemy statues", "As a guest, removes the enemy statues you spawned", "Remove");
+    Action(m, Spawner, "Creatures", "creature_spawner", "Spawn enemies and animals", "Pick a cannibal, mutant, family or animal to spawn in front of you. Warning: as a guest, enemies are only props. They can't move or fight, every player sees them, and they could break the other players' game. Rabbits come alive for guests too", "Open");
+    Action(m, Spawner, "Creatures", "remove_statues", "Remove enemy props", "As a guest, removes the enemy props you spawned", "Remove");
 
     for (const char* id : {"add_items", "spawner", "creature_spawner", "map"})
         if (Feature* f = m.find(id)) f->page = id;
@@ -219,7 +219,6 @@ void BuildFeatures(Model& m) {
     if (Feature* f = m.find("player_list")) f->page = "list_players";
     if (Feature* f = m.find("remove_items")) f->page = "list_remove";
     if (Feature* f = m.find("clothing")) f->page = "list_clothing";
-    if (Feature* f = m.find("spawn_props")) f->page = "list_props";
     if (Feature* f = m.find("clear_inventory")) f->confirm = true;
     if (Feature* f = m.find("add_all_items")) f->confirm = true;
     if (Feature* f = m.find("teleport_home")) f->page = "list_homes";
@@ -228,7 +227,7 @@ void BuildFeatures(Model& m) {
             f->counts = false;
             f->step = 1.0f;
         }
-    for (const char* id : {"remove_items", "clear_inventory", "spawn_props", "crosshair", "crosshair_size", "crosshair_opacity", "clothing"})
+    for (const char* id : {"remove_items", "clear_inventory", "crosshair", "crosshair_size", "crosshair_opacity", "clothing"})
         if (Feature* f = m.find(id)) f->building = false;
     for (const char* id : {"plant_aloe", "plant_coneflower", "plant_blueberry", "grow_garden", "cut_trees", "regrow_trees", "kill_end_boss"})
         if (Feature* f = m.find(id)) f->confirm = true;
@@ -252,7 +251,7 @@ void BuildFeatures(Model& m) {
                            "restore_lung", "restore_temperature", "unbreakable_armor", "unlimited_battery", "unlimited_chainsaw_fuel",
                            "unlimited_hairspray", "noclip", "fly", "fly_speed", "no_fall_damage", "unlimited_jumps", "walk_speed",
                            "run_speed", "swim_speed", "jump_height", "time_hour", "set_time", "freeze_time", "day_speed",
-                           "start_rain", "stop_rain", "no_rain", "game_speed", "save_game", "add_items", "spawner", "map",
+                           "start_rain", "stop_rain", "no_rain", "game_speed", "save_game", "instant_save", "add_items", "spawner", "map",
                            "unlimited_ammo", "no_reload", "fire_rate", "weapon_damage", "one_hit_kill", "block_every_hit", "enemy_range",
                            "kill_in_range", "dismember_in_range", "knockdown_in_range", "invisibility", "free_building", "free_crafting",
                            "fill_blueprints", "one_hit_trees"})

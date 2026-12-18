@@ -21,7 +21,7 @@ using un::Vec3;
 
 const char* const kPlayerPage = "list_players";
 const char* const kHostSpawn = "Only the host can spawn this";
-const char* const kStatueNote = "Warning: as a guest this is only a statue. It can't move, attack or be hurt, and every player sees it until you remove it";
+const char* const kStatueNote = "Warning: as a guest this is only a prop. It can't move or fight, every player sees it, and it could break the other players' game";
 
 un::Fd scMutants("TheForest.Utils.Scene", "MutantControler");
 un::Fd scTracker("TheForest.Utils.Scene", "SceneTracker");
@@ -1012,7 +1012,7 @@ void QueueStatues(const Ctx& c, const std::string& id, int amount) {
         else if (k.pale) look = "pale";
         AddStatues(female ? kNetFemale : kNetMale, look, n, slot);
     }
-    if (Flag(lpInCaves)) c.Note("Statues show up where you stand, also in caves");
+    if (Flag(lpInCaves)) c.Note("Enemy props show up where you stand, also in caves");
 }
 
 Vec3 StatueSpot(const Ctx& c, int slot, Quat& rot) {
@@ -1091,12 +1091,12 @@ void StatueWork(const Ctx& c) {
     }
     if (PruneStatues() >= kStatueMax) {
         statueQueue.clear();
-        c.Note("You have " + std::to_string(kStatueMax) + " statues already. Remove some first");
+        c.Note("You have " + std::to_string(kStatueMax) + " enemy props already. Remove some first");
         return;
     }
     if (!UnderCap(statueTimes, c.now, 1, kStatuePerMinute)) {
         statueQueue.clear();
-        c.Note("That is a lot of statues at once. Wait a minute, then try again");
+        c.Note("That is a lot of enemy props at once. Wait a minute, then try again");
         return;
     }
     StatueReq r = statueQueue.front();
@@ -1120,8 +1120,8 @@ void RemoveStatues(const Ctx* c) {
     statues.clear();
     statueQueue.clear();
     if (!c) return;
-    if (removed == 0) c->Note(c->guest() ? "You have no statues to remove" : "Only guests make statues. As host, use Kill all enemies");
-    else c->Note(std::to_string(removed) + (removed == 1 ? " statue removed" : " statues removed"));
+    if (removed == 0) c->Note(c->guest() ? "You have no enemy props to remove" : "Only guests make enemy props. As host, use Kill all enemies");
+    else c->Note(std::to_string(removed) + (removed == 1 ? " enemy prop removed" : " enemy props removed"));
 }
 
 bool SpawnAnimal(const Ctx& c, const AnimalKind& a, int slot) {

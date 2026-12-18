@@ -41,6 +41,12 @@ un::Fn spawnItem("TheForest.Items.Utils.ItemUtils", "SpawnItem", {"System.Int32"
 un::Fn invView("TheForest.Items.Inventory.PlayerInventory", "get_CurrentView", 0);
 un::Fn invAmount("TheForest.Items.Inventory.PlayerInventory", "AmountOfNF", {"System.Int32", "System.Boolean"});
 un::Fn invRemove("TheForest.Items.Inventory.PlayerInventory", "RemoveItemNF", {"System.Int32", "System.Int32", "System.Boolean", "System.Boolean"});
+un::Fn invInSlot("TheForest.Items.Inventory.PlayerInventory", "HasInSlot", {"TheForest.Items.Item/EquipmentSlot", "System.Int32"});
+un::Fn invToggleView("TheForest.Items.Inventory.PlayerInventory", "ToggleInventoryItemView",
+                     {"System.Int32", "System.Boolean", "TheForest.Items.Inventory.ItemProperties"});
+un::Fn invGetFilter("TheForest.Items.Inventory.PlayerInventory", "get_ItemFilter", 0);
+un::Fn invLogs("TheForest.Items.Inventory.PlayerInventory", "get_Logs", 0);
+un::Fd lcItemId("TheForest.Items.Special.LogControler", "_logItemId");
 un::Fd cdInstance("TheForest.Player.Clothing.ClothingItemDatabase", "_instance");
 un::Fn cdItems("TheForest.Player.Clothing.ClothingItemDatabase", "get_Items", 0);
 un::Fn cdById("TheForest.Player.Clothing.ClothingItemDatabase", "ClothingItemById", {"System.Int32"});
@@ -54,27 +60,8 @@ un::Fd pcWorn("TheForest.Player.Clothing.PlayerClothing", "_wornClothingItems");
 un::Fn pcAdd("TheForest.Player.Clothing.PlayerClothing", "AddClothingOutfit", 2);
 un::Fn pcRefresh("TheForest.Player.Clothing.PlayerClothing", "RefreshVisibleClothing", 0);
 un::Fn psArms("PlayerStats", "CheckArmsStart", 0);
-un::Fn resFindAll("UnityEngine.Resources", "FindObjectsOfTypeAll", {"System.Type"});
-un::Fn objInstantiate("UnityEngine.Object", "Instantiate", {"UnityEngine.Object", "UnityEngine.Vector3", "UnityEngine.Quaternion"});
-un::Fn physRay("UnityEngine.Physics", "Raycast",
-               {"UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32",
-                "UnityEngine.QueryTriggerInteraction"});
-un::Fd gzDefs("GreebleZone", "GreebleDefinitions");
-un::Fd gdPrefab("GreebleDefinition", "Prefab");
-un::Fd ciInMp("CoopInstantiate", "InMP");
-un::Fd ciPrefab("CoopInstantiate", "Prefab");
-un::Fn beGetPrefabId("BoltEntity", "get_prefabId", 0);
-un::Fn pdFind("Bolt.PrefabDatabase", "Find", {"Bolt.PrefabId"});
-un::Fn boltInstantiate("BoltNetwork", "Instantiate", {"UnityEngine.GameObject", "UnityEngine.Vector3", "UnityEngine.Quaternion"});
-un::Fn diCreate("DropItem", "Create", {"Bolt.GlobalTargets"});
-un::Fn diPrefab("DropItem", "set_PrefabId", 1);
-un::Fn diPos("DropItem", "set_Position", 1);
-un::Fn diRot("DropItem", "set_Rotation", 1);
-un::Fn diAvoid("DropItem", "set_AvoidImpacts", 1);
-un::Fn evSend("Bolt.Event", "Send", 0);
 
 const int kStory = 1024;
-const int kNetPerMinute = 30;
 
 struct Entry {
     int id = 0;
@@ -85,7 +72,7 @@ struct Entry {
     int max = 0;
 };
 
-enum class Where { Inventory, World, Craft, Remove, Wear, Prop };
+enum class Where { Inventory, World, Craft, Remove, Wear };
 
 struct Request {
     Where where = Where::Inventory;
@@ -96,18 +83,6 @@ struct Request {
 const char* const kRecipePage = "list_recipes";
 const char* const kRemovePage = "list_remove";
 const char* const kClothingPage = "list_clothing";
-const char* const kPropsPage = "list_props";
-const char* const kEveryone = "Warning: every player in the game sees this one, and it can stay in the host's world";
-const char* const kOnlyYou = "Only you see this one. The other players don't";
-
-struct Hit {
-    Vec3 point, normal;
-    int face = 0;
-    float distance = 0;
-    float uv[2] = {0, 0};
-    void* collider = nullptr;
-    char pad[16] = {};
-};
 
 core::Model* model = nullptr;
 std::mutex qLock;
@@ -133,23 +108,11 @@ int clothesTries = 0;
 double nextClothes = 0;
 int pendingWear = -1;
 double nextWear = 0;
-std::vector<un::Hold> propPrefabs;
-std::vector<un::Hold> propNet;
-std::vector<int> propNetId;
-std::vector<bool> propLocalOk;
-std::vector<core::Item> props;
-bool propsListed = false;
-int propsRev = 0;
-int propsShownRev = -1;
-core::Session propsFor = core::Session::Solo;
-core::Session classFor = core::Session::Solo;
-std::deque<double> netTimes;
-int propTries = 0;
-double nextPropTry = 0;
-std::deque<int> pendingProps;
 std::deque<std::tuple<int, int, bool>> pendingAll;
 int allAdded = 0, allFailed = 0;
-double nextProp = 0;
+int clearStage = 0;
+double clearSince = 0;
+bool clearHack = false;
 std::atomic<bool> hud{false};
 
 std::string Pretty(const std::string& raw) {
@@ -335,13 +298,35 @@ void RefreshOwned(Object* inv) {
     ownedDirty = true;
 }
 
+bool InHand(Object* inv, int id) {
+    if (!invInSlot.ok()) return false;
+    for (int slot = 0; slot < 2; ++slot)
+        if (invInSlot.Bool(inv, {&slot, &id})) return true;
+    return false;
+}
+
 int ClearInventory(Object* inv) {
     int kinds = 0;
+    Object* logs = invLogs.ok() ? invLogs.Call(inv) : nullptr;
+    int logId = un::Alive(logs) ? lcItemId.Get<int>(logs, -1) : -1;
     for (const Entry& e : entries) {
-        if (!e.inventory) continue;
+        if (!e.inventory || e.id == logId) continue;
         int have = AmountOf(inv, e.id);
         if (have > 0 && RemoveFrom(inv, e.id, have)) ++kinds;
+        if (InHand(inv, e.id) && invRemove.ok()) {
+            int id = e.id, one = 1;
+            uint8_t yes = 1, no = 0;
+            invRemove.Call(inv, {&id, &one, &yes, &no});
+        }
     }
+    if (invToggleView.ok())
+        for (const Entry& e : entries) {
+            if (!e.inventory || e.id == logId) continue;
+            int id = e.id;
+            uint8_t no = 0;
+            void* props = nullptr;
+            invToggleView.Call(inv, {&id, &no, props});
+        }
     return kinds;
 }
 
@@ -417,156 +402,6 @@ bool Wear(const tf::World& w, int id) {
     return true;
 }
 
-bool BuildProps() {
-    un::Class* zc = un::Cls("GreebleZone");
-    Object* type = zc ? un::TypeOf(zc) : nullptr;
-    Object* arr = type && resFindAll.ok() ? resFindAll.Call(nullptr, {type}) : nullptr;
-    if (!arr) return false;
-    std::vector<std::pair<std::string, Object*>> found;
-    std::unordered_set<int> seenIds;
-    std::unordered_map<std::string, int> seenNames;
-    size_t n = mono::Length(arr);
-    for (size_t i = 0; i < n && i < 40000 && found.size() < 300; ++i) {
-        Object* zone = mono::At(arr, i);
-        if (!zone) continue;
-        Object* defs = gzDefs.Ref(zone);
-        size_t dn = mono::Length(defs);
-        for (size_t d = 0; defs && d < dn && d < 64; ++d) {
-            Object* def = mono::At(defs, d);
-            Object* prefab = def ? gdPrefab.Ref(def) : nullptr;
-            if (!un::Alive(prefab) || !seenIds.insert(un::InstanceId(prefab)).second) continue;
-            std::string name = Pretty(un::Name(prefab));
-            if (name.empty()) continue;
-            int& count = seenNames[name];
-            if (++count > 1) name += " (" + std::to_string(count) + ")";
-            found.push_back({name, prefab});
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    propPrefabs.clear();
-    props.clear();
-    for (auto& f : found) {
-        un::Hold h;
-        h.set(f.second);
-        core::Item item;
-        item.id = "p" + std::to_string(propPrefabs.size());
-        item.name = f.first;
-        props.push_back(std::move(item));
-        propPrefabs.push_back(std::move(h));
-    }
-    propNet.clear();
-    propNetId.clear();
-    propLocalOk.clear();
-    LOG("props listed: %d", (int)props.size());
-    return !props.empty();
-}
-
-Object* NetPrefab(Object* prefab, int& id) {
-    id = -1;
-    un::Class* beCls = un::Cls("BoltEntity");
-    if (!beCls || !beGetPrefabId.ok() || !pdFind.ok() || !un::Alive(prefab)) return nullptr;
-    Object* net = un::GetComponent(prefab, beCls) ? prefab : nullptr;
-    un::Class* ciCls = net ? nullptr : un::Cls("CoopInstantiate");
-    if (ciCls)
-        for (Object* ci : un::ComponentsInChildren(prefab, ciCls, true)) {
-            Object* p = ciInMp.Get<uint8_t>(ci, 0) ? ciPrefab.Ref(ci) : nullptr;
-            if (un::Alive(p) && un::GetComponent(p, beCls)) {
-                net = p;
-                break;
-            }
-        }
-    if (!net) return nullptr;
-    int pid = beGetPrefabId.Val<int>(un::GetComponent(net, beCls), {}, -1);
-    if (pid < 0) return nullptr;
-    bool ok = false;
-    Object* back = pdFind.Call(nullptr, {&pid}, &ok);
-    if (!ok || !un::Alive(back) || un::InstanceId(back) != un::InstanceId(net)) return nullptr;
-    id = pid;
-    return net;
-}
-
-void ClassifyProps() {
-    propNet.clear();
-    propNetId.clear();
-    propLocalOk.clear();
-    un::Class* ciCls = un::Cls("CoopInstantiate");
-    int shared = 0, hidden = 0;
-    for (const un::Hold& h : propPrefabs) {
-        int id = -1;
-        Object* net = NetPrefab(h.get(), id);
-        un::Hold keep;
-        keep.set(net);
-        propNet.push_back(std::move(keep));
-        propNetId.push_back(net ? id : -1);
-        bool spawner = !net && ciCls && un::Alive(h.get()) && !un::ComponentsInChildren(h.get(), ciCls, true).empty();
-        propLocalOk.push_back(!spawner);
-        if (net) ++shared;
-        if (spawner) ++hidden;
-    }
-    LOG("props in co-op: %d of %d show for every player, %d left out", shared, (int)propPrefabs.size(), hidden);
-}
-
-bool LocalOk(int index) { return index < 0 || index >= (int)propLocalOk.size() || propLocalOk[(size_t)index]; }
-
-bool Shared(int index) { return index >= 0 && index < (int)propNetId.size() && propNetId[(size_t)index] >= 0; }
-
-void PropSpot(const tf::World& w, int slot, Vec3& pos, un::Quat& rot) {
-    Vec3 fwd = w.camForward;
-    fwd.y = 0;
-    fwd = un::Norm(fwd);
-    if (un::Len(fwd) < 0.5f) fwd = {0, 0, 1};
-    Vec3 right = un::Norm(un::Cross({0, 1, 0}, fwd));
-    pos = un::Add(un::Add(w.pos, un::Mul(fwd, 3.0f)), un::Mul(right, (float)((slot % 5) - 2) * 1.2f));
-    Vec3 from = {pos.x, pos.y + 3.0f, pos.z};
-    Vec3 down = {0, -1, 0};
-    Hit hit;
-    float dist = 12.0f;
-    int mask = ~(1 << 2);
-    int ignoreTriggers = 1;
-    if (physRay.ok() && physRay.Bool(nullptr, {&from, &down, &hit, &dist, &mask, &ignoreTriggers}) && un::Finite(hit.point))
-        pos = hit.point;
-    else
-        pos.y -= 1.0f;
-    rot = un::LookRotation(fwd, {0, 1, 0});
-}
-
-void SpawnProp(const tf::World& w, int index, int slot) {
-    if (index < 0 || index >= (int)propPrefabs.size() || !objInstantiate.ok()) return;
-    Object* prefab = propPrefabs[(size_t)index].get();
-    if (!un::Alive(prefab)) return;
-    Vec3 pos;
-    un::Quat rot;
-    PropSpot(w, slot, pos, rot);
-    objInstantiate.Call(nullptr, {prefab, &pos, &rot});
-}
-
-bool SpawnSharedProp(const tf::World& w, int index, int slot) {
-    if (!Shared(index)) return false;
-    Object* net = propNet[(size_t)index].get();
-    int pid = propNetId[(size_t)index];
-    if (!un::Alive(net)) return false;
-    Vec3 pos;
-    un::Quat rot;
-    PropSpot(w, slot, pos, rot);
-    bool ok = false;
-    if (w.session == core::Session::Host) {
-        if (!boltInstantiate.ok()) return false;
-        Object* made = boltInstantiate.Call(nullptr, {net, &pos, &rot}, &ok);
-        return ok && made;
-    }
-    if (!diCreate.ok() || !diPrefab.ok() || !diPos.ok() || !diRot.ok() || !evSend.ok()) return false;
-    uint8_t onlyServer = 6;
-    Object* ev = diCreate.Call(nullptr, {&onlyServer});
-    if (!ev) return false;
-    uint8_t no = 0;
-    diPrefab.Call(ev, {&pid});
-    diPos.Call(ev, {&pos});
-    diRot.Call(ev, {&rot});
-    if (diAvoid.ok()) diAvoid.Call(ev, {&no});
-    evSend.Call(ev, {}, &ok);
-    return ok;
-}
-
 void SpawnOne(const tf::World& w, int id, int index) {
     if (!spawnItem.ok()) return;
     Vec3 fwd = w.camForward;
@@ -588,7 +423,7 @@ bool Resolve() { return dbItems.ok() && itId.ok() && invAdd.ok(); }
 
 bool Supported(const std::string& id) {
     static const std::unordered_set<std::string> ids = {"add_items",       "spawner",  "free_crafting",  "remove_items",     "clear_inventory",
-                                                        "clothing",        "spawn_props", "crosshair",   "crosshair_size",   "crosshair_opacity",
+                                                        "clothing",        "crosshair",   "crosshair_size",   "crosshair_opacity",
                                                         "add_all_items"};
     return ids.count(id) != 0;
 }
@@ -610,9 +445,9 @@ void Tick(const Ctx& c) {
     if (!c.ready() || c.w->dead) {
         hud = false;
         pendingSpawns.clear();
-        pendingProps.clear();
         pendingAll.clear();
         pendingWear = -1;
+        clearStage = 0;
         if (!owned.empty()) {
             owned.clear();
             ownedDirty = true;
@@ -627,28 +462,6 @@ void Tick(const Ctx& c) {
         ++clothesTries;
         nextClothes = c.now + 1.0;
         clothesListed = BuildClothes();
-    }
-    bool solo = c.w->session == core::Session::Solo;
-    if (propsListed && c.menuOpen && !propPrefabs.empty() && !un::Alive(propPrefabs[0].get())) {
-        propsListed = false;
-        propTries = 0;
-        nextPropTry = 0;
-    }
-    bool propAsked = false;
-    for (const Request& r : todo) propAsked = propAsked || r.where == Where::Prop;
-    if (c.menuOpen && !propsListed && propTries < 3 && c.now >= nextPropTry) {
-        ++propTries;
-        nextPropTry = c.now + 5.0;
-        propsListed = BuildProps();
-        if (propsListed) {
-            ++propsRev;
-            classFor = core::Session::Solo;
-        }
-    }
-    if ((c.menuOpen || propAsked) && propsListed && !solo && classFor != c.w->session) {
-        ClassifyProps();
-        classFor = c.w->session;
-        ++propsRev;
     }
     if (c.menuOpen && listed && c.now >= nextOwned) {
         nextOwned = c.now + 1.0;
@@ -671,8 +484,6 @@ void Tick(const Ctx& c) {
             nextOwned = 0;
         } else if (r.where == Where::Wear) {
             pendingWear = r.id;
-        } else if (r.where == Where::Prop) {
-            for (int i = 0; i < std::clamp(r.amount, 1, 10) && pendingProps.size() < 30; ++i) pendingProps.push_back(r.id);
         } else {
             for (int i = 0; i < std::clamp(r.amount, 1, 50) && pendingSpawns.size() < 200; ++i) pendingSpawns.push_back({Where::World, r.id, i});
         }
@@ -683,28 +494,16 @@ void Tick(const Ctx& c) {
         nextWear = c.now + 0.5;
         if (!Wear(*c.w, id)) c.Note("Those clothes can't be worn right now");
     }
-    if (!pendingProps.empty() && c.now >= nextProp) {
-        static int slot = 0;
-        int index = pendingProps.front();
-        pendingProps.pop_front();
-        if (!solo && Shared(index)) {
-            nextProp = c.now + 0.25;
-            while (!netTimes.empty() && c.now - netTimes.front() > 60.0) netTimes.pop_front();
-            if ((int)netTimes.size() >= kNetPerMinute) {
-                pendingProps.clear();
-                c.Note("In co-op you can spawn 30 props a minute that everyone sees. Wait a moment");
-            } else {
-                netTimes.push_back(c.now);
-                if (!SpawnSharedProp(*c.w, index, slot++)) {
-                    pendingProps.clear();
-                    c.Note("That prop can't be spawned right now");
-                }
-            }
-        } else if (!solo && !LocalOk(index)) {
-            c.Note("That prop can't be spawned in co-op");
-        } else {
-            nextProp = c.now + 0.1;
-            SpawnProp(*c.w, index, slot++);
+    if (clearStage == 1) {
+        Object* inv = c.w->inventory;
+        Object* filter = inv && invGetFilter.ok() ? invGetFilter.Call(inv) : nullptr;
+        if (!filter || c.now - clearSince > 3.0) {
+            clearStage = 0;
+            int kinds = inv ? ClearInventory(inv) : 0;
+            nextOwned = 0;
+            std::string msg = kinds > 0 ? "Removed " + std::to_string(kinds) + " kinds of items" : "Your inventory is already empty";
+            if (clearHack) msg += ". Item hack is now off, so you see your real inventory";
+            c.Note(msg);
         }
     }
     if (!pendingAll.empty()) {
@@ -736,9 +535,9 @@ void Release(const Ctx& c) {
     (void)c;
     hud = false;
     pendingSpawns.clear();
-    pendingProps.clear();
     pendingAll.clear();
     pendingWear = -1;
+    clearStage = 0;
 }
 
 void Action(const std::string& id, const Ctx& c) {
@@ -758,14 +557,14 @@ void Action(const std::string& id, const Ctx& c) {
         if (pendingAll.empty()) c.Note("No items found");
         return;
     }
-    int kinds = ClearInventory(c.w->inventory);
-    nextOwned = 0;
-    std::string msg = kinds > 0 ? "Removed " + std::to_string(kinds) + " kinds of items" : "Your inventory is already empty";
-    if (c.on("item_hack")) {
-        tf::TurnOff("item_hack");
-        msg += ". Item hack is now off, so you see your real inventory";
+    if (clearStage != 0) {
+        c.Note("Still clearing your inventory");
+        return;
     }
-    c.Note(msg);
+    clearHack = c.on("item_hack");
+    if (clearHack) tf::TurnOff("item_hack");
+    clearStage = 1;
+    clearSince = c.now;
 }
 
 void Wire(core::Model& m, std::mutex& lock) {
@@ -795,7 +594,7 @@ void Wire(core::Model& m, std::mutex& lock) {
         if (id > 0) Push({Where::Craft, id, amount});
     };
     m.lists.push_back(std::move(lp));
-    for (const char* page : {kRemovePage, kClothingPage, kPropsPage})
+    for (const char* page : {kRemovePage, kClothingPage, "list_props"})
         m.lists.erase(std::remove_if(m.lists.begin(), m.lists.end(), [page](const core::ListPage& l) { return l.page == page; }), m.lists.end());
     core::ListPage rm;
     rm.page = kRemovePage;
@@ -822,18 +621,6 @@ void Wire(core::Model& m, std::mutex& lock) {
         if (id >= 0 && it.id != "") Push({Where::Wear, id, 1});
     };
     m.lists.push_back(std::move(cl));
-    core::ListPage pr;
-    pr.page = kPropsPage;
-    pr.action = "Spawn";
-    pr.icon = ICON_PACKAGE;
-    pr.rowIcon = ICON_BOX;
-    pr.empty = "Load a save to see the props";
-    pr.maxAmount = 10;
-    pr.run = [](const core::Item& it, int amount) {
-        int id = ToId(it);
-        if (it.id != "") Push({Where::Prop, id, amount});
-    };
-    m.lists.push_back(std::move(pr));
 }
 
 void Publish(core::Model& m, const tf::World& w) {
@@ -847,20 +634,6 @@ void Publish(core::Model& m, const tf::World& w) {
             if (lp.page == kClothingPage) lp.items = clothes;
         clothesPublished = true;
     }
-    if (propsListed && (propsShownRev != propsRev || propsFor != w.session)) {
-        bool coop = w.session != core::Session::Solo;
-        for (core::ListPage& lp : m.lists) {
-            if (lp.page != kPropsPage) continue;
-            lp.items.clear();
-            for (size_t i = 0; i < props.size(); ++i) {
-                if (coop && !Shared((int)i) && !LocalOk((int)i)) continue;
-                lp.items.push_back(props[i]);
-                if (coop) lp.items.back().desc = Shared((int)i) ? kEveryone : kOnlyYou;
-            }
-        }
-        propsShownRev = propsRev;
-        propsFor = w.session;
-    }
     if (ownedDirty) {
         for (core::ListPage& lp : m.lists)
             if (lp.page == kRemovePage) lp.items = owned;
@@ -873,15 +646,8 @@ void Publish(core::Model& m, const tf::World& w) {
     publishedFor = w.session;
 }
 
-int PropRevision() { return propsRev; }
+int PropRevision() { return 0; }
 
-std::vector<std::pair<std::string, Object*>> PropPictures() {
-    std::vector<std::pair<std::string, Object*>> out;
-    if (!propsListed) return out;
-    size_t n = std::min(props.size(), propPrefabs.size());
-    out.reserve(n);
-    for (size_t i = 0; i < n; ++i) out.emplace_back(props[i].id, propPrefabs[i].get());
-    return out;
-}
+std::vector<std::pair<std::string, Object*>> PropPictures() { return {}; }
 
 }

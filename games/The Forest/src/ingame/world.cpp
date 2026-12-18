@@ -47,6 +47,7 @@ un::Fd stPlayers("sceneTracker", "allPlayers");
 un::Fd ceClimb("caveEntranceManager", "climbEntrance");
 un::Fd pcPos("PlaneCrashController", "planePosition");
 un::Fn psJustSave("PlayerStats", "JustSave", 0);
+un::Fn psSaveNow("PlayerStats", "OnSaveSlotSelected", 0);
 un::Fn lpInCaves("TheForest.Utils.LocalPlayer", "get_IsInCaves", 0);
 un::Fn lpOverlook("TheForest.Utils.LocalPlayer", "get_IsInOverlookArea", 0);
 un::Fn lpEndgame("TheForest.Utils.LocalPlayer", "get_IsInEndgame", 0);
@@ -62,7 +63,7 @@ un::Fn compTr("UnityEngine.Component", "get_transform", 0);
 un::Fn trParent("UnityEngine.Transform", "get_parent", 0);
 
 const char* const kRows[] = {"time_hour", "set_time",  "freeze_time", "day_speed", "game_speed",
-                             "start_rain", "stop_rain", "no_rain",     "save_game", "map",       "teleport_home"};
+                             "start_rain", "stop_rain", "no_rain",     "save_game", "map",       "teleport_home", "instant_save"};
 
 struct StaticF {
     bool held = false;
@@ -206,6 +207,9 @@ struct Fit {
 } fit;
 
 bool fitDirty = false, oldPicGone = false;
+core::Model* saveModel = nullptr;
+bool backedUp = false;
+double nextSave = 0;
 std::vector<core::MarkerType> placeTypes;
 
 struct Home {
@@ -377,29 +381,31 @@ bool DoTeleport(const Ctx& c, const Teleport& t) {
     return true;
 }
 
-std::string HomeName(Object* trigger) {
+bool HomeName(Object* trigger, std::string& out) {
     Object* tr = compTr.Call(trigger);
-    std::string best;
-    for (int i = 0; i < 8 && un::Alive(tr); ++i) {
+    std::string built;
+    for (int i = 0; i < 10 && un::Alive(tr); ++i) {
         std::string n = un::Name(tr);
-        if (n.find("(Clone)") != std::string::npos || n.find("Built") != std::string::npos) best = n;
+        if (n.find("Built") != std::string::npos && n.find("Destroyed") == std::string::npos) {
+            built = n;
+            break;
+        }
         tr = trParent.Call(tr);
     }
-    if (best.empty()) best = "Shelter";
+    if (built.empty()) return false;
     std::string low;
-    for (char ch : best) low += (char)std::tolower((unsigned char)ch);
+    for (char ch : built) low += (char)std::tolower((unsigned char)ch);
     auto has = [&](const char* w) { return low.find(w) != std::string::npos; };
-    if (has("chatel")) return "Tree house platform";
-    if (has("treehouse") || has("tree_house")) return "Tree house";
-    if (has("cabinmed") || has("cabin_med") || has("medcabin")) return "Small log cabin";
-    if (has("cabin")) return "Log cabin";
-    if (has("houseboat")) return "Houseboat";
-    if (has("leaf")) return "Leaf shelter";
-    if (has("temp")) return "Temporary shelter";
-    if (has("yacht")) return "Yacht";
-    if (has("bed")) return "Bed";
-    if (has("shelter")) return "Shelter";
-    return "Home";
+    if (has("chalet")) out = "Tree house chalet";
+    else if (has("treehouse") || has("tree_house")) out = "Tree house";
+    else if (has("cabin_small") || has("cabinsmall")) out = "Small log cabin";
+    else if (has("cabin")) out = "Log cabin";
+    else if (has("houseboat")) out = "Houseboat";
+    else if (has("leaf")) out = "Leaf shelter";
+    else if (has("bed")) out = "Bed";
+    else if (has("shelter")) out = "Shelter";
+    else out = "Home";
+    return true;
 }
 
 void ReadHomes() {
@@ -409,8 +415,9 @@ void ReadHomes() {
         for (Object* t : un::FindAll(sc)) {
             if (found.size() >= 200) break;
             Vec3 p = un::Position(t);
-            if (!un::Finite(p)) continue;
-            found.push_back({HomeName(t), p});
+            std::string name;
+            if (!un::Finite(p) || !HomeName(t, name)) continue;
+            found.push_back({name, p});
         }
     std::sort(found.begin(), found.end(), [](const Home& a, const Home& b) {
         if (a.name != b.name) return a.name < b.name;
@@ -608,6 +615,36 @@ void Save(const Ctx& c) {
     c.Note("Pick a save slot in the game. Close this menu first");
 }
 
+void InstantSave(const Ctx& c) {
+    Object* inv = c.w->inventory;
+    int view = inv && invView.ok() ? invView.Val<int>(inv, {}, 2) : 2;
+    if (c.w->dead || view != 2 || Flag(lpOverlook) || Flag(lpEndgame)) {
+        c.Note("You can't save right now. Close the inventory and try again");
+        return;
+    }
+    if (c.now < nextSave) {
+        c.Note("Saving, wait a moment");
+        return;
+    }
+    bool guest = c.guest();
+    if (!c.w->stats || !(guest ? psJustSave.ok() : psSaveNow.ok())) {
+        c.Note("Saving is not possible right now");
+        return;
+    }
+    if (!backedUp && saveModel && saveModel->backupSaves) {
+        saveModel->backupSaves();
+        backedUp = true;
+    }
+    nextSave = c.now + 3.0;
+    if (guest) {
+        psJustSave.Call(c.w->stats);
+        c.Note("Your character is saved");
+    } else {
+        psSaveNow.Call(c.w->stats);
+        c.Note("Game saved over your save slot");
+    }
+}
+
 void SetTime(const Ctx& c) {
     Object* atmos = StaticObj(scAtmos);
     if (!atmos || !atTime.ok()) {
@@ -675,6 +712,7 @@ void Tick(const Ctx& c) {
             undoDirty = true;
         }
         placeTries = 0;
+        backedUp = false;
         std::lock_guard<std::mutex> g(qLock);
         teleports.clear();
         homeQueue.clear();
@@ -715,6 +753,7 @@ void Release(const Ctx& c) {
 void Action(const std::string& id, const Ctx& c) {
     if (id == "set_time") SetTime(c);
     else if (id == "save_game") Save(c);
+    else if (id == "instant_save") InstantSave(c);
     else if (id == "start_rain" || id == "stop_rain") {
         Object* ws = StaticObj(scWeather);
         if (!ws) return;
@@ -735,6 +774,7 @@ void Action(const std::string& id, const Ctx& c) {
 
 void Wire(core::Model& m, std::mutex& lock) {
     (void)lock;
+    saveModel = &m;
     m.mapDrawn = true;
     m.mapWords.chips = {"Players", "Caves", "Items", "Landmarks"};
     m.mapWords.empty = "Load a save to see the map";
@@ -752,7 +792,7 @@ void Wire(core::Model& m, std::mutex& lock) {
     hp.action = "Go";
     hp.icon = ICON_HOUSE;
     hp.rowIcon = ICON_HOUSE;
-    hp.empty = "No homes yet. Build a shelter, cabin or tree house you can sleep in";
+    hp.empty = "No homes yet. Build a shelter, cabin, tree house or bed you can sleep in";
     hp.maxAmount = 1;
     hp.categories = {"Homes"};
     hp.run = [](const core::Item& it, int) {
