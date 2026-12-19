@@ -188,6 +188,20 @@ final class Finder {
         save();
     }
 
+    static void clearAll() {
+        load();
+        boolean changed = false;
+        for (int i = 0; i < 3; i++)
+            if (on[i] || held[i]) {
+                on[i] = false;
+                held[i] = false;
+                changed = true;
+            }
+        if (!changed) return;
+        wantsDirty = true;
+        save();
+    }
+
     static void allOn() {
         load();
         boolean changed = false;

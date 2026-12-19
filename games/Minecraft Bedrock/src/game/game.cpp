@@ -5614,11 +5614,18 @@ void KeepLoad(core::Model& m) {
 }
 
 bool wasUnselected = false;
+unsigned seenClears = 0;
 
 void KeepUnselected(core::Model& m) {
     auto into = [](std::vector<std::pair<std::string, float>>& list, const std::string& id, float v) {
         if (std::none_of(list.begin(), list.end(), [&](const auto& r) { return r.first == id; })) list.push_back({id, v});
     };
+    if (m.clears != seenClears) {
+        seenClears = m.clears;
+        remembered.clear();
+        rememberedValues.clear();
+        fromFileIds.clear();
+    }
     if (m.unselected && !wasUnselected) {
         for (const std::string& id : remembered) into(m.held, id, 0.0f);
         for (const auto& [id, v] : rememberedValues) into(m.held, id, v);
@@ -7543,6 +7550,7 @@ void LoadKept(core::Model& m, const std::wstring& folder) {
     keptCheck = folder.empty() ? std::wstring() : folder + L"\\kept_check.txt";
     KeepLoad(m);
     wasUnselected = m.unselected;
+    seenClears = m.clears;
 }
 
 bool HasKept() { return KeepAny(); }

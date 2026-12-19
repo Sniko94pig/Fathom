@@ -78,6 +78,7 @@ private:
     };
 
     void AllOff(bool on);
+    void ClearAll();
     void Queue(core::Feature& f, const char* op, uint64_t now);
     bool Asks(const core::Feature& f) const;
     bool AsksId(const std::string& key) const;

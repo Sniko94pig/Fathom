@@ -1833,6 +1833,13 @@ void Menu::AllOff(bool on) {
     run();
 }
 
+void Menu::ClearAll() {
+    if (unlockPending) unlockCancel = true;
+    if (m.clearAll) m.clearAll();
+    else core::ClearAll(m);
+    if (!remote) Notify("Everything is off and nothing is remembered", ICON_X);
+}
+
 void Menu::AllOffCard(Masonry& ms) {
     const Feature* first = nullptr;
     bool usable = false;
@@ -1843,7 +1850,7 @@ void Menu::AllOffCard(Masonry& ms) {
     }
     if (!first) return;
     float w = ms.colW;
-    float h = S(38) + S(52) + S(8);
+    float h = S(38) + S(52) * 2 + S(8);
     ImVec2 p = ms.Place(h);
     float y = CardBegin(p, w, h, "Modules");
     bool enabled = !embedded || remote || usable || m.unselected;
@@ -1851,6 +1858,13 @@ void Menu::AllOffCard(Masonry& ms) {
     bool v = m.unselected;
     if (ToggleRow("alloff", ImVec2(p.x + S(8), y), w - S(16), "Unselect all", hint.c_str(), &v, enabled, enabled ? nullptr : hint.c_str(), !enabled))
         AllOff(v);
+    y += S(52);
+    std::string clearHint = enabled ? core::ClearHint(m) : first->missing;
+    float bw = S(84);
+    RowBase("clearall", ImVec2(p.x + S(8), y), w - S(16), S(52), "Unselect all completely", clearHint.c_str(), enabled, enabled ? nullptr : clearHint.c_str(),
+            bw + S(8));
+    if (Button("act_clearall", "Apply", ImVec2(p.x + w - S(16) - bw, y + S(11)), ImVec2(bw, S(30)), Btn::Act, nullptr, enabled))
+        ClearAll();
 }
 
 void Menu::SettingsPage() {

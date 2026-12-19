@@ -54,7 +54,7 @@ const float kGridTop = 154.0f;
 const float kFoot = 70.0f;
 const int kCols = 1;
 const int kRows = 5;
-const int kSetRows = 6;
+const int kSetRows = 7;
 const int kKeyRows = 9;
 const char* const kKeysPage = "keybinds";
 
@@ -489,6 +489,17 @@ void AllOffCell(ImVec2 a, ImVec2 b) {
     else Notify(model->waitCount() ? "The rest turns back on when the game is ready" : "Your modules are back on", ICON_CHECK);
 }
 
+void ClearAllCell(ImVec2 a, ImVec2 b) {
+    Cell c = CellFrame("clearall", a, b, true, false, false, true);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cy = (a.y + b.y) * 0.5f;
+    BarText(dl, a, b, S(110), "Unselect all completely", core::ClearHint(*model).c_str(), White(), White(0.5f));
+    RightTag(dl, b, cy, "Apply", nullptr, Accent(), false);
+    if (!c.pressed) return;
+    core::ClearAll(*model);
+    Notify("Everything is off and nothing is remembered", ICON_X);
+}
+
 struct Slot {
     ImVec2 a, b;
 };
@@ -563,11 +574,13 @@ void SettingsGrid() {
     }
     for (const std::string& id : hooks.prefs) {
         Feature* f = model->find(id);
-        if (!f || k + 2 >= slots.size()) continue;
+        if (!f || k + 3 >= slots.size()) continue;
         FeatureCell(*f, slots[k].a, slots[k].b);
         ++k;
     }
     AllOffCell(slots[k].a, slots[k].b);
+    ++k;
+    ClearAllCell(slots[k].a, slots[k].b);
     ++k;
     double now = Seconds();
     bool armed = now - unloadArmed < 3.0;

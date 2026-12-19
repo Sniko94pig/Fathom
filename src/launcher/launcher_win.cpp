@@ -301,6 +301,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmd, int)
             }
         }
     };
+    mcModel.clearAll = [&mcModel, &mcPending]() {
+        ULONGLONG t = GetTickCount64();
+        long long seq = launcher::mclink::Send({ { "op", "clearall" } });
+        mcModel.unselected = false;
+        mcModel.heldCount = 0;
+        mcPending["alloff"] = { seq, t };
+        for (core::Feature& f : mcModel.features)
+        {
+            if (!f.counts || f.kind != core::Kind::Toggle || !f.on)
+                continue;
+            f.on = false;
+            mcPending[f.id] = { seq, t };
+        }
+    };
     const std::string gotoHint = mcModel.find("b_goto") ? mcModel.find("b_goto")->hint : std::string();
     const std::filesystem::path mcJar = std::filesystem::path(ExeDir()) / L"fathom_mc.jar";
     const std::string mcAgent = std::string("Fathom/") + FATHOM_VERSION + " (github.com/Sniko94pig/Fathom)";

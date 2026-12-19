@@ -54,7 +54,7 @@ const float kGridTop = 154.0f;
 const float kFoot = 70.0f;
 const int kCols = 1;
 const int kRows = 5;
-const int kSetRows = 6;
+const int kSetRows = 7;
 const int kKeyRows = 9;
 const char* const kKeysPage = "keybinds";
 const float kRowH = 90.0f;
@@ -523,6 +523,17 @@ void AllOffCell(ImVec2 a, ImVec2 b) {
     else Notify(model->waitCount() ? "The rest turns back on when the game is ready" : "Your modules are back on", ICON_CHECK);
 }
 
+void ClearAllCell(ImVec2 a, ImVec2 b) {
+    Cell c = CellFrame("clearall", a, b, true, false, false, true);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cy = (a.y + b.y) * 0.5f;
+    BarText(dl, a, b, S(110), "Unselect all completely", core::ClearHint(*model).c_str(), White(), White(0.5f));
+    RightTag(dl, b, cy, "Apply", nullptr, Accent(), false);
+    if (!c.pressed) return;
+    core::ClearAll(*model);
+    Notify("Everything is off and nothing is remembered", ICON_X);
+}
+
 struct Slot {
     ImVec2 a, b;
 };
@@ -692,7 +703,7 @@ std::vector<Feature*> PrefList() {
     return out;
 }
 
-int FirstPrefs() { return std::max(0, kSetRows - 2 - (FindPage(kKeysPage) ? 1 : 0)); }
+int FirstPrefs() { return std::max(0, kSetRows - 3 - (FindPage(kKeysPage) ? 1 : 0)); }
 
 int PrefPages() {
     int extra = (int)PrefList().size() - FirstPrefs();
@@ -739,11 +750,13 @@ void SettingsGrid() {
         }
         ++k;
     }
-    for (size_t i = 0; i < prefs.size() && i < first && k + 2 < slots.size(); ++i) {
+    for (size_t i = 0; i < prefs.size() && i < first && k + 3 < slots.size(); ++i) {
         FeatureCell(*prefs[i], slots[k].a, slots[k].b);
         ++k;
     }
     AllOffCell(slots[k].a, slots[k].b);
+    ++k;
+    ClearAllCell(slots[k].a, slots[k].b);
     ++k;
     double now = Seconds();
     bool armed = now - unloadArmed < 3.0;

@@ -150,6 +150,7 @@ Game::Game(core::Model& model, const wchar_t* name, const wchar_t* name2) : m(mo
             Queue(x, x.kind == core::Kind::Toggle ? "on" : "run", now);
         };
     m.allOff = [this](bool on) { AllOff(on); };
+    m.clearAll = [this] { ClearAll(); };
     Offline(0);
 }
 
@@ -208,6 +209,23 @@ void Game::AllOff(bool on) {
             pending.erase(f.id);
             continue;
         }
+        if (f.kind == core::Kind::Toggle) f.on = false;
+        else f.value = f.def;
+        pending[f.id] = {s, now, false};
+    }
+}
+
+void Game::ClearAll() {
+    long long s = Send({{"op", "clearall"}});
+    if (!s) return;
+    uint64_t now = flink::Now();
+    m.unselected = false;
+    m.heldCount = 0;
+    offSeq = s;
+    offAt = now;
+    for (core::Feature& f : m.features) {
+        if (!f.counts || (f.kind != core::Kind::Toggle && f.kind != core::Kind::Slider)) continue;
+        sliders.erase(f.id);
         if (f.kind == core::Kind::Toggle) f.on = false;
         else f.value = f.def;
         pending[f.id] = {s, now, false};

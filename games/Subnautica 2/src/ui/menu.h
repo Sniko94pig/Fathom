@@ -148,6 +148,7 @@ private:
     void SettingsPage();
     void AllOffCard(Masonry& ms);
     void AllOff(bool on);
+    void ClearAll();
     void LoaderPage();
     void Teleport(float x, float y, float z, bool useZ, const std::string& name);
     void RunPermanent(core::Feature& f);

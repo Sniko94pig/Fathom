@@ -100,7 +100,7 @@ Windows may say the installer is from an unknown publisher, because it isn't sig
 
 To update, press **Update** when Fathom says a new version is out, or go to **Settings > Updates**. Fathom closes, updates and opens again by itself. It only downloads what changed in the files you have. The files an update replaced are kept in `old-builds` for the last 2 updates. You can also run the installer again, and a copy of `FathomSetup.exe` stays in the Fathom folder.
 
-Fathom's own Settings page can start Fathom with Windows, inject the menu automatically, turn the menu in the game off so cheats are only used from Fathom, change the app size and accent color, and filter the games library. The in-game keys are set inside the game menu. **Unselect all** at the top of a game's Settings is a switch: on turns every module of that game off and remembers what was on, off turns those modules back on. It is in Fathom, in the game and on the VR menus.
+Fathom's own Settings page can start Fathom with Windows, inject the menu automatically, turn the menu in the game off so cheats are only used from Fathom, change the app size and accent color, and filter the games library. The in-game keys are set inside the game menu. **Unselect all** at the top of a game's Settings is a switch: on turns every module of that game off and remembers what was on, off turns those modules back on. **Unselect all completely** below it has an **Apply** button that turns every module off and forgets what was on, so nothing comes back. Both are in Fathom, in the game and on the VR menus.
 
 ## Uninstall
 

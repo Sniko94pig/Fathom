@@ -466,6 +466,18 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
             }
         }
     };
+    model.clearAll = [] {
+        ULONGLONG t = GetTickCount64();
+        Send({{"op", "clearall"}});
+        model.unselected = false;
+        model.heldCount = 0;
+        pending["alloff"] = t;
+        for (core::Feature& f : model.features) {
+            if (!f.counts || f.kind != core::Kind::Toggle || !f.on) continue;
+            f.on = false;
+            pending[f.id] = t;
+        }
+    };
     if (core::Feature* f = model.find("b_goto")) gotoHint = f->hint;
     LoadSettingsFile();
     lastText = core::SettingsText(model);

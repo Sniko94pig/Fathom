@@ -200,6 +200,14 @@ void UnselectAll(Model& m, bool on) {
     DisableAll(m);
 }
 
+void ClearAll(Model& m) {
+    m.unselected = false;
+    m.held.clear();
+    m.heldCount = 0;
+    ++m.clears;
+    DisableAll(m);
+}
+
 void Reselect(Model& m) {
     if (m.unselected || m.held.empty() || !m.cheatsAllowed()) return;
     std::vector<std::pair<std::string, float>> list, left;
@@ -228,6 +236,12 @@ std::string UnselectHint(const Model& m) {
     int on = m.activeCount();
     if (!on) return "Turns everything off and remembers it";
     return on == 1 ? "Turns off the 1 that is on and remembers it" : "Turns off all " + std::to_string(on) + " and remembers them";
+}
+
+std::string ClearHint(const Model& m) {
+    int waits = m.waitCount();
+    if (waits) return "Turns everything off and forgets the " + std::to_string(waits) + " waiting";
+    return "Turns everything off and forgets what was on";
 }
 
 }

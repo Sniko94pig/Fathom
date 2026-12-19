@@ -636,6 +636,11 @@ void Menu::RemoteCommand(const std::string& line) {
         echo = false;
         return;
     }
+    if (op == "clearall") {
+        ClearAll();
+        echo = false;
+        return;
+    }
     bool page = true;
     if (op == "give") {
         long long l = whole("l", -1);

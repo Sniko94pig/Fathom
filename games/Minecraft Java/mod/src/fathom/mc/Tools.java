@@ -376,6 +376,12 @@ final class Tools {
         }
     }
 
+    static void clearAll() {
+        allOff(true);
+        held = null;
+        Finder.clearAll();
+    }
+
     static void state(StringBuilder b) {
         b.append(",\"own\":{\"ready\":").append(ready);
         b.append(",\"why\":").append(Json.quote(why));

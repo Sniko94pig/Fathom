@@ -304,6 +304,7 @@ final class Link implements Runnable {
                 else allOff();
                 Tools.allOff(!Boolean.FALSE.equals(c.get("on")));
             }
+            else if (op.equals("clearall")) clearAll();
             else if (op.equals("baritone")) baritoneCommand(String.valueOf(c.get("text")));
             else if (op.equals("bset")) baritoneSet(String.valueOf(c.get("name")), String.valueOf(c.get("value")));
             else if (op.equals("f")) Tools.command(c);
@@ -407,6 +408,18 @@ final class Link implements Runnable {
             }
         }
         unselected = true;
+        saveHeld();
+    }
+
+    private void clearAll() {
+        Tools.clearAll();
+        try {
+            allOff();
+        } catch (Throwable t) {
+            problem(t);
+        }
+        held.clear();
+        unselected = false;
         saveHeld();
     }
 

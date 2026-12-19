@@ -282,9 +282,11 @@ struct Model {
     int keyUnload = 0;
     std::function<std::string()> backupSaves;
     std::function<void(bool)> allOff;
+    std::function<void()> clearAll;
     bool unselected = false;
     std::vector<std::pair<std::string, float>> held;
     int heldCount = 0;
+    unsigned clears = 0;
     std::string lastBackup;
     std::string settingsPath = "fathom_settings.json";
     bool keepMods = true;
@@ -310,8 +312,10 @@ void SetFeature(Model& m, Feature& f, bool on);
 void SetValue(Model& m, Feature& f, float v);
 void DisableAll(Model& m);
 void UnselectAll(Model& m, bool on);
+void ClearAll(Model& m);
 void Reselect(Model& m);
 std::string UnselectHint(const Model& m);
+std::string ClearHint(const Model& m);
 
 bool Implemented(const std::string& id);
 const char* NotYetReason(const std::string& id);
