@@ -1,3 +1,4 @@
+#include "ingame/world3d.h"
 #include "ingame/log.h"
 #include <jni.h>
 #include <windows.h>
@@ -409,9 +410,119 @@ bool Target(GLuint color, GLuint depth) {
 }
 
 std::vector<Vtx> boxFaces, boxLines;
+std::vector<Vtx> dynFaces[2], dynLines[2];
+
+struct Shapes {
+    const float* geo = nullptr;
+    const int* meta = nullptr;
+    int count = 0;
+    const std::vector<std::string>* labels = nullptr;
+};
+
+std::mutex markLock;
+std::vector<world3d::Label> markLabels;
+std::vector<world3d::Dot> markDots;
+ULONGLONG markTime = 0;
+
+void BuildShapes(const float* mvp, const Shapes& s) {
+    for (int k = 0; k < 2; ++k) {
+        dynFaces[k].clear();
+        dynLines[k].clear();
+    }
+    std::vector<world3d::Label> labels;
+    std::vector<world3d::Dot> dots;
+    for (int i = 0; i < s.count; ++i) {
+        const float* g = s.geo + i * 6;
+        int type = s.meta[i * 3], flags = s.meta[i * 3 + 2];
+        uint32_t c = Rgba(s.meta[i * 3 + 1]);
+        int through = (flags & 4) ? 1 : 0;
+        if (type == 0) {
+            float x0 = std::min(g[0], g[3]), y0 = std::min(g[1], g[4]), z0 = std::min(g[2], g[5]);
+            float x1 = std::max(g[0], g[3]), y1 = std::max(g[1], g[4]), z1 = std::max(g[2], g[5]);
+            if (flags & 1) {
+                uint32_t a = (c >> 24) & 255;
+                Cube(dynFaces[through], x0, y0, z0, x1, y1, z1, (c & 0x00FFFFFFu) | ((a * 70 / 255) << 24), 63);
+            }
+            if ((flags & 2) || !(flags & 1)) Edges(dynLines[through], x0, y0, z0, x1, y1, z1, c);
+        } else if (type == 1) {
+            dynLines[through].push_back({g[0], g[1], g[2], c});
+            dynLines[through].push_back({g[3], g[4], g[5], c});
+        } else if (type == 2) {
+            if (!s.labels || flags < 0 || flags >= (int)s.labels->size()) continue;
+            float x = g[0], y = g[1], z = g[2];
+            float cxp = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+            float cyp = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+            float cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+            if (cw < 0.05f) continue;
+            world3d::Label l;
+            l.u = cxp / cw * 0.5f + 0.5f;
+            l.v = 0.5f - cyp / cw * 0.5f;
+            if (l.u < -0.2f || l.u > 1.2f || l.v < -0.2f || l.v > 1.2f) continue;
+            l.depth = std::sqrt(x * x + y * y + z * z);
+            l.scale = g[3] > 0 ? g[3] : 1.0f;
+            l.rgba = s.meta[i * 3 + 1];
+            l.text = (*s.labels)[flags];
+            labels.push_back(std::move(l));
+        } else if (type == 3) {
+            world3d::Dot d;
+            d.x = g[0];
+            d.y = g[1];
+            d.rgba = s.meta[i * 3 + 1];
+            d.kind = flags;
+            dots.push_back(d);
+        }
+    }
+    std::sort(labels.begin(), labels.end(), [](const world3d::Label& a, const world3d::Label& b) { return a.depth > b.depth; });
+    std::lock_guard<std::mutex> l(markLock);
+    markLabels.swap(labels);
+    markDots.swap(dots);
+    markTime = GetTickCount64();
+}
+
+void DrawDynamic(const float* mvp, int w, int h, GLenum test) {
+    for (int through = 0; through < 2; ++through) {
+        if (!dynFaces[through].empty()) {
+            gl.useProgram(faces.id);
+            gl.uniformMat4(faces.mvp, 1, GL_FALSE, mvp);
+            gl.uniform3f(faces.off, 0, 0, 0);
+            gl.uniform1f(faces.alpha, 1.0f);
+            gl.bindBuffer(kArrayBuffer, boxBuf);
+            gl.bufferData(kArrayBuffer, (GLsizeiptr)(dynFaces[through].size() * sizeof(Vtx)), dynFaces[through].data(), kStreamDraw);
+            Attribs();
+            if (through)
+                glDisable(GL_DEPTH_TEST);
+            else {
+                glEnable(GL_DEPTH_TEST);
+                glDepthFunc(test);
+            }
+            glDrawArrays(GL_TRIANGLES, 0, (GLsizei)dynFaces[through].size());
+        }
+        if (!dynLines[through].empty()) {
+            gl.useProgram(lines.id);
+            gl.uniformMat4(lines.mvp, 1, GL_FALSE, mvp);
+            gl.uniform3f(lines.off, 0, 0, 0);
+            gl.uniform2f(lines.half, w * 0.5f, h * 0.5f);
+            gl.uniform1f(lines.width, std::max(1.5f, h / 540.0f));
+            gl.uniform1f(lines.alpha, 1.0f);
+            gl.bindBuffer(kArrayBuffer, lineBuf);
+            gl.bufferData(kArrayBuffer, (GLsizeiptr)(dynLines[through].size() * sizeof(Vtx)), dynLines[through].data(), kStreamDraw);
+            Attribs();
+            if (through)
+                glDisable(GL_DEPTH_TEST);
+            else {
+                glEnable(GL_DEPTH_TEST);
+                glDepthFunc(test);
+            }
+            glDrawArrays(GL_LINES, 0, (GLsizei)dynLines[through].size());
+        }
+    }
+    glEnable(GL_DEPTH_TEST);
+}
 
 void Draw(const float* mvp, double cx, double cy, double cz, GLuint color, GLuint depth, int w, int h, bool reversed, const int* boxes, int boxCount,
-          float ghostAlpha) {
+          float ghostAlpha, const Shapes& shapes) {
+    BuildShapes(mvp, shapes);
+    bool dyn = !dynFaces[0].empty() || !dynFaces[1].empty() || !dynLines[0].empty() || !dynLines[1].empty();
     {
         std::lock_guard<std::mutex> g(ghostLock);
         if (ghostDirty) {
@@ -441,7 +552,7 @@ void Draw(const float* mvp, double cx, double cy, double cz, GLuint color, GLuin
             std::vector<Vtx>().swap(foundLinesPending);
         }
     }
-    if (ghostCount == 0 && boxCount == 0 && foundFaces == 0 && foundLines == 0) return;
+    if (ghostCount == 0 && boxCount == 0 && foundFaces == 0 && foundLines == 0 && !dyn) return;
     if (!Target(color, depth)) return;
     gl.bindFb(kFramebuffer, fbo);
     glViewport(0, 0, w, h);
@@ -534,12 +645,31 @@ void Draw(const float* mvp, double cx, double cy, double cz, GLuint color, GLuin
         }
         glEnable(GL_DEPTH_TEST);
     }
+
+    if (dyn) DrawDynamic(mvp, w, h, test);
+}
+
+}
+
+namespace world3d {
+
+bool Marks(std::vector<Label>& labels, std::vector<Dot>& dots) {
+    std::lock_guard<std::mutex> l(markLock);
+    if (GetTickCount64() - markTime > 250) {
+        markLabels.clear();
+        markDots.clear();
+        return false;
+    }
+    labels = markLabels;
+    dots = markDots;
+    return !labels.empty() || !dots.empty();
 }
 
 }
 
 extern "C" JNIEXPORT void JNICALL Java_fathom_mc_Overlay_world(JNIEnv* env, jclass, jfloatArray jmvp, jdouble cx, jdouble cy, jdouble cz, jint color,
-                                                               jint depth, jint w, jint h, jboolean reversed, jintArray jboxes, jfloat ghostAlpha) {
+                                                               jint depth, jint w, jint h, jboolean reversed, jintArray jboxes, jfloat ghostAlpha,
+                                                               jfloatArray jgeo, jintArray jmeta, jint count, jobjectArray jlabels) {
     if (!jmvp || env->GetArrayLength(jmvp) < 16 || w <= 0 || h <= 0 || color <= 0 || depth <= 0) return;
     if (wglGetCurrentContext() == nullptr || !Init()) return;
     float mvp[16];
@@ -550,14 +680,50 @@ extern "C" JNIEXPORT void JNICALL Java_fathom_mc_Overlay_world(JNIEnv* env, jcla
         boxes.resize((size_t)(n - n % 7));
         if (!boxes.empty()) env->GetIntArrayRegion(jboxes, 0, (jsize)boxes.size(), boxes.data());
     }
+    std::vector<float> geo;
+    std::vector<int> meta;
+    std::vector<std::string> labels;
+    int shapes = 0;
+    if (jgeo && jmeta && count > 0) {
+        jsize gn = env->GetArrayLength(jgeo), mn = env->GetArrayLength(jmeta);
+        shapes = std::min<int>(count, std::min<int>(gn / 6, mn / 3));
+        if (shapes > 0) {
+            geo.resize((size_t)shapes * 6);
+            meta.resize((size_t)shapes * 3);
+            env->GetFloatArrayRegion(jgeo, 0, (jsize)geo.size(), geo.data());
+            env->GetIntArrayRegion(jmeta, 0, (jsize)meta.size(), meta.data());
+        }
+    }
+    if (jlabels) {
+        jsize n = std::min<jsize>(env->GetArrayLength(jlabels), 4096);
+        labels.reserve((size_t)n);
+        for (jsize i = 0; i < n && !env->ExceptionCheck(); ++i) {
+            jstring js = (jstring)env->GetObjectArrayElement(jlabels, i);
+            std::string text;
+            if (js) {
+                const char* utf = env->GetStringUTFChars(js, nullptr);
+                if (utf) {
+                    text = utf;
+                    env->ReleaseStringUTFChars(js, utf);
+                }
+                env->DeleteLocalRef(js);
+            }
+            labels.push_back(std::move(text));
+        }
+    }
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return;
     }
+    Shapes sh;
+    sh.geo = geo.data();
+    sh.meta = meta.data();
+    sh.count = shapes;
+    sh.labels = &labels;
     Saved s;
     s.Take();
     try {
-        Draw(mvp, cx, cy, cz, (GLuint)color, (GLuint)depth, w, h, reversed == JNI_TRUE, boxes.data(), (int)(boxes.size() / 7), ghostAlpha);
+        Draw(mvp, cx, cy, cz, (GLuint)color, (GLuint)depth, w, h, reversed == JNI_TRUE, boxes.data(), (int)(boxes.size() / 7), ghostAlpha, sh);
     } catch (...) {
         static int reported = 0;
         if (reported++ < 3) LOG("error while drawing in 3D");

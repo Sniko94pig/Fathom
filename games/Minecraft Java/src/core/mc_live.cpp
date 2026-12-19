@@ -69,6 +69,16 @@ void ParseOwn(const json& o, Own& out) {
     if (text != o.end() && text->is_object())
         for (const auto& e : text->items())
             if (e.value().is_string()) out.texts[e.key()] = e.value().get<std::string>();
+    auto block = o.find("block");
+    if (block != o.end() && block->is_object())
+        for (const auto& e : block->items())
+            if (e.value().is_string()) out.block[e.key()] = e.value().get<std::string>();
+    auto mods = o.find("mods");
+    if (mods != o.end() && mods->is_array()) {
+        out.hasMods = true;
+        for (const auto& e : *mods)
+            if (e.is_string()) out.mods.insert(e.get<std::string>());
+    }
     auto hud = o.find("hud");
     if (hud != o.end() && hud->is_object()) {
         Hud& h = out.hud;
@@ -113,10 +123,14 @@ void ApplyOwn(core::Model& m, bool linked, const Live& st, const std::function<b
     for (core::Feature& f : m.features) {
         if (!IsOwn(f.id)) continue;
         const char* why = nullptr;
+        bool module = IsModule(f.id);
+        f.building = module && linked && o.present && o.ready && o.hasMods && !o.mods.count(f.id);
+        auto blocked = o.block.find(f.id);
         if (!linked) why = "Start Minecraft from Fathom to use this";
         else if (!o.present) why = "Update Fathom to use this";
         else if (!o.ready) why = o.why.empty() ? "Not ready yet" : o.why.c_str();
         else if (o.where == NoWorld) why = "Join a world first";
+        else if (blocked != o.block.end()) why = blocked->second.c_str();
         else if (OwnWorldOnly(f.id) && o.where != OwnWorld) why = "Only works in your own world";
         else if ((f.id == "add_items" || f.id == "spawn_items") && o.where != OwnWorld && !creative) why = "Only works in your own world";
         f.available = why == nullptr;
@@ -130,7 +144,7 @@ void ApplyOwn(core::Model& m, bool linked, const Live& st, const std::function<b
         if (b != o.on.end() && f.kind == core::Kind::Toggle && f.counts) f.on = b->second;
         auto t = o.texts.find(f.id);
         if (t != o.texts.end()) {
-            if (f.kind == core::Kind::Action && (f.id == "schematic_lock" || f.id == "find_color")) f.actionLabel = t->second;
+            if (f.kind == core::Kind::Action && (f.id == "schematic_lock" || f.id == "find_color" || IsModSetting(f.id))) f.actionLabel = t->second;
             else f.hint = t->second;
         }
     }
@@ -160,9 +174,6 @@ bool ParseLive(const std::string& text, Live& out) {
     out.session = Str(j, "session");
     out.ack = Int(j, "ack", 0);
     out.mc = Str(j, "mc");
-    out.client = Str(j, "client");
-    out.night = Bool(j, "night", false);
-    out.nightOn = Bool(j, "nightOn", true);
     out.world = Bool(j, "world", false);
     out.baritone = Bool(j, "baritone", false);
     out.pathing = Bool(j, "pathing", false);
@@ -172,10 +183,6 @@ bool ParseLive(const std::string& text, Live& out) {
     out.task = Str(j, "task");
     out.goal = Str(j, "goal");
     out.eta = Int(j, "eta", -1);
-    auto hacks = j.find("hacks");
-    if (hacks != j.end() && hacks->is_object())
-        for (const auto& e : hacks->items())
-            if (e.value().is_boolean()) out.hacks[e.key()] = e.value().get<bool>();
     auto settings = j.find("settings");
     if (settings != j.end() && settings->is_object())
         for (const auto& e : settings->items()) {
@@ -200,7 +207,6 @@ json Command(core::Feature& f) {
         if (f.kind == core::Kind::Input) c["inputs"] = f.inputs;
         return c;
     }
-    if (IsHack(f)) return {{"op", "hack"}, {"name", f.id}, {"on", f.on}};
     if (const char* name = BaritoneSetting(f)) {
         if (f.kind == core::Kind::Slider) return json();
         return {{"op", "bset"}, {"name", name}, {"value", f.on ? "true" : "false"}};
@@ -235,18 +241,7 @@ void ApplyLive(core::Model& m, bool linked, const Live& st, const std::function<
     }
     for (core::Feature& f : m.features) {
         if (IsOwn(f.id)) continue;
-        if (IsHack(f)) {
-            auto it = st.hacks.find(f.id);
-            bool exists = linked && it != st.hacks.end();
-            f.available = exists && st.world && st.nightOn;
-            f.missing = !linked ? offline
-                      : !st.night ? "The cheats are missing here, play the Fathom install"
-                      : !exists ? "Not in this Minecraft version"
-                      : !st.nightOn ? "The cheats are switched off in the game"
-                                    : "Join a world first";
-            if (!linked) f.on = false;
-            else if (exists && !hold(f.id)) f.on = it->second;
-        } else if (const char* name = BaritoneSetting(f)) {
+        if (const char* name = BaritoneSetting(f)) {
             f.available = linked && st.baritone;
             f.missing = !linked ? offline : "Baritone is not in this Minecraft install";
             if (linked && !hold(f.id)) {
@@ -271,13 +266,14 @@ void ApplyLive(core::Model& m, bool linked, const Live& st, const std::function<
     m.inWorld = linked && st.world;
 }
 
-json SyncCommand(const core::Model& m) {
+json SyncCommand(const core::Model& m, const std::vector<std::string>& restored) {
     json values = json::object();
     for (const core::Feature& f : m.features) {
         if (!OwnSynced(f)) continue;
         if (f.kind == core::Kind::Slider) values[f.id] = f.value;
         else values[f.id] = f.on;
     }
+    for (const std::string& id : restored) values[id] = true;
     return {{"op", "f"}, {"id", "sync"}, {"values", values}};
 }
 

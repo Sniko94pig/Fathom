@@ -19,7 +19,8 @@ final class Overlay {
 
     static native boolean rendering();
 
-    static native void world(float[] mvp, double cx, double cy, double cz, int color, int depth, int w, int h, boolean reversed, int[] boxes, float ghostAlpha);
+    static native void world(float[] mvp, double cx, double cy, double cz, int color, int depth, int w, int h, boolean reversed, int[] boxes, float ghostAlpha,
+            float[] geo, int[] meta, int count, String[] labels);
 
     static native void ghost(int ox, int oy, int oz, int[] cells);
 

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <initializer_list>
 #include <iterator>
+#include <unordered_set>
 
 namespace mc {
 
@@ -58,8 +59,15 @@ Feature& Add(Model& m, Tab tab, const char* group, const std::string& id, const 
     return m.features.back();
 }
 
+std::unordered_set<std::string>& ModIds() {
+    static std::unordered_set<std::string> ids;
+    return ids;
+}
+
 void Toggle(Model& m, Tab tab, const char* group, const char* id, const char* label, const char* hint) {
-    Add(m, tab, group, id, label, hint);
+    Feature& f = Add(m, tab, group, id, label, hint);
+    f.missing = "Join a world first";
+    ModIds().insert(id);
 }
 
 void Action(Model& m, const char* group, const char* id, const char* label, const char* hint, const char* button) {
@@ -310,13 +318,16 @@ std::string Place(const std::string& x, const std::string& y, const std::string&
 
 }
 
-bool IsOwn(const std::string& id) { return In(kOwn, std::size(kOwn), id); }
+bool IsOwn(const std::string& id) { return In(kOwn, std::size(kOwn), id) || IsModule(id) || IsModSetting(id); }
+
+bool IsModule(const std::string& id) { return ModIds().count(id) > 0; }
+
+bool IsModSetting(const std::string& id) { return id.rfind("m_", 0) == 0; }
 
 bool OwnWorldOnly(const std::string& id) { return In(kOwnWorldOnly, std::size(kOwnWorldOnly), id); }
 
 bool OwnSynced(const Feature& f) { return IsOwn(f.id) && (f.kind == Kind::Slider || (f.kind == Kind::Toggle && !f.counts)); }
 
-bool IsHack(const Feature& f) { return f.id.rfind("b_", 0) != 0 && f.id.rfind("bs_", 0) != 0 && !IsOwn(f.id); }
 
 const char* BaritoneSetting(const Feature& f) { return f.id.rfind("bs_", 0) == 0 ? f.id.c_str() + 3 : nullptr; }
 
@@ -478,6 +489,7 @@ std::string BaritoneCommand(const Feature& f, std::string& error) {
 
 void BuildFeatures(Model& m) {
     m.features.clear();
+    ModIds().clear();
     m.features.reserve(256);
     m.tabs = {Combat, Movement, Render, Blocks, Items, Other, Baritone, Tab::Settings};
     m.plainTabs = {Combat, Items, Other, Baritone};
@@ -656,13 +668,11 @@ void BuildFeatures(Model& m) {
     Toggle(m, Other, "Server", "throw", "Throw", "Uses an item multiple times");
     Toggle(m, Other, "Server", "timer", "Timer", "Changes the speed of almost everything");
     Toggle(m, Other, "Safety", "panic", "Panic", "Instantly turns off all enabled hacks");
-    Toggle(m, Other, "Safety", "toomanyhax", "Too many hax", "Blocks any features that you don't want");
 
     Action(m, "Control", "b_stop", "Stop", "Baritone is idle", "Stop");
     Action(m, "Control", "b_pause", "Pause", "Pauses what Baritone is doing", "Pause");
     Action(m, "Control", "b_resume", "Resume", "Carries on after a pause", "Resume");
     Action(m, "Control", "b_forcecancel", "Force stop", "Stops everything, even when Baritone is stuck", "Force");
-    Toggle(m, Baritone, "Control", "baritonepanel", "Baritone panel", "Opens the Baritone panel in the game, Right Ctrl also opens it");
 
     Input(m, "Travel", "b_goto", "Go to coordinates", "Leave Y empty to go to X and Z, or type only Y", "Go", {"X", "Y", "Z"});
     Input(m, "Travel", "b_gotoblock", "Go to a block", "Walks to the closest block of that kind", "Go", {"Block, like crafting_table"});

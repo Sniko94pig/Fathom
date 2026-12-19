@@ -7,6 +7,8 @@ final class Scene {
     private static Boolean reversed;
     private static Method bobHurt, bobView;
     private static final float[] MVP = new float[16];
+    private static final Draw DRAW = new Draw();
+    private static Method partial, forward;
 
     private Scene() {
     }
@@ -15,7 +17,8 @@ final class Scene {
         if (broken || !Overlay.ready()) return;
         try {
             int[] boxes = boxes();
-            if (boxes.length == 0 && !Builds.drawing() && !Finder.drawing()) return;
+            boolean mods = Mods.drawing();
+            if (boxes.length == 0 && !Builds.drawing() && !Finder.drawing() && !mods) return;
             Object gr = R.call(ctx, "gameRenderer");
             Object state = R.call(ctx, "levelState");
             Object cam = R.get(state, "cameraRenderState");
@@ -44,7 +47,22 @@ final class Scene {
             R.call(proj, "get", (Object) MVP);
             Object pos = R.get(cam, "pos");
             double cx = R.d(R.get(pos, "x")), cy = R.d(R.get(pos, "y")), cz = R.d(R.get(pos, "z"));
-            Overlay.world(MVP, cx, cy, cz, colorId, depthId, w, h, reversed(), boxes, Builds.alpha());
+            Draw d = DRAW;
+            d.reset(0, cx, cy, cz, 0, 0, 1, 0);
+            if (mods) {
+                Object mc = Tools.mc;
+                Object camera = R.call(gr, "mainCamera");
+                if (partial == null) {
+                    partial = R.method(R.need("net.minecraft.client.DeltaTracker"), "getGameTimeDeltaPartialTick", boolean.class);
+                    forward = R.method(R.need("net.minecraft.client.Camera"), "forwardVector");
+                }
+                Object tracker = R.call(mc, "getDeltaTracker");
+                float pt = ((Number) R.unwrap(() -> partial.invoke(tracker, true))).floatValue();
+                Object f = R.unwrap(() -> forward.invoke(camera));
+                d.reset(pt, cx, cy, cz, R.d(R.call(f, "x")), R.d(R.call(f, "y")), R.d(R.call(f, "z")), (float) R.d(R.call(camera, "yRot")));
+                Mods.frame(d);
+            }
+            Overlay.world(MVP, cx, cy, cz, colorId, depthId, w, h, reversed(), boxes, Builds.alpha(), d.geo(), d.meta(), d.n, d.labelArray());
         } catch (UnsatisfiedLinkError e) {
             broken = true;
         } catch (Throwable t) {

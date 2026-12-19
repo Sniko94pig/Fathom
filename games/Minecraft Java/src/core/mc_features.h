@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace mc {
@@ -30,6 +31,9 @@ struct Own {
     std::unordered_map<std::string, bool> on;
     std::unordered_map<std::string, double> values;
     std::unordered_map<std::string, std::string> texts;
+    std::unordered_map<std::string, std::string> block;
+    std::unordered_set<std::string> mods;
+    bool hasMods = false;
     long long noteSeq = 0;
     std::vector<std::string> notes;
     long long items = 0, pics = 0, builds = 0;
@@ -38,8 +42,6 @@ struct Own {
 };
 
 struct Live {
-    bool night = false;
-    bool nightOn = true;
     bool world = false;
     bool baritone = false;
     bool pathing = false;
@@ -50,8 +52,7 @@ struct Live {
     long long ack = 0;
     long long eta = -1;
     int pos[3] = {0, 0, 0};
-    std::string session, mc, client, task, goal;
-    std::unordered_map<std::string, bool> hacks;
+    std::string session, mc, task, goal;
     std::unordered_map<std::string, bool> flags;
     std::unordered_map<std::string, double> numbers;
     Own own;
@@ -60,8 +61,9 @@ struct Live {
 enum Where { NoWorld = 0, OwnWorld = 1, Lan = 2, Server = 3, Realm = 4 };
 
 void BuildFeatures(core::Model& m);
-bool IsHack(const core::Feature& f);
 bool IsOwn(const std::string& id);
+bool IsModule(const std::string& id);
+bool IsModSetting(const std::string& id);
 bool OwnWorldOnly(const std::string& id);
 bool OwnSynced(const core::Feature& f);
 const char* BaritoneSetting(const core::Feature& f);
@@ -72,6 +74,6 @@ nlohmann::json Command(core::Feature& f);
 nlohmann::json SliderCommand(const core::Feature& f);
 void ApplyLive(core::Model& m, bool linked, const Live& st, const std::function<bool(const std::string&)>& hold, const std::string& gotoHint);
 std::string TaskText(bool linked, const Live& st);
-nlohmann::json SyncCommand(const core::Model& m);
+nlohmann::json SyncCommand(const core::Model& m, const std::vector<std::string>& restored);
 
 }

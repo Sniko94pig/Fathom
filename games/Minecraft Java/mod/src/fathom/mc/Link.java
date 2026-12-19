@@ -16,8 +16,6 @@ import java.nio.file.attribute.FileTime;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -25,15 +23,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
 final class Link implements Runnable {
-    private static final String NIGHT = "net.nightclient.NightClient";
-    private static final String HACK_LIST = "net.nightclient.hack.HackList";
-    private static final String HACK = "net.nightclient.hack.Hack";
     private static final String API = "baritone.api.BaritoneAPI";
     private static final String BARITONE = "baritone.api.IBaritone";
 
@@ -44,13 +37,10 @@ final class Link implements Runnable {
     private final Path unselectedFile;
     private final ClassLoader loader = Link.class.getClassLoader();
     private final Map<String, Method> methods = new ConcurrentHashMap<>();
-    private final Map<String, Object> hacks = new TreeMap<>();
     private final Set<String> logged = new HashSet<>();
-    private final Set<String> held = new TreeSet<>();
 
     private Object mc;
     private Executor client;
-    private Object night;
     private Field playerField;
     private boolean playerChecked;
     private Object mouseHandler;
@@ -58,7 +48,6 @@ final class Link implements Runnable {
     private Method mouseRelease;
     private Method mouseGrab;
     private String game = "";
-    private int hackCount = -1;
     private FileTime controlTime;
     private boolean primed;
     private volatile String session = "";
@@ -127,11 +116,6 @@ final class Link implements Runnable {
     }
 
     private boolean connect() {
-        Class<?> nc = load(NIGHT);
-        if (nc != null) {
-            night = staticField(nc, "INSTANCE");
-            mc = staticField(nc, "MC");
-        }
         if (mc == null) mc = minecraft();
         if (!(mc instanceof Executor)) {
             mc = null;
@@ -139,29 +123,11 @@ final class Link implements Runnable {
         }
         client = (Executor) mc;
         game = gameVersion();
-        log("Connected to Minecraft " + game
-                + (night != null ? ", cheats " + staticField(nc, "VERSION") : ", cheats not found")
-                + (load(API) != null ? ", Baritone found" : ", Baritone not found"));
+        log("Connected to Minecraft " + game + (load(API) != null ? ", Baritone found" : ", Baritone not found"));
         log(Overlay.load(this, dir) ? "Fathom menu loaded" : "Fathom menu could not be loaded");
-        client.execute(this::hideNightLogo);
         Object minecraft = mc;
         client.execute(() -> Tools.start(this, minecraft, dir, game));
         return true;
-    }
-
-    private void hideNightLogo() {
-        try {
-            if (night == null) return;
-            Object otfs = method(NIGHT, "getOtfs").invoke(night);
-            Object logo = otfs.getClass().getField("wurstLogoOtf").get(otfs);
-            Object vis = ((Map<?, ?>) logo.getClass().getMethod("getSettings").invoke(logo)).get("Visibility");
-            if (vis == null) return;
-            Object selected = vis.getClass().getMethod("getSelected").invoke(vis);
-            if (selected != null && selected.toString().equals("Always"))
-                vis.getClass().getMethod("setSelected", String.class).invoke(vis, "Only when outdated");
-        } catch (Throwable t) {
-            problem(t);
-        }
     }
 
     String snapshotNow() {
@@ -298,11 +264,11 @@ final class Link implements Runnable {
     private void run(Map<?, ?> c) {
         String op = String.valueOf(c.get("op"));
         try {
-            if (op.equals("hack")) setHack(String.valueOf(c.get("name")), Boolean.TRUE.equals(c.get("on")));
-            else if (op.equals("alloff")) {
-                if (Boolean.FALSE.equals(c.get("on"))) allOn();
-                else allOff();
-                Tools.allOff(!Boolean.FALSE.equals(c.get("on")));
+            if (op.equals("alloff")) {
+                boolean off = !Boolean.FALSE.equals(c.get("on"));
+                Tools.allOff(off);
+                unselected = off;
+                saveHeld();
             }
             else if (op.equals("clearall")) clearAll();
             else if (op.equals("baritone")) baritoneCommand(String.valueOf(c.get("text")));
@@ -314,7 +280,6 @@ final class Link implements Runnable {
     }
 
     private void capture() {
-        reselect();
         String s = build();
         if (s != null) snapshot = s;
     }
@@ -324,24 +289,9 @@ final class Link implements Runnable {
             StringBuilder b = new StringBuilder(8192);
             b.append("{\"version\":1,\"session\":").append(Json.quote(session)).append(",\"ack\":").append(ack);
             b.append(",\"mc\":").append(Json.quote(game));
-            b.append(",\"night\":").append(night != null);
-            if (night != null) {
-                b.append(",\"client\":").append(Json.quote(String.valueOf(staticField(load(NIGHT), "VERSION"))));
-                b.append(",\"nightOn\":").append(Boolean.TRUE.equals(method(NIGHT, "isEnabled").invoke(night)));
-            }
             b.append(",\"world\":").append(player() != null);
             b.append(",\"menu\":").append(Overlay.isRendering());
-            b.append(",\"unselected\":").append(unselected).append(",\"held\":").append(held.size());
-            retire();
-            b.append(",\"hacks\":{");
-            Method enabled = night != null ? method(HACK, "isEnabled") : null;
-            boolean first = true;
-            for (Map.Entry<String, Object> e : hackMap().entrySet()) {
-                if (!first) b.append(',');
-                first = false;
-                b.append(Json.quote(e.getKey())).append(':').append(Boolean.TRUE.equals(enabled.invoke(e.getValue())));
-            }
-            b.append('}');
+            b.append(",\"unselected\":").append(unselected).append(",\"held\":").append(Mods.heldCount());
             Object bar = baritone();
             b.append(",\"baritone\":").append(bar != null);
             if (bar != null) baritoneState(b, bar);
@@ -354,98 +304,11 @@ final class Link implements Runnable {
         }
     }
 
-    private Map<String, Object> hackMap() throws Exception {
-        if (night == null) return Collections.emptyMap();
-        Object list = method(NIGHT, "getHax").invoke(night);
-        if (list == null) return Collections.emptyMap();
-        Collection<?> all = (Collection<?>) method(HACK_LIST, "getAllHax").invoke(list);
-        if (all.size() != hackCount) {
-            hacks.clear();
-            Method name = method(HACK, "getName");
-            for (Object h : all) hacks.put(key(String.valueOf(name.invoke(h))), h);
-            hackCount = all.size();
-        }
-        return hacks;
-    }
-
-    private void retire() {
-        if (night == null || !Finder.ready()) return;
-        String[] names = {"search", "cavefinder", "portalesp"};
-        int[] lanes = {Finder.SEARCH, Finder.CAVES, Finder.PORTALS};
-        try {
-            Map<String, Object> all = hackMap();
-            Method is = method(HACK, "isEnabled");
-            Method set = method(HACK, "setEnabled", boolean.class);
-            for (int i = 0; i < names.length; i++) {
-                Object h = all.get(names[i]);
-                if (h == null || !Boolean.TRUE.equals(is.invoke(h))) continue;
-                set.invoke(h, false);
-                held.remove(names[i]);
-                Finder.adopt(lanes[i], h);
-            }
-        } catch (Throwable t) {
-            problem(t);
-        }
-    }
-
-    private void setHack(String name, boolean on) throws Exception {
-        Object h = hackMap().get(key(name));
-        if (h == null) return;
-        if (Boolean.TRUE.equals(method(HACK, "isEnabled").invoke(h)) == on) return;
-        method(HACK, "setEnabled", boolean.class).invoke(h, on);
-    }
-
-    private void allOff() throws Exception {
-        Method is = method(HACK, "isEnabled");
-        Method set = method(HACK, "setEnabled", boolean.class);
-        for (Map.Entry<String, Object> e : new ArrayList<>(hackMap().entrySet())) {
-            try {
-                if (!Boolean.TRUE.equals(is.invoke(e.getValue()))) continue;
-                held.add(e.getKey());
-                set.invoke(e.getValue(), false);
-            } catch (Throwable t) {
-                problem(t);
-            }
-        }
-        unselected = true;
-        saveHeld();
-    }
-
     private void clearAll() {
         Tools.clearAll();
-        try {
-            allOff();
-        } catch (Throwable t) {
-            problem(t);
-        }
-        held.clear();
+        Mods.allOff();
+        Mods.hold(new ArrayList<>());
         unselected = false;
-        saveHeld();
-    }
-
-    private void allOn() {
-        unselected = false;
-        reselect();
-        saveHeld();
-    }
-
-    private void reselect() {
-        if (unselected || held.isEmpty() || night == null || player() == null) return;
-        try {
-            if (!Boolean.TRUE.equals(method(NIGHT, "isEnabled").invoke(night))) return;
-        } catch (Throwable t) {
-            problem(t);
-            return;
-        }
-        List<String> names = new ArrayList<>(held);
-        held.clear();
-        for (String name : names) {
-            try {
-                setHack(name, true);
-            } catch (Throwable t) {
-                problem(t);
-            }
-        }
         saveHeld();
     }
 
@@ -455,14 +318,17 @@ final class Link implements Runnable {
             if (!(root instanceof Map)) return;
             Map<?, ?> m = (Map<?, ?>) root;
             unselected = Boolean.TRUE.equals(m.get("on"));
+            List<String> ids = new ArrayList<>();
             if (m.get("held") instanceof List)
                 for (Object o : (List<?>) m.get("held"))
-                    if (o instanceof String) held.add((String) o);
+                    if (o instanceof String) ids.add((String) o);
+            Mods.hold(ids);
         } catch (IOException | RuntimeException ignored) {
         }
     }
 
     private void saveHeld() {
+        List<String> held = Mods.heldIds();
         if (!unselected && held.isEmpty()) {
             try {
                 Files.deleteIfExists(unselectedFile);
@@ -609,14 +475,6 @@ final class Link implements Runnable {
     private Class<?> load(String name) {
         try {
             return Class.forName(name, false, loader);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static Object staticField(Class<?> c, String name) {
-        try {
-            return c == null ? null : c.getField(name).get(null);
         } catch (Throwable t) {
             return null;
         }

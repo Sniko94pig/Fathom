@@ -27,17 +27,11 @@ final class NoClip {
         else if (!run && active) stop(mc, player);
         if (!own && want) want = false;
         if (!active) return;
-        Object input = R.get(player, "input");
-        Class<?> ours = Hooks.inputClass();
-        if (ours == null) {
+        if (Hooks.inputClass() == null) {
             want = false;
             stop(mc, player);
             Tools.note("NoClip could not start in this Minecraft version");
             return;
-        }
-        if (input == null || input.getClass() != ours) {
-            if (input == null || input.getClass() == R.cls("net.minecraft.client.player.KeyboardInput"))
-                R.set(player, "input", R.make(ours, R.get(mc, "options")));
         }
         if (!cullSaved) {
             cullBefore = R.b(R.get(mc, "smartCull"));
@@ -59,10 +53,6 @@ final class NoClip {
             grounded = 0;
             lift = true;
             active = false;
-            Object input = R.get(player, "input");
-            Class<?> ours = Hooks.inputClass();
-            if (ours != null && input != null && input.getClass() == ours)
-                R.set(player, "input", R.make("net.minecraft.client.player.KeyboardInput", R.get(mc, "options")));
             R.set(player, "noPhysics", false);
         } else {
             active = false;

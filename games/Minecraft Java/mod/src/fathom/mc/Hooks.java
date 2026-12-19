@@ -22,9 +22,23 @@ public final class Hooks {
 
     public static void input(Object input) {
         try {
-            NoClip.input(input);
+            if (NoClip.on()) NoClip.input(input);
+            else Mods.input(input);
         } catch (Throwable t) {
             Tools.problem(t);
+        }
+    }
+
+    static void keepInput(Object mc, Object player, boolean want) throws ReflectiveOperationException {
+        if (player == null) return;
+        Class<?> ours = inputClass();
+        if (ours == null) return;
+        Object input = R.get(player, "input");
+        Class<?> plain = R.need("net.minecraft.client.player.KeyboardInput");
+        if (want) {
+            if (input == null || input.getClass() == plain) R.set(player, "input", R.make(ours, R.get(mc, "options")));
+        } else if (input != null && input.getClass() == ours) {
+            R.set(player, "input", R.make(plain, R.get(mc, "options")));
         }
     }
 

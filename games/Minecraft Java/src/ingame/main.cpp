@@ -2,6 +2,7 @@
 #include "core/model.h"
 #include "ingame/log.h"
 #include "ingame/overlay.h"
+#include "ingame/world3d.h"
 #include "ui/icons.h"
 #include "ui/menu.h"
 #include "ui/ui.h"
@@ -43,6 +44,7 @@ long long noteSeen = -1;
 long long itemsGen = 0, buildsGen = 0, picsGen = 0;
 std::string picDir;
 mc::Hud hud;
+std::vector<std::string> restored;
 
 std::string Narrow(const std::wstring& w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -268,13 +270,56 @@ void DrawHud() {
     dl->PopClipRect();
 }
 
+ImU32 Col(uint32_t rgba) { return IM_COL32((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255); }
+
+void DrawMarks() {
+    std::vector<world3d::Label> labels;
+    std::vector<world3d::Dot> dots;
+    if (!world3d::Marks(labels, dots)) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImFont* font = ImGui::GetFont();
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    float k = std::clamp(ds.y / 1080.0f, 0.8f, 2.0f);
+    for (const world3d::Label& l : labels) {
+        float fs = 14.0f * k * std::clamp(l.scale, 0.5f, 3.0f);
+        ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, l.text.c_str());
+        ImVec2 p(std::floor(l.u * ds.x - ts.x * 0.5f), std::floor(l.v * ds.y - ts.y));
+        float pad = 4.0f * k;
+        dl->AddRectFilled(ImVec2(p.x - pad, p.y - pad * 0.6f), ImVec2(p.x + ts.x + pad, p.y + ts.y + pad * 0.6f), IM_COL32(10, 12, 16, 150), 3.0f * k);
+        dl->AddText(font, fs, p, Col(l.rgba), l.text.c_str());
+    }
+    bool radar = false;
+    for (const world3d::Dot& d : dots)
+        if (d.kind == 0) radar = true;
+    if (!radar) return;
+    float r = 80.0f * k, m = 18.0f * k;
+    ImVec2 c(ds.x - m - r, m + r + 40.0f * k);
+    dl->AddCircleFilled(c, r, IM_COL32(12, 14, 18, 170), 64);
+    dl->AddCircle(c, r, IM_COL32(255, 255, 255, 60), 64, 1.5f * k);
+    dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), IM_COL32(255, 255, 255, 25), 1.0f);
+    dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), IM_COL32(255, 255, 255, 25), 1.0f);
+    for (const world3d::Dot& d : dots) {
+        if (d.kind == 0) continue;
+        float x = d.x, y = d.y, len = std::sqrt(x * x + y * y);
+        if (len > 1.0f) {
+            x /= len;
+            y /= len;
+        }
+        ImVec2 p(c.x + x * (r - 4.0f * k), c.y - y * (r - 4.0f * k));
+        dl->AddCircleFilled(p, (d.kind == 1 ? 4.0f : 3.0f) * k, Col(d.rgba), 12);
+    }
+    float a = 7.0f * k;
+    dl->AddTriangleFilled(ImVec2(c.x, c.y - a), ImVec2(c.x - a * 0.7f, c.y + a * 0.7f), ImVec2(c.x + a * 0.7f, c.y + a * 0.7f), IM_COL32(255, 255, 255, 230));
+}
+
 void OwnFrame(bool linked, const mc::Live& st) {
     const mc::Own& o = st.own;
     hud = linked && o.present ? o.hud : mc::Hud();
     if (!linked || !o.present) return;
     if (o.ready && !ownSynced) {
         ownSynced = true;
-        Send(mc::SyncCommand(model));
+        Send(mc::SyncCommand(model, restored));
+        restored.clear();
     }
     if (noteSeen < 0 || o.noteSeq < noteSeen) noteSeen = o.noteSeq;
     if (o.noteSeq > noteSeen) {
@@ -385,6 +430,7 @@ void Frame() {
         }
         it = sliders.erase(it);
     }
+    DrawMarks();
     DrawHud();
     menu->Frame();
     model.menuOpen = menu->open;
@@ -480,6 +526,8 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
     };
     if (core::Feature* f = model.find("b_goto")) gotoHint = f->hint;
     LoadSettingsFile();
+    for (const core::Feature& f : model.features)
+        if (mc::IsModule(f.id) && f.kind == core::Kind::Toggle && f.counts && f.keep && f.on) restored.push_back(f.id);
     lastText = core::SettingsText(model);
     menu = std::make_unique<ui::Menu>(model);
     menu->SyncFromModel();

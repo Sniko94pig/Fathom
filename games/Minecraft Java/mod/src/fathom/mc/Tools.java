@@ -62,7 +62,9 @@ final class Tools {
             Scene.endMain(a[0]);
             return null;
         });
+        Hooks.listen("net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback", "EVENT", Boolean.FALSE, a -> Mods.attack(R.i(a[2])));
         Builds.start();
+        Mods.start();
         ready = true;
     }
 
@@ -100,6 +102,7 @@ final class Tools {
             Builds.clientStart(m);
             return null;
         });
+        Mods.startTick();
     }
 
     private static void endTick() throws ReflectiveOperationException {
@@ -119,10 +122,16 @@ final class Tools {
             Items.left();
             Edit.left();
             Finder.left();
+            Net.left();
         }
         lastWhere = w;
         safe(() -> {
             NoClip.clientTick(m, player, w == OWN);
+            return null;
+        });
+        Mods.endTick(player);
+        safe(() -> {
+            Hooks.keepInput(m, player, NoClip.on() || Mods.steering());
             return null;
         });
         Object srv = R.call(m, "getSingleplayerServer");
@@ -347,7 +356,7 @@ final class Tools {
                 Finder.limit(num);
                 break;
             default:
-                Builds.command(id, v, c);
+                if (!Mods.set(id, v, c)) Builds.command(id, v, c);
                 break;
         }
     }
@@ -360,12 +369,14 @@ final class Tools {
         if (off) {
             held = new boolean[] {NoClip.want, Edit.brushOn, Builds.easy, Builds.auto};
             Finder.allOff();
+            Mods.allOff();
             NoClip.want = false;
             Edit.brushOn = false;
             Builds.easy = false;
             Builds.auto = false;
         } else {
             Finder.allOn();
+            Mods.allOn();
             if (held == null) return;
             boolean[] h = held;
             held = null;
@@ -390,12 +401,18 @@ final class Tools {
         b.append(",\"on\":{\"noclip_fly\":").append(NoClip.want).append(",\"brush\":").append(Edit.brushOn);
         b.append(",\"schematic_easy\":").append(Builds.easy).append(",\"schematic_auto\":").append(Builds.auto);
         b.append(",\"find_search\":").append(Finder.on[Finder.SEARCH]).append(",\"find_caves\":").append(Finder.on[Finder.CAVES]);
-        b.append(",\"find_portals\":").append(Finder.on[Finder.PORTALS]).append('}');
+        b.append(",\"find_portals\":").append(Finder.on[Finder.PORTALS]);
+        StringBuilder modOn = new StringBuilder(), block = new StringBuilder(), modText = new StringBuilder(), ids = new StringBuilder();
+        Mods.state(modOn, block, modText, ids);
+        b.append(modOn).append('}');
+        b.append(",\"block\":{").append(block).append('}');
+        b.append(",\"mods\":[").append(ids).append(']');
         b.append(",\"val\":{\"brush_shape\":").append(Edit.shape).append(",\"brush_mode\":").append(Edit.mode).append('}');
         String pick = Edit.useHeld ? "Now: the block in your hand" : Edit.brushState == null ? "Nothing picked yet" : "Now: " + Edit.brushName;
         b.append(",\"text\":{\"brush_pick\":").append(Json.quote(pick));
         b.append(",\"schematic_lock\":").append(Json.quote(Builds.locked() ? "Pick it up" : "Put it here"));
-        b.append(",\"find_pick\":").append(Json.quote(Finder.pickText())).append(",\"find_color\":").append(Json.quote(Finder.colorName())).append('}');
+        b.append(",\"find_pick\":").append(Json.quote(Finder.pickText())).append(",\"find_color\":").append(Json.quote(Finder.colorName()));
+        b.append(modText).append('}');
         b.append(",\"items\":").append(Items.gen).append(",\"pics\":").append(Pictures.gen).append(",\"builds\":").append(Builds.gen);
         Path pics = Pictures.folder;
         if (pics != null) b.append(",\"picDir\":").append(Json.quote(pics.toAbsolutePath().toString()));
