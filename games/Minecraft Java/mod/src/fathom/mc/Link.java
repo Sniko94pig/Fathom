@@ -306,8 +306,7 @@ final class Link implements Runnable {
 
     private void clearAll() {
         Tools.clearAll();
-        Mods.allOff();
-        Mods.hold(new ArrayList<>());
+        Mods.clearAll();
         unselected = false;
         saveHeld();
     }

@@ -387,6 +387,15 @@ final class Tools {
         }
     }
 
+    static void panic() {
+        Mods.panic();
+        NoClip.want = false;
+        Edit.brushOn = false;
+        Builds.easy = false;
+        Builds.auto = false;
+        Finder.clearAll();
+    }
+
     static void clearAll() {
         allOff(true);
         held = null;

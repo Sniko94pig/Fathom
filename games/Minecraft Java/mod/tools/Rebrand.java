@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -21,15 +23,20 @@ public final class Rebrand {
     private static final String SITE = "https://github.com/Sniko94pig/Fathom";
     private static final String REPO = "github.com/Sniko94pig/Fathom";
     private static final long TIME = 1704067200000L;
+    private static final Pattern DROP = Pattern.compile("META-INF/jars/Night-(Client|Addons)-[^/]*\\.jar|LICENSE-Night-Client\\.txt|assets/nightclient_universal/.*",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARITONE = Pattern.compile("META-INF/jars/Baritone-MC[^/]*\\.jar", Pattern.CASE_INSENSITIVE);
     private static int changed;
+    private static int dropped;
     private static String host;
 
     public static void main(String[] args) throws IOException {
         byte[] data = Files.readAllBytes(Paths.get(args[0]));
         host = homepage(data);
-        byte[] out = jar(data);
+        List<String> kept = new ArrayList<>();
+        byte[] out = outer(data, kept);
         Files.write(Paths.get(args[1]), out);
-        System.out.println("rebranded " + changed + " entries");
+        System.out.println("kept " + kept.size() + " Baritone jars, left out " + dropped + " entries, rebranded " + changed + " entries");
     }
 
     private static String homepage(byte[] data) throws IOException {
@@ -65,6 +72,51 @@ public final class Rebrand {
             j = i - 1;
         }
         return b.append(s, i, s.length()).toString();
+    }
+
+    private static byte[] outer(byte[] data, List<String> kept) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(data.length);
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(data)); ZipOutputStream out = new ZipOutputStream(bo)) {
+            Set<String> seen = new HashSet<>();
+            ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                String name = e.getName();
+                if (!seen.add(name)) continue;
+                if (name.equals("fabric.mod.json") || DROP.matcher(name).matches()) {
+                    if (!name.equals("fabric.mod.json")) dropped++;
+                    continue;
+                }
+                byte[] b = in.readAllBytes();
+                if (BARITONE.matcher(name).matches()) kept.add(name);
+                if (!e.isDirectory()) b = file(name, b);
+                put(out, name, b);
+            }
+            put(out, "fabric.mod.json", manifest(kept).getBytes(StandardCharsets.UTF_8));
+        }
+        return bo.toByteArray();
+    }
+
+    private static String manifest(List<String> jars) {
+        StringBuilder b = new StringBuilder();
+        b.append("{\n  \"schemaVersion\": 1,\n  \"id\": \"fathom_baritone\",\n  \"version\": \"1.0.0\",\n");
+        b.append("  \"name\": \"Baritone (all versions)\",\n");
+        b.append("  \"description\": \"Baritone for every Minecraft version from 1.20 to 26.3. Fabric picks the build that matches your game.\",\n");
+        b.append("  \"authors\": [\"leijurv\", \"Brady\"],\n");
+        b.append("  \"contact\": {\"sources\": \"https://github.com/cabaletta/baritone\"},\n");
+        b.append("  \"license\": \"LGPL-3.0-or-later\",\n  \"environment\": \"client\",\n  \"jars\": [");
+        for (int i = 0; i < jars.size(); i++) {
+            b.append(i == 0 ? "\n" : ",\n").append("    {\"file\": \"").append(jars.get(i)).append("\"}");
+        }
+        b.append(jars.isEmpty() ? "]\n}\n" : "\n  ]\n}\n");
+        return b.toString();
+    }
+
+    private static void put(ZipOutputStream out, String name, byte[] b) throws IOException {
+        ZipEntry o = new ZipEntry(name);
+        o.setTime(TIME);
+        out.putNextEntry(o);
+        out.write(b);
+        out.closeEntry();
     }
 
     private static byte[] jar(byte[] data) throws IOException {

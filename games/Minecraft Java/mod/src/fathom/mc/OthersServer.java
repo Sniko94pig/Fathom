@@ -328,7 +328,7 @@ final class OthersServer {
 
         @Override
         void on() {
-            Mods.panic();
+            Tools.panic();
         }
 
         @Override
