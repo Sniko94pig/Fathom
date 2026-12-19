@@ -12,6 +12,7 @@ struct Callbacks {
     std::function<bool(int)> eatKey;
     std::function<void(bool)> capture;
     std::function<void(const ui::Atlas&, unsigned int)> atlasReady;
+    std::function<void(unsigned int)> logoReady;
 };
 
 bool Start(Callbacks cb);

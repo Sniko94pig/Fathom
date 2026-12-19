@@ -251,21 +251,7 @@ std::wstring atlasRequest;
 std::future<ui::Atlas> atlasJob;
 GLuint atlasTex = 0;
 
-void PumpAtlas() {
-    if (!atlasRequest.empty() && !atlasJob.valid()) {
-        std::wstring folder = atlasRequest;
-        atlasRequest.clear();
-        atlasJob = std::async(std::launch::async, [folder] { return ui::BuildAtlas(folder, 64); });
-    }
-    if (!atlasJob.valid() || atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    ui::Atlas a = atlasJob.get();
-    if (a.width <= 0 || a.height <= 0 || a.rects.empty() || a.rgba.size() < (size_t)a.width * (size_t)a.height * 4) return;
-    GLint maxSize = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-    if (a.width > maxSize || a.height > maxSize) {
-        LOG("item pictures are too big for this graphics card: %dx%d", a.width, a.height);
-        return;
-    }
+GLuint MakeTex(const uint8_t* rgba, int w, int h) {
     using ActiveFn = void(APIENTRY*)(GLenum);
     using BindBufFn = void(APIENTRY*)(GLenum, GLuint);
     auto active = (ActiveFn)wglGetProcAddress("glActiveTexture");
@@ -291,7 +277,7 @@ void PumpAtlas() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, a.width, a.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, a.rgba.data());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLen);
     glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
@@ -299,6 +285,38 @@ void PumpAtlas() {
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
     if (pbo && bindBuf) bindBuf(0x88EC, (GLuint)pbo);
     if (active) active((GLenum)unit);
+    return t;
+}
+
+GLuint logoTex = 0;
+bool logoTried = false;
+
+void PumpLogo() {
+    if (logoTried) return;
+    logoTried = true;
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    if (!ui::LogoPixels(px, w, h) || w <= 0 || h <= 0 || px.size() < (size_t)w * (size_t)h * 4) return;
+    logoTex = MakeTex(px.data(), w, h);
+    if (logoTex && cbs.logoReady) cbs.logoReady(logoTex);
+}
+
+void PumpAtlas() {
+    if (!atlasRequest.empty() && !atlasJob.valid()) {
+        std::wstring folder = atlasRequest;
+        atlasRequest.clear();
+        atlasJob = std::async(std::launch::async, [folder] { return ui::BuildAtlas(folder, 64); });
+    }
+    if (!atlasJob.valid() || atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    ui::Atlas a = atlasJob.get();
+    if (a.width <= 0 || a.height <= 0 || a.rects.empty() || a.rgba.size() < (size_t)a.width * (size_t)a.height * 4) return;
+    GLint maxSize = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
+    if (a.width > maxSize || a.height > maxSize) {
+        LOG("item pictures are too big for this graphics card: %dx%d", a.width, a.height);
+        return;
+    }
+    GLuint t = MakeTex(a.rgba.data(), a.width, a.height);
     if (!t) return;
     if (cbs.atlasReady) cbs.atlasReady(a, t);
     if (atlasTex) glDeleteTextures(1, &atlasTex);
@@ -346,6 +364,7 @@ void Render(HDC hdc) {
         if (cbs.capture) cbs.capture(want);
     }
     FeedInput();
+    PumpLogo();
     PumpAtlas();
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();

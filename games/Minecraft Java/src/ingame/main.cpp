@@ -482,6 +482,7 @@ bool Setup(JNIEnv* env, jclass cls, jstring jdir) {
     cb.eatKey = [](int vk) { return !unloaded && model.keyOpen && vk == overlay::VirtualKeyFor(model.keyOpen); };
     cb.capture = [](bool want) { Capture(want); };
     cb.atlasReady = [](const ui::Atlas& a, unsigned int tex) { AtlasReady(a, tex); };
+    cb.logoReady = [](unsigned int tex) { model.logoTexture = tex; };
     return overlay::Start(cb);
 }
 
