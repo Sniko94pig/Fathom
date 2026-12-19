@@ -47,10 +47,8 @@ final class Finder {
     private static int[] codeLane = new int[0];
     private static int searchCode = -1;
     private static int lanes;
-    private static int laneCount;
     private static Object airState;
-    private static Predicate<Object> test = s -> false;
-    private static Predicate<Object> testNoAir = s -> false;
+    private static List<Predicate<Object>> tests = new ArrayList<>();
 
     private static Object level;
     private static final Map<Long, Hit> hits = new HashMap<>();
@@ -63,7 +61,7 @@ final class Finder {
     private static boolean dirty;
     private static boolean shown;
 
-    private static Method getChunk, getSections, maybeHas, minSection, height;
+    private static Method getChunk, getSections, maybeHas, minSection;
     private static Object full, motion;
 
     private static final long[] scratchPos = new long[CHUNK_CAP * 3];
@@ -88,12 +86,24 @@ final class Finder {
 
     private static final class H {
         static final MethodHandle STATE = handle();
+        static final MethodHandle HEIGHT = height();
 
         private static MethodHandle handle() {
             try {
                 Class<?> sec = R.need("net.minecraft.world.level.chunk.LevelChunkSection");
                 Method m = sec.getMethod("getBlockState", int.class, int.class, int.class);
                 return MethodHandles.lookup().unreflect(m).asType(MethodType.methodType(Object.class, Object.class, int.class, int.class, int.class));
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        private static MethodHandle height() {
+            try {
+                Class<?> chunk = R.need("net.minecraft.world.level.chunk.ChunkAccess");
+                Class<?> types = R.need("net.minecraft.world.level.levelgen.Heightmap$Types");
+                Method m = chunk.getMethod("getHeight", types, int.class, int.class);
+                return MethodHandles.lookup().unreflect(m).asType(MethodType.methodType(int.class, Object.class, Object.class, int.class, int.class));
             } catch (Throwable t) {
                 return null;
             }
@@ -255,6 +265,7 @@ final class Finder {
             hold = shown && (before & ~lanes) == 0;
             hits.clear();
             passing = false;
+            passTick = ticks - REST;
             dirty = true;
         }
         if (colorDirty) {
@@ -290,7 +301,7 @@ final class Finder {
                 prune();
             }
         }
-        if (dirty && !(hold && passing) && (!passing || ticks - lastCompose >= REST)) {
+        if (dirty && !hold && (!passing || ticks - lastCompose >= REST)) {
             dirty = false;
             lastCompose = ticks;
             compose(px, py, pz);
@@ -319,8 +330,6 @@ final class Finder {
             getSections = R.method(chunk, "getSections");
             maybeHas = R.method(R.need("net.minecraft.world.level.chunk.LevelChunkSection"), "maybeHas", Predicate.class);
             minSection = R.method(R.need("net.minecraft.world.level.LevelHeightAccessor"), "getMinSectionY");
-            Class<?> types = R.need("net.minecraft.world.level.levelgen.Heightmap$Types");
-            height = R.method(chunk, "getHeight", types, int.class, int.class);
             motion = R.sget("net.minecraft.world.level.levelgen.Heightmap$Types", "MOTION_BLOCKING");
             airState = R.call(R.sget("net.minecraft.world.level.block.Blocks", "AIR"), "defaultBlockState");
         }
@@ -357,12 +366,24 @@ final class Finder {
             mask |= 1 << codeLane[i];
         }
         lanes = mask;
-        laneCount = Integer.bitCount(mask);
         want = w;
         IdentityHashMap<Object, Integer> fixed = w;
         Object air = airState;
-        test = fixed::containsKey;
-        testNoAir = s -> s != air && fixed.containsKey(s);
+        int[] laneOf = codeLane.clone();
+        List<Predicate<Object>> t = new ArrayList<>();
+        for (int open = 0; open < 8; open++) {
+            int o = open;
+            t.add(s -> {
+                if (s == air) return false;
+                Integer c = fixed.get(s);
+                return c != null && (o & (1 << laneOf[c])) != 0;
+            });
+            t.add(s -> {
+                Integer c = fixed.get(s);
+                return c != null && (o & (1 << laneOf[c])) != 0;
+            });
+        }
+        tests = t;
     }
 
     private static boolean ceiling(Object lvl) {
@@ -415,17 +436,22 @@ final class Finder {
         Object[] secs = (Object[]) R.unwrap(() -> getSections.invoke(chunk));
         int cover = Integer.MIN_VALUE;
         if (airState != null && want.containsKey(airState)) {
+            MethodHandle hm = H.HEIGHT;
+            if (hm == null) throw new ReflectiveOperationException("no height map");
             int lo = Integer.MAX_VALUE;
-            for (int lx = 0; lx < 16; lx++)
-                for (int lz = 0; lz < 16; lz++) {
-                    int cx = lx, cz = lz;
-                    lo = Math.min(lo, R.i(R.unwrap(() -> height.invoke(chunk, motion, cx, cz))));
-                }
-            cover = lo - 1;
+            try {
+                for (int lx = 0; lx < 16; lx++)
+                    for (int lz = 0; lz < 16; lz++) lo = Math.min(lo, (int) hm.invokeExact(chunk, motion, lx, lz));
+            } catch (Throwable t) {
+                broken = true;
+                throw new ReflectiveOperationException(t);
+            }
+            cover = lo;
         }
         int cap = Math.min(CHUNK_CAP, limit);
         int[] perLane = new int[3];
-        int left = laneCount;
+        int open = lanes;
+        List<Predicate<Object>> preds = tests;
         int n = 0, search = 0;
         IdentityHashMap<Object, Integer> w = want;
         MethodHandle get = H.STATE;
@@ -438,7 +464,7 @@ final class Finder {
             Object sec = secs[s];
             if (sec == null) continue;
             int by = (minSec + s) << 4;
-            Predicate<Object> p = by < cover ? test : testNoAir;
+            Predicate<Object> p = preds.get(open * 2 + (by < cover ? 1 : 0));
             if (!R.b(R.unwrap(() -> maybeHas.invoke(sec, p)))) continue;
             for (int ly = 0; ly < 16; ly++)
                 for (int lz = 0; lz < 16; lz++)
@@ -460,7 +486,10 @@ final class Finder {
                         scratchCode[n] = (byte) c;
                         n++;
                         if (lane == SEARCH) search++;
-                        if (++perLane[lane] == cap && --left <= 0) break scan;
+                        if (++perLane[lane] == cap) {
+                            open &= ~(1 << lane);
+                            if (open == 0) break scan;
+                        }
                     }
         }
         Hit old = hits.get(k);
