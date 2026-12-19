@@ -5,5 +5,10 @@ final class Packs {
     }
 
     static void add() {
+        Moves.add();
+        Looks.add();
+        Fights.add();
+        Digs.add();
+        Others.add();
     }
 }

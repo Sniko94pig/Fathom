@@ -9,6 +9,8 @@ final class Draw {
     static final int FACES = 1, EDGES = 2, THROUGH = 4;
     static final int BOX = 0, LINE = 1, LABEL = 2, DOT = 3;
     private static final int MAX = 20000;
+    static volatile boolean rainbow;
+    private int tint = -1;
 
     float pt;
     double cx, cy, cz;
@@ -31,6 +33,7 @@ final class Draw {
         fy = ly;
         fz = lz;
         yaw = camYaw;
+        tint = rainbow ? (int) ((System.nanoTime() / 15_000_000L) % 360L) : -1;
         n = 0;
         labels.clear();
     }
@@ -62,7 +65,7 @@ final class Draw {
         geo[i * 6 + 4] = (float) e;
         geo[i * 6 + 5] = (float) f;
         meta[i * 3] = type;
-        meta[i * 3 + 1] = rgba;
+        meta[i * 3 + 1] = tint < 0 || type == LABEL ? rgba : hue((tint + i * 11) % 360) | (rgba & 0xFF);
         meta[i * 3 + 2] = flags;
     }
 
@@ -143,6 +146,23 @@ final class Draw {
 
     String[] labelArray() {
         return labels.toArray(new String[0]);
+    }
+
+    static int hue(int deg) {
+        float h = deg / 60f;
+        int k = (int) h;
+        float f = h - k;
+        int q = (int) (255 * (1 - f)), t = (int) (255 * f);
+        int r, g, b;
+        switch (k % 6) {
+            case 0: r = 255; g = t; b = 0; break;
+            case 1: r = q; g = 255; b = 0; break;
+            case 2: r = 0; g = 255; b = t; break;
+            case 3: r = 0; g = q; b = 255; break;
+            case 4: r = t; g = 0; b = 255; break;
+            default: r = 255; g = 0; b = q; break;
+        }
+        return r << 24 | g << 16 | b << 8;
     }
 
     static int rgba(int r, int g, int b, int a) {

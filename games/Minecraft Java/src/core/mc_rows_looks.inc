@@ -1,0 +1,45 @@
+void LookRows(Model& m) {
+    Toggle(m, Render, "ESP", "playeresp", "Player ESP", "Highlights nearby players, including mannequins");
+    Toggle(m, Render, "ESP", "mobesp", "Mob ESP", "Highlights nearby mobs");
+    Toggle(m, Render, "ESP", "itemesp", "Item ESP", "Highlights nearby items");
+    Toggle(m, Render, "ESP", "chestesp", "Chest ESP", "Highlights nearby chests");
+    OwnToggle(m, Render, "ESP", "find_portals", "Portal ESP", "Highlights nearby portals, also through walls");
+    Toggle(m, Render, "ESP", "barrieresp", "Barrier ESP", "See nearby barrier blocks");
+    Toggle(m, Render, "ESP", "mobspawnesp", "Mob spawn ESP", "Highlights areas where mobs can spawn");
+    Toggle(m, Render, "ESP", "openwateresp", "Open water ESP", "Shows if your fishing spot counts as open water");
+    Toggle(m, Render, "ESP", "prophuntesp", "Prophunt ESP", "See fake blocks in Prophunt");
+    Toggle(m, Render, "ESP", "truesight", "True sight", "See invisible entities");
+    Toggle(m, Render, "ESP", "radar", "Radar", "Shows the location of nearby entities");
+    Toggle(m, Render, "ESP", "healthtags", "Health tags", "Shows the health of players in their nametags");
+    Toggle(m, Render, "ESP", "nametags", "Name tags", "Changes the scale of the nametags so you can always read them");
+    Toggle(m, Render, "ESP", "trajectories", "Trajectories", "Predicts the flight path of arrows and throwable items");
+    Toggle(m, Render, "Find", "xray", "X-ray", "See ores through other blocks");
+    OwnToggle(m, Render, "Find", "find_search", "Search", "Highlights the block you pick, also through walls");
+    OwnAction(m, Render, "Find", "find_settings", "Search settings", "Pick the block to find, how far to look and how many to show", "Open")
+        .page = "set_find";
+    OwnToggle(m, Render, "Find", "find_caves", "Cave finder", "Highlights the air inside caves, so you can see caves through the ground");
+    Toggle(m, Render, "Find", "basefinder", "Base finder", "Finds player bases by searching for man-made blocks");
+    Toggle(m, Render, "Find", "newchunks", "New chunks", "Highlights newly generated chunks around you");
+    Toggle(m, Render, "Find", "logoffspot", "Logoff spot", "Marks the spot where a nearby player logged out");
+    Toggle(m, Render, "Find", "strongholdfinder", "Stronghold finder", "Finds the stronghold by triangulating your Eye of Ender throws");
+    Toggle(m, Render, "Camera", "freecam", "Freecam", "Move the camera without moving your character");
+    Toggle(m, Render, "Camera", "cameradistance", "Camera distance", "Change the camera distance in 3rd person");
+    Toggle(m, Render, "Camera", "cameranoclip", "Camera no-clip", "The 3rd person camera goes through walls");
+    Toggle(m, Render, "Camera", "remoteview", "Remote view", "See the world as someone else");
+    Toggle(m, Render, "Camera", "nohurtcam", "No hurtcam", "Disables the shaking effect when you get hurt");
+    Toggle(m, Render, "Camera", "antiwobble", "Anti wobble", "Disables the wobble effect caused by nausea and portals");
+    Toggle(m, Render, "Screen", "fullbright", "Fullbright", "See in the dark");
+    Toggle(m, Render, "Screen", "antiblind", "Anti blind", "Prevents blindness and darkness effects");
+    Toggle(m, Render, "Screen", "nofog", "No fog", "Removes distance fog from the world");
+    Toggle(m, Render, "Screen", "noweather", "No weather", "Alter the client-side weather, time and moon phase");
+    Toggle(m, Render, "Screen", "nooverlay", "No overlay", "Blocks the overlays of water, lava, and powder snow");
+    Toggle(m, Render, "Screen", "nofireoverlay", "No fire overlay", "Blocks the overlay when you are on fire");
+    Toggle(m, Render, "Screen", "nopumpkin", "No pumpkin", "Blocks the overlay when wearing a pumpkin on your head");
+    Toggle(m, Render, "Screen", "noshieldoverlay", "No shield overlay", "Lowers the shield so it covers less of your screen");
+    Toggle(m, Render, "Screen", "novignette", "No vignette", "Removes the vignette effect (darkening of the screen edges)");
+    Toggle(m, Render, "Screen", "nobackground", "No inventory background", "Removes the dark background behind inventories");
+    Toggle(m, Render, "Screen", "particleremover", "Particle remover", "Removes every particle for a cleaner view and more FPS");
+    Toggle(m, Render, "Screen", "tnttimer", "TNT timer", "Shows a countdown above every primed TNT");
+    Toggle(m, Render, "Screen", "overlay", "Mining overlay", "Renders the Nuker animation whenever you mine a block");
+    Toggle(m, Render, "Screen", "nameprotect", "Name protect", "Hides all player names");
+}

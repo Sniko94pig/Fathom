@@ -129,6 +129,7 @@ void ApplyOwn(core::Model& m, bool linked, const Live& st, const std::function<b
         if (!linked) why = "Start Minecraft from Fathom to use this";
         else if (!o.present) why = "Update Fathom to use this";
         else if (!o.ready) why = o.why.empty() ? "Not ready yet" : o.why.c_str();
+        else if (IsModSetting(f.id)) why = nullptr;
         else if (o.where == NoWorld) why = "Join a world first";
         else if (blocked != o.block.end()) why = blocked->second.c_str();
         else if (OwnWorldOnly(f.id) && o.where != OwnWorld) why = "Only works in your own world";
