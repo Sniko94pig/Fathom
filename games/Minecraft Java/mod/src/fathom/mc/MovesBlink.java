@@ -96,6 +96,7 @@ final class MovesBlink {
         Release() {
             super("blink_release", "Blink sending");
             packets = true;
+            hidden = true;
         }
 
         @Override

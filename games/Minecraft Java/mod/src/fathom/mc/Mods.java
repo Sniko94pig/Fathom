@@ -232,7 +232,7 @@ final class Mods {
 
     static synchronized void allOff() {
         for (Mod m : ALL.values())
-            if (m.want) {
+            if (m.want && !m.hidden) {
                 if (!held.contains(m.id)) held.add(m.id);
                 m.want = false;
             }
@@ -247,6 +247,12 @@ final class Mods {
             if (blocked(m) == null) m.want = true;
             else held.add(id);
         }
+    }
+
+    static synchronized void clearAll() {
+        for (Mod m : ALL.values())
+            if (!m.hidden) m.want = false;
+        held.clear();
     }
 
     static synchronized void hold(List<String> ids) {
@@ -264,6 +270,7 @@ final class Mods {
 
     static void state(StringBuilder on, StringBuilder block, StringBuilder text, StringBuilder ids) {
         for (Mod m : ALL.values()) {
+            if (m.hidden) continue;
             on.append(',').append(Json.quote(m.id)).append(':').append(m.want);
             if (ids.length() > 0) ids.append(',');
             ids.append(Json.quote(m.id));

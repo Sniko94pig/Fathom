@@ -11,6 +11,7 @@ abstract class Mod {
     boolean packets;
     boolean steers;
     boolean draws;
+    boolean hidden;
     volatile boolean want;
     volatile boolean live;
     int fails;
