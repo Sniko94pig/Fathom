@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -203,7 +204,7 @@ struct Prog {
 
 bool tried = false, ready = false;
 Prog faces, lines;
-GLuint vao = 0, ghostBuf = 0, boxBuf = 0, lineBuf = 0, fbo = 0;
+GLuint vao = 0, ghostBuf = 0, boxBuf = 0, lineBuf = 0, fbo = 0, foundBuf = 0, foundLineBuf = 0;
 GLuint lastColor = 0, lastDepth = 0;
 bool fboOk = false;
 
@@ -212,6 +213,12 @@ std::vector<Vtx> ghostPending;
 bool ghostDirty = false;
 GLsizei ghostCount = 0;
 int ghostOrigin[3] = {0, 0, 0};
+
+std::mutex foundLock;
+std::vector<Vtx> foundFacesPending, foundLinesPending;
+bool foundDirty = false;
+GLsizei foundFaces = 0, foundLines = 0;
+int foundOrigin[3] = {0, 0, 0}, foundPendingOrigin[3] = {0, 0, 0};
 
 GLuint Compile(GLenum type, const char* src) {
     GLuint s = gl.createShader(type);
@@ -268,8 +275,10 @@ bool Init() {
     gl.genBuffers(1, &ghostBuf);
     gl.genBuffers(1, &boxBuf);
     gl.genBuffers(1, &lineBuf);
+    gl.genBuffers(1, &foundBuf);
+    gl.genBuffers(1, &foundLineBuf);
     gl.genFbs(1, &fbo);
-    ready = vao && ghostBuf && boxBuf && lineBuf && fbo;
+    ready = vao && ghostBuf && boxBuf && lineBuf && foundBuf && foundLineBuf && fbo;
     LOG("3D drawing %s", ready ? "ready" : "could not start");
     return ready;
 }
@@ -414,7 +423,25 @@ void Draw(const float* mvp, double cx, double cy, double cz, GLuint color, GLuin
             std::vector<Vtx>().swap(ghostPending);
         }
     }
-    if (ghostCount == 0 && boxCount == 0) return;
+    {
+        std::lock_guard<std::mutex> g(foundLock);
+        if (foundDirty) {
+            foundDirty = false;
+            gl.bindVao(vao);
+            gl.bindBuffer(kArrayBuffer, foundBuf);
+            gl.bufferData(kArrayBuffer, (GLsizeiptr)(foundFacesPending.size() * sizeof(Vtx)), foundFacesPending.empty() ? nullptr : foundFacesPending.data(),
+                          kStaticDraw);
+            gl.bindBuffer(kArrayBuffer, foundLineBuf);
+            gl.bufferData(kArrayBuffer, (GLsizeiptr)(foundLinesPending.size() * sizeof(Vtx)), foundLinesPending.empty() ? nullptr : foundLinesPending.data(),
+                          kStaticDraw);
+            foundFaces = (GLsizei)foundFacesPending.size();
+            foundLines = (GLsizei)foundLinesPending.size();
+            std::copy(foundPendingOrigin, foundPendingOrigin + 3, foundOrigin);
+            std::vector<Vtx>().swap(foundFacesPending);
+            std::vector<Vtx>().swap(foundLinesPending);
+        }
+    }
+    if (ghostCount == 0 && boxCount == 0 && foundFaces == 0 && foundLines == 0) return;
     if (!Target(color, depth)) return;
     gl.bindFb(kFramebuffer, fbo);
     glViewport(0, 0, w, h);
@@ -481,6 +508,32 @@ void Draw(const float* mvp, double cx, double cy, double cz, GLuint color, GLuin
         gl.uniform1f(lines.alpha, 1.0f);
         glDrawArrays(GL_LINES, 0, (GLsizei)boxLines.size());
     }
+
+    if (foundFaces > 0 || foundLines > 0) {
+        float ox = (float)(foundOrigin[0] - cx), oy = (float)(foundOrigin[1] - cy), oz = (float)(foundOrigin[2] - cz);
+        glDisable(GL_DEPTH_TEST);
+        if (foundFaces > 0) {
+            gl.useProgram(faces.id);
+            gl.uniformMat4(faces.mvp, 1, GL_FALSE, mvp);
+            gl.uniform3f(faces.off, ox, oy, oz);
+            gl.uniform1f(faces.alpha, 1.0f);
+            gl.bindBuffer(kArrayBuffer, foundBuf);
+            Attribs();
+            glDrawArrays(GL_TRIANGLES, 0, foundFaces);
+        }
+        if (foundLines > 0) {
+            gl.useProgram(lines.id);
+            gl.uniformMat4(lines.mvp, 1, GL_FALSE, mvp);
+            gl.uniform3f(lines.off, ox, oy, oz);
+            gl.uniform2f(lines.half, w * 0.5f, h * 0.5f);
+            gl.uniform1f(lines.width, std::max(1.5f, h / 540.0f));
+            gl.uniform1f(lines.alpha, 0.9f);
+            gl.bindBuffer(kArrayBuffer, foundLineBuf);
+            Attribs();
+            glDrawArrays(GL_LINES, 0, foundLines);
+        }
+        glEnable(GL_DEPTH_TEST);
+    }
 }
 
 }
@@ -543,4 +596,53 @@ extern "C" JNIEXPORT void JNICALL Java_fathom_mc_Overlay_ghost(JNIEnv* env, jcla
     ghostOrigin[2] = oz;
     ghostPending.swap(out);
     ghostDirty = true;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_fathom_mc_Overlay_found(JNIEnv* env, jclass, jint ox, jint oy, jint oz, jintArray jcells) {
+    std::vector<int> cells;
+    if (jcells) {
+        jsize n = env->GetArrayLength(jcells);
+        cells.resize((size_t)(n - n % 5));
+        if (!cells.empty()) env->GetIntArrayRegion(jcells, 0, (jsize)cells.size(), cells.data());
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return;
+        }
+    }
+    auto key = [](int x, int y, int z, int c) {
+        uint64_t h = (uint64_t)(uint32_t)x * 0x9E3779B97F4A7C15ull;
+        h ^= (uint64_t)(uint32_t)y * 0xC2B2AE3D27D4EB4Full + (h << 6) + (h >> 2);
+        h ^= (uint64_t)(uint32_t)z * 0x165667B19E3779F9ull + (h << 6) + (h >> 2);
+        h ^= (uint64_t)(uint32_t)c * 0x27D4EB2F165667C5ull + (h << 6) + (h >> 2);
+        return h;
+    };
+    std::unordered_set<uint64_t> at;
+    at.reserve(cells.size() / 5 * 2);
+    for (size_t i = 0; i + 4 < cells.size(); i += 5) at.insert(key(cells[i], cells[i + 1], cells[i + 2], cells[i + 3]));
+    std::vector<Vtx> faceOut, lineOut;
+    faceOut.reserve(cells.size() / 5 * 12);
+    const float g = 0.002f;
+    for (size_t i = 0; i + 4 < cells.size(); i += 5) {
+        int x = cells[i], y = cells[i + 1], z = cells[i + 2], c = cells[i + 3];
+        bool edges = (cells[i + 4] & 1) != 0;
+        int mask = 0;
+        if (!at.count(key(x, y - 1, z, c))) mask |= 1;
+        if (!at.count(key(x, y + 1, z, c))) mask |= 2;
+        if (!at.count(key(x, y, z - 1, c))) mask |= 4;
+        if (!at.count(key(x, y, z + 1, c))) mask |= 8;
+        if (!at.count(key(x - 1, y, z, c))) mask |= 16;
+        if (!at.count(key(x + 1, y, z, c))) mask |= 32;
+        uint32_t col = Rgba(c);
+        uint32_t soft = (col & 0x00FFFFFFu) | ((edges ? 56u : 72u) << 24);
+        float x0 = (float)x - g, y0 = (float)y - g, z0 = (float)z - g, x1 = (float)x + 1 + g, y1 = (float)y + 1 + g, z1 = (float)z + 1 + g;
+        if (mask) Cube(faceOut, x0, y0, z0, x1, y1, z1, soft, mask);
+        if (edges) Edges(lineOut, x0, y0, z0, x1, y1, z1, col);
+    }
+    std::lock_guard<std::mutex> l(foundLock);
+    foundPendingOrigin[0] = ox;
+    foundPendingOrigin[1] = oy;
+    foundPendingOrigin[2] = oz;
+    foundFacesPending.swap(faceOut);
+    foundLinesPending.swap(lineOut);
+    foundDirty = true;
 }

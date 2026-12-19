@@ -15,7 +15,7 @@ final class Scene {
         if (broken || !Overlay.ready()) return;
         try {
             int[] boxes = boxes();
-            if (boxes.length == 0 && !Builds.drawing()) return;
+            if (boxes.length == 0 && !Builds.drawing() && !Finder.drawing()) return;
             Object gr = R.call(ctx, "gameRenderer");
             Object state = R.call(ctx, "levelState");
             Object cam = R.get(state, "cameraRenderState");

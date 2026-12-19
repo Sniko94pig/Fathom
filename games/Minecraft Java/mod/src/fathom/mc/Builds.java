@@ -1050,7 +1050,7 @@ final class Builds {
             begin(p);
         }
         Edit.Fast.init();
-        long until = System.nanoTime() + 3_000_000L;
+        long until = System.nanoTime() + 1_500_000L;
         int k = 0;
         while (scanIndex < n) {
             int i = (int) scanIndex++;
@@ -1062,11 +1062,11 @@ final class Builds {
             if (!R.b(R.unwrap(() -> Edit.Fast.loaded.invoke(level, bp)))) continue;
             Object cur = R.unwrap(() -> Edit.Fast.getState.invoke(level, bp));
             Object want = p.states[v];
-            boolean free = Edit.air(cur) || R.b(R.call(cur, "canBeReplaced"));
+            boolean free = Edit.air(cur) || R.b(R.unwrap(() -> Edit.Fast.replaceable.invoke(cur)));
             byte kind;
             if (Edit.air(want)) kind = free ? DONE : EXTRA;
             else if (cur == want) kind = DONE;
-            else if (R.call(cur, "getBlock") == R.call(want, "getBlock")) kind = TURNED;
+            else if (R.unwrap(() -> Edit.Fast.getBlock.invoke(cur)) == R.unwrap(() -> Edit.Fast.getBlock.invoke(want))) kind = TURNED;
             else kind = free ? MISSING : WRONG;
             Object item = p.items[v];
             switch (kind) {

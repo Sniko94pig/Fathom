@@ -118,6 +118,7 @@ final class Tools {
             NoClip.left();
             Items.left();
             Edit.left();
+            Finder.left();
         }
         lastWhere = w;
         safe(() -> {
@@ -144,6 +145,10 @@ final class Tools {
         });
         safe(() -> {
             Builds.clientTick(m, player, w);
+            return null;
+        });
+        safe(() -> {
+            Finder.clientTick(m, player);
             return null;
         });
     }
@@ -314,6 +319,33 @@ final class Tools {
                 else Edit.brushPick(t);
                 break;
             }
+            case "find_search":
+                Finder.setOn(Finder.SEARCH, on);
+                break;
+            case "find_caves":
+                Finder.setOn(Finder.CAVES, on);
+                break;
+            case "find_portals":
+                Finder.setOn(Finder.PORTALS, on);
+                break;
+            case "find_pick_set":
+                Finder.pick(item);
+                break;
+            case "find_block": {
+                String t = input(c, 0);
+                if (t.isEmpty()) note("Type a block name first, like diamond_ore");
+                else Finder.pick(t);
+                break;
+            }
+            case "find_color":
+                Finder.nextColor();
+                break;
+            case "find_range":
+                Finder.range(num);
+                break;
+            case "find_limit":
+                Finder.limit(num);
+                break;
             default:
                 Builds.command(id, v, c);
                 break;
@@ -327,11 +359,14 @@ final class Tools {
     static void allOff(boolean off) {
         if (off) {
             held = new boolean[] {NoClip.want, Edit.brushOn, Builds.easy, Builds.auto};
+            Finder.allOff();
             NoClip.want = false;
             Edit.brushOn = false;
             Builds.easy = false;
             Builds.auto = false;
-        } else if (held != null) {
+        } else {
+            Finder.allOn();
+            if (held == null) return;
             boolean[] h = held;
             held = null;
             NoClip.want = h[0] && where == OWN;
@@ -347,11 +382,14 @@ final class Tools {
         b.append(",\"where\":").append(where);
         b.append(",\"gm\":").append(Json.quote(gameMode));
         b.append(",\"on\":{\"noclip_fly\":").append(NoClip.want).append(",\"brush\":").append(Edit.brushOn);
-        b.append(",\"schematic_easy\":").append(Builds.easy).append(",\"schematic_auto\":").append(Builds.auto).append('}');
+        b.append(",\"schematic_easy\":").append(Builds.easy).append(",\"schematic_auto\":").append(Builds.auto);
+        b.append(",\"find_search\":").append(Finder.on[Finder.SEARCH]).append(",\"find_caves\":").append(Finder.on[Finder.CAVES]);
+        b.append(",\"find_portals\":").append(Finder.on[Finder.PORTALS]).append('}');
         b.append(",\"val\":{\"brush_shape\":").append(Edit.shape).append(",\"brush_mode\":").append(Edit.mode).append('}');
         String pick = Edit.useHeld ? "Now: the block in your hand" : Edit.brushState == null ? "Nothing picked yet" : "Now: " + Edit.brushName;
         b.append(",\"text\":{\"brush_pick\":").append(Json.quote(pick));
-        b.append(",\"schematic_lock\":").append(Json.quote(Builds.locked() ? "Pick it up" : "Put it here")).append('}');
+        b.append(",\"schematic_lock\":").append(Json.quote(Builds.locked() ? "Pick it up" : "Put it here"));
+        b.append(",\"find_pick\":").append(Json.quote(Finder.pickText())).append(",\"find_color\":").append(Json.quote(Finder.colorName())).append('}');
         b.append(",\"items\":").append(Items.gen).append(",\"pics\":").append(Pictures.gen).append(",\"builds\":").append(Builds.gen);
         Path pics = Pictures.folder;
         if (pics != null) b.append(",\"picDir\":").append(Json.quote(pics.toAbsolutePath().toString()));

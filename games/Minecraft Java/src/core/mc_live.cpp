@@ -130,7 +130,7 @@ void ApplyOwn(core::Model& m, bool linked, const Live& st, const std::function<b
         if (b != o.on.end() && f.kind == core::Kind::Toggle && f.counts) f.on = b->second;
         auto t = o.texts.find(f.id);
         if (t != o.texts.end()) {
-            if (f.kind == core::Kind::Action && f.id == "schematic_lock") f.actionLabel = t->second;
+            if (f.kind == core::Kind::Action && (f.id == "schematic_lock" || f.id == "find_color")) f.actionLabel = t->second;
             else f.hint = t->second;
         }
     }

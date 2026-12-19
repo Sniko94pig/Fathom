@@ -156,6 +156,9 @@ void LoadItems() {
     model.spawn = [](const core::Item& it, int n) { Pick("item_add", it, n); };
     PutList("item_spawner", "Drop in front of me", ICON_PACKAGE, nullptr, 64, true, "No items found", items, cats,
             [](const core::Item& it, int n) { Pick("item_spawn", it, n); });
+    std::vector<core::Item> findable(blocks.begin() + 1, blocks.end());
+    PutList("list_search", "Find this", ICON_SEARCH, ICON_BOX, 1, false, "No blocks found", std::move(findable), {"Blocks"},
+            [](const core::Item& it, int n) { Pick("find_pick_set", it, n); });
     blocks[0].desc = "Clears the box";
     PutList("list_worldedit", "Fill the box", ICON_CHECK, ICON_BOX, 1, false, "No blocks found", blocks, {"Special", "Blocks"},
             [](const core::Item& it, int n) { Pick("we_pick_fill", it, n); });

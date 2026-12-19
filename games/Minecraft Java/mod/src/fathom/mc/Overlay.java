@@ -23,6 +23,8 @@ final class Overlay {
 
     static native void ghost(int ox, int oy, int oz, int[] cells);
 
+    static native void found(int ox, int oy, int oz, int[] cells);
+
     static boolean ready() {
         return loaded;
     }

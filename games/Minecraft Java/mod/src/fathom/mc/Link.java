@@ -331,6 +331,7 @@ final class Link implements Runnable {
             b.append(",\"world\":").append(player() != null);
             b.append(",\"menu\":").append(Overlay.isRendering());
             b.append(",\"unselected\":").append(unselected).append(",\"held\":").append(held.size());
+            retire();
             b.append(",\"hacks\":{");
             Method enabled = night != null ? method(HACK, "isEnabled") : null;
             boolean first = true;
@@ -364,6 +365,26 @@ final class Link implements Runnable {
             hackCount = all.size();
         }
         return hacks;
+    }
+
+    private void retire() {
+        if (night == null || !Finder.ready()) return;
+        String[] names = {"search", "cavefinder", "portalesp"};
+        int[] lanes = {Finder.SEARCH, Finder.CAVES, Finder.PORTALS};
+        try {
+            Map<String, Object> all = hackMap();
+            Method is = method(HACK, "isEnabled");
+            Method set = method(HACK, "setEnabled", boolean.class);
+            for (int i = 0; i < names.length; i++) {
+                Object h = all.get(names[i]);
+                if (h == null || !Boolean.TRUE.equals(is.invoke(h))) continue;
+                set.invoke(h, false);
+                held.remove(names[i]);
+                Finder.adopt(lanes[i], h);
+            }
+        } catch (Throwable t) {
+            problem(t);
+        }
     }
 
     private void setHack(String name, boolean on) throws Exception {

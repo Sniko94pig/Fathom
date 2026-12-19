@@ -91,7 +91,7 @@ final class Edit {
     }
 
     static final class Fast {
-        static Method getState, getEntity, loaded, place, neighbours, posOf, save, access, isAir, getBlock, dimension;
+        static Method getState, getEntity, loaded, place, neighbours, posOf, save, access, isAir, getBlock, dimension, replaceable;
         static Constructor<?> input;
         static Object air;
         static volatile boolean ok;
@@ -115,6 +115,7 @@ final class Edit {
             access = R.method(level, "registryAccess");
             isAir = R.method(base, "isAir");
             getBlock = R.method(base, "getBlock");
+            replaceable = R.method(base, "canBeReplaced");
             dimension = R.method(level, "dimension");
             input = in.getConstructor(state, Set.class, R.need("net.minecraft.nbt.CompoundTag"));
             air = R.call(R.sget("net.minecraft.world.level.block.Blocks", "AIR"), "defaultBlockState");

@@ -31,7 +31,9 @@ const char* const kOwn[] = {"noclip_fly", "noclip_speed", "add_items", "spawn_it
                             "schematic_reload", "schematic_lock", "schematic_rotate", "schematic_mirror", "schematic_back", "schematic_clear",
                             "schematic_up", "schematic_down", "schematic_away", "schematic_closer", "schematic_left", "schematic_right",
                             "schematic_easy", "schematic_auto", "schematic_speed", "schematic_paste", "schematic_hud", "schematic_check",
-                            "schematic_step", "schematic_layer", "schematic_opacity", "schem_corner1", "schem_corner2", "schematic_save"};
+                            "schematic_step", "schematic_layer", "schematic_opacity", "schem_corner1", "schem_corner2", "schematic_save",
+                            "find_search", "find_caves", "find_portals", "find_settings", "find_pick", "find_block", "find_color", "find_range",
+                            "find_limit"};
 
 const char* const kOwnWorldOnly[] = {"noclip_fly", "noclip_speed", "we_tools", "we_corner1", "we_corner2", "we_show", "we_pick", "we_fill_held",
                                      "we_clear", "we_walls", "we_hollow", "we_replace", "we_fill", "we_copy", "we_paste", "we_undo", "brush",
@@ -191,6 +193,15 @@ void OwnRows(Model& m) {
     OwnAction(m, Hidden, brushBlock, "brush_pick", "Pick a block", "Nothing picked yet", "Open").page = "list_brush";
     OwnOption(m, Hidden, brushBlock, "brush_use_held", "Use the block I hold", "Off paints with the block you picked", true);
     OwnInput(m, Hidden, brushBlock, "brush_block", "Type a block", "Like stone or air", {"Block"}, "Set");
+
+    const char* findBlock = "set_find|1. Block to find";
+    const char* findHow = "set_find|2. How far and how many";
+    OwnAction(m, Hidden, findBlock, "find_pick", "Pick a block", "Nothing picked yet", "Open").page = "list_search";
+    OwnInput(m, Hidden, findBlock, "find_block", "Type a block", "Like diamond_ore or chest", {"Block"}, "Set");
+    OwnAction(m, Hidden, findBlock, "find_color", "Search color", "Press for the next color", "Pink");
+    OwnSlider(m, Hidden, findHow, "find_range", "Range", "How many chunks around you to look. Also used by Cave finder and Portal ESP", 2.0f, 12.0f,
+              5.0f, 1.0f, "%.0f chunks");
+    OwnSlider(m, Hidden, findHow, "find_limit", "Most shown", "Only the closest ones are shown", 100.0f, 10000.0f, 1000.0f, 100.0f, "%.0f");
 
     const char* pick = "set_schematics|1. Pick a build";
     const char* put = "set_schematics|2. Put it down";
@@ -543,7 +554,7 @@ void BuildFeatures(Model& m) {
     Toggle(m, Render, "ESP", "mobesp", "Mob ESP", "Highlights nearby mobs");
     Toggle(m, Render, "ESP", "itemesp", "Item ESP", "Highlights nearby items");
     Toggle(m, Render, "ESP", "chestesp", "Chest ESP", "Highlights nearby chests");
-    Toggle(m, Render, "ESP", "portalesp", "Portal ESP", "Highlights nearby portals");
+    OwnToggle(m, Render, "ESP", "find_portals", "Portal ESP", "Highlights nearby portals, also through walls");
     Toggle(m, Render, "ESP", "barrieresp", "Barrier ESP", "See nearby barrier blocks");
     Toggle(m, Render, "ESP", "mobspawnesp", "Mob spawn ESP", "Highlights areas where mobs can spawn");
     Toggle(m, Render, "ESP", "openwateresp", "Open water ESP", "Shows if your fishing spot counts as open water");
@@ -554,8 +565,10 @@ void BuildFeatures(Model& m) {
     Toggle(m, Render, "ESP", "nametags", "Name tags", "Changes the scale of the nametags so you can always read them");
     Toggle(m, Render, "ESP", "trajectories", "Trajectories", "Predicts the flight path of arrows and throwable items");
     Toggle(m, Render, "Find", "xray", "X-ray", "See ores through other blocks");
-    Toggle(m, Render, "Find", "search", "Search", "Helps you to find specific blocks by highlighting them in rainbow color");
-    Toggle(m, Render, "Find", "cavefinder", "Cave finder", "Helps you to find caves by highlighting them in the selected color");
+    OwnToggle(m, Render, "Find", "find_search", "Search", "Highlights the block you pick, also through walls");
+    OwnAction(m, Render, "Find", "find_settings", "Search settings", "Pick the block to find, how far to look and how many to show", "Open")
+        .page = "set_find";
+    OwnToggle(m, Render, "Find", "find_caves", "Cave finder", "Highlights the air inside caves, so you can see caves through the ground");
     Toggle(m, Render, "Find", "basefinder", "Base finder", "Finds player bases by searching for man-made blocks");
     Toggle(m, Render, "Find", "newchunks", "New chunks", "Highlights newly generated chunks around you");
     Toggle(m, Render, "Find", "logoffspot", "Logoff spot", "Marks the spot where a nearby player logged out");
