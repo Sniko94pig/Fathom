@@ -13,7 +13,6 @@ using State = mc::Live;
 struct Install {
     std::string name;
     std::filesystem::path mods;
-    bool night = false;
     bool fathom = false;
 };
 

@@ -375,7 +375,6 @@ void Scan(Install& in) {
         for (wchar_t& c : n) c = (wchar_t)std::towlower(c);
         if (n.size() < 4 || n.compare(n.size() - 4, 4, L".jar") != 0) continue;
         if (n == L"fathom_mc.jar") in.fathom = true;
-        else if (n.find(L"night") != std::wstring::npos) in.night = true;
     }
 }
 
